@@ -93,12 +93,12 @@ Software/QC tests with versions; department mismatch record; light theme.
 |---|---|---|
 | 0 | Source audit and protection | Tested |
 | 1 | Core data model: inspection, laptop and USB identity; versioned schema; provenance; immutable records | Tested (`BBTech.Core.Records`, 129 unit tests) |
-| 2 | Desktop: workflow, independent modes, hardware accuracy, SSD evidence, JSON, QR, ITMS payload | Not started |
-| 3 | USB local storage and registration | Core implemented and tested (`UsbRecordStore`); not yet used by the desktop UI |
+| 2 | Desktop: workflow, independent modes, hardware accuracy, SSD evidence, JSON, QR, ITMS payload | Partly done: completed hardware inspections are sealed to the USB; storage accuracy fixed (28ee1cb); JSON export, QR and Send to ITMS use the sealed record (77227bd). Not done: Software/QC mode, six-test default + Advanced Testing, Screen Colour test, new card-grid UI (needs design approval, H8). |
+| 3 | USB local storage and registration | Implemented and tested; the desktop saves through it. Registration screen not done (registration is done by an administrator through the API today). |
 | 4 | Server foundation | Implemented and tested: migration 006, `/v2` API (inspections, USB registry, test definitions). Not deployed. |
-| 5 | USB synchronisation | Core implemented and tested end to end against the in-process server (`PlatformSyncClient`); not yet wired into the desktop UI |
-| 6 | Dashboard | Not started |
-| 7 | ITMS integration: relay, send workflow, staging contract, extension | Not started |
+| 5 | USB synchronisation | Implemented and tested end to end; the desktop syncs in the background after each save. No sync status screen yet. |
+| 6 | Dashboard | Implemented and tested (019e99d, c2597b5): counting queries, admin API, administrator sign-in, read-only pages. Styling is neutral pending design approval. Not deployed. |
+| 7 | ITMS integration: relay, send workflow, staging contract, extension | Relay implemented and tested against a simulated ITMS (f0a1d6c); off by default. Blocked: real staging test (H1), reviewer status route (H4). |
 | 8 | Formatting and recovery | Not started |
 | 9 | Remote management and updates | Not started |
 | 10 | Security, testing, deployment readiness | Not started |
@@ -117,14 +117,18 @@ Software/QC tests with versions; department mismatch record; light theme.
 |---|---|---|
 | 2026-12-05 | 6d1b1cc | Phase 1 data model: canonical JSON, identities, provenance, test definitions, sealed inspection, delivery ledger. |
 | 2026-12-05 | ce78cb2 | Server v2: migration 006, sealed-inspection ingest with receipts, USB registry and reissue, versioned test definitions, ITMS outbox (queue only). |
-| 2026-12-05 | (this) | USB record store, circular cleanup, recovery, sync client; end-to-end save/sync/cleanup/format/recover test. |
+| 2026-12-05 | 923aef7 | USB record store, circular cleanup, recovery, sync client; end-to-end save/sync/cleanup/format/recover test. |
+| 2026-12-05 | 95090a1 | Desktop seals every completed hardware inspection onto the USB and syncs it. |
+| 2026-12-05 | f0a1d6c | Server ITMS relay (staging only, off by default) and payload builder. |
+| 2026-12-05 | 019e99d, c2597b5 | Dashboard: counting queries, admin API, sign-in, pages; 14 counting tests + 5 page tests. |
+| 2026-12-05 | 77227bd | Desktop QR, JSON export and Send to ITMS from the sealed record. |
+| 2026-12-05 | 04aa310 | Merged storage accuracy fixes; system-disk evidence carried into sealed records. |
 
 ### Remaining work, in order
 
-1. Desktop: save every inspection through `UsbRecordStore` (sealed record) alongside the existing journal; sync through `PlatformSyncClient`; USB registration screen.
-2. Desktop: independent Hardware and Software/QC modes; six-test default checklist with Advanced Testing; Screen Colour test; card grid per the reference screenshots (light and dark).
-3. Hardware accuracy: remove fabricated SSD values, evidence-based drive type, system drive first, rescan bypasses cache.
-4. JSON export of the full sealed record; QR with the stable inspection id, measured size, event recorded.
-5. Server ITMS relay worker (staging only, needs H1), reviewer status polling (needs H4 for a key-authenticated status route).
-6. Dashboard (server-rendered pages + API) with the 14 counting tests.
-7. Formatting preparation and recovery screens; remote configuration; update manifest; security review; deployment package.
+1. Desktop: independent Hardware and Software/QC modes; six-test default checklist with Advanced Testing; Screen Colour test.
+2. Desktop: USB registration screen and sync status screen.
+3. Desktop visual redesign (card grid, light and dark) after the owner approves the design direction (H8).
+4. Formatting preparation and recovery screens; remote configuration; update manifest and rollback.
+5. Security review; deployment package design (no deployment).
+6. Staging ITMS test once H1 is provided; reviewer status polling once H4 exists.
