@@ -201,6 +201,22 @@ namespace BBTech.Core.Records
             return updates;
         }
 
+        /// <summary>
+        /// Downloads the test definitions in force. Returned only when the content's hash equals
+        /// <paramref name="expectedSha256"/> (from the heartbeat), so a damaged or substituted reply is never used.
+        /// </summary>
+        public async Task<TestDefinitionSet> FetchTestDefinitionsAsync(string expectedSha256, CancellationToken ct = default(CancellationToken))
+        {
+            var r = await SendAsync(HttpMethod.Get, "/v2/test-definitions", null, ct).ConfigureAwait(false);
+            if (!r.Ok) return null;
+            try
+            {
+                var set = TestDefinitionSet.FromJson(r.Text);
+                return set.Sha256 == expectedSha256 ? set : null;
+            }
+            catch (Exception ex) when (ex is FormatException || ex is ArgumentException) { return null; }
+        }
+
         /// <summary>Asks the server to send one inspection to ITMS through its relay. Nothing is sent from this laptop.</summary>
         public async Task<(bool Queued, bool RelayEnabled, string Message)> RequestItmsAsync(InspectionId id, string requestedBy, CancellationToken ct = default(CancellationToken))
         {

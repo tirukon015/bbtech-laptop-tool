@@ -188,6 +188,9 @@ namespace BBTech.LaptopTool.Services
                 Repo.SaveResult(Current.InspectionId, item.Kind.ToString(), item.Name, "NOT TESTED", false, "Removed from this inspection");
         }
 
+        /// <summary>The sealed record of the inspection completed last (null when sealing failed).</summary>
+        public BBTech.Core.Records.StoredInspection LastSealed { get; private set; }
+
         public bool HasResults => Current != null && Repo.GetResults(Current.InspectionId).Any(r => r.Status != "NOT TESTED");
 
         /// <summary>
@@ -204,6 +207,9 @@ namespace BBTech.LaptopTool.Services
             var done = Repo.CompleteInspection(Current.InspectionId, overall);
             Current = null;
             AppLog.Info("QC: inspection #" + done.Number + " completed");
+            // The sealed record on the USB: what the server, the JSON export and the QR code use.
+            LastSealed = PlatformRecordService.SealAndSave(done, Repo.GetResults(done.InspectionId), Detection, LatestInventory(),
+                SettingsService.Store.CurrentOperator, BBTech.Core.Records.InspectionMode.Hardware, BBTech.Core.Testing.Departments.Hardware);
             return done;
         }
 

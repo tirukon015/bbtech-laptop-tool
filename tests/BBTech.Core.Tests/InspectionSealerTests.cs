@@ -1,0 +1,110 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using BBTech.Core.Models;
+using BBTech.Core.Records;
+using BBTech.Core.Storage;
+using BBTech.Core.Testing;
+using Xunit;
+
+namespace BBTech.Core.Tests
+{
+    public class InspectionSealerTests
+    {
+        private static readonly DateTime Start = new DateTime(2026, 12, 5, 2, 0, 0, DateTimeKind.Utc);
+
+        private static DetectionResult Detection(string serial = "PF3ABCDE") => new DetectionResult
+        {
+            Brand = "Lenovo", Model = "ThinkPad T14 Gen 3", ModelNumber = "21AH",
+            System = new SystemDetails { RawManufacturer = "LENOVO", SerialNumber = serial, SystemUuid = "4C4C4544-0042-3510-8054-B7C04F503033", ComputerName = "DESKTOP-1" },
+        };
+
+        private static InspectionRecord Inspection() => new InspectionRecord
+        {
+            InspectionId = Guid.NewGuid().ToString("N"), StartedAt = Start, CompletedAt = Start.AddMinutes(10), AppVersion = "1.6.0",
+            SelectedTests = new List<string> { "Keyboard", "Touchpad", "Battery" }, Status = "COMPLETED",
+        };
+
+        private static TestResultRecord Result(string id, string status, bool required = true) => new TestResultRecord
+        {
+            TestResultId = Guid.NewGuid().ToString("N"), TestId = id, TestName = id, Status = status, Required = required, CompletedAt = Start.AddMinutes(5),
+        };
+
+        private static OperatorAttribution Op() => InspectionSealer.Attribution(new SealerOperator { EmployeeId = "kamal", Name = "Kamal", ListedDepartments = new[] { "Hardware" } }, Departments.Hardware);
+
+        [Fact]
+        public void TheJournalInspectionId_IsTheRecordInspectionId()
+        {
+            var insp = Inspection();
+            var doc = InspectionSealer.Build(insp, new[] { Result("Keyboard", "PASS") }, Detection(), null, Op(), null, null, InspectionMode.Hardware, "1.7.0", 480);
+            Assert.Equal(InspectionId.Parse(insp.InspectionId), doc.InspectionId);
+            Assert.Equal(doc.InspectionId.ToString(), SealedInspection.Seal(doc).Document.ItmsRequestId);
+        }
+
+        [Fact]
+        public void LegacyResults_MapToRecordStatuses_AndTheOutcomeFollows()
+        {
+            var results = new[] { Result("Keyboard", "PASS"), Result("Touchpad", "TESTING"), Result("Battery", "FAIL") };
+            var sealedDoc = SealedInspection.Seal(InspectionSealer.Build(Inspection(), results, Detection(), null, Op(), null, null, InspectionMode.Hardware, "1.7.0", 480)).Document;
+            Assert.Equal(TestStatus.Pass, sealedDoc.Tests.Single(t => t.TestId == "Keyboard").Status);
+            Assert.Equal(TestStatus.NotTested, sealedDoc.Tests.Single(t => t.TestId == "Touchpad").Status);
+            Assert.Null(sealedDoc.Tests.Single(t => t.TestId == "Touchpad").CompletedAt);
+            Assert.Equal(InspectionOutcome.Failed, sealedDoc.Outcome);
+        }
+
+        [Fact]
+        public void TheLatestResultPerTestCounts_AndDeletedOnesDoNot()
+        {
+            var first = Result("Keyboard", "FAIL");
+            var retest = Result("Keyboard", "PASS");
+            var deleted = Result("Battery", "FAIL"); deleted.Deleted = true;
+            var doc = InspectionSealer.Build(Inspection(), new[] { first, retest, deleted }, Detection(), null, Op(), null, null, InspectionMode.Hardware, "1.7.0", 480);
+            Assert.Single(doc.Tests);
+            Assert.Equal(TestStatus.Pass, doc.Tests[0].Status);
+        }
+
+        [Fact]
+        public void LaptopIdentity_UsesTheFirmwareManufacturer_AndNeverTheHostname()
+        {
+            var laptop = InspectionSealer.LaptopFrom(Detection());
+            Assert.Equal("serial:LENOVO:PF3ABCDE", laptop.Identity.Key);
+            Assert.Equal("DESKTOP-1", laptop.Hostname);
+            var noSerial = InspectionSealer.LaptopFrom(new DetectionResult { System = new SystemDetails { RawManufacturer = "Acer", ComputerName = "DESKTOP-1" } });
+            Assert.False(noSerial.Identity.IsVerified);
+        }
+
+        [Fact]
+        public void UnknownPlaceholders_AreNotCopiedIntoTheRecord()
+        {
+            var laptop = InspectionSealer.LaptopFrom(new DetectionResult { System = new SystemDetails { RawManufacturer = "HP", SerialNumber = "5CD1234XYZ" } });
+            Assert.Equal("", laptop.Model);
+            Assert.Equal("", laptop.ModelNumber);
+        }
+
+        [Fact]
+        public void DepartmentMismatch_IsRecordedWithAnHonestReason_NotBlocked()
+        {
+            var a = InspectionSealer.Attribution(new SealerOperator { Name = "Jimmy", ListedDepartments = new[] { "QC" } }, Departments.Hardware);
+            Assert.True(a.DepartmentMismatch);
+            Assert.Equal("QC", a.ExpectedDepartment);
+            Assert.StartsWith("No reason entered", a.MismatchReason);
+            var given = InspectionSealer.Attribution(new SealerOperator { Name = "Jimmy", ListedDepartments = new[] { "QC" } }, Departments.Hardware, "Hardware bench short-staffed");
+            Assert.Equal("Hardware bench short-staffed", given.MismatchReason);
+            Assert.False(InspectionSealer.Attribution(new SealerOperator { Name = "Boss", ListedDepartments = new[] { "QC" }, IsAdmin = true }, Departments.Hardware).DepartmentMismatch);
+            Assert.False(InspectionSealer.Attribution(new SealerOperator { Name = "New" }, Departments.Hardware).DepartmentMismatch);
+            Assert.Throws<InvalidOperationException>(() => InspectionSealer.Attribution(null, Departments.Hardware));
+        }
+
+        [Fact]
+        public void InventoryAndUsb_AreCarriedIntoTheSealedRecord()
+        {
+            var inv = new TechnicalInventory { CapturedAt = Start };
+            inv.Add("battery", "Battery", "WMI").Set("design_capacity_mwh", 57000);
+            var usb = new UsbSource(UsbRegistrationId.FromNumber(12), 2);
+            var doc = SealedInspection.Seal(InspectionSealer.Build(Inspection(), new[] { Result("Keyboard", "PASS") }, Detection(), inv, Op(), usb, null, InspectionMode.Hardware, "1.7.0", 480)).Document;
+            Assert.Equal("BBT-USB-0012", doc.Usb.RegistrationId.ToString());
+            Assert.Equal(2, doc.Usb.Generation);
+            Assert.Equal("57000", doc.Components.Single().Get("design_capacity_mwh"));
+        }
+    }
+}

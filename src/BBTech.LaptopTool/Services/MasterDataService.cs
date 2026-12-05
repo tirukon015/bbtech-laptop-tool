@@ -38,6 +38,27 @@ namespace BBTech.LaptopTool.Services
         }
 
         /// <summary>Test requirements QC uses (server → cache → built-in default).</summary>
+        /// <summary>
+        /// The test definitions in force: the set last received from the BBTech server (kept on the USB), or the
+        /// built-in set. A damaged file falls back to the built-in set; it is never half-used.
+        /// </summary>
+        public static BBTech.Core.Records.TestDefinitionSet TestDefinitions
+        {
+            get
+            {
+                try
+                {
+                    string p = System.IO.Path.Combine(PlatformRecordService.Root, "test-definitions.json");
+                    if (System.IO.File.Exists(p)) return BBTech.Core.Records.TestDefinitionSet.FromJson(System.IO.File.ReadAllText(p, System.Text.Encoding.UTF8));
+                }
+                catch (Exception ex) when (ex is FormatException || ex is ArgumentException || ex is System.IO.IOException)
+                {
+                    Logging.AppLog.Warn("Stored test definitions are damaged; using the built-in set: " + ex.Message);
+                }
+                return BBTech.Core.Records.TestDefinitionSet.BuiltIn();
+            }
+        }
+
         public static QcRequirements Requirements
         {
             get
