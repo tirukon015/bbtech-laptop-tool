@@ -1,0 +1,113 @@
+# BBTech Laptop Tools: implementation tracker
+
+Updated: 2026-12-05. Branch `impl/platform-v2`, created from tag `v1.6.0` (`2e446ce`). Nothing pushed.
+
+Statuses: Not started, In progress, Implemented, Tested, Blocked, Awaiting approval.
+"Tested" means automated tests pass. Real-hardware and simulated results are labelled separately.
+
+## Phase 0: source audit and protection
+
+| Item | Status | Evidence |
+|---|---|---|
+| Correct source identified | Tested | `v1.6.0` = `origin/fix/itms-integration-e2e` = `2e446ce`. Remote re-fetched 2026-12-05: no new commits. `origin/main` (`41438c8`) is two versions behind and is not the working source. |
+| Working branch | Implemented | `impl/platform-v2` in a local clone. Baseline tag untouched. |
+| Desktop app builds | Tested | `dotnet build` Release: 0 errors, 2 warnings (duplicate using). |
+| Client tests | Tested | 829 passed, 0 failed (net472, 2 min 12 s). |
+| Server tests | Blocked | 58 of 58 fail at fixture start: no test database (`BBTECH_TEST_PG` unset, compose stack not running). Not a code failure. Needs a local throwaway PostgreSQL. |
+| Architecture review compared with source | Implemented | Review revision 3, sections 1 to 31. Inventory below. |
+
+## Implementation inventory
+
+### Already implemented and verified (keep)
+
+| Feature | Notes |
+|---|---|
+| Hardware readers (WMI, SMBIOS, NVMe and ATA SMART, battery) | Accurate on one real laptop (ThinkPad T14 Gen 3). Other hardware untested. |
+| `TechnicalInventory` provenance model | Source, confidence, unit, reason per value. |
+| RAM rated and configured speed collected separately; DDR5 recognised | In `InventoryCollector`; lost in the summary model. |
+| QR encoder (versions 1 to 40) and compression helper | Compression is unused by the QR window. |
+| Receipt-gated queue purge; hash-chained audit log | |
+| Server API: idempotent ingestion, receipts, append-only tables | Never deployed; tests currently cannot run (above). |
+
+### Implemented but incomplete
+
+| Feature | Gap |
+|---|---|
+| ITMS payload | No test results, operator or real result; system drive not guaranteed first; detail only inside one nested block. |
+| JSON export | Two summary files; no schema version, provenance, department or USB ID. |
+| QR handover | Compact summary; no stable ID; nothing recorded. |
+| Remote configuration | One unsigned bundle; server test ids that are not enum names are dropped. |
+| Storage inventory | Firmware and partitions never filled; no NVMe link or SATA generation; drive serial not read back. |
+| RAM inventory | No ECC, channel layout; summary shows one speed. |
+| Battery | Voltage not collected. |
+| Staff and departments | Eight hard-coded profiles; local list only. |
+| Display test | Colour patterns are part of Display; no separate Screen Colour test. |
+
+### Implemented but defective
+
+| Defect | Location |
+|---|---|
+| Inspection history stored on the inspected laptop | `QcStoreService.cs:29-30` |
+| Hardware-only inspection cannot be sent to ITMS (QC gate); untracked fallback bypasses everything | `ItmsTransmissionService.cs:202-230`, `ItmsSendWindow.cs:262-291` |
+| Any 2xx stored as "ITMS received" | `HttpItmsConnector` |
+| QR and API use different request IDs | `DetectionResult.cs:57`, `QcRepository.cs:613-614` |
+| Fabricated SSD health ("100%", "OPTIMAL") and invented defaults | `ItmsIntegration.cs:296-302`, `SsdHealthModels.cs:160,219,228,315` |
+| HDD can be classed as SSD; empty media type becomes "SSD" | `HardwareDetector.cs:543-554` |
+| Stale HD Sentinel data matched by model name | `SsdHealthModels.cs:332-353` |
+| SSD rescan returns cached result | `SsdHealthEngine.cs:36` |
+| Only Storage can block a pass; keyboard passes with zero keys | `SystemTestPanels.cs:328-333` |
+| ITMS key in a settings file on every USB | `ToolSettings`, `Crypto.cs:105-113` |
+| Shared local admin PIN; change without old PIN; lockout in memory | `UserProfileSelectView.xaml.cs:129`, `SettingsWindow.cs` |
+| Record lost from sync if the USB queue write fails | `InspectionManager.cs:286-290` |
+| Unverified `tools` folder override | `ToolBundle.cs:57-58` |
+
+### Not implemented
+
+USB registration and identity; per-inspection record store on USB; six delivery states;
+laptop identity on the server; server relay to ITMS; dashboard; formatting preparation and
+recovery; circular storage (beyond queue purge); signed configuration and targeting;
+application updates and rollback; administrator accounts and roles; configurable
+Software/QC tests with versions; department mismatch record; light theme.
+
+### Blocked by external ITMS changes
+
+| Item | What ITMS would need |
+|---|---|
+| Detailed RAM, storage and SMART data as ITMS inventory fields | Promotion of nested fields (staging first) |
+| Fuller payload replacing a compact QR scanned first | Upgrade rule for an unreviewed item under the same request ID |
+| Machine-readable human acceptance | Key-authenticated status route |
+| Per-USB ITMS keys | Key list instead of one shared key |
+
+### Requires credentials or infrastructure approval
+
+| Item | Needed |
+|---|---|
+| Server tests locally | Approval to run a throwaway PostgreSQL container on this PC |
+| ITMS staging verification | A Laptop Tool API key for staging |
+| ITMS service-role key check (production) | Permission for a present-or-absent check |
+| Server deployment, hostname, Nginx, Cloudflare | Separate approval before any action |
+| Code signing | Decision; no purchase made |
+
+## Phase tracker
+
+| Phase | Scope | Status |
+|---|---|---|
+| 0 | Source audit and protection | Implemented (server tests Blocked) |
+| 1 | Core data model: inspection, laptop and USB identity; versioned schema; provenance; immutable records | Awaiting approval |
+| 2 | Desktop: workflow, independent modes, hardware accuracy, SSD evidence, JSON, QR, ITMS payload | Not started |
+| 3 | USB local storage and registration | Not started |
+| 4 | Server foundation | Not started |
+| 5 | USB synchronisation | Not started |
+| 6 | Dashboard | Not started |
+| 7 | ITMS integration: relay, send workflow, staging contract, extension | Not started |
+| 8 | Formatting and recovery | Not started |
+| 9 | Remote management and updates | Not started |
+| 10 | Security, testing, deployment readiness | Not started |
+
+## Migration and data-loss risks
+
+- Existing history sits in `C:\ProgramData\BBTech\LaptopTool\qc.journal` on laptops that may have left the building. Only journals still reachable can be imported.
+- Stored test results use `HardwareTest` enum names. New test definitions must keep those names readable.
+- USB files are keyed from an app constant. The new store must read them once for import and never rewrite them in place.
+- ITMS ignores a changed body under a known request ID. Changing how IDs are assigned must not re-send old records under new IDs.
+- Laptops that showed "Healthy" from invented values will show Unknown after the SSD fixes.
