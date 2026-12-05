@@ -146,3 +146,18 @@ Package `bbtech-inspection-hub-v1.8.0-linux-x64.tar.gz`, SHA-256 `f59f083b…b8a
 **When deploying a package built on Windows, run `chmod 755 BBTech.Api` in the release directory before switching.**
 Rollback: `ln -sfn …/releases/v1.6.0-27-g6b6b730 current.new && mv -T current.new current && systemctl restart
 bbtech-inspection-hub` (migration 011 is additive; the older release ignores the new columns and tables).
+
+## v2.0.0 update (2026-12-06)
+
+1. Verified backup first, as the service account: `hub-20261205T164736Z.dump` (108 KB) with its SHA-256 file.
+2. New persistent key directory for Wi-Fi password encryption: `/srv/data/bbtech-inspection-hub/keys` (owner
+   `bbtech-inspection-hub`, mode 700, inside the unit's `ReadWritePaths`). `Hub__KeyDirectory` was appended to
+   `/etc/bbtech-inspection-hub/hub.env` (root:root 600). The previous file is kept as `hub.env.bak-v1.8.0` (same permissions).
+3. Package `bbtech-inspection-hub-v2.0.0-linux-x64.tar.gz` (SHA-256 `f0990ca5…f475cd`) checked, extracted to
+   `releases/v2.0.0`, `chmod 755 BBTech.Api`, switched with the health guard: healthy at the first switch.
+4. Migration 012 verified: `wifi_networks` exists, `inspections.work_category` and `operator_employee_ref` exist, no
+   user without `employee_number`, `activation.require_computer_approval = false`; the key ring was created.
+5. External checks: `/health` 200, sign-in page 200, new pages redirect to sign-in, `/v2/wifi-networks` and
+   `/v2/usb/admin-authorization` refuse without a USB key (401), HTTP → HTTPS 301. Nginx, tunnel, DNS and ITMS untouched.
+6. Rollback: `releases/v1.8.0` is kept; switch `current` back and restart (migration 012 only adds columns and a table,
+   so v1.8.0 runs on the migrated database).
