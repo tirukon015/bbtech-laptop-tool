@@ -117,6 +117,42 @@ namespace BBTech.Core.Records
             return (inspection, results);
         }
 
+        /// <summary>
+        /// The Hardware inspection ended by a "saved" event: the latest Hardware result per test recorded after the
+        /// previous save. Tests in <paramref name="mandatoryIds"/> are mandatory; one not run is included as NOT
+        /// TESTED so the record is Incomplete rather than looking finished. Id = the saved event's id.
+        /// Returns null for anything but a saved event with a usable id, or when no Hardware test was recorded.
+        /// </summary>
+        public static (InspectionRecord Inspection, List<TestResultRecord> Results)? HardwareSession(
+            IEnumerable<TestResultRecord> history, TestResultRecord saved, string appVersion, IEnumerable<string> mandatoryIds)
+        {
+            if (saved == null || saved.TestId != LifecycleEvents.HardwareInspectionSaved || !InspectionId.TryParse(saved.TestResultId, out _)) return null;
+            DateTime At(TestResultRecord r) => r.CompletedAt ?? r.StartedAt ?? DateTime.MinValue;
+            var all = (history ?? Enumerable.Empty<TestResultRecord>()).Where(r => r != null && !r.Deleted).OrderBy(At).ToList();
+            DateTime end = At(saved);
+            DateTime after = all.Where(r => r.TestId == LifecycleEvents.HardwareInspectionSaved && r.TestResultId != saved.TestResultId && At(r) < end)
+                                .Select(At).DefaultIfEmpty(DateTime.MinValue).Max();
+            var mandatory = new HashSet<string>(mandatoryIds ?? Enumerable.Empty<string>(), StringComparer.Ordinal);
+            var results = all.Where(r => string.Equals(r.Department, Departments.Hardware, StringComparison.OrdinalIgnoreCase)
+                                         && LifecycleEvents.IsPlainTest(r.TestId) && At(r) > after && At(r) <= end)
+                             .GroupBy(r => r.TestId).Select(g => g.Last()).ToList();
+            if (results.Count == 0) return null;
+            foreach (var r in results) r.Required = mandatory.Contains(r.TestId);
+            foreach (string id in mandatory.Where(id => results.All(r => r.TestId != id)))
+                results.Add(new TestResultRecord
+                {
+                    TestResultId = Guid.NewGuid().ToString("N"), TestId = id, Status = "NOT TESTED", Required = true, Department = Departments.Hardware,
+                    TestName = Enum.TryParse(id, out HardwareTest kind) ? TestText.Name(kind) : id, DeviceId = saved.DeviceId,
+                });
+            DateTime started = results.Select(At).Where(t => t != DateTime.MinValue).DefaultIfEmpty(end).Min();
+            var inspection = new InspectionRecord
+            {
+                InspectionId = saved.TestResultId, DeviceId = saved.DeviceId, AppVersion = appVersion,
+                StartedAt = started, CompletedAt = end, TestMode = InspectionMode.Hardware,
+            };
+            return (inspection, results);
+        }
+
         public static InspectionDocument Build(
             InspectionRecord inspection, IEnumerable<TestResultRecord> results, DetectionResult detection, TechnicalInventory inventory,
             OperatorAttribution op, UsbSource usb, TestDefinitionSet definitions, string mode, string toolVersion, int utcOffsetMinutes)

@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using BBTech.Core.Audit;
-using BBTech.Core.Storage;
 using BBTech.Core.Identity;
 using BBTech.Core.Models;
 using BBTech.Core.Settings;
@@ -443,6 +442,42 @@ namespace BBTech.LaptopTool.Services
             SealSoftwareQc(saved);
             return saved;
         }
+        /// <summary>Hardware test ids recorded since the last saved Hardware inspection (the unsaved work).</summary>
+        public HashSet<string> UnsavedHardwareTests()
+        {
+            var history = History();
+            DateTime At(TestResultRecord r) => r.CompletedAt ?? r.StartedAt ?? DateTime.MinValue;
+            DateTime after = history.Where(r => !r.Deleted && r.TestId == LifecycleEvents.HardwareInspectionSaved).Select(At).DefaultIfEmpty(DateTime.MinValue).Max();
+            return new HashSet<string>(history.Where(r => !r.Deleted && At(r) > after && r.Status != "NOT TESTED" && LifecycleEvents.IsPlainTest(r.TestId)
+                && string.Equals(r.Department, Departments.Hardware, StringComparison.OrdinalIgnoreCase)).Select(r => r.TestId));
+        }
+
+        /// <summary>The default Hardware tests not yet recorded since the last saved Hardware inspection.</summary>
+        public List<string> MissingDefaultHardwareTests()
+        {
+            var done = UnsavedHardwareTests();
+            return TestCatalog.RequiredTests.Select(t => t.ToString()).Where(id => !done.Contains(id)).ToList();
+        }
+
+        /// <summary>
+        /// Ends the current Hardware inspection: records the "saved" event and seals the Hardware results since the
+        /// previous save onto the USB (mode HARDWARE). Default tests not run are recorded as NOT TESTED, so the
+        /// sealed record is Incomplete. Returns the sealed record, or null when it could not be written to the USB
+        /// (the results themselves stay in the laptop history either way).
+        /// </summary>
+        public BBTech.Core.Records.StoredInspection SaveHardwareInspection()
+        {
+            if (UnsavedHardwareTests().Count == 0) throw new InvalidOperationException("No Hardware test has been recorded since the last saved inspection.");
+            var missing = MissingDefaultHardwareTests();
+            string summary = missing.Count == 0 ? "All default tests recorded" : "Not tested: " + string.Join(", ", missing);
+            var saved = RecordDepartmentTest(LifecycleEvents.HardwareInspectionSaved, "Hardware inspection saved", "PASS", Departments.Hardware, null, summary);
+            var session = BBTech.Core.Records.InspectionSealer.HardwareSession(History(), saved, AppPaths.Version, TestCatalog.RequiredTests.Select(t => t.ToString()));
+            if (session == null) throw new InvalidOperationException("No Hardware test has been recorded since the last saved inspection.");
+            LastSealed = PlatformRecordService.SealAndSave(session.Value.Inspection, session.Value.Results, Detection, LatestInventory(),
+                SettingsService.Store.CurrentOperator, BBTech.Core.Records.InspectionMode.Hardware, Departments.Hardware);
+            return LastSealed;
+        }
+
         /// <summary>
         /// The QC decision ends a Software/QC inspection: seal it onto the USB (mode SOFTWARE_QC) so it is backed up,
         /// counted on the dashboard and can be sent to ITMS on request. A failure here never undoes the decision.

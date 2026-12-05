@@ -110,6 +110,7 @@ namespace BBTech.LaptopTool.UI.Tests
             switch (kind)
             {
                 case HardwareTest.Display: return new DisplayTestPanel();
+                case HardwareTest.ScreenColour: return new ScreenColourTestPanel();
                 case HardwareTest.Keyboard: return new KeyboardTestPanel();
                 case HardwareTest.Touchpad: return new TouchpadTestPanel();
                 case HardwareTest.Speaker: return new AudioOutputTestPanel(headphones: false);

@@ -11,10 +11,11 @@ namespace BBTech.Core.Tests
 {
     public class TestPlanTests
     {
-        private static readonly HardwareTest[] Required = { HardwareTest.Display, HardwareTest.Speaker, HardwareTest.Keyboard, HardwareTest.Battery };
+        // The default Hardware checklist (owner decision D5).
+        private static readonly HardwareTest[] Required = { HardwareTest.Keyboard, HardwareTest.Touchpad, HardwareTest.Display, HardwareTest.ScreenColour, HardwareTest.Battery, HardwareTest.Storage };
 
         [Fact]
-        public void Required_mode_selects_exactly_the_four_required_tests()
+        public void Required_mode_selects_exactly_the_six_default_tests()
         {
             var p = TestPlan.Required();
             Assert.Equal(TestMode.Required, p.Mode);
@@ -42,7 +43,7 @@ namespace BBTech.Core.Tests
             p.Add(HardwareTest.Camera);
             p.Add(HardwareTest.WiFi);
             Assert.Equal(TestMode.Required, p.Mode);
-            Assert.Equal(6, p.Selected.Count);
+            Assert.Equal(8, p.Selected.Count);
             Assert.Equal(new[] { HardwareTest.Camera, HardwareTest.WiFi }.OrderBy(x => x), p.Additional.OrderBy(x => x));
         }
 
@@ -68,13 +69,13 @@ namespace BBTech.Core.Tests
         }
 
         [Fact]
-        public void Adding_every_test_becomes_all_tests_and_switching_back_resets_to_four()
+        public void Adding_every_test_becomes_all_tests_and_switching_back_resets_to_the_default_six()
         {
             var p = TestPlan.Required();
             foreach (var t in p.Available.ToList()) p.Add(t);
             Assert.Equal(TestMode.AllTests, p.Mode);
             p.SetMode(TestMode.Required);
-            Assert.Equal(4, p.Selected.Count);
+            Assert.Equal(6, p.Selected.Count);
         }
 
         [Fact]
@@ -108,7 +109,7 @@ namespace BBTech.Core.Tests
         private static Dictionary<HardwareTest, TestState> AllRequired(TestState s) => Required.ToDictionary(t => t, t => s);
 
         [Fact]
-        public void Required_mode_passes_when_the_four_required_tests_pass()
+        public void Required_mode_passes_when_the_six_default_tests_pass()
         {
             var states = AllRequired(TestState.Pass);
             states[HardwareTest.Camera] = TestState.Fail; // NOT selected -> must not count
@@ -127,7 +128,7 @@ namespace BBTech.Core.Tests
             Assert.Equal(OverallResult.Incomplete, OverallResultCalculator.Calculate(Items(TestPlan.Required(), skipped)));
 
             var failed = AllRequired(TestState.Pass);
-            failed[HardwareTest.Speaker] = TestState.Fail;
+            failed[HardwareTest.ScreenColour] = TestState.Fail;
             Assert.Equal(OverallResult.Fail, OverallResultCalculator.Calculate(Items(TestPlan.Required(), failed)));
         }
 
@@ -179,7 +180,7 @@ namespace BBTech.Core.Tests
 
             var stored = Open().GetInspection(insp.InspectionId); // after reopen (another USB / restart)
             Assert.Equal("Required", stored.TestMode);
-            Assert.Equal(new[] { "Display", "Speaker", "Keyboard", "Battery", "Camera" }.OrderBy(x => x), stored.SelectedTests.OrderBy(x => x));
+            Assert.Equal(new[] { "Keyboard", "Touchpad", "Display", "ScreenColour", "Battery", "Storage", "Camera" }.OrderBy(x => x), stored.SelectedTests.OrderBy(x => x));
             Assert.Throws<InvalidOperationException>(() => Open().UpdateTestSelection(insp.InspectionId, "AllTests", TestPlan.AllTests().SelectedNames));
         }
 
@@ -210,7 +211,8 @@ namespace BBTech.Core.Tests
                 },
             };
             var items = HistoryReport.Items(view);
-            Assert.Equal(new[] { "Display", "Sound", "Keyboard", "Battery", "USB" }, items.Select(i => i.Name).ToArray());
+            // Listed in catalogue order (the default six first), whatever order they were stored in.
+            Assert.Equal(new[] { "Keyboard", "Display", "Battery", "Sound", "USB" }, items.Select(i => i.Name).ToArray());
             Assert.Equal(TestState.NotTested, items.Single(i => i.Kind == HardwareTest.Usb).State); // selected, not run
             Assert.DoesNotContain(items, i => i.Kind == HardwareTest.Camera);                       // unselected -> not shown
             Assert.Equal("REQUIRED", HistoryReport.ModeLabel(view.Inspection));

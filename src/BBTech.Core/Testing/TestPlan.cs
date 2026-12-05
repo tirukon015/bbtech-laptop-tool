@@ -9,16 +9,23 @@ namespace BBTech.Core.Testing
     /// <summary>The tests the application offers, in display order.</summary>
     public static class TestCatalog
     {
-        /// <summary>The minimum QC tests. Always selected and mandatory.</summary>
+        /// <summary>
+        /// The default Hardware checklist (owner decision D5): always selected and mandatory. Everything else is
+        /// Advanced Testing. Must equal <see cref="Records.TestDefinitionSet.DefaultHardwareIds"/>.
+        /// </summary>
         public static readonly HardwareTest[] RequiredTests =
-            { HardwareTest.Display, HardwareTest.Speaker, HardwareTest.Keyboard, HardwareTest.Battery };
+        {
+            HardwareTest.Keyboard, HardwareTest.Touchpad, HardwareTest.Display, HardwareTest.ScreenColour,
+            HardwareTest.Battery, HardwareTest.Storage,
+        };
 
         // Preferred order for the remaining tests; any test added to HardwareTest later is appended automatically.
         private static readonly HardwareTest[] PreferredOrder =
         {
-            HardwareTest.Display, HardwareTest.Speaker, HardwareTest.Keyboard, HardwareTest.Battery,
-            HardwareTest.Touchpad, HardwareTest.Camera, HardwareTest.Microphone, HardwareTest.Headphone,
-            HardwareTest.Usb, HardwareTest.WiFi, HardwareTest.Bluetooth, HardwareTest.Storage,
+            HardwareTest.Keyboard, HardwareTest.Touchpad, HardwareTest.Display, HardwareTest.ScreenColour,
+            HardwareTest.Battery, HardwareTest.Storage,
+            HardwareTest.Speaker, HardwareTest.Camera, HardwareTest.Microphone, HardwareTest.Headphone,
+            HardwareTest.Usb, HardwareTest.WiFi, HardwareTest.Bluetooth,
         };
 
         private static readonly IReadOnlyList<HardwareTest> AllTests = BuildAll();

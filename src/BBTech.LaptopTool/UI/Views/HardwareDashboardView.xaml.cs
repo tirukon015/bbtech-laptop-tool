@@ -32,17 +32,19 @@ namespace BBTech.LaptopTool.UI.Views
         private bool _busy;
         private string _activeHistoryTestId;
 
+        // The six default tests first (TestCatalog.RequiredTests), then Advanced Testing.
         private static readonly List<HardwareCardDef> Cards = new List<HardwareCardDef>
         {
-            new HardwareCardDef { Kind = HardwareTest.Battery, Title = "Battery", Glyph = "\uE83F", Description = "Health, wear & cycle count" },
-            new HardwareCardDef { Kind = HardwareTest.Storage, Title = "Storage / SSD", Glyph = "\uEDA2", Description = "SMART health, wear & temp" },
-            new HardwareCardDef { Kind = HardwareTest.Ram, Title = "RAM", Glyph = "\uE950", Description = "Capacity, speed & slots" },
-            new HardwareCardDef { Kind = HardwareTest.Display, Title = "Display", Glyph = "\uE7F4", Description = "Colors, dead pixels & resolution" },
             new HardwareCardDef { Kind = HardwareTest.Keyboard, Title = "Keyboard", Glyph = "\uE765", Description = "Key press detection & layout" },
             new HardwareCardDef { Kind = HardwareTest.Touchpad, Title = "Touchpad", Glyph = "\uEFA5", Description = "Gestures, tracking & buttons" },
-            new HardwareCardDef { Kind = HardwareTest.Mouse, Title = "Mouse", Glyph = "", Description = "External mouse & buttons" },
+            new HardwareCardDef { Kind = HardwareTest.Display, Title = "Display", Glyph = "\uE7F4", Description = "Dead pixels, lines & backlight" },
+            new HardwareCardDef { Kind = HardwareTest.ScreenColour, Title = "Screen Colour", Glyph = "\uE790", Description = "Colour purity, evenness & banding" },
+            new HardwareCardDef { Kind = HardwareTest.Battery, Title = "Battery Health", Glyph = "\uE83F", Description = "Health, wear & cycle count" },
+            new HardwareCardDef { Kind = HardwareTest.Storage, Title = "SSD Health", Glyph = "\uEDA2", Description = "Measured drive health & wear" },
+            new HardwareCardDef { Kind = HardwareTest.Ram, Title = "RAM", Glyph = "\uE950", Description = "Capacity, speed & slots" },
+            new HardwareCardDef { Kind = HardwareTest.Mouse, Title = "Mouse", Glyph = "\uE962", Description = "External mouse & buttons" },
             new HardwareCardDef { Kind = HardwareTest.Speaker, Title = "Audio / Speaker", Glyph = "\uE767", Description = "Stereo output & audio tones" },
-            new HardwareCardDef { Kind = HardwareTest.Headphone, Title = "Headphone", Glyph = "", Description = "Headphone jack left & right" },
+            new HardwareCardDef { Kind = HardwareTest.Headphone, Title = "Headphone", Glyph = "\uE7F6", Description = "Headphone jack left & right" },
             new HardwareCardDef { Kind = HardwareTest.Microphone, Title = "Microphone", Glyph = "\uE720", Description = "Voice input & audio recording" },
             new HardwareCardDef { Kind = HardwareTest.Camera, Title = "Camera", Glyph = "\uE722", Description = "Webcam video feed" },
             new HardwareCardDef { Kind = HardwareTest.Usb, Title = "Ports / USB", Glyph = "\uE88E", Description = "USB insertion & port count" },
@@ -51,6 +53,8 @@ namespace BBTech.LaptopTool.UI.Views
             new HardwareCardDef { Kind = HardwareTest.Bluetooth, Title = "Bluetooth", Glyph = "\uE702", Description = "Radio state & inquiry" },
             new HardwareCardDef { Kind = HardwareTest.OtherInspection, Title = "Other Inspection", Glyph = "\uE71D", Description = "Additional hardware checks" },
         };
+
+        private static bool IsDefault(HardwareCardDef c) => TestCatalog.IsRequired(c.Kind);
 
         private readonly Dictionary<string, Border> _cardElements = new Dictionary<string, Border>();
 
@@ -69,11 +73,12 @@ namespace BBTech.LaptopTool.UI.Views
             CardsContainer.Children.Clear();
             _cardElements.Clear();
 
+            AdvancedContainer.Children.Clear();
             foreach (var card in Cards)
             {
                 var border = CreateCardBorder(card);
                 _cardElements[card.Kind.ToString()] = border;
-                CardsContainer.Children.Add(border);
+                (IsDefault(card) ? CardsContainer : AdvancedContainer).Children.Add(border);
             }
         }
 
@@ -278,7 +283,7 @@ namespace BBTech.LaptopTool.UI.Views
         private void RefreshCardStatuses()
         {
             _life?.Refresh();
-            int passed = 0, failed = 0, tested = 0;
+            int passed = 0, failed = 0, tested = 0, advancedTested = 0;
 
             foreach (var card in Cards)
             {
@@ -288,6 +293,7 @@ namespace BBTech.LaptopTool.UI.Views
 
                 UpdateCardView(border, latest, history.Count);
 
+                if (latest != null && latest.Status != "NOT TESTED" && !IsDefault(card)) { advancedTested++; continue; }
                 if (latest != null && latest.Status != "NOT TESTED")
                 {
                     tested++;
@@ -296,9 +302,10 @@ namespace BBTech.LaptopTool.UI.Views
                 }
             }
 
-            SummaryText.Text = tested > 0
-                ? string.Format("{0} of {1} tests completed ({2} PASS, {3} FAIL)", tested, Cards.Count, passed, failed)
-                : string.Format("0 of {0} tests completed", Cards.Count);
+            int defaults = Cards.Count(IsDefault);
+            SummaryText.Text = string.Format("{0} of {1} default tests done ({2} PASS, {3} FAIL)", tested, defaults, passed, failed);
+            AdvancedSummary.Text = advancedTested > 0 ? advancedTested + " advanced test(s) recorded" : "Optional tests";
+            RefreshSaveState();
         }
 
         private void UpdateCardView(Border border, TestResultRecord latest, int historyCount)
@@ -400,6 +407,46 @@ namespace BBTech.LaptopTool.UI.Views
                 AppLog.Error("Hardware test execution failed: " + def.Title, ex);
                 Dialogs.Info(Window.GetWindow(this), "Test Error", "Could not run test: " + ex.Message);
             }
+        }
+
+        private void RefreshSaveState()
+        {
+            try
+            {
+                int unsaved = _mgr.CanSave ? _mgr.UnsavedHardwareTests().Count : 0;
+                SaveInspectionButton.IsEnabled = unsaved > 0;
+                SaveInspectionButton.ToolTip = unsaved > 0
+                    ? unsaved + " test result(s) not yet in a saved inspection. Saving seals them onto the USB."
+                    : "Run at least one test first. Saved inspections are on the USB.";
+            }
+            catch (Exception ex) { AppLog.Warn("Save state not refreshed: " + ex.Message); SaveInspectionButton.IsEnabled = false; }
+        }
+
+        /// <summary>Ends this Hardware inspection and seals it onto the USB.</summary>
+        private void SaveInspection_Click(object sender, RoutedEventArgs e)
+        {
+            var owner = Window.GetWindow(this);
+            if (!DashboardGuard.CanStartTest(this, _shell, _saveBlocked)) return;
+            var missing = _mgr.MissingDefaultHardwareTests();
+            if (missing.Count > 0)
+            {
+                string names = string.Join(", ", missing.Select(id => Enum.TryParse(id, out HardwareTest k) ? TestText.Name(k) : id));
+                if (Dialogs.Choice(owner, "Save inspection", "Some default tests were not run",
+                        "Not run: " + names + ".\nThe inspection will be saved as INCOMPLETE.", "Save as incomplete", "Cancel") != 0) return;
+            }
+            BBTech.Core.Records.StoredInspection sealedRecord = null;
+            if (!DashboardGuard.TrySave(this, () => sealedRecord = _mgr.SaveHardwareInspection())) return;
+            RefreshCardStatuses();
+            if (sealedRecord == null)
+            {
+                Dialogs.Info(owner, "Inspection not on the USB",
+                    "The results are kept in this laptop's history, but the sealed inspection could not be written to the USB. Check that the USB is inserted and not full, then save again.");
+                return;
+            }
+            var doc = sealedRecord.Record.Document;
+            Dialogs.Info(owner, "Inspection saved",
+                "Saved on the USB as " + doc.Outcome + ".\nInspection " + sealedRecord.Record.InspectionId + ".\n" +
+                "It is backed up to the BBTech server at the next sync; the delivery status shows when that has been confirmed.");
         }
 
         private void AllHistory_Click(object sender, RoutedEventArgs e)

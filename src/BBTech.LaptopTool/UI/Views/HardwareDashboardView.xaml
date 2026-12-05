@@ -64,11 +64,27 @@
                 <!-- Hardware Tests Grid Header -->
                 <DockPanel Margin="4,0,4,10" LastChildFill="True">
                     <TextBlock x:Name="SummaryText" DockPanel.Dock="Right" Style="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center" />
-                    <TextBlock Text="Hardware Diagnostics &amp; Tests" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" Margin="0" />
+                    <TextBlock Text="Hardware Tests" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" Margin="0" />
                 </DockPanel>
 
-                <!-- Visual Diagnostic Cards Grid -->
+                <!-- Default tests (D5) -->
                 <WrapPanel x:Name="CardsContainer" Margin="-6,0" />
+
+                <DockPanel Margin="4,14,4,0" LastChildFill="False">
+                    <Button x:Name="SaveInspectionButton" DockPanel.Dock="Left" Style="{StaticResource PrimaryButton}" Click="SaveInspection_Click"
+                            Padding="16,8" MinHeight="36" Content="Save inspection" IsEnabled="False" ToolTipService.ShowOnDisabled="True" />
+                </DockPanel>
+
+                <!-- Advanced Testing: every other hardware test, optional -->
+                <Expander Margin="0,18,0,0" IsExpanded="False">
+                    <Expander.Header>
+                        <DockPanel LastChildFill="True">
+                            <TextBlock x:Name="AdvancedSummary" DockPanel.Dock="Right" Style="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center" Margin="12,0,0,0" />
+                            <TextBlock Text="Advanced Testing" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" />
+                        </DockPanel>
+                    </Expander.Header>
+                    <WrapPanel x:Name="AdvancedContainer" Margin="-6,10,-6,0" />
+                </Expander>
 
                 <!-- History Drawer / Modal -->
                 <Border x:Name="HistoryFlyout" Visibility="Collapsed" Style="{StaticResource Card}" Margin="0,18,0,0" BorderBrush="{StaticResource CardBorder}">

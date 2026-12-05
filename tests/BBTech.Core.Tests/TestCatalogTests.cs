@@ -27,7 +27,7 @@ namespace BBTech.Core.Tests
         [Fact]
         public void Required_tests_come_first_in_display_order()
         {
-            Assert.Equal(TestCatalog.RequiredTests, TestCatalog.All.Take(4));
+            Assert.Equal(TestCatalog.RequiredTests, TestCatalog.All.Take(TestCatalog.RequiredTests.Length));
             Assert.True(TestCatalog.Order(HardwareTest.Display) < TestCatalog.Order(HardwareTest.Storage));
         }
 

@@ -19,7 +19,9 @@ namespace BBTech.Core.Testing
         Mouse, SoftwareDrivers, SoftwareAudio, SoftwareMicrophone, SoftwareCamera,
         // 1.5: QC checklist confirmations and the final delivery checklist (visual PASS/FAIL items)
         QcWindows, QcSoftware, QcActivation, QcAccessories, QcOverall,
-        DeliveryPhysical, DeliveryDisplay, DeliveryKeyboard, DeliveryCharger, DeliveryAccessories, DeliveryWindows, DeliverySoftware, DeliveryCustomerConfig
+        DeliveryPhysical, DeliveryDisplay, DeliveryKeyboard, DeliveryCharger, DeliveryAccessories, DeliveryWindows, DeliverySoftware, DeliveryCustomerConfig,
+        // 2.0: part of the default Hardware checklist
+        ScreenColour
     }
 
     public static class TestText
@@ -51,6 +53,7 @@ namespace BBTech.Core.Testing
             switch (t)
             {
                 case HardwareTest.Speaker: return "Sound"; // the speaker test (tones, sweep, BBTech test media)
+                case HardwareTest.ScreenColour: return "Screen Colour";
                 case HardwareTest.Storage: return "Storage / SSD";
                 case HardwareTest.Usb: return "USB";
                 case HardwareTest.WiFi: return "Wi-Fi";

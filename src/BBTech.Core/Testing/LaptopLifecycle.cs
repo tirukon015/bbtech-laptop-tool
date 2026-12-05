@@ -32,8 +32,14 @@ namespace BBTech.Core.Testing
         /// <summary>A part was replaced between two snapshots (Comment = what changed).</summary>
         public const string HardwareChanged = "DEVICE_HARDWARE_CHANGED";
 
+        /// <summary>
+        /// The technician saved a Hardware inspection (department Hardware, PASS = saved; Details = summary). It ends
+        /// the Hardware inspection that is sealed onto the USB; the next Hardware results start a new one.
+        /// </summary>
+        public const string HardwareInspectionSaved = "LC_HARDWARE_SAVED";
+
         /// <summary>Evidence records: never a test result, never deletable, allowed at any stage.</summary>
-        public static bool IsEvidence(string testId) => testId == DeviceSnapshot || testId == HardwareChanged;
+        public static bool IsEvidence(string testId) => testId == DeviceSnapshot || testId == HardwareChanged || testId == HardwareInspectionSaved;
 
         public static bool IsRepair(string testId) => testId != null && testId.StartsWith(RepairPrefix, StringComparison.Ordinal);
         public static bool IsDeliveryItem(string testId) => testId != null && testId.StartsWith("Delivery", StringComparison.Ordinal);

@@ -80,7 +80,7 @@ namespace BBTech.Core.Testing
                     T(H, HardwareTest.Microphone), T(H, HardwareTest.Camera), T(H, HardwareTest.Usb), T(H, HardwareTest.WiFi),
                     T(H, HardwareTest.Bluetooth, skipAllowed: true),     // some models have no Bluetooth radio
                     T(H, HardwareTest.Mouse, required: false, skipAllowed: true),
-                    T(H, HardwareTest.PhysicalInspection), T(H, HardwareTest.OtherInspection),
+                    T(H, HardwareTest.PhysicalInspection), T(H, HardwareTest.OtherInspection), T(H, HardwareTest.ScreenColour),
 
                     T(S, HardwareTest.SoftwareDrivers), T(S, HardwareTest.SoftwareDisplay), T(S, HardwareTest.SoftwareKeyboard),
                     T(S, HardwareTest.SoftwareMouse, skipAllowed: true), T(S, HardwareTest.SoftwareScroll, skipAllowed: true),

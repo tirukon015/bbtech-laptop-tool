@@ -24,8 +24,8 @@ namespace BBTech.Core.Tests
                 Results = new List<TestResultRecord> { Res("Display", "PASS"), null },
             };
             var items = HistoryReport.Items(view);
-            Assert.Equal(new[] { HardwareTest.Display, HardwareTest.Keyboard }, items.Select(i => i.Kind));
-            Assert.Equal(TestState.NotTested, items[1].State);
+            Assert.Equal(new[] { HardwareTest.Keyboard, HardwareTest.Display }, items.Select(i => i.Kind)); // catalogue order
+            Assert.Equal(TestState.NotTested, items[0].State);
         }
 
         [Fact]

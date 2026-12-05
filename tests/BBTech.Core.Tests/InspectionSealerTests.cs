@@ -179,5 +179,54 @@ namespace BBTech.Core.Tests
             Assert.Equal(InspectionOutcome.Failed, SealedInspection.Seal(doc).Document.Outcome);
             Assert.Null(InspectionSealer.SoftwareQcSession(new[] { decision }, Rec(Departments.Qc, "QcCosmetic", "PASS", 1), "2.0.0"));
         }
+
+        [Fact]
+        public void DefaultHardwareChecklist_IsTheSameEverywhere()
+        {
+            Assert.Equal(TestDefinitionSet.DefaultHardwareIds, TestCatalog.RequiredTests.Select(t => t.ToString()).ToArray());
+            Assert.Equal("Screen Colour", TestText.Name(HardwareTest.ScreenColour));
+            Assert.Contains(nameof(HardwareTest.ScreenColour), QcRequirements.Default().Required(Departments.Hardware));
+            Assert.False(TestCatalog.IsRequired(HardwareTest.Speaker));                       // Advanced Testing now
+            Assert.True(LifecycleEvents.IsEvidence(LifecycleEvents.HardwareInspectionSaved)); // never a test result
+        }
+
+        [Fact]
+        public void HardwareSession_TakesTheLatestResultSinceTheLastSave_AndMarksMissingDefaultsNotTested()
+        {
+            var previousSave = Rec(Departments.Hardware, LifecycleEvents.HardwareInspectionSaved, "PASS", 10);
+            var saved = Rec(Departments.Hardware, LifecycleEvents.HardwareInspectionSaved, "PASS", 30);
+            var history = new List<TestResultRecord>
+            {
+                Rec(Departments.Hardware, "Keyboard", "FAIL", 5), previousSave,
+                Rec(Departments.Hardware, "Keyboard", "FAIL", 12), Rec(Departments.Hardware, "Keyboard", "PASS", 14),
+                Rec(Departments.Hardware, "Camera", "PASS", 15), Rec(Departments.Software, "SoftwareDrivers", "PASS", 16),
+                Rec(Departments.Hardware, LifecycleEvents.DeviceSnapshot, "PASS", 17), saved,
+                Rec(Departments.Hardware, "Battery", "PASS", 40),
+            };
+            var mandatory = TestCatalog.RequiredTests.Select(t => t.ToString()).ToList();
+            var session = InspectionSealer.HardwareSession(history, saved, "2.0.0", mandatory).Value;
+            Assert.Equal(saved.TestResultId, session.Inspection.InspectionId);
+            Assert.Equal("PASS", session.Results.Single(r => r.TestId == "Keyboard").Status);
+            Assert.False(session.Results.Single(r => r.TestId == "Camera").Required);           // advanced test, recorded, optional
+            Assert.DoesNotContain(session.Results, r => r.TestId == "SoftwareDrivers" || r.TestId == LifecycleEvents.DeviceSnapshot);
+            Assert.Equal("NOT TESTED", session.Results.Single(r => r.TestId == "Battery").Status); // the Battery PASS came after the save
+            Assert.Equal(mandatory.Count + 1, session.Results.Count);
+
+            var doc = InspectionSealer.Build(session.Inspection, session.Results, Detection(), null, Op(), null, null, InspectionMode.Hardware, "2.0.0", 480);
+            Assert.Equal(InspectionOutcome.Incomplete, SealedInspection.Seal(doc).Document.Outcome);
+        }
+
+        [Fact]
+        public void HardwareSession_NeedsASaveEventAndAtLeastOneHardwareResult()
+        {
+            var saved = Rec(Departments.Hardware, LifecycleEvents.HardwareInspectionSaved, "PASS", 30);
+            Assert.Null(InspectionSealer.HardwareSession(new[] { saved }, saved, "2.0.0", new[] { "Keyboard" }));
+            var keyboard = Rec(Departments.Hardware, "Keyboard", "PASS", 1);
+            Assert.Null(InspectionSealer.HardwareSession(new[] { keyboard, saved }, keyboard, "2.0.0", new[] { "Keyboard" }));
+            var all = TestCatalog.RequiredTests.Select((t, i) => Rec(Departments.Hardware, t.ToString(), "PASS", i + 1)).Concat(new[] { saved }).ToList();
+            var session = InspectionSealer.HardwareSession(all, saved, "2.0.0", TestCatalog.RequiredTests.Select(t => t.ToString())).Value;
+            var doc = InspectionSealer.Build(session.Inspection, session.Results, Detection(), null, Op(), null, null, InspectionMode.Hardware, "2.0.0", 480);
+            Assert.Equal(InspectionOutcome.Passed, SealedInspection.Seal(doc).Document.Outcome);
+        }
 }
 }

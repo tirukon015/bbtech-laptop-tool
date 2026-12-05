@@ -54,10 +54,10 @@ namespace BBTech.Core.Tests
         }
 
         [Fact]
-        public void Only_display_sound_keyboard_and_battery_are_mandatory()
+        public void Only_the_six_default_tests_are_mandatory()
         {
             var mandatory = TestCatalog.All.Where(t => new TestItem(t, "").Mandatory).ToList();
-            Assert.Equal(new[] { HardwareTest.Display, HardwareTest.Speaker, HardwareTest.Keyboard, HardwareTest.Battery }, mandatory);
+            Assert.Equal(new[] { HardwareTest.Keyboard, HardwareTest.Touchpad, HardwareTest.Display, HardwareTest.ScreenColour, HardwareTest.Battery, HardwareTest.Storage }, mandatory);
         }
 
         [Theory]
@@ -100,11 +100,11 @@ namespace BBTech.Core.Tests
         public void Selected_and_available_tests_follow_the_catalog_order()
         {
             var plan = TestPlan.Required();
-            plan.Add(HardwareTest.Storage);
-            plan.Add(HardwareTest.Touchpad);
-            Assert.Equal(new[] { HardwareTest.Display, HardwareTest.Speaker, HardwareTest.Keyboard, HardwareTest.Battery, HardwareTest.Touchpad, HardwareTest.Storage }, plan.Selected);
-            Assert.Equal(new[] { HardwareTest.Touchpad, HardwareTest.Storage }, plan.Additional);
-            Assert.DoesNotContain(HardwareTest.Touchpad, plan.Available);
+            plan.Add(HardwareTest.Camera);
+            plan.Add(HardwareTest.Speaker);
+            Assert.Equal(new[] { HardwareTest.Keyboard, HardwareTest.Touchpad, HardwareTest.Display, HardwareTest.ScreenColour, HardwareTest.Battery, HardwareTest.Storage, HardwareTest.Speaker, HardwareTest.Camera }, plan.Selected);
+            Assert.Equal(new[] { HardwareTest.Speaker, HardwareTest.Camera }, plan.Additional);
+            Assert.DoesNotContain(HardwareTest.Camera, plan.Available);
             Assert.Equal(TestCatalog.All.Count, plan.Selected.Count + plan.Available.Count);
         }
 
@@ -113,7 +113,7 @@ namespace BBTech.Core.Tests
         {
             var plan = TestPlan.Required();
             plan.Add(HardwareTest.Display);
-            Assert.Equal(4, plan.Selected.Count);
+            Assert.Equal(6, plan.Selected.Count);
             Assert.Equal(TestMode.Required, plan.Mode);
         }
 
@@ -123,7 +123,7 @@ namespace BBTech.Core.Tests
             var plan = TestPlan.Required();
             Assert.True(plan.Remove(HardwareTest.Camera));
             Assert.Equal(TestMode.Required, plan.Mode);
-            Assert.Equal(4, plan.Selected.Count);
+            Assert.Equal(6, plan.Selected.Count);
         }
 
         [Fact]
@@ -131,10 +131,10 @@ namespace BBTech.Core.Tests
         {
             var plan = TestPlan.FromStored("Required", new[] { "Camera", "Hologram", "" });
             Assert.True(plan.IsSelected(HardwareTest.Camera));
-            Assert.Equal(5, plan.Selected.Count);
+            Assert.Equal(7, plan.Selected.Count);
             var empty = TestPlan.FromStored(null, null);
             Assert.Equal(TestMode.Required, empty.Mode);
-            Assert.Equal(4, empty.Selected.Count);
+            Assert.Equal(6, empty.Selected.Count);
         }
 
         [Fact]

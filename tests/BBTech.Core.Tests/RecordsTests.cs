@@ -346,7 +346,7 @@ namespace BBTech.Core.Tests
             var set = TestDefinitionSet.BuiltIn();
             foreach (var t in QcRequirements.Default().Tests) Assert.NotNull(set.Find(t.TestId));
             Assert.True(set.Find("Keyboard").IsBuiltIn);
-            Assert.False(set.Find("ScreenColour").IsBuiltIn);
+            Assert.True(set.Find("ScreenColour").IsBuiltIn);   // a built-in test since 2.0 (HardwareTest.ScreenColour)
             Assert.Equal(TestVerification.MachineVerified, set.Find("Storage").Verification);
             Assert.Equal(TestVerification.Manual, set.Find("Keyboard").Verification);
         }
