@@ -241,10 +241,23 @@ public static class PinResets
     }
 }
 
+/// <summary>The same gate for the legacy /v1 API (see <see cref="InstallationGate.Gate"/>).</summary>
+public sealed class LegacyUsbGate : IEndpointFilter
+{
+    public ValueTask<object> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next) => InstallationGate.Gate(context, next, legacy: true);
+}
+
 /// <summary>Every /v2 call from a USB credential must come from a computer activated for that USB.</summary>
 public sealed class InstallationGate : IEndpointFilter
 {
-    public async ValueTask<object> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+    public ValueTask<object> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next) => Gate(context, next, legacy: false);
+
+    /// <summary>
+    /// /v2: USB keys get the identity-hold and computer checks below. /v1 (legacy API, still used by the desktop for master data and
+    /// history): a USB key gets the same identity-hold and computer checks and must also be ACTIVE, so a suspended, lost
+    /// or held USB cannot use the older API to get around /v2's controls.
+    /// </summary>
+    internal static async ValueTask<object> Gate(EndpointFilterInvocationContext context, EndpointFilterDelegate next, bool legacy)
     {
         var ctx = context.HttpContext;
         var ws = WorkstationAuth.Current(ctx);
@@ -253,6 +266,11 @@ public sealed class InstallationGate : IEndpointFilter
         await using (var conn = await db.OpenAsync())
         {
             var usb = await UsbRegistry.ForWorkstationAsync(conn, null, ws.Id);
+            // Wi-Fi passwords go only to registered USBs (and admin keys), never to a legacy workstation key.
+            if (usb == null && !legacy && !ws.IsAdmin && ctx.Request.Path.StartsWithSegments("/v2/wifi-networks"))
+                return ApiReply.Error(403, "NOT_A_USB_KEY", "Wi-Fi networks are sent only to registered BBTECH USBs.").ToResult();
+            if (usb != null && legacy && usb.Status != "ACTIVE")
+                return ApiReply.Error(403, "USB_NOT_ACTIVE", "This USB is " + usb.Status.ToLowerInvariant() + ".").ToResult();
             if (usb != null)
             {
                 string hold = (string)await Sql.ScalarAsync(conn, null, "SELECT identity_hold FROM usb_devices WHERE registration_id = @r", ("r", usb.RegistrationId));

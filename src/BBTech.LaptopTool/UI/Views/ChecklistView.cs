@@ -27,14 +27,16 @@ namespace BBTech.LaptopTool.UI.Views
         private readonly TextBlock _problems = Ui.Text("", 13, false, "FailBrush");
         private readonly Button _finish = new Button { Content = "Finish inspection", MinWidth = 170, Margin = new Thickness(0, 10, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, IsEnabled = false };
         private readonly DateTime _started = DateTime.UtcNow;
-        private readonly string _deptName;
+        private readonly string _deptName, _deptCode;
+        private readonly TestDefinitionSet _defs;   // the configuration the employee saw is the one recorded
 
         public ChecklistView(MainWindow shell)
         {
             _shell = shell;
             var store = SettingsService.Store;
             _deptName = store.SessionDepartmentName ?? store.SessionDepartmentCode ?? "";
-            var defs = MasterDataService.TestDefinitions;
+            _deptCode = store.SessionDepartmentCode ?? "";
+            var defs = _defs = MasterDataService.TestDefinitions;
             _items = DepartmentChecklist.For(defs, store.SessionDepartmentCode);
             _finish.Style = Ui.St("PrimaryButton");
             _finish.Click += (s, e) => Finish();
@@ -119,9 +121,9 @@ namespace BBTech.LaptopTool.UI.Views
             if (problems.Count > 0) { Refresh(); return; }
             var performedBy = FinishInspection.Ask(owner);
             if (performedBy == null) return;   // Go back: nothing is saved
-            var (inspection, results) = DepartmentChecklist.BuildRecords(_items, _answers.Values, _deptName, _mgr.Device?.DeviceId ?? "", _started, DateTime.UtcNow, AppPaths.Version);
+            var (inspection, results) = DepartmentChecklist.BuildRecords(_items, _answers.Values, _deptCode, _mgr.Device?.DeviceId ?? "", _started, DateTime.UtcNow, AppPaths.Version);
             var stored = PlatformRecordService.SealAndSave(inspection, results, _mgr.Detection, _mgr.LatestInventory(), SettingsService.Store.CurrentOperator,
-                                                           InspectionMode.Checklist, _deptName, null, performedBy);
+                                                           InspectionMode.Checklist, _deptName, null, performedBy, _defs);
             if (stored == null)
             {
                 Dialogs.Info(owner, "Not saved", "The inspection could not be saved on the USB. See the log; nothing was sent.");

@@ -212,6 +212,15 @@ namespace BBTech.LaptopTool.UI
             }
         }
 
+        /// <summary>True while an inspection or checklist screen is open (anything but the start and activation screens).</summary>
+        public bool WorkInProgress => !(Host.Content is StartView || Host.Content is ActivationView) && Host.Content is UserControl;
+
+        /// <summary>Updates and undo are refused while work is open, so an inspection is never interrupted by them.</summary>
+        public static string UpdateBlockedReason() =>
+            Application.Current?.MainWindow is MainWindow m && m.WorkInProgress
+                ? "An inspection screen is open. Finish or leave it (Start, top left) first, then install the update."
+                : null;
+
         public void UpdateSidebar()
         {
             // The menu is hidden unless the user opens it (≡ in the header); never on the start or activation screens.

@@ -116,6 +116,34 @@ namespace BBTech.Core.Tests
         }
 
         [Fact]
+        public void SkipRules_AreReadByDepartmentCode_EvenWhenTheDisplayNameDiffers()
+        {
+            // Hub department code "PACK", display name "Packing & Dispatch": settings are published under the code.
+            var list = TestDefinitionSet.BuiltIn().Definitions.ToList();
+            list.Add(new TestDefinition
+            {
+                Id = "dept.pack.label", Name = "Label printed", EvidenceRequirement = EvidenceRequirement.None,
+                Assignments = { new TestAssignment { Department = "PACK", Mandatory = true, SkipAllowed = true, Order = 1 } },
+            });
+            var defs = new TestDefinitionSet(3, "2026-12-06T00:00:00Z", "test-admin", list);
+            var items = DepartmentChecklist.For(defs, "PACK");
+            var answers = new[] { new ChecklistAnswer { TestId = "dept.pack.label", Status = TestStatus.Skipped, Comment = "no printer today" } };
+            Assert.Empty(DepartmentChecklist.Problems(items, answers));
+            var now = new DateTime(2026, 12, 6, 3, 0, 0, DateTimeKind.Utc);
+            var built = DepartmentChecklist.BuildRecords(items, answers, "PACK", "dev-1", now.AddMinutes(-5), now, "2.1.1");
+            Assert.Equal("PACK", built.results.Single().Department);
+
+            var d = new StaffDirectory();
+            d.Departments.Add(new DirectoryDepartment { Code = "PACK", Name = "Packing & Dispatch", Workflow = DepartmentWorkflow.Checklist, SortOrder = 1 });
+            d.Employees.Add(new DirectoryEmployee { EmployeeId = "T-300", Ref = "u-300", Name = "Test Packer", Departments = { "PACK" } });
+            var who = FinishAttribution.Create(d, d.Department("PACK"), d.Employee("T-300"), false, now).ToOperator();
+            var detection = new DetectionResult { Brand = "Lenovo", Model = "T14", System = new SystemDetails { SerialNumber = "PF3TEST9", SystemUuid = "4C4C4544-0042-3510-8054-B7C04F503039" } };
+            var doc = InspectionSealer.Build(built.inspection, built.results, detection, null, who, null, defs, InspectionMode.Checklist, "2.1.1", 480);
+            var t = doc.Tests.Single(x => x.TestId == "dept.pack.label");
+            Assert.True(t.SkipAllowed);                                   // was false when looked up by the display name
+        }
+
+        [Fact]
         public void AChecklistInspection_SealsAsChecklistMode_WithItsOwnNewId_AndVerifies()
         {
             var defs = Defs();

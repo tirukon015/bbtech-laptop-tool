@@ -622,6 +622,21 @@ public static class InspectionStore
         return ApiReply.Ok(new Dictionary<string, object> { ["format"] = SealedInspection.EnvelopeFormat, ["sha256"] = rows[0]["sha256"], ["record"] = record });
     }
 
+    /// <summary>
+    /// Null when the caller may act on this inspection (an admin key, or the USB / workstation that uploaded it);
+    /// otherwise the refusal. Unknown inspections are left to the operation itself (404).
+    /// </summary>
+    public static async Task<ApiReply> OwnershipRefusalAsync(NpgsqlConnection conn, WorkstationIdentity ws, string inspectionId)
+    {
+        if (ws.IsAdmin || !InspectionId.TryParse(inspectionId, out var iid)) return null;
+        var rows = await Sql.RowsAsync(conn, null, "SELECT usb_registration_id, workstation_id FROM inspections WHERE inspection_id = @i ORDER BY revision DESC LIMIT 1",
+            ("i", Guid.Parse(iid.ToString())));
+        if (rows.Count == 0) return null;
+        var usb = await UsbRegistry.ForWorkstationAsync(conn, null, ws.Id);
+        bool own = (usb != null && usb.RegistrationId == rows[0]["usb_registration_id"] as string) || (rows[0]["workstation_id"]?.ToString()) == ws.Id.ToString("D");
+        return own ? null : ApiReply.Error(403, "NOT_YOUR_RECORD", "This record was made on a different USB.");
+    }
+
     /// <summary>Everything the server holds for the calling USB, so a formatted USB can see what is safe and what to restore.</summary>
     public static async Task<ApiReply> ManifestAsync(NpgsqlConnection conn, WorkstationIdentity ws, int limit)
     {

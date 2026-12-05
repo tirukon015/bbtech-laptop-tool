@@ -17,6 +17,8 @@ namespace BBTech.Core.Records
         public int Uploaded { get; set; }
         public int AlreadyOnServer { get; set; }
         public int Failed { get; set; }
+        /// <summary>Records not sent in this pass because their retry backoff has not elapsed.</summary>
+        public int Deferred { get; set; }
         public int EventsReported { get; set; }
         public int ItmsUpdates { get; set; }
         public CleanupReport Cleanup { get; set; }
@@ -242,7 +244,11 @@ namespace BBTech.Core.Records
                 string code = r.Body != null && r.Body.TryGetValue("error", out object c) ? c as string : null;
                 s.Ledger.RecordBackupFailed(_clock(), "HTTP " + (int)r.Status + (code == null ? "" : " " + code) + ": " + r.Error);
                 store.SaveLedger(s);
-                if (r.Status == HttpStatusCode.Unauthorized || (int)r.Status == 403 || (int)r.Status == 428 || code == "USB_NOT_ACTIVE") throw new SyncRefusedException((int)r.Status, r.Error, code);
+                // Refusals about this one record (made on another USB, unknown USB id) reject only the record;
+                // only a refusal of the credential itself stops the sync pass and blocks the USB.
+                bool recordOnly = code == "USB_MISMATCH" || code == "NOT_YOUR_RECORD" || code == "USB_UNKNOWN";
+                if (!recordOnly && (r.Status == HttpStatusCode.Unauthorized || (int)r.Status == 403 || (int)r.Status == 428 || code == "USB_NOT_ACTIVE"))
+                    throw new SyncRefusedException((int)r.Status, r.Error, code);
                 return false;
             }
             var b = r.Body;
@@ -526,6 +532,7 @@ namespace BBTech.Core.Records
                 foreach (var d in damaged) result.Errors.Add("Damaged file moved to quarantine: " + d.Path + " (" + d.Problem + ")");
                 foreach (var s in all.Where(x => x.Status.Backup != BackupState.Verified).OrderBy(x => x.Record.Revision))
                 {
+                    if (!s.Ledger.UploadDue(_clock())) { result.Deferred++; continue; }   // retry backoff
                     if (await UploadAsync(store, s, ct).ConfigureAwait(false)) result.Uploaded++;
                     else result.Failed++;
                 }

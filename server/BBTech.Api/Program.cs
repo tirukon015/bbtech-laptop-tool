@@ -102,6 +102,8 @@ app.Use(async (ctx, next) =>
         await ctx.Response.WriteAsync("HTTPS required");
         return;
     }
+    // TLS ends at Cloudflare, so UseHsts never fires: send HSTS when the local proxy reports the original request was HTTPS.
+    if (V2.ViaHttps(ctx)) ctx.Response.Headers["Strict-Transport-Security"] = "max-age=31536000";
     await next();
 });
 
@@ -113,7 +115,7 @@ app.MapGet("/health", async (Database db) =>
     return Results.Ok(new { status = "ok", service = InspectionHub.Name });
 });
 
-var v1 = app.MapGroup("/v1").AddEndpointFilter<WorkstationAuth>();
+var v1 = app.MapGroup("/v1").AddEndpointFilter<WorkstationAuth>().AddEndpointFilter<LegacyUsbGate>();
 
 v1.MapGet("/config/master", async (Database db) =>
 {
@@ -331,13 +333,20 @@ v2.MapPost("/inspections/{id}/revisions/{revision:int}/events", async (HttpConte
 {
     var body = await V2.ReadObjectAsync(ctx);
     await using var conn = await db.OpenAsync();
+    if (await InspectionStore.OwnershipRefusalAsync(conn, WorkstationAuth.Current(ctx), id) is ApiReply refused) return refused.ToResult();
     return (await InspectionStore.AddClientEventsAsync(conn, id, revision, body)).ToResult();
 });
 v2.MapPost("/inspections/{id}/itms", async (HttpContext ctx, string id, Database db) =>
 {
     var body = await V2.ReadObjectAsync(ctx);
     await using var conn = await db.OpenAsync();
-    return (await InspectionStore.RequestItmsAsync(conn, id, body?.GetValueOrDefault("requested_by") as string)).ToResult();
+    var ws = WorkstationAuth.Current(ctx);
+    if (await InspectionStore.OwnershipRefusalAsync(conn, ws, id) is ApiReply refused) return refused.ToResult();
+    // Who asked is decided by the server (the USB or key), with the client's note only as a suffix.
+    var caller = await UsbRegistry.ForWorkstationAsync(conn, null, ws.Id);
+    string note = (body?.GetValueOrDefault("requested_by") as string ?? "").Trim();
+    string by = (caller?.RegistrationId ?? ws.Name) + (note.Length == 0 ? "" : " (" + (note.Length > 60 ? note.Substring(0, 60) : note) + ")");
+    return (await InspectionStore.RequestItmsAsync(conn, id, by)).ToResult();
 });
 v2.MapPost("/usb/heartbeat", async (HttpContext ctx, Database db) =>
 {
@@ -655,7 +664,7 @@ web.MapGet("/theme", (HttpContext ctx) =>
     string mode = V2.Q(ctx, "mode") is "light" or "dark" ? V2.Q(ctx, "mode") : "system";
     string back = V2.Q(ctx, "back") ?? "/dashboard";
     if (!back.StartsWith("/dashboard", StringComparison.Ordinal) || back.StartsWith("//", StringComparison.Ordinal) || back.Contains('\\')) back = "/dashboard";
-    ctx.Response.Cookies.Append(DashboardPages.ThemeCookie, mode, new CookieOptions { Path = "/dashboard", MaxAge = TimeSpan.FromDays(365), SameSite = SameSiteMode.Lax, HttpOnly = true, Secure = ctx.Request.IsHttps });
+    ctx.Response.Cookies.Append(DashboardPages.ThemeCookie, mode, new CookieOptions { Path = "/dashboard", MaxAge = TimeSpan.FromDays(365), SameSite = SameSiteMode.Lax, HttpOnly = true, Secure = V2.ViaHttps(ctx) });
     return Results.Redirect(back);
 });
 
@@ -980,6 +989,11 @@ public partial class Program { }
 
 internal static class V2
 {
+    /// <summary>HTTPS directly, or via the reverse proxy on this machine reporting X-Forwarded-Proto: https (only trusted from loopback).</summary>
+    public static bool ViaHttps(HttpContext ctx) => ctx.Request.IsHttps ||
+        (ctx.Connection.RemoteIpAddress is { } r && System.Net.IPAddress.IsLoopback(r) &&
+         string.Equals(ctx.Request.Headers["X-Forwarded-Proto"], "https", StringComparison.OrdinalIgnoreCase));
+
     /// <summary>
     /// The caller's address for rate limiting. X-Forwarded-For is believed only from a proxy on this host
     /// (the deployment design puts the TLS proxy in front on the same machine); otherwise the socket address.

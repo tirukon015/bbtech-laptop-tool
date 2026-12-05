@@ -80,6 +80,34 @@ public sealed class UsbSyncEndToEndTests : IClassFixture<ApiFixture>, IDisposabl
     }
 
     [Fact]
+    public async Task OneRefusedRecord_DoesNotBlockTheUsb_AndIsRetriedOnlyAfterBackoff()
+    {
+        var usb = await _f.NewUsb("Refusal isolation");
+        var other = await _f.NewUsb("Other stick");
+        var store = new UsbRecordStore(Path.Combine(_dir, "isolate"), () => _now);
+        store.WriteRegistration(new UsbRegistrationInfo { RegistrationId = UsbRegistrationId.Parse(usb.Id), Generation = 1 });
+        var foreign = store.Save(NewRecord(other.Id, 1, "ISO-FOREIGN1", _now.AddHours(-2)), "A");   // names another USB: USB_MISMATCH
+        store.Save(NewRecord(usb.Id, 1, "ISO-GOOD-001", _now.AddHours(-1)), "A");
+        var sync = Client(usb.Key);
+
+        var pass = await sync.SyncAsync(store, "2.1.1");
+        Assert.False(pass.UsbBlocked);                       // one bad record must not lock the USB out
+        Assert.Equal(1, pass.Uploaded);
+        Assert.Equal(1, pass.Failed);
+        var refused = store.All(out _).Single(x => x.Record.InspectionId.Equals(foreign.Record.InspectionId));
+        Assert.Equal("REJECTED", refused.Status.LastFailureKind);
+
+        var soon = await sync.SyncAsync(store, "2.1.1");     // immediately again: not re-sent
+        Assert.Equal(1, soon.Deferred);
+        Assert.Equal(0, soon.Failed);
+
+        _now = _now.AddHours(25);                            // a refusal is retried daily
+        var later = await sync.SyncAsync(store, "2.1.1");
+        Assert.Equal(0, later.Deferred);
+        Assert.Equal(1, later.Failed);
+    }
+
+    [Fact]
     public async Task ServerDown_LeavesEverythingPending_AndNothingIsCleaned()
     {
         var usb = await _f.NewUsb();

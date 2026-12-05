@@ -72,7 +72,7 @@ namespace BBTech.Core.Records
         /// unanswered mandatory ones are included; the result row ids are new for every finish (a new inspection).
         /// </summary>
         public static (InspectionRecord inspection, List<TestResultRecord> results) BuildRecords(
-            IEnumerable<ChecklistItem> items, IEnumerable<ChecklistAnswer> answers, string departmentName, string deviceId,
+            IEnumerable<ChecklistItem> items, IEnumerable<ChecklistAnswer> answers, string departmentCode, string deviceId,
             DateTime startedUtc, DateTime completedUtc, string appVersion)
         {
             var byId = (answers ?? Enumerable.Empty<ChecklistAnswer>()).Where(a => a?.TestId != null)
@@ -89,7 +89,7 @@ namespace BBTech.Core.Records
                 {
                     TestResultId = Guid.NewGuid().ToString("N"), InspectionId = inspectionId, TestId = i.Id, TestName = i.Definition.Name,
                     Status = Legacy(status), Required = i.Mandatory, Comment = (a?.Comment ?? "").Trim(), Details = "",
-                    StartedAt = at, CompletedAt = at, Department = departmentName, DeviceId = deviceId,
+                    StartedAt = at, CompletedAt = at, Department = departmentCode, DeviceId = deviceId,
                 });
             }
             var inspection = new InspectionRecord

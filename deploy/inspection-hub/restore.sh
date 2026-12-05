@@ -16,6 +16,7 @@ TARGET="${2:-${PGDATABASE:-bbtech_inspection_hub_restore}}"
 export PGHOST="${PGHOST:-127.0.0.1}" PGPORT="${PGPORT:-5432}"
 
 case "$TARGET" in *itms*|*ITMS*) echo "Refusing: $TARGET looks like an ITMS database." >&2; exit 2;; esac
+[[ "$TARGET" =~ ^[a-z][a-z0-9_]{0,62}$ ]] || { echo "Refusing: database name must be lowercase letters, digits and _" >&2; exit 2; }
 [ -f "$DUMP" ] || { echo "No such file: $DUMP" >&2; exit 2; }
 
 dir="$(cd "$(dirname "$DUMP")" && pwd)"; name="$(basename "$DUMP")"; stamp="${name#hub-}"; stamp="${stamp%.dump}"
@@ -30,6 +31,10 @@ if [ "$exists" != "1" ]; then
   echo "Created database $TARGET"
 else
   tables="$(psql -d "$TARGET" -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'")"
+  if [ "$tables" != "0" ] && [ "${ALLOW_OVERWRITE:-}" = "yes" ] && systemctl is-active --quiet bbtech-inspection-hub.service 2>/dev/null; then
+    echo "Refusing: stop bbtech-inspection-hub.service before overwriting $TARGET." >&2
+    exit 4
+  fi
   if [ "$tables" != "0" ] && [ "${ALLOW_OVERWRITE:-}" != "yes" ]; then
     echo "Refusing: $TARGET already has $tables tables. Restore into a new database, or stop the Hub and set ALLOW_OVERWRITE=yes." >&2
     exit 4

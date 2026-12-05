@@ -386,6 +386,27 @@ namespace BBTech.Core.Records
             return code >= 500 || code == 408 || code == 429 ? "RETRY" : "REJECTED";
         }
 
+        /// <summary>
+        /// Retry backoff for uploads. After failures in a row a record waits before the next attempt: transient failures
+        /// (no answer, 5xx, 408, 429) 1, 2, 4 … minutes up to 30; a refusal or an integrity failure 24 hours (it needs an
+        /// administrator, and is retried daily in case that has happened). Null = may be sent now.
+        /// </summary>
+        public DateTime? NextUploadAttemptUtc()
+        {
+            int failures = 0; DeliveryEvent last = null;
+            foreach (var e in _events)
+            {
+                if (e.Type == DeliveryEventType.BackupVerified) return null;
+                if (e.Type == DeliveryEventType.BackupFailed || e.Type == DeliveryEventType.BackupReceiptRejected) { failures++; last = e; }
+            }
+            if (last == null || !RecordTime.TryParse(last.At, out var at)) return null;
+            if (FailureKind(last) != "RETRY") return at.AddHours(24);
+            return at.AddMinutes(Math.Min(30, Math.Pow(2, Math.Min(failures, 6) - 1)));
+        }
+
+        /// <summary>True when the upload backoff allows another attempt at <paramref name="nowUtc"/>.</summary>
+        public bool UploadDue(DateTime nowUtc) => !(NextUploadAttemptUtc() is DateTime next) || nowUtc >= next;
+
         /// <summary>Derives the current standing by replaying the events in order.</summary>
         public DeliveryStatus Status()
         {

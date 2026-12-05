@@ -11,7 +11,7 @@ namespace BBTech.Api;
 public static class DashboardAuth
 {
     public const string Cookie = "bbtech_dash";
-    public const int Iterations = 210_000;
+    public const int Iterations = 600_000;   // OWASP 2023+ for PBKDF2-HMAC-SHA256; older hashes are upgraded at sign-in
     public const int MaxFailures = 5;
     public static readonly TimeSpan Lockout = TimeSpan.FromMinutes(15);
     public static readonly TimeSpan SessionLength = TimeSpan.FromHours(8);
@@ -68,6 +68,13 @@ public static class DashboardAuth
             return (null, generic);
         }
         await Sql.ExecAsync(conn, null, "UPDATE dashboard_credentials SET failed_count = 0, locked_until = NULL WHERE user_id = @u", ("u", user.UserId));
+        if ((long)r["iterations"] < Iterations)
+        {
+            // Upgrade the stored hash to the current work factor while the password is known (new salt too).
+            byte[] salt = RandomNumberGenerator.GetBytes(16);
+            await Sql.ExecAsync(conn, null, "UPDATE dashboard_credentials SET password_hash = @h, salt = @s, iterations = @n WHERE user_id = @u",
+                ("h", Hash(password, salt, Iterations)), ("s", Convert.ToBase64String(salt)), ("n", Iterations), ("u", user.UserId));
+        }
         string token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).Replace('+', '-').Replace('/', '_').TrimEnd('=');
         await Sql.ExecAsync(conn, null, "INSERT INTO dashboard_sessions (token_hash, user_id, expires_at) VALUES (@h, @u, now() + @len)",
             ("h", Database.Sha256Hex(token)), ("u", user.UserId), ("len", SessionLength));

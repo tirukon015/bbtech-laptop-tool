@@ -169,7 +169,7 @@ namespace BBTech.LaptopTool.Services
         /// </summary>
         public static StoredInspection SealAndSave(InspectionRecord inspection, System.Collections.Generic.IEnumerable<TestResultRecord> results,
             DetectionResult detection, TechnicalInventory inventory, OperatorRecord op, string mode, string department, string mismatchReason = null,
-            FinishAttribution finish = null)
+            FinishAttribution finish = null, TestDefinitionSet definitions = null)
         {
             try
             {
@@ -179,7 +179,7 @@ namespace BBTech.LaptopTool.Services
                     throw new InvalidOperationException("Who performed this inspection was not chosen.");
                 var doc = InspectionSealer.Build(inspection, results, detection, inventory,
                     finish != null ? finish.ToOperator() : InspectionSealer.Attribution(OperatorFrom(op), department, mismatchReason),
-                    reg?.Source, MasterDataService.TestDefinitions, mode, AppPaths.Version,
+                    reg?.Source, definitions ?? MasterDataService.TestDefinitions, mode, AppPaths.Version,
                     (int)TimeZoneInfo.Local.GetUtcOffset(DateTime.Now).TotalMinutes);
                 var stored = Store.Save(SealedInspection.Seal(doc), finish?.Employee.Name ?? op?.Name);
                 if (finish != null)
@@ -273,7 +273,7 @@ namespace BBTech.LaptopTool.Services
                     if (!client.IsConfigured) return;
                     var r = await SyncNowAsync().ConfigureAwait(false);
                     if (r.Uploaded > 0 || r.Errors.Count > 0)
-                        AppLog.Info("Server backup: " + r.Uploaded + " uploaded, " + r.Failed + " failed" + (r.Errors.Count > 0 ? " (" + string.Join("; ", r.Errors) + ")" : ""));
+                        AppLog.Info("Server backup: " + r.Uploaded + " uploaded, " + r.Failed + " failed, " + r.Deferred + " waiting to retry" + (r.Errors.Count > 0 ? " (" + string.Join("; ", r.Errors) + ")" : ""));
                 }
                 catch (Exception ex) { AppLog.Warn("Server backup pass failed; records stay on the USB: " + ex.Message); }
             });

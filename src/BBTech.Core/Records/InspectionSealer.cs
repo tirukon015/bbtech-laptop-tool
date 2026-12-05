@@ -189,7 +189,11 @@ namespace BBTech.Core.Records
                 // A test removed from the selection is not part of this inspection.
                 if (selected.Count > 0 && !selected.Contains(r.TestName ?? "") && !selected.Contains(r.TestId) && TestStatus.FromLegacy(r.Status) == TestStatus.NotTested) continue;
                 var def = definitions.Find(r.TestId);
-                var t = def != null ? RecordTestResult.For(def, department) : new RecordTestResult { TestId = r.TestId, Name = r.TestName ?? r.TestId };
+                // Test settings (mandatory, skip allowed) are published per department CODE. The result row's own
+                // department wins; then the operator's department code; the display name only as a last resort.
+                string assignedIn = def == null ? department
+                    : new[] { r.Department, op?.DepartmentCode, department }.FirstOrDefault(c => !string.IsNullOrEmpty(c) && def.AssignmentFor(c) != null) ?? department;
+                var t = def != null ? RecordTestResult.For(def, assignedIn) : new RecordTestResult { TestId = r.TestId, Name = r.TestName ?? r.TestId };
                 t.Name = string.IsNullOrWhiteSpace(r.TestName) ? t.Name : r.TestName;
                 t.Mandatory = r.Required;
                 t.Status = TestStatus.FromLegacy(r.Status);

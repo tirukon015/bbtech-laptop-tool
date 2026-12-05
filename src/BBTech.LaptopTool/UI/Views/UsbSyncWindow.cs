@@ -159,7 +159,7 @@ namespace BBTech.LaptopTool.UI.Views
                 else if (r.UsbBlocked) { _syncResult.Text = "The Hub refused this USB: " + string.Join("; ", r.Errors) + "\nRecords stay on the USB. Ask an administrator."; _syncResult.Foreground = Res("FailBrush"); }
                 else
                 {
-                    _syncResult.Text = "Backed up now: " + r.Uploaded + (r.Failed > 0 ? " · failed: " + r.Failed : "") + " · events reported: " + r.EventsReported +
+                    _syncResult.Text = "Backed up now: " + r.Uploaded + (r.Failed > 0 ? " · failed: " + r.Failed : "") + (r.Deferred > 0 ? " · waiting to retry: " + r.Deferred : "") + " · events reported: " + r.EventsReported +
                                        " · ITMS updates: " + r.ItmsUpdates + (r.Cleanup != null && r.Cleanup.Removed.Count > 0 ? " · local copies cleaned (backed up, past retention): " + r.Cleanup.Removed.Count : "") +
                                        (r.ConfigApplied != null ? " · new configuration version " + r.ConfigApplied.Version : "") +
                                        (r.Errors.Count > 0 ? "\n" + string.Join("\n", r.Errors) : "");
@@ -302,6 +302,7 @@ namespace BBTech.LaptopTool.UI.Views
         private async Task Install(Button b)
         {
             if (_offer == null) { _updateResult.Text = "Check for an update first."; return; }
+            if (MainWindow.UpdateBlockedReason() is string busy) { _updateResult.Text = busy; _updateResult.Foreground = Res("WarnBrush"); return; }
             if (!TechnicianGate.Unlock(this)) return;
             b.IsEnabled = false;
             var client = PlatformRecordService.CreateClient();
@@ -328,6 +329,7 @@ namespace BBTech.LaptopTool.UI.Views
         {
             var updater = Updater();
             if (!updater.CanRollBack) { _updateResult.Text = "There is no previous version on this USB."; return; }
+            if (MainWindow.UpdateBlockedReason() is string busy) { _updateResult.Text = busy; _updateResult.Foreground = Res("WarnBrush"); return; }
             if (!TechnicianGate.Unlock(this)) return;
             try
             {

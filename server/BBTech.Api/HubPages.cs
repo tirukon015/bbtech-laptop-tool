@@ -76,9 +76,9 @@ public static partial class HubPages
         sb.Append("<h2>").Append(E(id)).Append(" <span class=\"muted\">").Append(E(u["label"])).Append("</span></h2>").Append(Notice(message, good));
         if (code != null)
             sb.Append("<div class=\"code\"><p>One-time enrollment code (shown only now, valid until ").Append(E(codeExpires)).Append("):</p><p class=\"big\">").Append(E(code))
-              .Append("</p><p class=\"muted\">On the USB: Settings → bbtech Inspection Hub → Enroll this USB. The code works once; making a new code cancels this one.</p></div>");
+              .Append("</p><p class=\"muted\">Start BBTech Laptop Tools from the USB and enter this code on the activation screen. The code works once; making a new code cancels this one.</p></div>");
         sb.Append("<table>");
-        void Row(string k, object v) => sb.Append("<tr><th>").Append(E(k)).Append("</th><td>").Append(v is string s && s.StartsWith("<") ? s : E(v)).Append("</td></tr>");
+        void Row(string k, object v) => sb.Append("<tr><th>").Append(E(k)).Append("</th><td>").Append(E(v)).Append("</td></tr>");   // always encoded: values come from the database and from USB reports
         Row("Status", status);
         Row("Credential generation", u["generation"]);
         Row("Department", u["department"]);
@@ -91,7 +91,7 @@ public static partial class HubPages
         Row("Storage", u["storage_total_bytes"] == null ? "not reported" : Bytes(u["storage_free_bytes"]) + " free of " + Bytes(u["storage_total_bytes"]));
         Row("Records on the USB / waiting for backup (reported)", (u["local_records"] ?? "?") + " / " + (u["pending_records"] ?? "?"));
         Row("Inspections backed up / unique laptops", u["inspections"] + " / " + u["unique_laptops"]);
-        Row("Open enrollment code", u["open_code_expires"] == null ? "none" : "valid until " + E(u["open_code_expires"]));
+        Row("Open enrollment code", u["open_code_expires"] == null ? "none" : "valid until " + u["open_code_expires"]);
         sb.Append("</table><p><a href=\"/dashboard/list?period=year&figure=total_inspections&usb=").Append(U(id)).Append("\">This year's inspections from this USB</a></p>");
 
         sb.Append("<h3>Actions</h3><div class=\"actions\">");
