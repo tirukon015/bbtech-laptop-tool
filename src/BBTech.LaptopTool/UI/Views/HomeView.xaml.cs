@@ -31,7 +31,7 @@ namespace BBTech.LaptopTool.UI.Views
         private void Settings_Click(object sender, RoutedEventArgs e)
         {
             var owner = Window.GetWindow(this);
-            SettingsWindow.ShowAuthorized(owner);
+            UsbSyncWindow.ShowFor(owner);
         }
         private void About_Click(object sender, RoutedEventArgs e) => new AboutWindow { Owner = Window.GetWindow(this) }.ShowDialog();
     }

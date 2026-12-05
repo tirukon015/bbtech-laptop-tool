@@ -15,7 +15,9 @@ namespace BBTech.LaptopTool.UI
         {
             InitializeComponent();
             FitToScreen(this, 1180, 800);
-            UsbText.Text = AppPaths.IsRunningFromRemovableDrive
+            UsbText.Text = AppPaths.DataOnOtherDrive
+                ? "BBTECH USB " + System.IO.Path.GetPathRoot(AppPaths.DataDir).TrimEnd('\\')
+                : AppPaths.IsRunningFromRemovableDrive
                 ? "Running from USB " + AppPaths.DriveLetter.TrimEnd('\\')
                 : "Running from " + AppPaths.DriveLetter.TrimEnd('\\');
 
@@ -57,8 +59,7 @@ namespace BBTech.LaptopTool.UI
                 d = new BBTech.Core.Records.ActivationDecision { State = BBTech.Core.Records.ActivationState.NeedsConnection, Message = "The activation could not be checked: " + ex.Message };
             }
             if (!d.MayWork) { ShowActivation(d); return; }
-            var store = SettingsService.Store;
-            if (store.InDepartmentSession) ApplyDepartment(store.CurrentDepartment);
+            if (SettingsService.Store.InDepartmentSession) OpenSessionWork();
             else ShowDepartmentSelect();
         }
 
@@ -81,20 +82,42 @@ namespace BBTech.LaptopTool.UI
             UpdateSidebar();
         }
 
-        /// <summary>The start screen: "Choose your department". Also shown after every finished inspection.</summary>
+        /// <summary>The start screen: General Testing and Departmental Work. Also shown after every finished inspection.</summary>
         public void ShowDepartmentSelect()
         {
             if (!EnsureActivated()) return;
             SettingsService.Store.ResetSession();
-            Host.Content = new DepartmentSelectView(this);
+            Host.Content = new StartView(this);
             BackButton.Visibility = Visibility.Collapsed;
-            SectionTitle.Text = "·  Choose your department";
+            SectionTitle.Text = "";
             UpdateUserDeptChip();
             UpdateSidebar();
         }
 
         /// <summary>After an inspection was saved: back to department selection for the next one.</summary>
         public void InspectionFinished() => ShowDepartmentSelect();
+
+        /// <summary>Opens the work of the session just chosen: General Testing, a department's dashboard or its checklist.</summary>
+        public void OpenSessionWork()
+        {
+            var store = SettingsService.Store;
+            if (store.InGeneralTesting) { ShowHardwareDashboard(); return; }
+            if (store.SessionWorkflow == BBTech.Core.Records.DepartmentWorkflow.Checklist) { ShowChecklist(); return; }
+            ApplyDepartment(BBTech.Core.Records.DepartmentWorkflow.ViewName(store.SessionWorkflow));
+        }
+
+        public void ShowChecklist()
+        {
+            if (!EnsureActivated()) return;
+            Host.Content = new ChecklistView(this);
+            BackButton.Visibility = Visibility.Visible;
+            SectionTitle.Text = "·  " + SettingsService.Store.SessionDepartmentName;
+            UpdateUserDeptChip();
+            UpdateSidebar();
+        }
+
+        private bool _sidebarOpen;
+        private void Menu_Click(object sender, RoutedEventArgs e) { _sidebarOpen = !_sidebarOpen; UpdateSidebar(); }
 
         private void RenderStatus(PlatformStatus st)
         {
@@ -191,7 +214,10 @@ namespace BBTech.LaptopTool.UI
 
         public void UpdateSidebar()
         {
-            if (Host.Content is HomeView || Host.Content is DepartmentSelectView || Host.Content is ActivationView || !(Host.Content is UserControl))
+            // The menu is hidden unless the user opens it (≡ in the header); never on the start or activation screens.
+            bool workScreen = !(Host.Content is HomeView || Host.Content is StartView || Host.Content is ActivationView) && Host.Content is UserControl;
+            MenuButton.Visibility = workScreen ? Visibility.Visible : Visibility.Collapsed;
+            if (!workScreen || !_sidebarOpen)
             {
                 SidebarBorder.Visibility = Visibility.Collapsed;
                 SidebarCol.Width = new GridLength(0);
@@ -199,13 +225,17 @@ namespace BBTech.LaptopTool.UI
             }
 
             SidebarBorder.Visibility = Visibility.Visible;
-            SidebarCol.Width = new GridLength(200);
+            SidebarCol.Width = new GridLength(210);
 
-            var op = SettingsService.Store.CurrentOperator;
-            NavHardwareBtn.Visibility = (op != null && op.CanAccessHardware) ? Visibility.Visible : Visibility.Collapsed;
-            NavQcBtn.Visibility = (op != null && op.CanAccessQc) ? Visibility.Visible : Visibility.Collapsed;
-            NavSoftwareBtn.Visibility = (op != null && op.CanAccessSoftware) ? Visibility.Visible : Visibility.Collapsed;
-            NavEcommerceBtn.Visibility = (op != null && op.CanAccessEcommerce) ? Visibility.Visible : Visibility.Collapsed;
+            // Everyone may do any work; the menu offers the screens of the work chosen at the start screen.
+            var store = SettingsService.Store;
+            bool general = store.InGeneralTesting;
+            string wf = store.SessionWorkflow;
+            NavHeading.Text = general ? "GENERAL TESTING" : (store.SessionDepartmentName ?? "DEPARTMENT").ToUpperInvariant();
+            NavHardwareBtn.Visibility = general || wf == BBTech.Core.Records.DepartmentWorkflow.Hardware ? Visibility.Visible : Visibility.Collapsed;
+            NavQcBtn.Visibility = general || wf == BBTech.Core.Records.DepartmentWorkflow.Qc ? Visibility.Visible : Visibility.Collapsed;
+            NavSoftwareBtn.Visibility = general || wf == BBTech.Core.Records.DepartmentWorkflow.Software ? Visibility.Visible : Visibility.Collapsed;
+            NavEcommerceBtn.Visibility = wf == BBTech.Core.Records.DepartmentWorkflow.Ecommerce ? Visibility.Visible : Visibility.Collapsed;
 
             // Highlight active navigation tab
             HighlightNavButton(NavHardwareBtn, Host.Content is HardwareDashboardView);
@@ -234,16 +264,10 @@ namespace BBTech.LaptopTool.UI
         private void NavQc_Click(object sender, RoutedEventArgs e) => ShowQcDashboard();
         private void NavSoftware_Click(object sender, RoutedEventArgs e) => ShowSoftwareDashboard();
         private void NavEcommerce_Click(object sender, RoutedEventArgs e) => ShowEcommerceDashboard();
-        private void NavHome_Click(object sender, RoutedEventArgs e) => ShowHome();
+        private void NavHome_Click(object sender, RoutedEventArgs e) => ShowDepartmentSelect();
 
         private void NavUsbSync_Click(object sender, RoutedEventArgs e) => UsbSyncWindow.ShowFor(this);
 
-        private void NavSettings_Click(object sender, RoutedEventArgs e)
-        {
-            SettingsWindow.ShowAuthorized(this);
-            UpdateUserDeptChip();
-            UpdateSidebar();
-        }
 
         public void RouteSession(BBTech.Core.Settings.OperatorRecord op, string preferredDept)
         {
@@ -433,11 +457,8 @@ namespace BBTech.LaptopTool.UI
 
         private void Back_Click(object sender, RoutedEventArgs e)
         {
-            if (Host.Content is DepartmentSelectView || Host.Content is ActivationView)
-            {
-                ShowHome();
-                return;
-            }
+            // "Start" leaves the current work and returns to the start screen (nothing unsaved is sealed).
+            if (!(Host.Content is ActivationView)) { ShowDepartmentSelect(); return; }
 
             var store = SettingsService.Store;
             var op = store.CurrentOperator;

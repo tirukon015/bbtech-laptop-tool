@@ -31,6 +31,11 @@ namespace BBTech.Core.Records
         public DateTime? ConfirmedAtUtc { get; set; }
         public int OfflineDays { get; set; } = 7;
         public string MinimumVersion { get; set; } = "";
+        /// <summary>
+        /// The administrator's "approve each computer" policy was on at the last confirmation. Only then is offline
+        /// use limited to the computer confirmed last; otherwise the registered USB works offline on any computer.
+        /// </summary>
+        public bool BindComputer { get; set; }
     }
 
     public sealed class ActivationDecision
@@ -78,9 +83,10 @@ namespace BBTech.Core.Records
         public static ActivationDecision Offline(LocalAuthorization a, string computerId, string usbVolumeSerial, DateTime nowUtc, string appVersion)
         {
             var no = new ActivationDecision { State = ActivationState.NeedsConnection };
-            if (a == null || a.ConfirmedAtUtc == null || string.IsNullOrEmpty(a.ComputerId))
-            { no.Message = "Connect to the internet once so the bbtech Inspection Hub can confirm this computer."; return no; }
-            if (!string.Equals(a.ComputerId, computerId, StringComparison.OrdinalIgnoreCase))
+            if (a == null || a.ConfirmedAtUtc == null)
+            { no.Message = "Connect to the internet once so the bbtech Inspection Hub can confirm this USB."; return no; }
+            // Portability: the USB, not the computer, carries the authorization, unless the administrator binds USBs to approved computers.
+            if (a.BindComputer && !string.Equals(a.ComputerId ?? "", computerId ?? "", StringComparison.OrdinalIgnoreCase))
             { no.Message = "This computer has not been confirmed for this USB. Connect to the internet so the bbtech Inspection Hub can check it."; return no; }
             if (!string.IsNullOrEmpty(a.UsbVolumeSerial) && !string.IsNullOrEmpty(usbVolumeSerial) && !string.Equals(a.UsbVolumeSerial, usbVolumeSerial, StringComparison.OrdinalIgnoreCase))
             { no.Message = "This stick is not the one that was confirmed. Connect to the internet so the bbtech Inspection Hub can check it."; return no; }

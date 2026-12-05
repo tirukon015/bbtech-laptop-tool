@@ -178,7 +178,7 @@ public static class Dashboard
     public static async Task<Dictionary<string, object>> InspectionAsync(NpgsqlConnection conn, Guid inspectionId)
     {
         var rows = await Sql.RowsAsync(conn, null, @"SELECT inspection_id, revision, sha256, receipt_id, is_latest, mode, outcome, department, operator_name,
-                 department_mismatch, usb_registration_id, usb_generation, laptop_id, identity_method, manufacturer, model, serial_number,
+                 department_mismatch, department_override, performer_department, operator_employee_id, operator_employee_ref, work_category, usb_registration_id, usb_generation, laptop_id, identity_method, manufacturer, model, serial_number,
                  started_at, completed_at, received_at, clock_suspect, tool_version, test_definitions_version, itms_request_id, record_json
             FROM inspections WHERE inspection_id = @i ORDER BY revision", ("i", inspectionId));
         if (rows.Count == 0) return null;

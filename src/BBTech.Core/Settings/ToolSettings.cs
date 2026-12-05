@@ -174,6 +174,8 @@ namespace BBTech.Core.Settings
         [DataMember] public string AdminPinHash { get; set; }
         [DataMember] public int AdminPinIterations { get; set; }
         [DataMember] public List<WifiNetwork> WifiNetworks { get; set; } = new List<WifiNetwork>();
+        /// <summary>SHA-256 of the Wi-Fi list last received from the bbtech Inspection Hub (the only place it is managed).</summary>
+        [DataMember] public string HubWifiSha256 { get; set; }
         /// <summary>Obsolete: written by versions before 2.0; cleared on load (ITMS is reached through the BBTech server).</summary>
         [DataMember] public string ItmsBaseUrl { get; set; }
         /// <summary>Obsolete: written by versions before 2.0; cleared on load. Never use.</summary>
@@ -193,6 +195,7 @@ namespace BBTech.Core.Settings
         [DataMember] public string AuthorizedUsbVolume { get; set; }
         [DataMember] public DateTime? AuthorizedAtUtc { get; set; }
         [DataMember] public int AuthorizedOfflineDays { get; set; } = 7;
+        [DataMember] public bool AuthorizedBindComputer { get; set; }
         [DataMember] public string MinimumVersion { get; set; }
         /// <summary>Consecutive wrong admin PINs and the lockout end (UTC); survive restarts.</summary>
         [DataMember] public int PinFailures { get; set; }
@@ -410,7 +413,7 @@ namespace BBTech.Core.Settings
             Settings.SessionDepartmentName = string.IsNullOrWhiteSpace(name) ? code.Trim() : name.Trim();
             Settings.SessionDepartmentWorkflow = (workflow ?? "HARDWARE").Trim().ToUpperInvariant();
             var op = DepartmentOperator();
-            Settings.CurrentDepartment = op.Departments[0];
+            Settings.CurrentDepartment = Settings.SessionDepartmentWorkflow == "GENERAL" ? "General" : Records.DepartmentWorkflow.ViewName(Settings.SessionDepartmentWorkflow);
             var now = _clock();
             var session = OperatorSession.Create(op, now, OperatorSession.MaxDepartmentDuration);
             Settings.ActiveSession = session;
@@ -419,6 +422,13 @@ namespace BBTech.Core.Settings
             SaveWorkstationSession(session);
             return op;
         }
+
+        /// <summary>General Testing: open to every employee, no department (platform 2.0).</summary>
+        public OperatorRecord StartGeneralSession() =>
+            StartDepartmentSession(Records.WorkCategory.GeneralCode, Records.WorkCategory.GeneralName, "GENERAL");
+
+        public bool InGeneralTesting => InDepartmentSession && Records.WorkCategory.IsGeneral(Settings.SessionDepartmentCode);
+        public string SessionWorkflow => Settings.SessionDepartmentWorkflow;
 
         /// <summary>True when work runs under a department chosen at start (platform 1.8 and later).</summary>
         public bool InDepartmentSession => Settings.ActiveSession?.IsDepartmentSession == true && GetActiveSessionOperator() != null;
@@ -431,20 +441,18 @@ namespace BBTech.Core.Settings
         public OperatorRecord DepartmentOperator()
         {
             if (string.IsNullOrWhiteSpace(Settings.SessionDepartmentCode)) return null;
-            string wf = (Settings.SessionDepartmentWorkflow ?? "HARDWARE").ToUpperInvariant();
-            string view; List<string> perms;
-            switch (wf)
+            // The department is the work's context, never a permission (platform 2.0): every employee may do General
+            // Testing, Hardware, Software/QC and any department's work. Administration is never available here.
+            var perms = new List<string>
             {
-                case "SOFTWARE": view = "Software"; perms = new List<string> { AppPermissions.SoftwareTest, AppPermissions.SoftwareInstall, AppPermissions.SoftwareActivationCheck }; break;
-                case "QC": view = "QC"; perms = new List<string> { AppPermissions.QcInspect, AppPermissions.QcApprove }; break;
-                case "ECOMMERCE": view = "E-Commerce"; perms = new List<string> { AppPermissions.Ecommerce }; break;
-                default: view = "Hardware"; perms = new List<string> { AppPermissions.HardwareTest }; break;
-            }
+                AppPermissions.HardwareTest, AppPermissions.SoftwareTest, AppPermissions.SoftwareInstall, AppPermissions.SoftwareActivationCheck,
+                AppPermissions.QcInspect, AppPermissions.QcApprove, AppPermissions.Ecommerce,
+            };
             return new OperatorRecord
             {
                 OperatorId = DepartmentSessionPrefix + Settings.SessionDepartmentCode,
                 Name = Settings.SessionDepartmentName ?? Settings.SessionDepartmentCode,
-                Role = "Department", Active = true, Departments = new List<string> { view }, Permissions = perms,
+                Role = "Department", Active = true, Departments = new List<string> { "Hardware", "Software", "QC", "E-Commerce" }, Permissions = perms,
             };
         }
 
@@ -719,6 +727,33 @@ namespace BBTech.Core.Settings
             return existing;
         }
 
+        /// <summary>
+        /// Replaces the Wi-Fi list with the one the bbtech Inspection Hub published (verified by its SHA-256 before
+        /// this is called). Networks keep their id by SSID; a changed network gets a new version so laptops
+        /// re-provision it. Passwords stay only in these encrypted settings.
+        /// </summary>
+        public int ApplyHubWifi(Records.WorkplaceWifi wifi)
+        {
+            if (wifi == null) throw new ArgumentNullException(nameof(wifi));
+            var next = new List<WifiNetwork>();
+            foreach (var n in wifi.Networks)
+            {
+                var security = n.Security == "OPEN" ? WifiSecurity.Open : n.Security == "WPA3" ? WifiSecurity.Wpa3Personal : WifiSecurity.Wpa2Personal;
+                string password = security == WifiSecurity.Open ? "" : n.Password ?? "";
+                var old = Settings.WifiNetworks.FirstOrDefault(x => x.Ssid == n.Ssid);
+                if (old != null && old.Security == security && old.Password == password && old.Hidden == n.Hidden) { next.Add(old); continue; }
+                next.Add(new WifiNetwork
+                {
+                    NetworkId = old?.NetworkId ?? Guid.NewGuid().ToString("N"), Ssid = n.Ssid, Security = security, Password = password,
+                    Hidden = n.Hidden, Version = (old?.Version ?? 0) + 1, UpdatedAt = _clock(),
+                });
+            }
+            Settings.WifiNetworks = next;
+            Settings.HubWifiSha256 = wifi.Sha256;
+            Save();
+            return next.Count;
+        }
+
         /// <summary>Removes a network from the managed list only. Profiles already on laptops stay (by design).</summary>
         public void RemoveWifi(string networkId)
         {
@@ -820,12 +855,13 @@ namespace BBTech.Core.Settings
         public Records.LocalAuthorization Authorization => new Records.LocalAuthorization
         {
             ComputerId = Settings.AuthorizedComputerId, UsbVolumeSerial = Settings.AuthorizedUsbVolume, ConfirmedAtUtc = Settings.AuthorizedAtUtc,
-            OfflineDays = Settings.AuthorizedOfflineDays, MinimumVersion = Settings.MinimumVersion ?? "",
+            OfflineDays = Settings.AuthorizedOfflineDays, MinimumVersion = Settings.MinimumVersion ?? "", BindComputer = Settings.AuthorizedBindComputer,
         };
 
         /// <summary>Records a confirmation from the Hub (only after the Hub accepted this computer and stick).</summary>
-        public void RecordAuthorization(string computerId, string usbVolume, DateTime confirmedUtc, int offlineDays, string minimumVersion)
+        public void RecordAuthorization(string computerId, string usbVolume, DateTime confirmedUtc, int offlineDays, string minimumVersion, bool bindComputer = false)
         {
+            Settings.AuthorizedBindComputer = bindComputer;
             Settings.AuthorizedComputerId = computerId;
             Settings.AuthorizedUsbVolume = usbVolume;
             Settings.AuthorizedAtUtc = confirmedUtc;

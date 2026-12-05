@@ -1,5 +1,9 @@
 # Employees and departments
 
+> **Version 2.0:** every employee may do General Testing and any department's work (the department is context,
+> not permission); the employee ID is editable in the Hub while history follows a permanent reference; departments
+> can run a Hub-published CHECKLIST. See [ADMIN-GUIDE.md](ADMIN-GUIDE.md) and DECISIONS D33–D34.
+
 Since platform 1.8 every employee, department and department assignment is registered **only by an administrator
 in the bbtech Inspection Hub**. The desktop app never creates, edits or asks employees to register.
 

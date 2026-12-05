@@ -1,5 +1,10 @@
 # Wi-Fi Manager
 
+> **Version 2.0:** the network list is managed only in the bbtech Inspection Hub (**Wi-Fi** page), encrypted at rest
+> there, delivered to each registered USB with a SHA-256 check and stored on the USB only in its encrypted settings.
+> The desktop no longer has a place to add or edit networks (`SettingsWindow.cs` was removed); installing them on a
+> laptop works as described below. See DECISIONS D35.
+
 Source: `src/BBTech.Core/Wifi/WlanProfileXml.cs`, `WifiProvisioner.cs`, `src/BBTech.LaptopTool/Test/Wireless/WlanNativeApi.cs`, `UI/Views/WifiView.cs`, `UI/Views/SettingsWindow.cs`.
 Tests: `WifiTests` in `tests/BBTech.Core.Tests/SettingsAndWifiTests.cs`.
 

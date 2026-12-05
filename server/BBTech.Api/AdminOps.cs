@@ -10,6 +10,8 @@ public static class AdminOps
         if (req == null || string.IsNullOrWhiteSpace(req.UserId) || string.IsNullOrWhiteSpace(req.Name) || string.IsNullOrWhiteSpace(req.Role))
             return "UserId, Name and Role are required.";
         if (req.UserId.Length > 64 || !System.Text.RegularExpressions.Regex.IsMatch(req.UserId, "^[A-Za-z0-9._-]+$")) return "UserId: letters, digits, '.', '_' or '-'.";
+        string number = string.IsNullOrWhiteSpace(req.EmployeeNumber) ? null : req.EmployeeNumber.Trim();
+        if (number != null && (number.Length > 64 || !System.Text.RegularExpressions.Regex.IsMatch(number, "^[A-Za-z0-9._/-]+$"))) return "Employee ID: letters, digits, '.', '_', '/' or '-'.";
 
         await using var tx = await conn.BeginTransactionAsync();
         await using (var cmd = new NpgsqlCommand("SELECT EXISTS (SELECT 1 FROM roles WHERE code = @r)", conn, tx))
@@ -28,10 +30,12 @@ public static class AdminOps
         try
         {
             await using var cmd = new NpgsqlCommand(
-                @"INSERT INTO users (user_id, name, role_code, active, created_by, updated_by) VALUES (@id, @n, @r, @a, @by, @by)
+                @"INSERT INTO users (user_id, employee_number, name, role_code, active, created_by, updated_by) VALUES (@id, coalesce(@num, @id), @n, @r, @a, @by, @by)
                   ON CONFLICT (user_id) DO UPDATE SET name = EXCLUDED.name, role_code = EXCLUDED.role_code, active = EXCLUDED.active,
+                      employee_number = coalesce(@num, users.employee_number),
                       updated_at = now(), updated_by = EXCLUDED.updated_by, deleted_at = NULL", conn, tx);
             cmd.Parameters.AddWithValue("id", req.UserId);
+            cmd.Parameters.Add(new NpgsqlParameter("num", NpgsqlTypes.NpgsqlDbType.Text) { Value = (object)number ?? DBNull.Value });
             cmd.Parameters.AddWithValue("n", req.Name.Trim());
             cmd.Parameters.AddWithValue("r", req.Role);
             cmd.Parameters.AddWithValue("a", req.Active);
@@ -40,7 +44,7 @@ public static class AdminOps
         }
         catch (PostgresException ex) when (ex.SqlState == "23505")
         {
-            return "An active user with this name already exists.";
+            return ex.ConstraintName == "ux_users_employee_number" ? "Another employee already has this employee ID." : "An active user with this name already exists.";
         }
 
         await using (var cmd = new NpgsqlCommand("DELETE FROM user_departments WHERE user_id = @id; DELETE FROM user_permissions WHERE user_id = @id", conn, tx))

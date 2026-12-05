@@ -119,4 +119,50 @@ public sealed class HubPagesTests : IClassFixture<ApiFixture>
         Assert.Contains("REMOTE_CONFIG_PUBLISHED", audit);
         Assert.Contains("SETTING_CHANGED", audit);
     }
+
+    [Fact]
+    public async Task ThePlatformTwoPages_Open_TheirFormsPublish_AndNavigationHasNoDeadLinks()
+    {
+        var b = await SignedIn();
+        var usb = await _f.NewUsb("P2 Pages USB");
+        foreach (var page in new[] { "/dashboard/general-testing", "/dashboard/inspections", "/dashboard/inspections?category=GENERAL&mode=CHECKLIST&q=x",
+                                     "/dashboard/backups", "/dashboard/wifi", "/dashboard/activations", "/dashboard/departments", "/dashboard/departments/QC/checklist",
+                                     "/dashboard/employees/kamal/history", "/dashboard/recovery" })
+        {
+            var r = await b.GetAsync(page);
+            string html = await r.Content.ReadAsStringAsync();
+            Assert.True(r.StatusCode == HttpStatusCode.OK, page + " → " + (int)r.StatusCode);
+            Assert.DoesNotContain("<script", html);
+        }
+        // Every navigation link leads to a page that opens.
+        string home = await b.GetStringAsync("/dashboard");
+        foreach (Match m in Regex.Matches(home, "<nav[^>]*>(.*?)</nav>", RegexOptions.Singleline))
+            foreach (Match a in Regex.Matches(m.Groups[1].Value, "href=\"(/dashboard[^\"?]*)"))
+                Assert.True((await b.GetAsync(a.Groups[1].Value)).StatusCode == HttpStatusCode.OK, a.Groups[1].Value);
+
+        // The theme is a cookie; only local dashboard paths are accepted as the return address.
+        var t = await b.GetAsync("/dashboard/theme?mode=dark&back=/dashboard/wifi");
+        Assert.Equal("/dashboard/wifi", t.Headers.Location?.ToString());
+        Assert.Contains("data-theme=\"dark\"", await b.GetStringAsync("/dashboard"));
+        Assert.Equal("/dashboard", (await b.GetAsync("/dashboard/theme?mode=light&back=https://evil.example/")).Headers.Location?.ToString());
+        Assert.Equal("/dashboard", (await b.GetAsync("/dashboard/theme?mode=light&back=//evil.example/")).Headers.Location?.ToString());
+
+        // A checklist task, a General Testing change and a Wi-Fi network are published from the pages (with the session token).
+        string csrf = Csrf(await b.GetStringAsync("/dashboard/departments/QC/checklist"));
+        Assert.Equal(HttpStatusCode.Redirect, (await Post(b, "/dashboard/departments/QC/checklist", csrf, ("name", "Test web task"), ("order", "5"), ("mandatory", "true"), ("evidence", "NONE"))).StatusCode);
+        Assert.Contains("Test web task", await b.GetStringAsync("/dashboard/departments/QC/checklist"));
+        Assert.Equal(HttpStatusCode.Redirect, (await Post(b, "/dashboard/general-testing", csrf, ("id", "Keyboard"), ("department", "Hardware"), ("enabled", "true"), ("mandatory", "true"), ("order", "1"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Redirect, (await Post(b, "/dashboard/wifi", csrf, ("ssid", "TEST-WEB-WIFI"), ("security", "WPA2"), ("password", "test-only-web-pass"), ("active", "true"))).StatusCode);
+        string wifi = await b.GetStringAsync("/dashboard/wifi");
+        Assert.Contains("TEST-WEB-WIFI", wifi);
+        Assert.DoesNotContain("test-only-web-pass", wifi);   // never shown again
+        // Without the token nothing is published.
+        Assert.NotEqual(HttpStatusCode.Redirect, (await Post(b, "/dashboard/wifi", null, ("ssid", "NO-TOKEN"), ("security", "OPEN"))).StatusCode);
+
+        // A technician code is shown once on the USB page.
+        csrf = Csrf(await b.GetStringAsync("/dashboard/usbs/" + usb.Id));
+        string shown = await (await Post(b, "/dashboard/usbs/" + usb.Id + "/technician-code", csrf)).Content.ReadAsStringAsync();
+        Assert.Contains("Technician code", shown);
+        Assert.Matches("[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}", shown);
+    }
 }

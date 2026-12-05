@@ -682,10 +682,12 @@ namespace BBTech.LaptopTool.UI.Views
         private void AdminDeleteRecord(TestResultRecord rec)
         {
             var owner = Window.GetWindow(this);
-            var actor = SettingsService.Store.CurrentOperator;
-            string why = BBTech.Core.Security.ResultAuthorization.CheckDelete(actor, rec.TestId);
-            if (why != null) { Dialogs.Info(owner, "Delete Record", why); return; }
-            if (!AdminGate.Unlock(owner)) return;
+            // Deleting a wrong record is a protected operation: a technician code from the Hub unlocks it (audited).
+            string fixedRule = BBTech.Core.Security.ResultAuthorization.CheckDelete(new BBTech.Core.Settings.OperatorRecord
+                { Active = true, Permissions = new System.Collections.Generic.List<string> { BBTech.Core.Security.AppPermissions.All } }, rec.TestId);
+            if (fixedRule != null) { Dialogs.Info(owner, "Delete Record", fixedRule); return; }
+            if (!TechnicianGate.Unlock(owner)) return;
+            var actor = TechnicianGate.Principal;
 
             if (Dialogs.Choice(owner, "Delete Record", "Delete test record?",
                     "Permanently delete this " + rec.TestName + " test record (" + rec.Status + " by " + rec.OperatorName + ")?",

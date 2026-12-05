@@ -48,8 +48,8 @@ namespace BBTech.LaptopTool.Services
             {
                 try
                 {
-                    string p = System.IO.Path.Combine(PlatformRecordService.Root, "test-definitions.json");
-                    if (System.IO.File.Exists(p)) return BBTech.Core.Records.TestDefinitionSet.FromJson(System.IO.File.ReadAllText(p, System.Text.Encoding.UTF8));
+                    var stored = PlatformRecordService.Store.ReadTestDefinitions();
+                    if (stored != null) return stored;
                 }
                 catch (Exception ex) when (ex is FormatException || ex is ArgumentException || ex is System.IO.IOException)
                 {

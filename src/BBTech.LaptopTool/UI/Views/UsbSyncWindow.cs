@@ -28,7 +28,14 @@ namespace BBTech.LaptopTool.UI.Views
         private static Brush Res(string k) => (Brush)Application.Current.FindResource(k);
         private static Style St(string k) => (Style)Application.Current.FindResource(k);
 
-        public static void ShowFor(Window owner) => new UsbSyncWindow { Owner = owner }.ShowDialog();
+        private string _pendingTheme;
+
+        public static void ShowFor(Window owner)
+        {
+            var w = new UsbSyncWindow { Owner = owner };
+            w.ShowDialog();
+            if (w._pendingTheme != null) ThemeManager.SwitchLive(w._pendingTheme);   // after the dialog: every window is rebuilt
+        }
 
         private UsbSyncWindow()
         {
@@ -46,6 +53,7 @@ namespace BBTech.LaptopTool.UI.Views
             tabs.Items.Add(new TabItem { Header = "Before formatting", Content = Scroll(FormatPage()) });
             tabs.Items.Add(new TabItem { Header = "Recovery", Content = Scroll(RecoveryPage()) });
             tabs.Items.Add(new TabItem { Header = "Updates", Content = Scroll(UpdatesPage()) });
+            tabs.Items.Add(new TabItem { Header = "Audit log", Content = Scroll(AuditPage()) });
             tabs.Items.Add(new TabItem { Header = "Appearance", Content = Scroll(AppearancePage()) });
             Content = tabs;
             Loaded += (s, e) => { RefreshStatus(); RefreshFormat(); };
@@ -96,7 +104,7 @@ namespace BBTech.LaptopTool.UI.Views
             var sp = new StackPanel();
             sp.Children.Add(Card(H("This USB"), _status));
             sp.Children.Add(Card(H("Backup to the bbtech Inspection Hub"),
-                P("Inspections are saved on this USB first and work offline. Sync sends every record that is not yet backed up; a record counts as backed up only when the Hub confirms it with a receipt. Sending the same record again is harmless."),
+                P("Inspections are saved on this USB first and work offline. They are backed up automatically: at start, every few minutes, when the internet returns and after each inspection. A record counts as backed up only when the Hub confirms it with a receipt; sending the same record again never creates a duplicate. \"Sync now\" only starts it sooner."),
                 B("Sync now", async (s, e) => await SyncNow((Button)s), "PrimaryButton"), _syncResult));
             return sp;
         }
@@ -201,7 +209,7 @@ namespace BBTech.LaptopTool.UI.Views
 
         private async Task ReportFormat()
         {
-            if (!AdminGate.Unlock(this)) return;   // formatting is an administrator action
+            if (!TechnicianGate.Unlock(this)) return;   // formatting is an administrator action
             var r = PlatformRecordService.Store.FormatReadiness();
             if (r.NotBackedUp > 0 &&
                 Dialogs.Choice(this, "Records would be lost", "Not everything is backed up",
@@ -218,14 +226,14 @@ namespace BBTech.LaptopTool.UI.Views
 
         private UIElement RecoveryPage()
         {
-            var url = new TextBox { Text = string.IsNullOrEmpty(SettingsService.Store.EffectiveBbtechApiUrl) ? SettingsStore.InspectionHubSuggestedUrl : SettingsService.Store.EffectiveBbtechApiUrl, Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(0, 0, 0, 8) };
+            var url = new TextBox { Text = string.IsNullOrEmpty(SettingsService.Store.EffectiveBbtechApiUrl) ? SettingsStore.InspectionHubSuggestedUrl : SettingsService.Store.EffectiveBbtechApiUrl, Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(0, 4, 0, 8) };
             var code = new TextBox { Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(0, 0, 0, 8), FontFamily = new FontFamily("Consolas"), FontSize = 16, CharacterCasing = CharacterCasing.Upper, MaxLength = 20 };
             var sp = new StackPanel();
             sp.Children.Add(Card(H("Recover a formatted or new USB"),
                 P("1. Copy the BBTech Laptop Tool EXE onto the USB and start it.\n2. Ask an administrator to open this USB's page in the bbtech Inspection Hub and create an enrollment code.\n3. Enter the code here. The USB gets its identity back with a new credential (the old one stops working), then its configuration, test definitions and backed-up inspection history are restored from the Hub.\n\nRecords that were only on the erased USB were not backed up and cannot be restored."),
-                new TextBlock { Text = "bbtech Inspection Hub address", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 4, 0, 4) }, url,
                 new TextBlock { Text = "Enrollment code", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 4, 0, 4) }, code,
                 B("Enroll and restore", async (s, e) => await Recover((Button)s, url.Text.Trim(), code.Text.Trim()), "PrimaryButton"),
+                new Expander { Header = "Advanced: Hub address (only for a test Hub)", Content = url, Margin = new Thickness(0, 6, 0, 0) },
                 _recoveryResult));
             return sp;
         }
@@ -293,7 +301,7 @@ namespace BBTech.LaptopTool.UI.Views
         private async Task Install(Button b)
         {
             if (_offer == null) { _updateResult.Text = "Check for an update first."; return; }
-            if (!AdminGate.Unlock(this)) return;
+            if (!TechnicianGate.Unlock(this)) return;
             b.IsEnabled = false;
             var client = PlatformRecordService.CreateClient();
             var updater = Updater();
@@ -319,7 +327,7 @@ namespace BBTech.LaptopTool.UI.Views
         {
             var updater = Updater();
             if (!updater.CanRollBack) { _updateResult.Text = "There is no previous version on this USB."; return; }
-            if (!AdminGate.Unlock(this)) return;
+            if (!TechnicianGate.Unlock(this)) return;
             try
             {
                 updater.RollBack(AppPaths.Version);
@@ -347,7 +355,8 @@ namespace BBTech.LaptopTool.UI.Views
                     {
                         SettingsService.Store.Settings.UiTheme = c;
                         SettingsService.Store.Save();
-                        _themeNote.Text = "Saved. The theme changes the next time the app starts.";
+                        _pendingTheme = c;
+                        _themeNote.Text = "Saved. The theme is applied when you close this window.";
                     }
                     catch (Exception ex) { _themeNote.Text = "Not saved: " + ex.Message; }
                 };
@@ -358,5 +367,35 @@ namespace BBTech.LaptopTool.UI.Views
         }
 
         private readonly TextBlock _themeNote = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
+
+        // ------------------------------------------------------------------ local audit log (protected)
+
+        private readonly StackPanel _audit = new StackPanel();
+
+        private UIElement AuditPage()
+        {
+            var sp = new StackPanel();
+            sp.Children.Add(Card(H("Local audit log"),
+                P("What was done on this USB (activation, technician operations, deletions, recovery), with a tamper-evident chain. Administration itself happens in the bbtech Inspection Hub, whose audit log is the complete one. Viewing this log needs a technician code."),
+                B("Show the log", (s, e) => ShowAudit()), _audit));
+            return sp;
+        }
+
+        private void ShowAudit()
+        {
+            if (!TechnicianGate.Unlock(this)) return;
+            _audit.Children.Clear();
+            try
+            {
+                var store = new BBTech.Core.Audit.AuditStore(AppPaths.AuditLogPath);
+                var chain = store.VerifyChain();
+                _audit.Children.Add(P(chain.Total + " entries · " + (chain.Intact ? "chain intact" : "CHAIN DAMAGED: " + (chain.TamperedIds.Count + chain.BrokenLinkIds.Count) + " entries do not verify"),
+                                      chain.Intact ? "PassBrush" : "FailBrush"));
+                foreach (var a in store.GetRecords(TechnicianGate.Principal).Take(300))
+                    _audit.Children.Add(P(a.Timestamp.ToLocalTime().ToString("yyyy-MM-dd HH:mm") + "  " + a.Action + "  " + (a.ActorName ?? "") + "  " + (a.Target ?? "") +
+                                          (string.IsNullOrEmpty(a.Details) ? "" : " — " + a.Details), "TextPrimary"));
+            }
+            catch (Exception ex) { _audit.Children.Add(P("The audit log could not be read: " + ex.Message, "FailBrush")); }
+        }
     }
 }

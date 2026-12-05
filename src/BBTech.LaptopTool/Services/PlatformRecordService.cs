@@ -33,7 +33,7 @@ namespace BBTech.LaptopTool.Services
         {
             var s = SettingsService.Store;
             if (PlatformSyncClient.DefaultComputer == null) PlatformSyncClient.DefaultComputer = MachineIdentity.Computer;
-            return new PlatformSyncClient(s.EffectiveBbtechApiUrl, s.EffectiveBbtechApiKey) { UsbIdentity = MachineIdentity.Usb };
+            return new PlatformSyncClient(s.EffectiveBbtechApiUrl, s.EffectiveBbtechApiKey) { UsbIdentity = MachineIdentity.Usb, KnownWifiSha256 = s.Settings.HubWifiSha256 };
         }
 
         /// <summary>The departments and employees from the Hub (the built-in departments until the first sync).</summary>
@@ -81,7 +81,8 @@ namespace BBTech.LaptopTool.Services
             var online = ActivationPolicy.Online(r, computer, AppPaths.Version, minimum);
             if (online == null) { Activation = OfflineDecision(); return; }
             if (online.State == ActivationState.Activated || online.State == ActivationState.UpdateRequired)
-                store.RecordAuthorization(computer.Id, MachineIdentity.VolumeSerial, DateTime.UtcNow, r.Heartbeat.OfflineDays, r.Heartbeat.MinimumVersion);
+                store.RecordAuthorization(computer.Id, MachineIdentity.VolumeSerial, DateTime.UtcNow, r.Heartbeat.OfflineDays, r.Heartbeat.MinimumVersion,
+                                          bindComputer: r.Heartbeat.ComputerApprovalRequired);
             else if (online.State != ActivationState.ComputerPending)
                 store.ClearAuthorization();
             if (Activation?.State != online.State) AppLog.Info("Activation: " + online.State + (string.IsNullOrEmpty(online.Message) ? "" : " - " + online.Message));
@@ -243,16 +244,17 @@ namespace BBTech.LaptopTool.Services
                 PublishUploading();
                 var result = await client.SyncAsync(Store, AppPaths.Version, runCleanup: OnUsb, ct: ct).ConfigureAwait(false);
                 ApplyActivation(result);
-                var hb = result.Heartbeat;
-                if (hb != null && hb.TestDefinitionsSha256 != null && hb.TestDefinitionsSha256 != MasterDataService.TestDefinitions.Sha256)
+                // Test definitions are fetched, verified and stored by the sync pass itself (UsbRecordStore).
+                if (result.TestDefinitionsApplied != null) AppLog.Info("Test configuration updated to version " + result.TestDefinitionsApplied.Version + ".");
+                if (result.WifiReceived != null)
                 {
-                    var set = await client.FetchTestDefinitionsAsync(hb.TestDefinitionsSha256, ct).ConfigureAwait(false);
-                    if (set != null)
+                    try
                     {
-                        Directory.CreateDirectory(Root);
-                        BBTech.Core.Security.SafeFile.WriteAllBytesAtomic(Path.Combine(Root, "test-definitions.json"), new System.Text.UTF8Encoding(false).GetBytes(set.ToJson()));
-                        AppLog.Info("Test definitions updated to version " + set.Version + ".");
+                        int n = SettingsService.Store.ApplyHubWifi(result.WifiReceived);
+                        AppLog.Info("BBTECH Wi-Fi list updated from the Hub: " + n + " network(s).");
+                        try { await client.ReportUsbEventAsync("WIFI_APPLIED", n + " network(s)", ct).ConfigureAwait(false); } catch { }
                     }
+                    catch (Exception ex) { AppLog.Warn("The Wi-Fi list from the Hub could not be stored: " + ex.Message); }
                 }
                 if (result.DirectoryApplied != null)
                     AppLog.Info("Departments and employees updated from the Hub: " + result.DirectoryApplied.Departments.Count + " departments, " + result.DirectoryApplied.Employees.Count + " employees.");

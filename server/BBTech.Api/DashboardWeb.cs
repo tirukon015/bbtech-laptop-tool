@@ -129,11 +129,17 @@ public static class DashboardPages
     private static string U(string v) => Uri.EscapeDataString(v ?? "");
 
     private const string Css = @"
-:root{--bg:#f6f7f9;--card:#fff;--text:#1b1f24;--muted:#5b6470;--line:#e2e5ea;--accent:#2563eb;--bad:#b42318;--good:#067647;--warn:#b54708}
-@media (prefers-color-scheme:dark){:root{--bg:#111418;--card:#1a1e24;--text:#e8eaed;--muted:#9aa3ad;--line:#2b3138;--accent:#6ea0ff;--bad:#ff8a80;--good:#6fdc9c;--warn:#ffc163}}
+/* BBTECH palette, shared with the desktop app: navy brand, blue accents. Light = white, dark = black. */
+:root{--navy:#0b1f44;--navy2:#13306a;--bg:#ffffff;--card:#ffffff;--surface:#f5f7fa;--text:#0f172a;--muted:#5b6475;--line:#e3e7ee;--accent:#1d4ed8;--bad:#b42318;--good:#067647;--warn:#b54708;--onnavy:#ffffff;color-scheme:light}
+html[data-theme=dark]{--bg:#000000;--card:#0d0f12;--surface:#14171c;--text:#f3f4f6;--muted:#9ca3af;--line:#262a31;--accent:#5b8cff;--bad:#ff8a80;--good:#6fdc9c;--warn:#ffc163;color-scheme:dark}
+@media (prefers-color-scheme:dark){html[data-theme=system]{--bg:#000000;--card:#0d0f12;--surface:#14171c;--text:#f3f4f6;--muted:#9ca3af;--line:#262a31;--accent:#5b8cff;--bad:#ff8a80;--good:#6fdc9c;--warn:#ffc163;color-scheme:dark}}
 *{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}
-header{display:flex;gap:16px;align-items:center;padding:12px 24px;border-bottom:1px solid var(--line);background:var(--card)}
-header{flex-wrap:wrap}header b{font-size:15px}header nav a{margin-right:12px;white-space:nowrap}
+header{display:flex;gap:16px;align-items:center;padding:12px 24px;border-bottom:3px solid var(--accent);background:var(--navy);color:var(--onnavy)}
+header{flex-wrap:wrap}header b{font-size:15px}header nav a{margin-right:12px;white-space:nowrap;color:#dbe6ff}header nav a:hover{color:#fff}
+header .muted{color:#c7d2ea}header button{background:var(--navy2);color:#fff;border-color:#2b4a8a}.theme a{color:#dbe6ff;margin-left:6px;font-size:12px}.theme a.on{font-weight:700;color:#fff}
+main h2{margin-top:4px}.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin:10px 0}
+.tag{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;border:1px solid var(--line);background:var(--surface)}
+textarea.text{font:inherit;min-height:60px}.wide{width:100%}
 form.inline{display:inline-flex;flex-wrap:wrap;gap:6px;align-items:center;margin:4px 8px 4px 0}form.block{display:block}form.row{display:flex;gap:8px;align-items:center;margin:4px 0}
 .actions{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start}.danger button{border-color:var(--bad);color:var(--bad)}textarea{width:100%;font:12px ui-monospace,Consolas,monospace;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:8px}
 select{font:inherit;padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--text)}
@@ -160,17 +166,29 @@ input,button{font:inherit;padding:6px 10px;border:1px solid var(--line);border-r
 
     private static readonly (string Href, string Label)[] Nav =
     {
-        ("/dashboard", "Overview"), ("/dashboard/usbs", "USB devices"), ("/dashboard/list?figure=total_inspections", "Inspections"),
+        ("/dashboard", "Overview"), ("/dashboard/activations", "Activations"), ("/dashboard/usbs", "USB devices"), ("/dashboard/employees", "Employees"),
+        ("/dashboard/departments", "Departments"), ("/dashboard/general-testing", "General Testing"), ("/dashboard/inspections", "Inspection history"),
         ("/dashboard/list?figure=unique_laptops", "Laptops"), ("/dashboard/analytics", "Analytics"), ("/dashboard/sync", "Sync &amp; backup"),
-        ("/dashboard/itms", "ITMS"), ("/dashboard/recovery", "Formatting &amp; recovery"), ("/dashboard/config", "Configuration"),
-        ("/dashboard/updates", "Updates"), ("/dashboard/activations", "Activations"), ("/dashboard/departments", "Departments"), ("/dashboard/employees", "Employees"), ("/dashboard/audit", "Audit"), ("/dashboard/settings", "Settings"),
+        ("/dashboard/backups", "Server backups"), ("/dashboard/recovery", "Storage &amp; recovery"), ("/dashboard/config", "Remote configuration"),
+        ("/dashboard/wifi", "Wi-Fi"), ("/dashboard/updates", "Updates"), ("/dashboard/itms", "ITMS"), ("/dashboard/audit", "Audit"), ("/dashboard/settings", "Settings"),
     };
+
+    /// <summary>Light, Dark or System, from the administrator's theme cookie (set by /dashboard/theme; no scripts).</summary>
+    private static readonly AsyncLocal<string> ThemeLocal = new();
+    public const string ThemeCookie = "bbtech_theme";
+    public static string Theme { get => ThemeLocal.Value ?? "system"; set => ThemeLocal.Value = value is "light" or "dark" ? value : "system"; }
+    public static string CurrentPath { get => PathLocal.Value ?? "/dashboard"; set => PathLocal.Value = value; }
+    private static readonly AsyncLocal<string> PathLocal = new();
+
+    private static string ThemeLinks() =>
+        "<span class=\"theme\">" + string.Concat(new[] { ("light", "Light"), ("dark", "Dark"), ("system", "System") }.Select(t =>
+            "<a class=\"" + (Theme == t.Item1 ? "on" : "") + "\" href=\"/dashboard/theme?mode=" + t.Item1 + "&back=" + U(CurrentPath) + "\">" + t.Item2 + "</a>")) + "</span>";
 
     public static IResult Page(string title, string body, ServerUser user = null, int status = 200)
     {
         string name = InspectionHub.Name;
         var sb = new StringBuilder();
-        sb.Append("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">");
+        sb.Append("<!DOCTYPE html><html lang=\"en\" data-theme=\"").Append(Theme).Append("\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">");
         sb.Append("<meta name=\"application-name\" content=\"").Append(E(name)).Append("\">");
         sb.Append("<meta name=\"description\" content=\"").Append(E(InspectionHub.Description)).Append("\">");
         sb.Append("<meta name=\"robots\" content=\"noindex, nofollow\">");
@@ -178,7 +196,7 @@ input,button{font:inherit;padding:6px 10px;border:1px solid var(--line);border-r
         sb.Append("<header><b class=\"brand\">").Append(E(name)).Append("</b>");
         if (user != null)
             sb.Append("<nav>").Append(string.Concat(Nav.Select(n => "<a href=\"" + n.Href + "\">" + n.Label + "</a>"))).Append("</nav>")
-              .Append("<form method=\"post\" action=\"/dashboard/logout\"><span class=\"muted\">").Append(E(user.Name)).Append("</span> <button>Sign out</button></form>");
+              .Append("<form method=\"post\" action=\"/dashboard/logout\"><span class=\"muted\">").Append(E(user.Name)).Append("</span> <button>Sign out</button>").Append(ThemeLinks()).Append("</form>");
         sb.Append("</header><main>").Append(body).Append("</main>");
         sb.Append("<footer class=\"muted\">").Append(E(name)).Append(" ").Append(E(Version))
           .Append(string.IsNullOrEmpty(PublicBaseUrl) ? "" : " · " + E(PublicBaseUrl))
@@ -322,7 +340,11 @@ input,button{font:inherit;padding:6px 10px;border:1px solid var(--line);border-r
             sb.Append("<h3>Revision ").Append(E(r["revision"])).Append(r["is_latest"] is true ? " (current)" : " (superseded)").Append("</h3>");
             sb.Append("<table><tr><th>Laptop</th><td>").Append(E(r["manufacturer"] + " " + r["model"] + " · " + r["serial_number"])).Append(r["laptop_id"] == null ? " · <span class=\"warn\">identity unverified</span>" : "").Append("</td></tr>")
               .Append("<tr><th>Mode · outcome</th><td>").Append(E(r["mode"] + " · " + r["outcome"])).Append("</td></tr>")
-              .Append("<tr><th>Operator</th><td>").Append(E(r["operator_name"] + " (" + r["department"] + ", self-selected)")).Append(r["department_mismatch"] is true ? " <span class=\"warn\">department mismatch</span>" : "").Append("</td></tr>")
+              .Append("<tr><th>Work</th><td>").Append(E((r.GetValueOrDefault("work_category") as string) switch { "GENERAL" => "General Testing", "DEPARTMENTAL" => "Departmental Work · " + r["department"], _ => r["department"] })).Append("</td></tr>")
+              .Append("<tr><th>Performed by</th><td>").Append(E(r["operator_name"] + " (" + r.GetValueOrDefault("operator_employee_id") + ")"))
+              .Append(string.IsNullOrEmpty(r.GetValueOrDefault("operator_employee_ref") as string) ? "" : " · <a href=\"/dashboard/employees/" + Uri.EscapeDataString((string)r["operator_employee_ref"]) + "/history\">history</a>")
+              .Append("<br><span class=\"muted\">registered in ").Append(E(string.IsNullOrEmpty(r.GetValueOrDefault("performer_department") as string) ? "—" : r["performer_department"])).Append(" when sealed; chosen at Finish</span>")
+              .Append(r["department_mismatch"] is true ? " <span class=\"warn\">cross-department work" + (r.GetValueOrDefault("department_override") is true ? ", acknowledged (Proceed Anyway)" : "") + "</span>" : "").Append("</td></tr>")
               .Append("<tr><th>Started · completed</th><td>").Append(E(r["started_at"] + " · " + r["completed_at"])).Append(r["clock_suspect"] is true ? " <span class=\"warn\">laptop clock looks wrong</span>" : "").Append("</td></tr>")
               .Append("<tr><th>USB</th><td>").Append(E(r["usb_registration_id"] ?? "unregistered")).Append("</td></tr>")
               .Append("<tr><th>1 Saved on USB</th><td>").Append(E(d["saved_on_usb"])).Append("</td></tr>")

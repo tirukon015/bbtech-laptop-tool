@@ -2,6 +2,51 @@
 
 All notable changes to BBTech Laptop Tool. Dates are in YYYY-MM-DD format.
 
+## [2.0.0] — 2026-12-06 — Website-centric administration, portable USBs, General Testing and Departmental Work
+
+### Changed
+- **The bbtech Inspection Hub is the only administration system.** The desktop Settings window, the USB admin PIN,
+  local employee/department/Wi-Fi management and manual Hub address/API key entry were removed. Activation needs
+  only the one-time code (a test Hub address is under *Advanced*).
+- **Portable USBs:** a registered USB works on any compatible computer; every computer is recorded in Hub →
+  Activations and can be revoked. Binding USBs to approved computers is an optional policy
+  (`activation.require_computer_approval`, now off by default; migration 012 switches an existing `true` off).
+  Offline use on another computer is allowed unless binding is on; a copied stick still never inherits authorization.
+- **Start screen:** two categories, **General Testing** (Hardware Inspection, Software/QC Inspection; open to
+  everyone, no department mismatch) and **Departmental Work** (one card per Hub department). Four cards per row,
+  rounded icon tiles, a blue outline on the selected card. Every employee may do any work; the department is context.
+- **Finish Inspection:** the mismatch message is the owner's wording; General Testing records the performer without
+  a department check; records carry `work_category` and the employee's permanent reference (`employee_ref`).
+- **Themes:** Light = white, Dark = black with BBTECH navy/blue accents, on desktop and Hub; the desktop applies a
+  change immediately. Primary buttons are brand blue; inputs follow the theme.
+- The desktop menu is hidden by default (≡ shows it) and lists only the chosen work's screens.
+- Employee ID can be edited in the Hub (`users.employee_number`); history follows the permanent reference.
+
+### Added
+- **Departmental checklists** (workflow CHECKLIST): tasks with instructions, expected result, mandatory/optional,
+  Not applicable, evidence rules and order, published from Hub → Departments → Checklist; a checklist runner on the
+  desktop seals inspections in mode `CHECKLIST`.
+- **Hub pages:** General Testing configuration, department checklist editor, Inspection history (filters),
+  employee history, Server backups, Wi-Fi networks, USB storage, technician codes on the USB page, Light/Dark/System
+  theme, settings explanations; analytics split General vs Departmental and by the performer's registered department;
+  the inspection page shows work category, performer, performer's department and the acknowledgement.
+- **Technician codes** (Hub → USB → Create technician code): one use, that USB only, 30 minutes; unlocks protected
+  desktop operations (format preparation, recovery, update install/undo, local audit log, record deletion) for 15 minutes.
+- **Hub-managed Wi-Fi:** encrypted at rest (ASP.NET Core Data Protection, `Hub:KeyDirectory`), delivered with a
+  SHA-256, stored on the USB only in its encrypted settings.
+- An installed copy of the EXE uses a plugged-in enrolled BBTECH USB's data folder.
+- API: `POST /v2/usb/admin-authorization`, `GET /v2/wifi-networks`, `POST /v2/admin/usb/{id}/technician-code`,
+  `POST /v2/admin/departments/{code}/tasks`, `POST /v2/admin/wifi-networks`; heartbeat adds
+  `computer_approval_required` and `wifi_sha256`.
+- Migration 012 (`portability_and_work`): CHECKLIST workflow and mode, `inspections.work_category` and
+  `operator_employee_ref`, `users.employee_number`, technician code purpose, `wifi_networks`.
+- Tests: end-to-end acceptance scenario (enroll once, Laptop A offline/online, Laptop B without duplicates, employee
+  edit, new task, Wi-Fi, technician code, revocation), Hub page/navigation/theme tests, Core tests for checklists,
+  work categories, Wi-Fi and portability.
+
+### Removed
+- `SettingsWindow` (admin PIN gate, local Departments & employees, Audit Logs, Wi-Fi, Security, ITMS, Hub server pages).
+
 ## [1.8.0] — 2026-12-05 — Hub-only registration, activation, attribution at Finish
 
 ### Changed

@@ -75,9 +75,18 @@ builder.WebHost.ConfigureKestrel(k => k.Limits.MaxRequestBodySize = 20 * 1024 * 
 var hubOptions = builder.Configuration.GetSection("Hub").Get<InspectionHubOptions>() ?? new InspectionHubOptions();
 if (hubOptions.Problem() is string hubProblem) throw new InvalidOperationException(InspectionHub.Name + ": " + hubProblem);
 builder.Services.AddSingleton(hubOptions);
+// Encryption keys for secrets the Hub must give back (Wi-Fi passwords). Kept outside the release folders so a
+// deploy or rollback never loses them; Hub:KeyDirectory is set in the server's environment file.
+string keyDir = builder.Configuration["Hub:KeyDirectory"];
+if (string.IsNullOrWhiteSpace(keyDir)) keyDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create), "bbtech-inspection-hub", "keys");
+Microsoft.AspNetCore.DataProtection.DataProtectionBuilderExtensions.SetApplicationName(
+    Microsoft.AspNetCore.DataProtection.DataProtectionBuilderExtensions.PersistKeysToFileSystem(
+        builder.Services.AddDataProtection(), new DirectoryInfo(keyDir)), "bbtech-inspection-hub");
 DashboardPages.PublicBaseUrl = hubOptions.PublicBaseUrl;
 
 var app = builder.Build();
+WifiStore.Protector = Microsoft.AspNetCore.DataProtection.DataProtectionCommonExtensions.CreateProtector(
+    app.Services.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(), "bbtech.wifi-password.v1");
 await app.Services.GetRequiredService<Database>().MigrateAsync();
 
 if (!app.Environment.IsDevelopment()) app.UseHsts();
@@ -360,6 +369,22 @@ v2.MapPost("/usb/pin-reset", async (HttpContext ctx, Database db) =>
     if (usb == null) return ApiReply.Error(404, "USB_NOT_REGISTERED", "This key does not belong to a registered USB.").ToResult();
     return (await PinResets.RedeemAsync(conn, usb, b.GetValueOrDefault("code") as string)).ToResult();
 });
+v2.MapPost("/usb/admin-authorization", async (HttpContext ctx, Database db) =>
+{
+    var b = await V2.ReadObjectAsync(ctx) ?? new();
+    await using var conn = await db.OpenAsync();
+    var usb = await UsbRegistry.ForWorkstationAsync(conn, null, WorkstationAuth.Current(ctx).Id);
+    if (usb == null) return ApiReply.Error(404, "USB_NOT_REGISTERED", "This key does not belong to a registered USB.").ToResult();
+    return (await PinResets.RedeemAsync(conn, usb, b.GetValueOrDefault("code") as string, PinResets.Technician)).ToResult();
+});
+v2.MapGet("/wifi-networks", async (HttpContext ctx, Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    var w = await WifiStore.BuildAsync(conn);
+    ctx.Response.Headers["X-BBTech-Sha256"] = w.Sha256;
+    ctx.Response.Headers.CacheControl = "no-store";
+    return Results.Text(w.ToJson(), "application/json", System.Text.Encoding.UTF8);
+});
 v2.MapGet("/config", async (HttpContext ctx, Database db) =>
 {
     await using var conn = await db.OpenAsync();
@@ -451,6 +476,31 @@ admin2.MapPost("/usb/{id}/accept-identity", async (HttpContext ctx, string id, D
 {
     await using var c = await db.OpenAsync();
     return (await UsbRegistry.AcceptIdentityAsync(c, id, AdminAuth.Actor(ctx).UserId)).ToResult();
+});
+admin2.MapPost("/usb/{id}/technician-code", async (HttpContext ctx, string id, Database db) =>
+{
+    await using var c = await db.OpenAsync();
+    return (await PinResets.CreateAsync(c, id, AdminAuth.Actor(ctx).UserId, PinResets.Technician)).ToResult();
+});
+admin2.MapPost("/departments/{code}/tasks", async (HttpContext ctx, string code, Database db) =>
+{
+    var b = await V2.ReadObjectAsync(ctx) ?? new();
+    await using var c = await db.OpenAsync();
+    var f = new WorkConfig.TaskForm
+    {
+        Department = code, Id = b.GetValueOrDefault("id") as string, Name = b.GetValueOrDefault("name") as string,
+        Instructions = b.GetValueOrDefault("instructions") as string ?? "", ExpectedResult = b.GetValueOrDefault("expected_result") as string ?? "",
+        Mandatory = b.GetValueOrDefault("mandatory") is true, SkipAllowed = b.GetValueOrDefault("skip_allowed") is true,
+        Order = b.GetValueOrDefault("order") is long o ? (int)o : 0, Evidence = b.GetValueOrDefault("evidence") as string ?? EvidenceRequirement.None,
+    };
+    return (await WorkConfig.SaveTaskAsync(c, f, AdminAuth.Actor(ctx).UserId)).ToResult();
+});
+admin2.MapPost("/wifi-networks", async (HttpContext ctx, Database db) =>
+{
+    var b = await V2.ReadObjectAsync(ctx) ?? new();
+    await using var c = await db.OpenAsync();
+    return (await WifiStore.UpsertAsync(c, b.GetValueOrDefault("ssid") as string, b.GetValueOrDefault("security") as string, b.GetValueOrDefault("password") as string,
+        b.GetValueOrDefault("hidden") is true, b.GetValueOrDefault("active") is not false, AdminAuth.Actor(ctx).UserId)).ToResult();
 });
 admin2.MapPost("/usb/{id}/pin-reset", async (HttpContext ctx, string id, Database db) =>
 {
@@ -582,6 +632,8 @@ admin2.MapPut("/test-definitions", async (HttpContext ctx, Database db) =>
 // ---- dashboard pages (administrator sign-in, read-only, no scripts)
 var web = app.MapGroup("/dashboard").AddEndpointFilter(async (ctx, next) =>
 {
+    DashboardPages.Theme = ctx.HttpContext.Request.Cookies[DashboardPages.ThemeCookie];
+    DashboardPages.CurrentPath = ctx.HttpContext.Request.Path + ctx.HttpContext.Request.QueryString.Value;
     object result;
     try { result = await NextWithHeaders(ctx, next); }
     catch (Exception ex) when (ex is not OperationCanceledException)
@@ -594,6 +646,15 @@ var web = app.MapGroup("/dashboard").AddEndpointFilter(async (ctx, next) =>
         : result;
 });
 web.MapFallback(() => DashboardPages.Error(404, "Not found", "There is no such page."));
+// Light, Dark or System theme for the administrator's browser (a cookie; no scripts). Only local dashboard paths are accepted as "back".
+web.MapGet("/theme", (HttpContext ctx) =>
+{
+    string mode = V2.Q(ctx, "mode") is "light" or "dark" ? V2.Q(ctx, "mode") : "system";
+    string back = V2.Q(ctx, "back") ?? "/dashboard";
+    if (!back.StartsWith("/dashboard", StringComparison.Ordinal) || back.StartsWith("//", StringComparison.Ordinal) || back.Contains('\\')) back = "/dashboard";
+    ctx.Response.Cookies.Append(DashboardPages.ThemeCookie, mode, new CookieOptions { Path = "/dashboard", MaxAge = TimeSpan.FromDays(365), SameSite = SameSiteMode.Lax, HttpOnly = true, Secure = ctx.Request.IsHttps });
+    return Results.Redirect(back);
+});
 
 static async ValueTask<object> NextWithHeaders(EndpointFilterInvocationContext ctx, EndpointFilterDelegate next)
 {
@@ -715,7 +776,8 @@ web.MapPost("/usbs/{id}/revoke", (HttpContext ctx, string id, Database db) => Po
 
 web.MapGet("/analytics", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
     DashboardPages.Page("Analytics", HubPages.Analytics(p, await HubQueries.TestOutcomesAsync(c, p, tz, "HARDWARE"), await HubQueries.TestOutcomesAsync(c, p, tz, "SOFTWARE_QC"),
-        await HubQueries.GroupedAsync(c, p, tz, "department"), await HubQueries.GroupedAsync(c, p, tz, "operator"), await HubQueries.GroupedAsync(c, p, tz, "model")), u)));
+        await HubQueries.GroupedAsync(c, p, tz, "department"), await HubQueries.GroupedAsync(c, p, tz, "operator"), await HubQueries.GroupedAsync(c, p, tz, "model"),
+        await HubQueries.GroupedAsync(c, p, tz, "work"), await HubQueries.GroupedAsync(c, p, tz, "performer_department")), u)));
 web.MapGet("/sync", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
     DashboardPages.Page("Sync and backup", HubPages.Sync(p, await Dashboard.UsbTableAsync(c, p, tz), await HubQueries.ReceiptsPerDayAsync(c, p, tz),
         await HubQueries.SyncLogAsync(c, null, 100), await HubQueries.RecentReceiptsAsync(c, null, 50)), u)));
@@ -726,7 +788,10 @@ web.MapGet("/itms", (HttpContext ctx, Database db, ItmsRelayOptions opt) => Sign
     return DashboardPages.Page("ITMS delivery", HubPages.Itms(await HubQueries.ItmsAsync(c, state, 500), state, PlatformSettings.IsTrue(settings, PlatformSettings.RelayEnabled), opt.Problem()), u);
 }));
 web.MapGet("/recovery", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
-    DashboardPages.Page("Formatting and recovery", HubPages.Recovery(await HubQueries.UsbEventsAsync(c, null, HubPages.RecoveryEventTypes, 500)), u)));
+    DashboardPages.Page("Storage and recovery", HubPages.Recovery(await HubQueries.UsbEventsAsync(c, null, HubPages.RecoveryEventTypes, 500),
+        await Sql.RowsAsync(c, null, @"SELECT DISTINCT ON (registration_id) registration_id, at, storage_free_bytes, storage_total_bytes, local_records, pending_records,
+                                              CASE WHEN storage_total_bytes > 0 THEN round(100.0 * storage_free_bytes / storage_total_bytes, 1) END AS free_percent
+                                       FROM usb_sync_log ORDER BY registration_id, at DESC")), u)));
 
 web.MapGet("/config", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
     DashboardPages.Page("Configuration", HubPages.Config(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), await RemoteConfigStore.ListAsync(c), await TestDefinitionStore.CurrentAsync(c)), u)));
@@ -764,7 +829,7 @@ web.MapPost("/employees", (HttpContext ctx, Database db) => Posted(ctx, db, asyn
 {
     var req = new UserUpsertRequest
     {
-        UserId = f["user_id"].ToString().Trim(), Name = f["name"].ToString().Trim(), Role = f["role"], Active = f["active"] != "inactive",
+        UserId = f["user_id"].ToString().Trim(), EmployeeNumber = f["employee_number"].ToString().Trim(), Name = f["name"].ToString().Trim(), Role = f["role"], Active = f["active"] != "inactive",
         Departments = f["dept"].Where(d => !string.IsNullOrWhiteSpace(d)).Select(d => d!.Trim()).Distinct().ToList(),
     };
     string problem = await AdminOps.UpsertUserAsync(c, req, u.UserId);
@@ -801,6 +866,63 @@ web.MapPost("/usbs/{id}/pin-reset", (HttpContext ctx, string id, Database db) =>
     if (r.Status >= 300) return Back("/dashboard/usbs/" + Uri.EscapeDataString(id), r, "");
     return await UsbPage(ctx, u, c, id, null, null, "PIN reset code created.", true, (string)r.Body["code"]);
 }));
+
+web.MapPost("/usbs/{id}/technician-code", (HttpContext ctx, string id, Database db) => Posted(ctx, db, async (u, c, f) =>
+{
+    var r = await PinResets.CreateAsync(c, id, u.UserId, PinResets.Technician);
+    if (r.Status >= 300) return Back("/dashboard/usbs/" + Uri.EscapeDataString(id), r, "");
+    return await UsbPage(ctx, u, c, id, null, null, "Technician code created.", true, (string)r.Body["code"]);
+}));
+
+web.MapGet("/employees/{id}/history", (HttpContext ctx, string id, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+{
+    var user = (await HubQueries.UsersAsync(c)).FirstOrDefault(r => (string)r["user_id"] == id);
+    if (user == null) return Results.NotFound();
+    return DashboardPages.Page("Employee history", HubPages.EmployeeHistory(user, await HubHistory.EmployeeInspectionsAsync(c, id, (string)user["employee_number"])), u);
+}));
+web.MapGet("/departments/{code}/checklist", (HttpContext ctx, string code, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+{
+    var dept = (await StaffDirectoryStore.DepartmentsAsync(c)).FirstOrDefault(r => (string)r["code"] == code);
+    if (dept == null) return Results.NotFound();
+    return DashboardPages.Page("Checklist", HubPages.DepartmentChecklistPage(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), dept, await TestDefinitionStore.CurrentAsync(c), V2.Q(ctx, "edit")), u);
+}));
+web.MapPost("/departments/{code}/checklist", (HttpContext ctx, string code, Database db) => Posted(ctx, db, async (u, c, f) =>
+{
+    int.TryParse(f["order"], out int order);
+    var form = new WorkConfig.TaskForm
+    {
+        Department = code, Id = f["id"], Name = f["name"], Instructions = f["instructions"], ExpectedResult = f["expected"],
+        Mandatory = f["mandatory"] == "true", SkipAllowed = f["skip_allowed"] == "true", Order = order, Evidence = f["evidence"].ToString() is { Length: > 0 } ev ? ev : EvidenceRequirement.None,
+    };
+    var r = await WorkConfig.SaveTaskAsync(c, form, u.UserId);
+    return Back("/dashboard/departments/" + Uri.EscapeDataString(code) + "/checklist", r, "Published test configuration version " + r.Body.GetValueOrDefault("version") + ". USBs receive it at their next sync.");
+}));
+web.MapPost("/departments/{code}/checklist/remove", (HttpContext ctx, string code, Database db) => Posted(ctx, db, async (u, c, f) =>
+{
+    var r = await WorkConfig.RemoveTaskAsync(c, code, f["id"], u.UserId);
+    return Back("/dashboard/departments/" + Uri.EscapeDataString(code) + "/checklist", r, "Removed. Published version " + r.Body.GetValueOrDefault("version") + ".");
+}));
+web.MapGet("/general-testing", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+    DashboardPages.Page("General Testing", HubPages.GeneralTesting(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), await TestDefinitionStore.CurrentAsync(c)), u)));
+web.MapPost("/general-testing", (HttpContext ctx, Database db) => Posted(ctx, db, async (u, c, f) =>
+{
+    int.TryParse(f["order"], out int order);
+    var r = await WorkConfig.SetGeneralAsync(c, f["id"], f["department"], f["enabled"] == "true", f["mandatory"] == "true", f["advanced"] == "true", f["skip_allowed"] == "true", order, u.UserId);
+    return Back("/dashboard/general-testing", r, "Published test configuration version " + r.Body.GetValueOrDefault("version") + ".");
+}));
+web.MapGet("/inspections", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+    DashboardPages.Page("Inspection history", HubPages.InspectionHistory(
+        await HubHistory.InspectionsAsync(c, V2.Q(ctx, "q"), V2.Q(ctx, "category"), V2.Q(ctx, "mode"), 500), V2.Q(ctx, "q"), V2.Q(ctx, "category"), V2.Q(ctx, "mode")), u)));
+web.MapGet("/backups", (HttpContext ctx, Database db, IConfiguration cfg) => Signed(ctx, db, (u, c, p, tz) =>
+{
+    var (dir, files, problem) = HubHistory.Backups(cfg);
+    return Task.FromResult(DashboardPages.Page("Server backups", HubPages.Backups(dir, files, problem), u));
+}));
+web.MapGet("/wifi", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+    DashboardPages.Page("Wi-Fi", HubPages.Wifi(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), await WifiStore.ListAsync(c)), u)));
+web.MapPost("/wifi", (HttpContext ctx, Database db) => Posted(ctx, db, async (u, c, f) =>
+    Back("/dashboard/wifi", await WifiStore.UpsertAsync(c, f["ssid"], f["security"], f["password"], f["hidden"] == "true", f["active"] != "false", u.UserId),
+        "Saved " + f["ssid"] + ". USBs receive it at their next sync.")));
 
 web.MapGet("/audit", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
     DashboardPages.Page("Audit log", HubPages.Audit(await HubQueries.AuditAsync(c, V2.Q(ctx, "action"), V2.Q(ctx, "actor"), 500), V2.Q(ctx, "action"), V2.Q(ctx, "actor")), u)));

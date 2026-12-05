@@ -1,5 +1,10 @@
 # Activation, identity and attribution (platform 1.8)
 
+> **Version 2.0 changes:** USBs are portable by default (computer approval off; D32); the admin PIN is replaced by
+> Hub technician codes (D31); the start screen has General Testing and Departmental Work (D33); there is no Hub
+> address or key entry beyond *Advanced* at activation (D30). The current guides are
+> [USB-ENROLLMENT.md](USB-ENROLLMENT.md) and [ADMIN-GUIDE.md](../ADMIN-GUIDE.md). The flow below is kept as the 1.8 record.
+
 All registration is done by administrators in the **bbtech Inspection Hub**. The desktop app is activated by an
 administrator, starts with **Choose your department**, and asks **Who performed this inspection?** only at Finish
 Inspection. The Hub never depends on ITMS; ITMS is reached only through the Hub's relay.

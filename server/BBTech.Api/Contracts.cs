@@ -198,6 +198,8 @@ public sealed class DeviceHistoryDto
 public sealed class UserUpsertRequest
 {
     public string UserId { get; set; }
+    /// <summary>The editable employee ID people see (defaults to <see cref="UserId"/>).</summary>
+    public string EmployeeNumber { get; set; }
     public string Name { get; set; }
     public string Role { get; set; }
     public bool Active { get; set; } = true;

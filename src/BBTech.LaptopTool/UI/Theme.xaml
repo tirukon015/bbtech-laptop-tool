@@ -5,25 +5,25 @@
          Clean white surfaces, refined neutral grays, slate charcoal typography,
          subtle 1px borders, restrained functional accents (Pass/Fail/Warn/Brand).
          Zero gradients. -->
-    <Color x:Key="BrandColor">#2563EB</Color>
+    <Color x:Key="BrandColor">#1D4ED8</Color>
     <SolidColorBrush x:Key="Brand" Color="{StaticResource BrandColor}" />
-    <SolidColorBrush x:Key="BrandDark" Color="#1D4ED8" />
-    <SolidColorBrush x:Key="BrandSoft" Color="#EFF6FF" />
-    <SolidColorBrush x:Key="Navy" Color="#0F172A" />
+    <SolidColorBrush x:Key="BrandDark" Color="#1E3A8A" />
+    <SolidColorBrush x:Key="BrandSoft" Color="#EAF0FF" />
+    <SolidColorBrush x:Key="Navy" Color="#0B1F44" />
     <SolidColorBrush x:Key="Cyan" Color="#0284C7" />
     <SolidColorBrush x:Key="Teal" Color="#0D9488" />
     <SolidColorBrush x:Key="TealSoft" Color="#F0FDFA" />
-    <SolidColorBrush x:Key="AppBackground" Color="#F8FAFC" />
+    <SolidColorBrush x:Key="AppBackground" Color="#FFFFFF" />
     <!-- Replaced gradient with flat clean white surface -->
     <SolidColorBrush x:Key="HeaderGradient" Color="#FFFFFF" />
     <SolidColorBrush x:Key="HeaderBackground" Color="#FFFFFF" />
     <SolidColorBrush x:Key="SidebarBackground" Color="#FFFFFF" />
     <SolidColorBrush x:Key="CardBackground" Color="#FFFFFF" />
-    <SolidColorBrush x:Key="CardBorder" Color="#E2E8F0" />
-    <SolidColorBrush x:Key="BorderSubtle" Color="#F1F5F9" />
-    <SolidColorBrush x:Key="TextPrimary" Color="#0F172A" />
-    <SolidColorBrush x:Key="TextSecondary" Color="#334155" />
-    <SolidColorBrush x:Key="TextMuted" Color="#64748B" />
+    <SolidColorBrush x:Key="CardBorder" Color="#D9E0EA" />
+    <SolidColorBrush x:Key="BorderSubtle" Color="#EEF2F7" />
+    <SolidColorBrush x:Key="TextPrimary" Color="#0B1220" />
+    <SolidColorBrush x:Key="TextSecondary" Color="#1F2A3D" />
+    <SolidColorBrush x:Key="TextMuted" Color="#5B6578" />
     <SolidColorBrush x:Key="PassBrush" Color="#16A34A" />
     <SolidColorBrush x:Key="PassSoft" Color="#F0FDF4" />
     <SolidColorBrush x:Key="FailBrush" Color="#DC2626" />
@@ -31,7 +31,7 @@
     <SolidColorBrush x:Key="WarnBrush" Color="#D97706" />
     <SolidColorBrush x:Key="WarnSoft" Color="#FFFBEB" />
     <SolidColorBrush x:Key="NeutralBrush" Color="#64748B" />
-    <SolidColorBrush x:Key="NeutralSoft" Color="#F1F5F9" />
+    <SolidColorBrush x:Key="NeutralSoft" Color="#F3F5F9" />
     <SolidColorBrush x:Key="SkipBrush" Color="#64748B" />
 
     <FontFamily x:Key="IconFont">Segoe MDL2 Assets</FontFamily>
@@ -92,12 +92,12 @@
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="bd" Property="Background" Value="#F8FAFC" />
-                            <Setter TargetName="bd" Property="BorderBrush" Value="#CBD5E1" />
+                            <Setter TargetName="bd" Property="Background" Value="{StaticResource NeutralSoft}" />
+                            <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource Brand}" />
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
-                            <Setter TargetName="bd" Property="Background" Value="#F1F5F9" />
-                            <Setter TargetName="bd" Property="BorderBrush" Value="#94A3B8" />
+                            <Setter TargetName="bd" Property="Background" Value="{StaticResource BorderSubtle}" />
+                            <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource Brand}" />
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="bd" Property="Opacity" Value="0.45" />
@@ -109,9 +109,9 @@
     </Style>
 
     <Style x:Key="PrimaryButton" TargetType="Button" BasedOn="{StaticResource BaseButton}">
-        <Setter Property="Background" Value="{StaticResource TextPrimary}" />
+        <Setter Property="Background" Value="{StaticResource Brand}" />
         <Setter Property="Foreground" Value="White" />
-        <Setter Property="BorderBrush" Value="{StaticResource TextPrimary}" />
+        <Setter Property="BorderBrush" Value="{StaticResource Brand}" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
@@ -121,12 +121,12 @@
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="bd" Property="Background" Value="#1E293B" />
-                            <Setter TargetName="bd" Property="BorderBrush" Value="#1E293B" />
+                            <Setter TargetName="bd" Property="Background" Value="{StaticResource BrandDark}" />
+                            <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource BrandDark}" />
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
-                            <Setter TargetName="bd" Property="Background" Value="#334155" />
-                            <Setter TargetName="bd" Property="BorderBrush" Value="#334155" />
+                            <Setter TargetName="bd" Property="Background" Value="{StaticResource Navy}" />
+                            <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource Navy}" />
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="bd" Property="Opacity" Value="0.45" />
@@ -236,11 +236,11 @@
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="bd" Property="Background" Value="#F1F5F9" />
+                            <Setter TargetName="bd" Property="Background" Value="{StaticResource NeutralSoft}" />
                             <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
-                            <Setter TargetName="bd" Property="Background" Value="#E2E8F0" />
+                            <Setter TargetName="bd" Property="Background" Value="{StaticResource BrandSoft}" />
                             <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
                         </Trigger>
                     </ControlTemplate.Triggers>
@@ -257,9 +257,34 @@
         <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
     </Style>
 
+    <Style TargetType="TextBox">
+        <Setter Property="Background" Value="{StaticResource CardBackground}" />
+        <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+        <Setter Property="BorderBrush" Value="{StaticResource CardBorder}" />
+        <Setter Property="CaretBrush" Value="{StaticResource TextPrimary}" />
+        <Setter Property="SelectionBrush" Value="{StaticResource Brand}" />
+    </Style>
+    <Style TargetType="PasswordBox">
+        <Setter Property="Background" Value="{StaticResource CardBackground}" />
+        <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+        <Setter Property="BorderBrush" Value="{StaticResource CardBorder}" />
+        <Setter Property="CaretBrush" Value="{StaticResource TextPrimary}" />
+    </Style>
+    <Style TargetType="ListBox">
+        <Setter Property="Background" Value="{StaticResource CardBackground}" />
+        <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+        <Setter Property="BorderBrush" Value="{StaticResource CardBorder}" />
+    </Style>
+    <Style TargetType="RadioButton">
+        <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+    </Style>
+    <Style TargetType="Expander">
+        <Setter Property="Foreground" Value="{StaticResource TextMuted}" />
+    </Style>
+
     <Style TargetType="ToolTip">
         <Setter Property="FontSize" Value="12" />
-        <Setter Property="Background" Value="#0F172A" />
+        <Setter Property="Background" Value="{StaticResource Navy}" />
         <Setter Property="Foreground" Value="#FFFFFF" />
         <Setter Property="BorderThickness" Value="0" />
         <Setter Property="Padding" Value="8,4" />

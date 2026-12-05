@@ -22,8 +22,12 @@ public static class StaffDirectoryStore
         var depts = (await Sql.RowsAsync(conn, null, "SELECT user_id, department_code FROM user_departments"))
             .GroupBy(r => (string)r["user_id"]).ToDictionary(g => g.Key, g => g.Select(r => (string)r["department_code"]).Where(active.Contains).ToList());
         foreach (var r in await Sql.RowsAsync(conn, null,
-                     "SELECT user_id, name FROM users WHERE active AND deleted_at IS NULL AND employee_kind = 'EMPLOYEE' ORDER BY user_id"))
-            d.Employees.Add(new DirectoryEmployee { EmployeeId = (string)r["user_id"], Name = (string)r["name"], Departments = depts.GetValueOrDefault((string)r["user_id"]) ?? new List<string>() });
+                     "SELECT user_id, employee_number, name FROM users WHERE active AND deleted_at IS NULL AND employee_kind = 'EMPLOYEE' ORDER BY user_id"))
+            d.Employees.Add(new DirectoryEmployee
+            {
+                EmployeeId = (string)r["employee_number"], Ref = (string)r["user_id"], Name = (string)r["name"],
+                Departments = depts.GetValueOrDefault((string)r["user_id"]) ?? new List<string>(),
+            });
         var changed = await Sql.ScalarAsync(conn, null,
             "SELECT greatest((SELECT max(updated_at) FROM users), (SELECT max(updated_at) FROM departments))");
         d.PublishedAt = changed is DateTime t ? RecordTime.Utc(t.ToUniversalTime()) : "";
@@ -106,7 +110,7 @@ public static class Installations
         string status;
         if (rows.Count == 0)
         {
-            bool approval = !string.Equals(settings.GetValueOrDefault(RequireApproval), "false", StringComparison.OrdinalIgnoreCase);
+            bool approval = string.Equals(settings.GetValueOrDefault(RequireApproval), "true", StringComparison.OrdinalIgnoreCase);   // portable unless switched on
             long max = long.TryParse(settings.GetValueOrDefault(MaxComputers), out long m) ? m : 0;
             long activeCount = (long)await Sql.ScalarAsync(conn, tx, "SELECT count(*) FROM installations WHERE registration_id = @r AND status = 'ACTIVE'", ("r", registrationId));
             status = approval || (max > 0 && activeCount >= max) ? "PENDING" : "ACTIVE";
@@ -192,29 +196,39 @@ public static class PinResets
 {
     private static string Hash(string normalized) => Database.Sha256Hex("bbtech-usb-pin-reset/1:" + normalized);
 
-    public static async Task<ApiReply> CreateAsync(NpgsqlConnection conn, string registrationId, string by)
+    public const string PinReset = "PIN_RESET";
+    /// <summary>Platform 2.0: authorizes protected technical operations on the desktop (there is no USB PIN).</summary>
+    public const string Technician = "TECHNICIAN";
+
+    public static Task<ApiReply> CreateAsync(NpgsqlConnection conn, string registrationId, string by) => CreateAsync(conn, registrationId, by, PinReset);
+
+    public static async Task<ApiReply> CreateAsync(NpgsqlConnection conn, string registrationId, string by, string purpose)
     {
+        if (purpose is not (PinReset or Technician)) return ApiReply.Error(400, "INVALID_PURPOSE", "Unknown code purpose.");
         if (!UsbRegistrationId.TryParse(registrationId, out var id)) return ApiReply.Error(400, "INVALID_USB_ID", "Not a USB registration id.");
         if (await Sql.ScalarAsync(conn, null, "SELECT 1 FROM usb_devices WHERE registration_id = @r", ("r", id.ToString())) == null)
             return ApiReply.Error(404, "USB_NOT_FOUND", "No USB with that registration id.");
         string code = UsbEnrollment.NewCode();
-        await Sql.ExecAsync(conn, null, "UPDATE usb_pin_resets SET expires_at = now() WHERE registration_id = @r AND used_at IS NULL AND expires_at > now()", ("r", id.ToString()));
-        await Sql.ExecAsync(conn, null, "INSERT INTO usb_pin_resets (code_hash, registration_id, created_by, expires_at) VALUES (@h, @r, @b, now() + interval '30 minutes')",
-            ("h", Hash(UsbEnrollment.Normalize(code))), ("r", id.ToString()), ("b", by ?? ""));
-        await ServerAudit.WriteAsync(conn, null, by, by, "USB_PIN_RESET_CODE_CREATED", id.ToString(), "", "", "30 minutes", null);
+        await Sql.ExecAsync(conn, null, "UPDATE usb_pin_resets SET expires_at = now() WHERE registration_id = @r AND purpose = @p AND used_at IS NULL AND expires_at > now()", ("r", id.ToString()), ("p", purpose));
+        await Sql.ExecAsync(conn, null, "INSERT INTO usb_pin_resets (code_hash, registration_id, created_by, expires_at, purpose) VALUES (@h, @r, @b, now() + interval '30 minutes', @p)",
+            ("h", Hash(UsbEnrollment.Normalize(code))), ("r", id.ToString()), ("b", by ?? ""), ("p", purpose));
+        await ServerAudit.WriteAsync(conn, null, by, by, purpose == Technician ? "USB_TECHNICIAN_CODE_CREATED" : "USB_PIN_RESET_CODE_CREATED", id.ToString(), "", "", "30 minutes", null);
         return ApiReply.Ok(new Dictionary<string, object> { ["registration_id"] = id.ToString(), ["code"] = code, ["expires_in_minutes"] = 30L });
     }
 
-    public static async Task<ApiReply> RedeemAsync(NpgsqlConnection conn, UsbRow usb, string code)
+    public static Task<ApiReply> RedeemAsync(NpgsqlConnection conn, UsbRow usb, string code) => RedeemAsync(conn, usb, code, PinReset);
+
+    public static async Task<ApiReply> RedeemAsync(NpgsqlConnection conn, UsbRow usb, string code, string purpose)
     {
         string normalized = UsbEnrollment.Normalize(code);
         int n = normalized == null ? 0 : await Sql.ExecAsync(conn, null,
-            "UPDATE usb_pin_resets SET used_at = now() WHERE code_hash = @h AND registration_id = @r AND used_at IS NULL AND expires_at > now()",
-            ("h", Hash(normalized)), ("r", usb.RegistrationId));
+            "UPDATE usb_pin_resets SET used_at = now() WHERE code_hash = @h AND registration_id = @r AND purpose = @p AND used_at IS NULL AND expires_at > now()",
+            ("h", Hash(normalized)), ("r", usb.RegistrationId), ("p", purpose));
+        string evt = purpose == Technician ? (n == 1 ? "TECHNICIAN_AUTHORIZED" : "TECHNICIAN_REFUSED") : (n == 1 ? "ADMIN_PIN_RESET_ALLOWED" : "ADMIN_PIN_RESET_REFUSED");
         await Sql.ExecAsync(conn, null, "INSERT INTO usb_events (registration_id, generation, type, actor, detail) VALUES (@r, @g, @t, 'desktop', '')",
-            ("r", usb.RegistrationId), ("g", usb.Generation), ("t", n == 1 ? "ADMIN_PIN_RESET_ALLOWED" : "ADMIN_PIN_RESET_REFUSED"));
-        return n == 1 ? ApiReply.Ok(new Dictionary<string, object> { ["allowed"] = true })
-                      : ApiReply.Error(400, "INVALID_CODE", "This PIN reset code is not valid for this USB, already used or expired.");
+            ("r", usb.RegistrationId), ("g", usb.Generation), ("t", evt));
+        return n == 1 ? ApiReply.Ok(new Dictionary<string, object> { ["allowed"] = true, ["valid_minutes"] = 15L })
+                      : ApiReply.Error(400, "INVALID_CODE", "This code is not valid for this USB, already used or expired.");
     }
 }
 

@@ -154,3 +154,19 @@ Software/QC tests with versions; department mismatch record; light theme.
 | 009 | USB enrollment codes (hash only) and failure log | Additive |
 | 010 | Hub operations: USB sync log, remote configurations (versioned), app releases | Additive |
 | 011 | Departments (workflow, active), installations, USB hardware evidence and hold, PIN reset codes, performer department and override, activation settings | Additive; Delivery department made inactive |
+
+## Platform 2.0 (2026-12-06): website-centric administration
+
+| Requirement | Status | Where |
+|---|---|---|
+| Hub is the only administration system; no desktop admin screens, PIN or key entry | Done | `SettingsWindow` removed; `TechnicianGate.cs`; DECISIONS D30–D31 |
+| Portable USBs; binding optional; USB and computer identities separate | Done | `ActivationPolicy`, `HubActivation.cs`, migration 012; acceptance test |
+| Automatic onboarding with a one-time code; unknown USB cannot self-register | Done | Activation screen; `UsbEnrollment`; acceptance test step 3 |
+| General Testing / Departmental Work start screen, 4 cards per row | Done | `StartViews.cs` (`StartView`) |
+| Hub-configured department checklists | Done | `HubWork.cs`, `HubWorkPages.cs`, `DepartmentChecklist.cs`, `ChecklistView.cs` |
+| Finish attribution with the owner's mismatch wording; General Testing records the performer | Done | `FinishInspection`, `FinishAttribution` |
+| Editable employee ID with preserved history | Done | `users.employee_number`, `employee_ref` |
+| Automatic two-way sync incl. test configuration and Wi-Fi | Done | `PlatformSyncClient` sync pass |
+| Hub pages: General Testing, checklists, inspection history, employee history, server backups, Wi-Fi, storage, technician codes, theme | Done | `HubWorkPages.cs`, `Program.cs` |
+| Black/white themes on desktop and Hub; live theme switching | Done | `Theme.xaml`, `ThemeManager.cs`, `DashboardWeb.cs` |
+| Physical USB/laptop testing, owner visual review | Pending (human) | KNOWN_ISSUES K18 |

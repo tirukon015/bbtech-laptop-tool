@@ -7,18 +7,23 @@ BBTech's **laptop lifecycle, traceability and QC system**. A portable Windows to
 | **Organization** | BBTech |
 | **Lead Developer / System Architect** | Touhidul Islam Rukon ([@tirukon015](https://github.com/tirukon015)) |
 | **Platform** | Windows 10 / Windows 11, x64 |
-| **Version** | 1.6.0 (see [CHANGELOG](CHANGELOG.md)) |
-| **Status** | Implemented end to end and verified by 771 client + 23 server automated tests and a live client → server → PostgreSQL run. Hands-on acceptance on real laptops (all test panels, real installer, activation, 125–175% display scaling) is still to be done: see [docs/AUDIT-2026-11-25.md](docs/AUDIT-2026-11-25.md) |
+| **Version** | 2.0.0 (see [CHANGELOG](CHANGELOG.md)) |
+| **Status** | Implemented end to end and verified by 1098 client + 103 server automated tests, including an end-to-end acceptance scenario (one USB, two laptops, admin changes, revocation) against a real PostgreSQL database. Hands-on acceptance on real laptops and USB sticks is still to be done: see [KNOWN_ISSUES](docs/platform/KNOWN_ISSUES.md) |
 
 ---
 
 ## Purpose
 
 ```text
-USB activated by an administrator → choose department → laptop detected → Hardware tests / Software checks /
-QC → Finish Inspection: "Who performed this inspection?" (Hub employee list) → sealed on the USB →
-automatic backup to the bbtech Inspection Hub with a receipt → ITMS through the Hub's relay
+USB activated once with a code from the bbtech Inspection Hub → works on any compatible computer →
+start screen: General Testing (Hardware / Software-QC) or Departmental Work (Hub-configured) → Finish Inspection:
+"Who performed this inspection?" (Hub employee list) → sealed on the USB → automatic backup with a receipt →
+ITMS through the Hub's relay
 ```
+
+**The bbtech Inspection Hub website is the only administration system** (activations, USBs, employees, departments,
+tests, checklists, Wi-Fi, updates, policies, audit). The desktop app is a simple tool for employees: no
+administration screens, no PIN, no keys or addresses to type.
 
 The tool is not ITMS: ITMS stays the business system and only receives laptops whose final QC decision is PASS.
 
@@ -28,7 +33,7 @@ The tool is not ITMS: ITMS stays the business system and only receives laptops w
 |---|---|---|
 | **Lifecycle** | One permanent record per laptop: Hardware (fail / repair / retest) → Software → QC → ready for E-Commerce → final delivery check; QC returns laptops to the right department; full timeline; stage order enforced on the tool and the server | [LIFECYCLE](docs/LIFECYCLE.md) |
 | **Technical evidence** | Identity, every RAM module, raw NVMe/SMART drive health, battery capacities, GPU, display, network, TPM, Windows/Office state, each with its source; UNKNOWN when not exposed; part replacements tracked; all sent to ITMS | [LIFECYCLE](docs/LIFECYCLE.md#technical-evidence) |
-| **Activation and employees** | Administrator-controlled activation per USB and computer; departments and employees registered only in the Hub; start asks only for the department; the performer is chosen at Finish Inspection with a department-mismatch check; no daily employee PIN or login | [ACTIVATION_AND_IDENTITY](docs/platform/ACTIVATION_AND_IDENTITY.md) · [OPERATOR-MANAGEMENT](docs/OPERATOR-MANAGEMENT.md) · [Technician guide](docs/OPERATOR-GUIDE.md) |
+| **Activation and employees** | One-time enrollment code per USB; portable across computers (binding optional); employees and departments only in the Hub; General Testing for everyone, Departmental Work as context; performer chosen at Finish with a cross-department acknowledgement; Hub technician codes for protected local operations | [USB-ENROLLMENT](docs/platform/USB-ENROLLMENT.md) · [ADMIN-GUIDE](docs/ADMIN-GUIDE.md) · [Technician guide](docs/OPERATOR-GUIDE.md) |
 | **Hardware** | 16 cards (battery, SSD, RAM, display, keyboard, touchpad, mouse, sound, headphone, microphone, camera, USB, Wi-Fi, Bluetooth, physical, other); every run saved with operator, id, device, time; history kept | [TEST-QC](docs/TEST-QC.md) |
 | **Software** | Drivers (no Device Manager), display, keyboard, mouse, scroll, hotkeys, touchpad, audio, microphone, camera; approved installers only (checksum / Microsoft signature); Windows / Office activation status (Microsoft licensing) | [ADMIN-GUIDE](docs/ADMIN-GUIDE.md) |
 | **QC gate** | Latest Hardware + Software results (who, when, missing, failed, skipped); configurable required/optional tests; QC PASS only when everything required passed; decisions permanent | [TEST-QC](docs/TEST-QC.md) |
@@ -47,8 +52,8 @@ The tool is not ITMS: ITMS stays the business system and only receives laptops w
 ## Portable usage
 
 1. Copy `dist\release\BBTech Laptop Tool.exe` to the USB drive (keep the USB's existing `BBTech Data\`). See [docs/INSTALLATION.md](docs/INSTALLATION.md).
-2. An administrator activates the USB with a one-time code from the bbtech Inspection Hub and sets its admin PIN. Afterwards it works offline for the number of days the administrator allows.
-3. Technicians: choose the department → test → Finish Inspection → choose your name. See [docs/OPERATOR-GUIDE.md](docs/OPERATOR-GUIDE.md).
+2. An administrator activates the USB once with a one-time code from the bbtech Inspection Hub. Afterwards it works on any compatible computer, and offline for the number of days the administrator allows. See [docs/platform/USB-ENROLLMENT.md](docs/platform/USB-ENROLLMENT.md).
+3. Employees: General Testing or a department → test → Finish Inspection → choose your name. See [docs/OPERATOR-GUIDE.md](docs/OPERATOR-GUIDE.md).
 
 ## Documentation
 

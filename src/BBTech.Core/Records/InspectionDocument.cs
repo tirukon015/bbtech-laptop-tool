@@ -151,6 +151,10 @@ namespace BBTech.Core.Records
         public string AttributedAt { get; set; }
         /// <summary>The mismatch as decided when the record was made; null = derive from the department names.</summary>
         public bool? ForceMismatch { get; set; }
+        /// <summary>GENERAL or DEPARTMENTAL (platform 2.0+; null in older records).</summary>
+        public string WorkCategory { get; set; }
+        /// <summary>The Hub's permanent employee reference (platform 2.0+), unchanged when the employee ID is edited.</summary>
+        public string EmployeeRef { get; set; }
 
         /// <summary>True when the performing employee is registered in a different department from the inspection's.</summary>
         public bool DepartmentMismatch => ForceMismatch ??
@@ -172,6 +176,8 @@ namespace BBTech.Core.Records
                 m["mismatch_override"] = MismatchOverride;
                 if (AttributedAt != null) m["attributed_at"] = AttributedAt;
             }
+            if (WorkCategory != null) m["work_category"] = WorkCategory;
+            if (EmployeeRef != null) m["employee_ref"] = EmployeeRef;
             return m;
         }
 
@@ -183,6 +189,7 @@ namespace BBTech.Core.Records
             DepartmentCode = CanonicalJson.Str(m, "department_code"),
             MismatchOverride = m.TryGetValue("mismatch_override", out object mo) && mo is bool b && b,
             AttributedAt = CanonicalJson.Str(m, "attributed_at"),
+            WorkCategory = CanonicalJson.Str(m, "work_category"), EmployeeRef = CanonicalJson.Str(m, "employee_ref"),
             ForceMismatch = m.TryGetValue("department_mismatch", out object dm) && dm is bool flag ? flag : (bool?)null,
         };
     }
@@ -335,6 +342,7 @@ namespace BBTech.Core.Records
                 if (Operator.IdentityAssurance != OperatorAttribution.SelfSelected && Operator.IdentityAssurance != OperatorAttribution.SelectedAtFinish)
                     e.Add("Operator identity assurance must be \"" + OperatorAttribution.SelfSelected + "\" or \"" + OperatorAttribution.SelectedAtFinish + "\".");
                 if (Operator.DepartmentMismatch && string.IsNullOrWhiteSpace(Operator.MismatchReason)) e.Add("A department mismatch needs a recorded reason.");
+                if (Operator.WorkCategory != null && !WorkCategory.IsKnown(Operator.WorkCategory)) e.Add("Unknown work category \"" + Operator.WorkCategory + "\".");
             }
 
             if (Laptop == null || Laptop.Identity == null) e.Add("The laptop identity is missing.");

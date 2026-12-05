@@ -28,6 +28,10 @@ namespace BBTech.Core.Records
         public EffectiveConfig ConfigApplied { get; set; }
         /// <summary>A new list of departments and employees was received and saved in this pass.</summary>
         public StaffDirectory DirectoryApplied { get; set; }
+        /// <summary>New test definitions (General Testing and Departmental Work checklists) received and saved in this pass.</summary>
+        public TestDefinitionSet TestDefinitionsApplied { get; set; }
+        /// <summary>New BBTECH Wi-Fi networks from the Hub (the caller keeps them in the encrypted settings).</summary>
+        public WorkplaceWifi WifiReceived { get; set; }
         /// <summary>The Hub refused this computer (not activated yet, or revoked) or this stick (identity changed).</summary>
         public string RefusalCode { get; set; }
         public bool ComputerNotActivated => RefusalCode == "COMPUTER_NOT_ACTIVATED" || RefusalCode == "COMPUTER_REVOKED" || RefusalCode == "COMPUTER_ID_REQUIRED";
@@ -63,6 +67,10 @@ namespace BBTech.Core.Records
         public int OfflineDays { get; set; } = 7;
         /// <summary>The lowest app version the administrator allows ("" = no minimum).</summary>
         public string MinimumVersion { get; set; } = "";
+        /// <summary>The administrator binds USBs to approved computers (otherwise a USB works on any computer).</summary>
+        public bool ComputerApprovalRequired { get; set; }
+        /// <summary>The SHA-256 of the Hub's BBTECH Wi-Fi network list ("" = none).</summary>
+        public string WifiSha256 { get; set; }
     }
 
     /// <summary>
@@ -213,6 +221,8 @@ namespace BBTech.Core.Records
                 DirectorySha256 = b.TryGetValue("directory_sha256", out object ds) ? ds as string : null,
                 OfflineDays = b.TryGetValue("offline_days", out object od) && od is long odl ? (int)Math.Max(0, Math.Min(365, odl)) : 7,
                 MinimumVersion = b.TryGetValue("minimum_version", out object mv) ? mv as string ?? "" : "",
+                ComputerApprovalRequired = b.TryGetValue("computer_approval_required", out object car) && car is bool cab && cab,
+                WifiSha256 = b.TryGetValue("wifi_sha256", out object ws) ? ws as string : null,
             };
         }
 
@@ -333,6 +343,31 @@ namespace BBTech.Core.Records
             try { return StaffDirectory.FromJson(r.Text, expectedSha256); }
             catch (FormatException) { return null; }
         }
+
+        /// <summary>
+        /// Checks a technician authorization code an administrator created for this USB in the Hub (formatting
+        /// preparation, recovery, update install/undo, the local audit log). True when the Hub accepts it (the code
+        /// is then used up). There is no PIN on the USB: the Hub authorizes every protected local operation.
+        /// </summary>
+        public async Task<bool> RedeemAdminAuthorizationAsync(string code, CancellationToken ct = default(CancellationToken))
+        {
+            var r = await SendAsync(HttpMethod.Post, "/v2/usb/admin-authorization", CanonicalJson.Write(new Dictionary<string, object>(StringComparer.Ordinal) { ["code"] = code ?? "" }), ct).ConfigureAwait(false);
+            if (r.Ok) return true;
+            if ((int)r.Status == 400) return false;
+            throw new SyncRefusedException((int)r.Status, r.Error, r.Body != null && r.Body.TryGetValue("error", out object ec) ? ec as string : null);
+        }
+
+        /// <summary>The Hub's BBTECH Wi-Fi networks, accepted only if they match the hash the heartbeat announced.</summary>
+        public async Task<WorkplaceWifi> FetchWifiAsync(string expectedSha256, CancellationToken ct = default(CancellationToken))
+        {
+            var r = await SendAsync(HttpMethod.Get, "/v2/wifi-networks", null, ct).ConfigureAwait(false);
+            if (!r.Ok) return null;
+            try { return WorkplaceWifi.FromJson(r.Text, expectedSha256); }
+            catch (FormatException) { return null; }
+        }
+
+        /// <summary>The hash of the Wi-Fi list the caller already has (set before a sync pass; null = none).</summary>
+        public string KnownWifiSha256 { get; set; }
 
         /// <summary>Checks a PIN reset code an administrator created for this USB. True when the Hub allows the reset (the code is then used up).</summary>
         public async Task<bool> RedeemPinResetAsync(string code, CancellationToken ct = default(CancellationToken))
@@ -462,6 +497,29 @@ namespace BBTech.Core.Records
                         result.Errors.Add("The employee list from the bbtech Inspection Hub could not be verified; the previous one stays in use.");
                         await ReportUsbEventAsync("DIRECTORY_REJECTED", "expected " + result.Heartbeat.DirectorySha256, ct).ConfigureAwait(false);
                     }
+                }
+
+                if (!string.IsNullOrEmpty(result.Heartbeat.TestDefinitionsSha256) && result.Heartbeat.TestDefinitionsSha256 != store.ReadTestDefinitions()?.Sha256)
+                {
+                    var set = await FetchTestDefinitionsAsync(result.Heartbeat.TestDefinitionsSha256, ct).ConfigureAwait(false);
+                    if (set != null)
+                    {
+                        store.WriteTestDefinitions(set);
+                        result.TestDefinitionsApplied = set;
+                        await ReportUsbEventAsync("TEST_DEFINITIONS_APPLIED", "version " + set.Version, ct).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        result.Errors.Add("The test configuration from the bbtech Inspection Hub could not be verified; the previous one stays in use.");
+                        await ReportUsbEventAsync("TEST_DEFINITIONS_REJECTED", "expected " + result.Heartbeat.TestDefinitionsSha256, ct).ConfigureAwait(false);
+                    }
+                }
+
+                if (result.Heartbeat.WifiSha256 != null && result.Heartbeat.WifiSha256 != (KnownWifiSha256 ?? WorkplaceWifi.Empty.Sha256))
+                {
+                    var wifi = await FetchWifiAsync(result.Heartbeat.WifiSha256, ct).ConfigureAwait(false);
+                    if (wifi != null) result.WifiReceived = wifi;
+                    else result.Errors.Add("The Wi-Fi networks from the bbtech Inspection Hub could not be verified; the previous ones stay in use.");
                 }
 
                 var all = store.All(out var damaged);

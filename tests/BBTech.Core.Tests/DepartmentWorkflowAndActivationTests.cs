@@ -34,14 +34,19 @@ namespace BBTech.Core.Tests
         // ------------------------------------------------------------------ department session
 
         [Fact]
-        public void TheSessionIsTheDepartment_WithItsWorkflowPermissionsOnly_AndSurvivesARestart()
+        public void TheSessionIsTheDepartment_AContextNotAPermission_AndSurvivesARestart()
         {
+            // Platform 2.0: every employee may do General Testing and any department's work; the department chosen
+            // is the work's context. Nothing administrative comes with it.
             var s = SettingsStore.Load(FilePath);
             var op = s.StartDepartmentSession("Laptop Service", "Laptop Service", DepartmentWorkflow.Hardware);
             Assert.Equal("dept:Laptop Service", op.OperatorId);
             Assert.True(op.CanAccessHardware);
-            Assert.False(op.CanAccessQc);
+            Assert.True(op.CanAccessQc);
+            Assert.True(op.CanAccessSoftware);
             Assert.False(op.IsAdmin);
+            Assert.False(op.CanViewAudit);
+            Assert.False(s.InGeneralTesting);
             Assert.Equal("Hardware", s.CurrentDepartment);
 
             var reopened = SettingsStore.Load(FilePath);
@@ -146,10 +151,15 @@ namespace BBTech.Core.Tests
         }
 
         [Fact]
-        public void Offline_ANewComputer_OrACopiedStick_NeverInheritsTheConfirmation()
+        public void Offline_ACopiedStick_NeverInheritsTheConfirmation_AndANewComputerOnlyWhenBindingIsOn()
         {
             var at = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
-            Assert.Equal(ActivationState.NeedsConnection, ActivationPolicy.Offline(Confirmed(at), "pc-b", "AAAA-1111", at.AddHours(1), "1.8.0").State);
+            // Portable by default: the confirmed USB keeps working offline on another computer...
+            Assert.Equal(ActivationState.OfflineAllowed, ActivationPolicy.Offline(Confirmed(at), "pc-b", "AAAA-1111", at.AddHours(1), "1.8.0").State);
+            // ...unless the administrator binds USBs to approved computers.
+            var bound = Confirmed(at); bound.BindComputer = true;
+            Assert.Equal(ActivationState.NeedsConnection, ActivationPolicy.Offline(bound, "pc-b", "AAAA-1111", at.AddHours(1), "1.8.0").State);
+            Assert.Equal(ActivationState.OfflineAllowed, ActivationPolicy.Offline(bound, "pc-a", "AAAA-1111", at.AddHours(1), "1.8.0").State);
             Assert.Equal(ActivationState.NeedsConnection, ActivationPolicy.Offline(Confirmed(at), "pc-a", "BBBB-2222", at.AddHours(1), "1.8.0").State);
             Assert.Equal(ActivationState.NeedsConnection, ActivationPolicy.Offline(null, "pc-a", "AAAA-1111", at, "1.8.0").State);
             // A clock moved back is not a way around the limit.

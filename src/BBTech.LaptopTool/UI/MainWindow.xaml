@@ -22,12 +22,17 @@
 
                 <!-- Left Branding -->
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="MenuButton" Style="{StaticResource BaseButton}" Background="Transparent" BorderBrush="{StaticResource CardBorder}"
+                            Padding="9,5" MinHeight="30" Margin="0,0,8,0" Click="Menu_Click" Visibility="Collapsed"
+                            ToolTip="Show or hide the menu" AutomationProperties.Name="Menu">
+                        <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE700;" Foreground="{StaticResource TextPrimary}" FontSize="14" VerticalAlignment="Center" />
+                    </Button>
                     <Button x:Name="BackButton" Style="{StaticResource BaseButton}" Background="Transparent" BorderBrush="{StaticResource CardBorder}"
                             Foreground="{StaticResource TextPrimary}" Padding="10,5" MinHeight="30" Margin="0,0,12,0" Click="Back_Click" Visibility="Collapsed"
                             ToolTip="Return to Start Screen" AutomationProperties.Name="Home">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE72B;" Foreground="{StaticResource TextMuted}" VerticalAlignment="Center" FontSize="11" />
-                            <TextBlock Text="Home" Foreground="{StaticResource TextPrimary}" Margin="6,0,0,0" VerticalAlignment="Center" FontSize="12" />
+                            <TextBlock Text="Start" Foreground="{StaticResource TextPrimary}" Margin="6,0,0,0" VerticalAlignment="Center" FontSize="12" />
                         </StackPanel>
                     </Button>
                     <Image Source="/Assets/Branding/logo-tile-256.png" Width="26" Height="26" RenderOptions.BitmapScalingMode="HighQuality"
@@ -100,23 +105,23 @@
 
                     <!-- Authorized Navigation Links -->
                     <StackPanel x:Name="NavLinksPanel" Grid.Row="0">
-                        <TextBlock Text="WORKBENCH" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMuted}" Margin="10,0,0,10" />
+                        <TextBlock x:Name="NavHeading" Text="GENERAL TESTING" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMuted}" Margin="10,0,0,10" />
                         <Button x:Name="NavHardwareBtn" Style="{StaticResource SidebarNavButton}" Click="NavHardware_Click" Margin="0,2">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE7F4;" FontSize="14" Width="20" VerticalAlignment="Center" Foreground="{StaticResource TextMuted}" />
-                                <TextBlock Text="Hardware" Margin="8,0,0,0" VerticalAlignment="Center" />
+                                <TextBlock Text="Hardware Inspection" Margin="8,0,0,0" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
                         <Button x:Name="NavQcBtn" Style="{StaticResource SidebarNavButton}" Click="NavQc_Click" Margin="0,2">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE9D9;" FontSize="14" Width="20" VerticalAlignment="Center" Foreground="{StaticResource TextMuted}" />
-                                <TextBlock Text="QC Inspection" Margin="8,0,0,0" VerticalAlignment="Center" />
+                                <TextBlock Text="Software/QC Inspection" Margin="8,0,0,0" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
                         <Button x:Name="NavSoftwareBtn" Style="{StaticResource SidebarNavButton}" Click="NavSoftware_Click" Margin="0,2">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE756;" FontSize="14" Width="20" VerticalAlignment="Center" Foreground="{StaticResource TextMuted}" />
-                                <TextBlock Text="Software" Margin="8,0,0,0" VerticalAlignment="Center" />
+                                <TextBlock Text="Software installs" Margin="8,0,0,0" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
                         <Button x:Name="NavEcommerceBtn" Style="{StaticResource SidebarNavButton}" Click="NavEcommerce_Click" Margin="0,2">
@@ -136,16 +141,10 @@
                                 <TextBlock Text="USB &amp; Sync" Margin="8,0,0,0" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
-                        <Button Style="{StaticResource SidebarNavButton}" Click="NavSettings_Click" Margin="0,2">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE713;" FontSize="14" Width="20" VerticalAlignment="Center" Foreground="{StaticResource TextMuted}" />
-                                <TextBlock Text="Settings" Margin="8,0,0,0" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
                         <Button Style="{StaticResource SidebarNavButton}" Click="NavHome_Click" Margin="0,2">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE72B;" FontSize="14" Width="20" VerticalAlignment="Center" Foreground="{StaticResource TextMuted}" />
-                                <TextBlock Text="Exit to Start" Margin="8,0,0,0" VerticalAlignment="Center" />
+                                <TextBlock Text="Start screen" Margin="8,0,0,0" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
                     </StackPanel>

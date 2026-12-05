@@ -20,15 +20,15 @@ namespace BBTech.LaptopTool.UI
 
         public static bool IsDarkActive { get; private set; }
 
-        // Dark palette: same keys as UI/Theme.xaml, contrast checked against the dark card surface.
+        // Dark means black: black background, near-black cards, BBTECH navy/blue accents; contrast checked on #0D0F12.
         private static readonly Dictionary<string, string> DarkPalette = new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            ["BrandColor"] = "#3B82F6", ["BrandDark"] = "#2563EB", ["BrandSoft"] = "#172554", ["TealSoft"] = "#042F2E",
-            ["AppBackground"] = "#0F141A", ["HeaderGradient"] = "#151B23", ["HeaderBackground"] = "#151B23", ["SidebarBackground"] = "#151B23",
-            ["CardBackground"] = "#1A212B", ["CardBorder"] = "#2B3440", ["BorderSubtle"] = "#222A35",
-            ["TextPrimary"] = "#E5E9F0", ["TextSecondary"] = "#CBD5E1", ["TextMuted"] = "#94A3B8",
-            ["PassBrush"] = "#22C55E", ["PassSoft"] = "#0B2E1A", ["FailBrush"] = "#F87171", ["FailSoft"] = "#3B1212",
-            ["WarnBrush"] = "#F59E0B", ["WarnSoft"] = "#3A2A05", ["NeutralBrush"] = "#94A3B8", ["NeutralSoft"] = "#232B36", ["SkipBrush"] = "#94A3B8",
+            ["BrandColor"] = "#5B8CFF", ["BrandDark"] = "#3B6FF0", ["BrandSoft"] = "#0E1A3A", ["Navy"] = "#0B1F44", ["TealSoft"] = "#04201F",
+            ["AppBackground"] = "#000000", ["HeaderGradient"] = "#000000", ["HeaderBackground"] = "#000000", ["SidebarBackground"] = "#000000",
+            ["CardBackground"] = "#0D0F12", ["CardBorder"] = "#262B33", ["BorderSubtle"] = "#16191E",
+            ["TextPrimary"] = "#F3F4F6", ["TextSecondary"] = "#D1D5DB", ["TextMuted"] = "#9CA3AF",
+            ["PassBrush"] = "#22C55E", ["PassSoft"] = "#052E16", ["FailBrush"] = "#F87171", ["FailSoft"] = "#3B0D0D",
+            ["WarnBrush"] = "#F59E0B", ["WarnSoft"] = "#33220A", ["NeutralBrush"] = "#9CA3AF", ["NeutralSoft"] = "#16191E", ["SkipBrush"] = "#9CA3AF",
         };
 
         public static bool WindowsPrefersDark()
@@ -57,25 +57,41 @@ namespace BBTech.LaptopTool.UI
             return x;
         }
 
-        /// <summary>Call once, before the main window is created.</summary>
+        /// <summary>
+        /// Applies Light (white) or Dark (black). Called before the main window is created, and again by
+        /// <see cref="SwitchLive"/>, which then rebuilds the open windows so every component takes the new theme.
+        /// </summary>
         public static void Apply(Application app, string choice)
         {
-            IsDarkActive = false;
-            if (!ResolveDark(choice)) return;
+            bool dark = ResolveDark(choice);
+            if (!dark && !IsDarkActive) return;   // the compiled-in dictionary is the light theme
             try
             {
                 string source;
                 using (var s = typeof(ThemeManager).Assembly.GetManifestResourceStream("theme.Theme.xaml"))
                 {
-                    if (s == null) { AppLog.Warn("Dark theme source not embedded; using light."); return; }
+                    if (s == null) { AppLog.Warn("Theme source not embedded; keeping the current theme."); return; }
                     using (var r = new StreamReader(s)) source = r.ReadToEnd();
                 }
-                var dict = (ResourceDictionary)XamlReader.Parse(DarkXaml(source));
+                var dict = (ResourceDictionary)XamlReader.Parse(dark ? DarkXaml(source) : source);
                 var merged = app.Resources.MergedDictionaries;
                 if (merged.Count > 0) merged[0] = dict; else merged.Add(dict);
-                IsDarkActive = true;
+                IsDarkActive = dark;
             }
-            catch (Exception ex) { AppLog.Warn("Dark theme could not be applied; using light.", ex); }
+            catch (Exception ex) { AppLog.Warn("Theme could not be applied; keeping the current theme.", ex); }
+        }
+
+        /// <summary>Applies a theme now: the main window is rebuilt (its work screen is reopened from the session).</summary>
+        public static void SwitchLive(string choice)
+        {
+            var app = Application.Current;
+            Apply(app, choice);
+            var old = app.MainWindow;
+            var fresh = new MainWindow();
+            app.MainWindow = fresh;
+            fresh.Show();
+            foreach (Window w in app.Windows) if (w != fresh && w.Owner == old) w.Close();
+            old?.Close();
         }
     }
 }

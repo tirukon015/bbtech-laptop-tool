@@ -167,7 +167,7 @@ public static class UsbClientEvents
     {
         "FORMAT_PREPARED", "RECOVERED", "RECORDS_RESTORED", "CLEANUP", "INSTALLED",
         "UPDATE_STAGED", "UPDATE_INSTALLED", "UPDATE_REJECTED", "UPDATE_ROLLED_BACK", "CONFIG_APPLIED",
-        "CONFIG_REJECTED", "DIRECTORY_APPLIED", "DIRECTORY_REJECTED", "ADMIN_PIN_SET", "ADMIN_PIN_CHANGED", "ADMIN_PIN_FAILED", "ADMIN_PIN_LOCKED",
+        "CONFIG_REJECTED", "DIRECTORY_APPLIED", "DIRECTORY_REJECTED", "TEST_DEFINITIONS_APPLIED", "TEST_DEFINITIONS_REJECTED", "WIFI_APPLIED", "TECHNICIAN_UNLOCKED", "USB_STORAGE_LOW", "ADMIN_PIN_SET", "ADMIN_PIN_CHANGED", "ADMIN_PIN_FAILED", "ADMIN_PIN_LOCKED",
         "ADMIN_PIN_RESET", "STORAGE_LOW", "OFFLINE_EXPIRED",
     };
 
@@ -216,11 +216,14 @@ public static class HubQueries
             "operator" => "nullif(i.operator_name, '')",
             "model" => "nullif(trim(i.manufacturer || ' ' || i.model), '')",
             "usb" => "i.usb_registration_id",
+            "work" => "CASE i.work_category WHEN 'GENERAL' THEN 'General Testing' WHEN 'DEPARTMENTAL' THEN 'Departmental Work' ELSE NULL END",
+            "performer_department" => "nullif(i.performer_department, '')",
             _ => throw new ArgumentException("Unknown grouping."),
         };
         return Sql.RowsAsync(conn, null, $@"
             SELECT coalesce({col}, '(not recorded)') AS name, count(*) AS inspections, count(DISTINCT i.laptop_id) AS unique_laptops,
                    count(*) FILTER (WHERE i.mode = 'HARDWARE') AS hardware, count(*) FILTER (WHERE i.mode = 'SOFTWARE_QC') AS software_qc,
+                   count(*) FILTER (WHERE i.mode = 'CHECKLIST') AS checklist, count(*) - count(DISTINCT i.laptop_id) AS repeat_inspections,
                    count(*) FILTER (WHERE i.outcome = 'PASSED') AS passed, count(*) FILTER (WHERE i.outcome = 'FAILED') AS failed,
                    count(*) FILTER (WHERE i.outcome = 'INCOMPLETE') AS incomplete, count(*) FILTER (WHERE i.department_mismatch) AS department_mismatches
             FROM inspections i WHERE {InPeriod}
@@ -284,7 +287,7 @@ public static class HubQueries
 
     public static Task<List<Dictionary<string, object>>> UsersAsync(NpgsqlConnection conn) =>
         Sql.RowsAsync(conn, null, @"
-            SELECT u.user_id, u.name, u.role_code, u.active, (u.deleted_at IS NOT NULL) AS removed,
+            SELECT u.user_id, u.employee_number, u.name, u.role_code, u.active, (u.deleted_at IS NOT NULL) AS removed,
                    coalesce((SELECT string_agg(department_code, ', ' ORDER BY department_code) FROM user_departments d WHERE d.user_id = u.user_id), '') AS departments
             FROM users u ORDER BY u.deleted_at IS NOT NULL, u.name");
 }

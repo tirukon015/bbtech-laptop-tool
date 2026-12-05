@@ -182,7 +182,7 @@ namespace BBTech.LaptopTool.UI.Views
         private void ReviewConflict(QcRepository repo, MatchResult match)
         {
             var owner = Window.GetWindow(this);
-            if (!AdminGate.Unlock(owner)) return;
+            if (!TechnicianGate.Unlock(owner)) return;
             var text = string.Join("\n\n", match.Candidates.Select(d =>
                 "Record: " + d.DisplayName + "  ·  Serial " + (d.SerialNumber ?? "-") + "\nCreated " + DisplayFormat.Date(d.CreatedAt) +
                 (string.IsNullOrEmpty(d.IdentityNote) ? "" : "\nNote: " + d.IdentityNote) + "\n" +

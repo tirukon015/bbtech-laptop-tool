@@ -10,8 +10,10 @@ namespace BBTech.Core.Records
     {
         public const string Hardware = "HARDWARE";
         public const string SoftwareQc = "SOFTWARE_QC";
+        /// <summary>Departmental Work run from a checklist the administrator published in the Hub (platform 2.0).</summary>
+        public const string Checklist = "CHECKLIST";
 
-        public static bool IsKnown(string mode) => mode == Hardware || mode == SoftwareQc;
+        public static bool IsKnown(string mode) => mode == Hardware || mode == SoftwareQc || mode == Checklist;
 
         /// <summary>Hardware department runs Hardware mode; every other department runs Software/QC.</summary>
         public static string ForDepartment(string department) =>

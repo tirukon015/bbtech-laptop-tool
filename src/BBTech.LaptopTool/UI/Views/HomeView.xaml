@@ -120,7 +120,7 @@
                 </Grid.ColumnDefinitions>
                 <TextBlock x:Name="VersionText" Style="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                 <StackPanel Grid.Column="1" Orientation="Horizontal">
-                    <Button Style="{StaticResource LinkButton}" Content="Settings" FontSize="12" Click="Settings_Click" />
+                    <Button Style="{StaticResource LinkButton}" Content="USB &amp; Sync" FontSize="12" Click="Settings_Click" />
                     <TextBlock Text="·" Foreground="{StaticResource TextMuted}" VerticalAlignment="Center" Margin="4,0" />
                     <Button Style="{StaticResource LinkButton}" Content="Exported Files" FontSize="12" Click="Data_Click" />
                     <TextBlock Text="·" Foreground="{StaticResource TextMuted}" VerticalAlignment="Center" Margin="4,0" />

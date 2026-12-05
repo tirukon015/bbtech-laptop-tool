@@ -13,7 +13,9 @@ namespace BBTech.Core.Records
         public const string Software = "SOFTWARE";
         public const string Qc = "QC";
         public const string Ecommerce = "ECOMMERCE";
-        public static readonly string[] All = { Hardware, Software, Qc, Ecommerce };
+        /// <summary>A department whose work is the checklist the administrator publishes for it in the Hub.</summary>
+        public const string Checklist = "CHECKLIST";
+        public static readonly string[] All = { Hardware, Software, Qc, Ecommerce, Checklist };
 
         /// <summary>The desktop view name used by the existing workflow screens.</summary>
         public static string ViewName(string workflow)
@@ -23,11 +25,29 @@ namespace BBTech.Core.Records
                 case Software: return "Software";
                 case Qc: return "QC";
                 case Ecommerce: return "E-Commerce";
+                case Checklist: return "Checklist";
                 default: return "Hardware";
             }
         }
 
         public static bool IsValid(string workflow) => All.Contains((workflow ?? "").ToUpperInvariant());
+    }
+
+    /// <summary>
+    /// The two kinds of work on the start screen. General Testing is open to every employee and has no department;
+    /// Departmental Work runs a department's workflow. Neither restricts who may do it: the department is the work's
+    /// context, recorded for accountability, never a permission.
+    /// </summary>
+    public static class WorkCategory
+    {
+        public const string General = "GENERAL";
+        public const string Departmental = "DEPARTMENTAL";
+        /// <summary>Session code and record department code used for General Testing.</summary>
+        public const string GeneralCode = "GENERAL";
+        public const string GeneralName = "General Testing";
+        public static bool IsKnown(string c) => c == General || c == Departmental;
+        public static DirectoryDepartment GeneralContext() => new DirectoryDepartment { Code = GeneralCode, Name = GeneralName, Workflow = "GENERAL" };
+        public static bool IsGeneral(string departmentCode) => string.Equals(departmentCode, GeneralCode, StringComparison.OrdinalIgnoreCase);
     }
 
     public sealed class DirectoryDepartment
@@ -40,7 +60,10 @@ namespace BBTech.Core.Records
 
     public sealed class DirectoryEmployee
     {
+        /// <summary>The employee ID people see and the administrator may edit.</summary>
         public string EmployeeId { get; set; }
+        /// <summary>The Hub's permanent reference for this employee (unchanged when the employee ID is edited).</summary>
+        public string Ref { get; set; }
         public string Name { get; set; }
         /// <summary>Department codes the employee is registered in (may be several).</summary>
         public List<string> Departments { get; set; } = new List<string>();
@@ -91,7 +114,7 @@ namespace BBTech.Core.Records
                 }).ToList(),
                 ["employees"] = Employees.OrderBy(e => e.EmployeeId, StringComparer.Ordinal).Select(e => (object)new Dictionary<string, object>(StringComparer.Ordinal)
                 {
-                    ["employee_id"] = e.EmployeeId, ["name"] = e.Name,
+                    ["employee_id"] = e.EmployeeId, ["employee_ref"] = e.Ref ?? e.EmployeeId, ["name"] = e.Name,
                     ["departments"] = e.Departments.OrderBy(x => x, StringComparer.Ordinal).Cast<object>().ToList(),
                 }).ToList(),
             };
@@ -130,7 +153,7 @@ namespace BBTech.Core.Records
                 if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(name)) throw new FormatException("An employee has no id or name.");
                 d.Employees.Add(new DirectoryEmployee
                 {
-                    EmployeeId = id, Name = name,
+                    EmployeeId = id, Name = name, Ref = CanonicalJson.Str(x, "employee_ref") ?? id,
                     Departments = ((x.TryGetValue("departments", out object dl) ? dl as List<object> : null) ?? new List<object>()).OfType<string>().ToList(),
                 });
             }
@@ -173,21 +196,25 @@ namespace BBTech.Core.Records
         {
             if (inspectionDepartment == null) throw new InvalidOperationException("Choose the department first.");
             if (employee == null) throw new InvalidOperationException("Choose who performed this inspection.");
-            bool mismatch = !employee.BelongsTo(inspectionDepartment.Code);
+            // General Testing has no department, so there is nothing to mismatch.
+            bool general = Records.WorkCategory.IsGeneral(inspectionDepartment.Code);
+            bool mismatch = !general && !employee.BelongsTo(inspectionDepartment.Code);
             if (mismatch && !proceedAnyway) throw new InvalidOperationException("The employee belongs to a different department.");
             return new FinishAttribution
             {
                 Employee = employee, InspectionDepartment = inspectionDepartment,
                 RegisteredDepartments = directory?.RegisteredDepartmentsText(employee) ?? string.Join(", ", employee.Departments),
                 DepartmentMismatch = mismatch, OverrideAcknowledged = mismatch && proceedAnyway,
-                AttributedAt = RecordTime.Utc(utcNow),
+                AttributedAt = RecordTime.Utc(utcNow), WorkCategory = general ? Records.WorkCategory.General : Records.WorkCategory.Departmental,
             };
         }
+
+        public string WorkCategory { get; set; } = Records.WorkCategory.Departmental;
 
         /// <summary>The record's operator section: department = the inspection department; employee = the performer.</summary>
         public OperatorAttribution ToOperator() => new OperatorAttribution
         {
-            EmployeeId = Employee.EmployeeId, Name = Employee.Name,
+            EmployeeId = Employee.EmployeeId, EmployeeRef = Employee.Ref ?? Employee.EmployeeId, Name = Employee.Name, WorkCategory = WorkCategory,
             Department = InspectionDepartment.Name, DepartmentCode = InspectionDepartment.Code,
             ExpectedDepartment = RegisteredDepartments,
             ForceMismatch = DepartmentMismatch,

@@ -78,7 +78,7 @@
                         <ItemsControl x:Name="WarningsList">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <TextBlock Text="{Binding StringFormat='•  {0}'}" Foreground="#7A4A00" Margin="0,2" />
+                                    <TextBlock Text="{Binding StringFormat='•  {0}'}" Foreground="{StaticResource WarnBrush}" Margin="0,2" />
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
@@ -118,7 +118,7 @@
         </ScrollViewer>
 
         <!-- Progress overlay -->
-        <Border x:Name="Overlay" Background="#88F2F4F8" Visibility="Collapsed">
+        <Border x:Name="Overlay" Background="{StaticResource AppBackground}" Opacity="0.85" Visibility="Collapsed">
             <Border Style="{StaticResource Card}" HorizontalAlignment="Center" VerticalAlignment="Center" Width="420" Padding="28">
                 <StackPanel>
                     <TextBlock Text="Detecting laptop hardware" Style="{StaticResource H2}" />

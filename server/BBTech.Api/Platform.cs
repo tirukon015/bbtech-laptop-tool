@@ -267,6 +267,8 @@ public static class UsbRegistry
             ["computer_activated"] = true,
             ["offline_days"] = long.TryParse(settings.GetValueOrDefault(Installations.OfflineDays), out long od) && od >= 0 ? od : 7L,
             ["minimum_version"] = settings.GetValueOrDefault(Installations.MinimumVersion) ?? "",
+            ["computer_approval_required"] = string.Equals(settings.GetValueOrDefault(Installations.RequireApproval), "true", StringComparison.OrdinalIgnoreCase),
+            ["wifi_sha256"] = (await WifiStore.BuildAsync(conn)).Sha256,
         });
     }
 
@@ -456,16 +458,17 @@ public static class InspectionStore
             @"INSERT INTO inspections (inspection_id, revision, sha256, receipt_id, mode, outcome, department, operator_name, operator_employee_id,
                   department_mismatch, usb_registration_id, usb_generation, workstation_id, laptop_id, identity_method, manufacturer, model, serial_number,
                   started_at, completed_at, local_date, clock_suspect, tool_version, test_definitions_version, itms_request_id, record_json, record, received_at,
-                  performer_department, department_override)
+                  performer_department, department_override, work_category, operator_employee_ref)
               VALUES (@i, @r, @sha, @rc, @mode, @out, @dep, @op, @emp, @mm, @usb, @gen, @ws, @lap, @im, @mf, @mo, @sn,
-                  @st, @ct, (@ct AT TIME ZONE @tz)::date, @cs, @tv, @tdv, @rid, @json, @json::jsonb, @now, @pd, @ov)",
+                  @st, @ct, (@ct AT TIME ZONE @tz)::date, @cs, @tv, @tdv, @rid, @json, @json::jsonb, @now, @pd, @ov, @wc, @eref)",
             ("i", id), ("r", s.Revision), ("sha", s.Sha256), ("rc", receiptId), ("mode", doc.Mode), ("out", doc.Outcome),
             ("dep", doc.Operator.Department ?? ""), ("op", doc.Operator.Name ?? ""), ("emp", doc.Operator.EmployeeId ?? ""), ("mm", doc.Operator.DepartmentMismatch),
             ("usb", usbId), ("gen", (object)usbGeneration), ("ws", ws.Id), ("lap", (object)laptopId), ("im", identity.Method),
             ("mf", doc.Laptop.Manufacturer ?? ""), ("mo", doc.Laptop.Model ?? ""), ("sn", doc.Laptop.SerialNumber ?? ""),
             ("st", started), ("ct", completed), ("tz", tz), ("cs", completed > now.AddHours(24)),
             ("tv", doc.ToolVersion ?? ""), ("tdv", doc.TestDefinitionsVersion), ("rid", Guid.Parse(doc.ItmsRequestId)), ("json", s.RecordJson), ("now", now),
-            ("pd", doc.Operator.ExpectedDepartment ?? ""), ("ov", doc.Operator.MismatchOverride));
+            ("pd", doc.Operator.ExpectedDepartment ?? ""), ("ov", doc.Operator.MismatchOverride),
+            ("wc", doc.Operator.WorkCategory ?? (doc.Mode == InspectionMode.Checklist ? WorkCategory.Departmental : "")), ("eref", doc.Operator.EmployeeRef ?? ""));
 
         foreach (var t in doc.Tests)
             await Sql.ExecAsync(conn, tx, "INSERT INTO inspection_tests (inspection_id, revision, test_id, name, status, mandatory) VALUES (@i, @r, @t, @n, @s, @m)",

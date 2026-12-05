@@ -143,6 +143,24 @@ namespace BBTech.Core.Records
             SafeFile.WriteAllBytesAtomic(Path.Combine(Root, DirectoryFile), Utf8(directory.ToJson()));
         }
 
+        public const string TestDefinitionsFile = "test-definitions.json";
+
+        /// <summary>The Hub's test definitions (General Testing and departmental checklists) as last received, or null.</summary>
+        public TestDefinitionSet ReadTestDefinitions()
+        {
+            string p = Path.Combine(Root, TestDefinitionsFile);
+            try { return File.Exists(p) ? TestDefinitionSet.FromJson(File.ReadAllText(p, Encoding.UTF8)) : null; }
+            catch (IOException) { return null; }
+            catch (FormatException) { return null; }
+            catch (ArgumentException) { return null; }
+        }
+
+        public void WriteTestDefinitions(TestDefinitionSet set)
+        {
+            Directory.CreateDirectory(Root);
+            SafeFile.WriteAllBytesAtomic(Path.Combine(Root, TestDefinitionsFile), Utf8(set.ToJson()));
+        }
+
         // ------------------------------------------------------------------ before formatting
 
         /// <summary>

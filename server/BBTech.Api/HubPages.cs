@@ -10,7 +10,7 @@ namespace BBTech.Api;
 /// updates, employees, audit, settings, formatting and recovery). Server-rendered, no scripts, every value encoded.
 /// Every form carries the session's anti-forgery token.
 /// </summary>
-public static class HubPages
+public static partial class HubPages
 {
     private static string E(object v) => WebUtility.HtmlEncode(v switch
     {
@@ -115,15 +115,18 @@ public static class HubPages
     // ---------------------------------------------------------------- Analytics
 
     public static string Analytics(ReportPeriod p, List<Dictionary<string, object>> hw, List<Dictionary<string, object>> sw,
-        List<Dictionary<string, object>> depts, List<Dictionary<string, object>> ops, List<Dictionary<string, object>> models)
+        List<Dictionary<string, object>> depts, List<Dictionary<string, object>> ops, List<Dictionary<string, object>> models,
+        List<Dictionary<string, object>> work = null, List<Dictionary<string, object>> performerDepts = null)
     {
         var testCols = new[] { ("test_id", "Test"), ("recorded", "Recorded"), ("passed", "Passed"), ("warning", "Warning"), ("failed", "Failed"), ("not_tested", "Not tested"), ("other", "Other") };
-        var groupCols = new[] { ("name", "Name"), ("inspections", "Inspections"), ("unique_laptops", "Unique laptops"), ("hardware", "Hardware"), ("software_qc", "Software/QC"),
-                                ("passed", "Passed"), ("failed", "Failed"), ("incomplete", "Incomplete"), ("department_mismatches", "Dept. mismatch") };
+        var groupCols = new[] { ("name", "Name"), ("inspections", "Inspections"), ("unique_laptops", "Unique laptops"), ("repeat_inspections", "Repeats"), ("hardware", "Hardware"), ("software_qc", "Software/QC"),
+                                ("checklist", "Checklist"), ("passed", "Passed"), ("failed", "Failed"), ("incomplete", "Incomplete"), ("department_mismatches", "Dept. mismatch") };
         return "<h2>Analytics</h2>" + PeriodLinks(p, "/dashboard/analytics") +
             "<p class=\"muted\">Latest revision of each inspection. Unique laptops are counted within each row and do not add up across rows.</p>" +
+            "<h3>General Testing vs Departmental Work</h3>" + Table(work ?? new(), groupCols) +
             "<h3>Hardware tests</h3>" + Table(hw, testCols) + "<h3>Software/QC tests</h3>" + Table(sw, testCols) +
-            "<h3>By department</h3>" + Table(depts, groupCols) +
+            "<h3>By inspection department (work context)</h3>" + Table(depts, groupCols) +
+            "<h3>By the performer's registered department</h3><p class=\"muted\">Where the people who did the work belong; compare with the table above to see cross-department help.</p>" + Table(performerDepts ?? new(), groupCols) +
             "<h3>By employee</h3>" + Table(ops, (k, r) => k == "name" ? "<a href=\"/dashboard/list?figure=total_inspections&period=" + p.Name + PeriodTail(p) + "&operator=" + U((string)r[k]) + "\">" + E(r[k]) + "</a>" : null, groupCols) +
             "<h3>By laptop model</h3>" + Table(models, groupCols);
     }
@@ -223,22 +226,25 @@ public static class HubPages
         List<Dictionary<string, object>> departments, Dictionary<string, object> editing, List<string> editingDepartments)
     {
         var sb = new StringBuilder("<h2>Employees</h2>").Append(Notice(message, good));
-        sb.Append("<p class=\"muted\">Employees are registered only here. The desktop app asks only for the department at start; at Finish Inspection the employee picks their own name from this list. ")
+        sb.Append("<p class=\"muted\">Employees are registered only here. The desktop app never asks who you are at start; at Finish Inspection the employee picks their own name from this list. ")
+          .Append("The department is the work's context, not a permission: every employee may do General Testing and any department's work; cross-department work is recorded. ")
           .Append("Changes reach each USB at its next sync. A disabled employee is no longer offered for new inspections; inspections already made keep their name.</p>");
         sb.Append(Table(users, (k, r) => k switch
         {
             "active" => (bool)r[k] ? "<span class=\"good\">active</span>" : "<span class=\"muted\">disabled</span>",
-            "actions" => "<a href=\"/dashboard/employees?edit=" + U((string)r["user_id"]) + "\">Edit</a> " +
+            "actions" => "<a href=\"/dashboard/employees?edit=" + U((string)r["user_id"]) + "\">Edit</a> · <a href=\"/dashboard/employees/" + U((string)r["user_id"]) + "/history\">History</a> " +
                          Form("/dashboard/employees/" + U((string)r["user_id"]) + "/active", csrf,
                               "<input type=\"hidden\" name=\"active\" value=\"" + ((bool)r["active"] ? "false" : "true") + "\">", (bool)r["active"] ? "Disable" : "Enable"),
             _ => null,
-        }, ("user_id", "Employee id"), ("name", "Name"), ("departments", "Departments"), ("role_code", "Role"), ("active", "Status"), ("actions", "")));
+        }, ("employee_number", "Employee ID"), ("name", "Name"), ("departments", "Departments"), ("role_code", "Role"), ("active", "Status"), ("actions", "")));
         bool edit = editing != null;
         string id = edit ? (string)editing["user_id"] : "";
         sb.Append("<h3>").Append(edit ? "Edit " + E(editing["name"]) : "Register an employee").Append("</h3>");
         var inner = new StringBuilder();
-        inner.Append(edit ? "<input type=\"hidden\" name=\"user_id\" value=\"" + E(id) + "\"><p>Employee id <b>" + E(id) + "</b> (cannot change)</p>"
-                          : Field("user_id", "Employee id", "", "required pattern=\"[A-Za-z0-9._-]{1,64}\""));
+        inner.Append(edit ? "<input type=\"hidden\" name=\"user_id\" value=\"" + E(id) + "\">" +
+                              Field("employee_number", "Employee ID", editing.GetValueOrDefault("employee_number") as string ?? id, "required pattern=\"[A-Za-z0-9._/-]{1,64}\"") +
+                              "<span class=\"muted\">(internal reference " + E(id) + " stays the same, so history follows the employee)</span><br>"
+                          : Field("user_id", "Employee ID", "", "required pattern=\"[A-Za-z0-9._-]{1,64}\""));
         inner.Append(Field("name", "Name", edit ? (string)editing["name"] : "", "required maxlength=\"100\""));
         inner.Append(Select("role", "Role", roles, edit ? (string)editing["role_code"] : "Technician"));
         inner.Append(Select("active", "Status", new[] { "active", "inactive" }, edit && !(bool)editing["active"] ? "inactive" : "active"));
@@ -261,11 +267,12 @@ public static class HubPages
     {
         var sb = new StringBuilder("<h2>Departments</h2>").Append(Notice(message, good));
         sb.Append("<p class=\"muted\">The desktop app starts with \"Choose your department\" and lists the active departments below. Each department opens one workflow ")
-          .Append("(Hardware, Software, QC or E-Commerce); QC tests per department are set on the Configuration page. A department's code never changes because records refer to it.</p>");
+          .Append("(Hardware, Software, QC, E-Commerce, or CHECKLIST: the tasks you publish on the department's Checklist page). ")
+          .Append("Departmental Work on the desktop lists the active departments; any employee may work for any department. A department's code never changes because records refer to it.</p>");
         sb.Append(Table(rows, (k, r) => k switch
         {
             "active" => (bool)r[k] ? "<span class=\"good\">active</span>" : "<span class=\"muted\">inactive</span>",
-            "actions" => "<a href=\"/dashboard/departments?edit=" + U((string)r["code"]) + "\">Edit</a>",
+            "actions" => "<a href=\"/dashboard/departments?edit=" + U((string)r["code"]) + "\">Edit</a> · <a href=\"/dashboard/departments/" + U((string)r["code"]) + "/checklist\">Checklist</a>",
             _ => null,
         }, ("code", "Code"), ("name", "Name"), ("workflow", "Workflow"), ("sort_order", "Order"), ("employees", "Active employees"), ("active", "Status"), ("updated_by", "Changed by"), ("actions", "")));
         bool edit = editing != null;
@@ -302,10 +309,12 @@ public static class HubPages
 
     public static string Activations(string csrf, string message, bool good, List<Dictionary<string, object>> rows, Dictionary<string, string> settings) =>
         "<h2>Application activations</h2>" + Notice(message, good) +
-        "<p class=\"muted\">A USB works only on computers activated for it. The computer that redeemed the USB's enrollment code is activated by that code. " +
-        "When the USB is used on another computer, it appears here as <b>waiting for approval</b> with the same computer reference the app shows; approve it or leave it. " +
+        "<p class=\"muted\">Every computer a registered USB has been used on, with the app version it ran. " +
+        (string.Equals(settings.GetValueOrDefault(Installations.RequireApproval), "true", StringComparison.OrdinalIgnoreCase)
+            ? "<b>Computer approval is ON</b>: a USB works only on computers approved here; a new computer waits for approval (the app shows the same computer reference). "
+            : "<b>Portable</b>: a registered USB works on any compatible computer; each computer is recorded here and can be revoked. Turn on <code>" + Installations.RequireApproval + "</code> in Settings to bind USBs to approved computers. ") +
         "Revoking stops that computer at its next connection. Offline, the app keeps working for " + E(settings.GetValueOrDefault(Installations.OfflineDays) ?? "7") +
-        " day(s) after its last confirmed check; revocation is known only when it reconnects. Policies are on the Settings page.</p>" +
+        " day(s) after its last confirmed check; revocation is known only when it reconnects.</p>" +
         InstallationRows(rows, csrf, true);
 
     /// <summary>Computers and admin PIN reset for one USB (appended to the USB page).</summary>
@@ -323,11 +332,12 @@ public static class HubPages
         sb.Append(hardwareIdentity == null || hardwareIdentity.Count == 0 ? "<p class=\"muted\">Not reported yet.</p>"
             : Table(new[] { hardwareIdentity }, ("manufacturer", "Manufacturer"), ("product", "Product"), ("hardware_serial", "Hardware serial"), ("volume_serial", "Volume serial"), ("size_bytes", "Size (bytes)"), ("file_system", "File system")));
         sb.Append("<p class=\"muted\">Evidence only: hardware serials can be missing or shared, and the volume serial changes when the stick is formatted. The USB id and its credential are what identify it; changes are listed in the events above.</p>");
-        sb.Append("<h3>Admin PIN reset</h3>");
+        sb.Append("<h3>Technician authorization</h3>");
         if (!string.IsNullOrEmpty(pinResetCode))
-            sb.Append("<p class=\"good notice\">PIN reset code: <code class=\"code\">").Append(E(pinResetCode)).Append("</code> valid for 30 minutes, once, for this USB only. It is not shown again.</p>");
-        sb.Append("<p class=\"muted\">If the local admin PIN on this USB is forgotten, create a code and type it in the app (Settings → Forgot PIN). The app needs internet to check it.</p>");
-        sb.Append(Form("/dashboard/usbs/" + U(id) + "/pin-reset", csrf, "", "Create PIN reset code"));
+            sb.Append("<div class=\"code\">Technician code <span class=\"big\">").Append(E(pinResetCode)).Append("</span><br><span class=\"muted\">Valid for 30 minutes, once, for this USB only. It is not shown again.</span></div>");
+        sb.Append("<p class=\"muted\">There is no PIN on the USB. Protected operations in the desktop app (preparing to format, recovery, installing or undoing an update, the local audit log) ask for a one-time code from here. ")
+          .Append("The app checks it online; the unlock lasts 15 minutes on that computer.</p>");
+        sb.Append(Form("/dashboard/usbs/" + U(id) + "/technician-code", csrf, "", "Create technician code"));
         return sb.ToString();
     }
 
@@ -346,14 +356,33 @@ public static class HubPages
         "<tr><th>ITMS relay target</th><td>" + E(string.IsNullOrEmpty(relayEnvironment) ? "not configured" : relayEnvironment) + (relayProblem == null ? "" : " · <span class=\"bad\">" + E(relayProblem) + "</span>") + "</td></tr></table>" +
         "<p class=\"muted\">The ITMS address and key are set in the server's environment file, never here and never on a USB.</p>" +
         "<h3>Switches</h3>" + string.Concat(PlatformSettings.Editable.Select(k =>
-            Form("/dashboard/settings", csrf, "<input type=\"hidden\" name=\"key\" value=\"" + E(k) + "\"><code>" + E(k) + "</code> " + Field("value", "", settings.GetValueOrDefault(k, "")), "Save", "row")));
+            Form("/dashboard/settings", csrf, "<input type=\"hidden\" name=\"key\" value=\"" + E(k) + "\"><code>" + E(k) + "</code> " + Field("value", "", settings.GetValueOrDefault(k, "")), "Save", "row") +
+            (SettingHelp.TryGetValue(k, out var help) ? "<p class=\"muted\">" + E(help) + "</p>" : "")));
+
+    private static readonly Dictionary<string, string> SettingHelp = new(StringComparer.Ordinal)
+    {
+        [Installations.RequireApproval] = "false (default): a registered USB works on any compatible computer and every computer is recorded under Activations. true: binds USBs to computers an administrator approved; a new computer waits for approval, also offline.",
+        [Installations.OfflineDays] = "How many days the app keeps working without reaching the Hub after its last confirmed check (0 = must be online).",
+        [Installations.MinimumVersion] = "Apps older than this version must update before they are used (empty = no minimum).",
+        [Installations.MaxComputers] = "Most computers one USB may be used on (0 = no limit). Extra computers wait for approval.",
+    };
 
     // ---------------------------------------------------------------- Formatting and recovery
 
     public static readonly string[] RecoveryEventTypes =
         { "FORMAT_PREPARED", "RECOVERED", "RECORDS_RESTORED", "CLEANUP", "INSTALLED", "REGISTERED", "REISSUED", "STATUS_ACTIVE", "STATUS_SUSPENDED", "STATUS_LOST", "STATUS_RETIRED", "UPDATE_INSTALLED", "UPDATE_ROLLED_BACK", "UPDATE_REJECTED" };
 
-    public static string Recovery(List<Dictionary<string, object>> events) =>
+    public static string Recovery(List<Dictionary<string, object>> events, List<Dictionary<string, object>> storage = null) =>
+        "<h2>USB storage</h2><p class=\"muted\">The latest report from each USB: free space, records kept on the stick and records not yet backed up. " +
+        "Records without a Hub receipt are never cleaned up automatically; a stick below 10% free is marked.</p>" +
+        Table(storage ?? new(), (k, r) => k switch
+        {
+            "registration_id" => "<a href=\"/dashboard/usbs/" + U((string)r[k]) + "\">" + E(r[k]) + "</a>",
+            "storage_free_bytes" or "storage_total_bytes" => Bytes(r[k]),
+            "free_percent" => r[k] is decimal d ? (d < 10 ? "<span class=\"bad\">" : "") + d.ToString("0", CultureInfo.InvariantCulture) + "%" + (d < 10 ? " low</span>" : "") : "",
+            "pending_records" => r[k] is int n && n > 0 ? "<span class=\"warn\">" + n + "</span>" : E(r[k]),
+            _ => null,
+        }, ("registration_id", "USB"), ("at", "Reported"), ("storage_free_bytes", "Free"), ("storage_total_bytes", "Size"), ("free_percent", "Free %"), ("local_records", "Records on USB"), ("pending_records", "Not backed up")) +
         "<h2>Formatting and recovery history</h2>" +
         "<p class=\"muted\">Reported by the desktop app (format preparation, recovery, records restored from backup, cleanup, installs and updates) and recorded by the Hub (credential reissue, enrollment, status changes).</p>" +
         Table(events, (k, r) => k == "registration_id" ? "<a href=\"/dashboard/usbs/" + U((string)r[k]) + "\">" + E(r[k]) + "</a>" : null,

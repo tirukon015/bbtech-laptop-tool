@@ -103,12 +103,10 @@ namespace BBTech.LaptopTool.UI.Views
 
         private void RenderEnroll(string reference, bool compact = false)
         {
-            if (!compact) Head("Activate this USB", "An administrator activates each BBTECH USB from the bbtech Inspection Hub (USB devices → the USB → Create enrollment code). Employees do not register here.");
-            _body.Children.Add(Ui.Text("bbtech Inspection Hub address", 12, true, "TextMuted"));
+            if (!compact) Head("Activate this USB", "An administrator activates each BBTECH USB once, from the bbtech Inspection Hub (USB devices → Register a USB → enrollment code). Employees do not register here and never enter keys or addresses.");
             string current = SettingsService.Store.EffectiveBbtechApiUrl;
-            var url = new TextBox { Text = string.IsNullOrEmpty(current) ? SettingsStore.InspectionHubSuggestedUrl : current, FontSize = 14, Padding = new Thickness(8, 6, 8, 6) };
-            _body.Children.Add(url);
-            _body.Children.Add(new Border { Height = 10 });
+            var url = new TextBox { Text = string.IsNullOrEmpty(current) ? SettingsStore.InspectionHubSuggestedUrl : current, FontSize = 13, Padding = new Thickness(8, 5, 8, 5) };
+            var advanced = new Expander { Header = "Advanced: Hub address (only for a test Hub)", Content = url, Margin = new Thickness(0, 0, 0, 10), Foreground = Ui.Res("TextMuted") };
             _body.Children.Add(Ui.Text("One-time code from the administrator", 12, true, "TextMuted"));
             var code = new TextBox { FontSize = 20, Padding = new Thickness(8, 6, 8, 6), CharacterCasing = CharacterCasing.Upper, MaxLength = 20, FontFamily = new FontFamily("Consolas") };
             _body.Children.Add(code);
@@ -117,7 +115,9 @@ namespace BBTech.LaptopTool.UI.Views
             _body.Children.Add(status);
             var go = new Button { Content = "Activate", Style = Ui.St("PrimaryButton"), HorizontalAlignment = HorizontalAlignment.Left, MinWidth = 140, Margin = new Thickness(0, 6, 0, 0), IsDefault = true };
             _body.Children.Add(go);
-            _body.Children.Add(Ui.Text("This computer: " + reference + ". The computer used for activation is approved by the code; using the USB on another computer needs the administrator's approval.", 12, false, "TextMuted"));
+            _body.Children.Add(new Border { Height = 10 });
+            _body.Children.Add(advanced);
+            _body.Children.Add(Ui.Text("This computer: " + reference + ". After activation the USB works on any compatible computer (unless the administrator binds USBs to approved computers); every computer it is used on is recorded in the Hub.", 12, false, "TextMuted"));
             go.Click += async (s, e) =>
             {
                 go.IsEnabled = false; status.Text = "Contacting the bbtech Inspection Hub…"; status.Foreground = Ui.Res("TextMuted");
@@ -125,9 +125,7 @@ namespace BBTech.LaptopTool.UI.Views
                 {
                     string message = await Task.Run(() => PlatformRecordService.EnrollAsync(url.Text.Trim(), code.Text.Trim()));
                     AppLog.Info("Activation completed on computer " + reference);
-                    var owner = Window.GetWindow(this);
-                    if (!SettingsService.Store.HasPin) AdminGate.CreateInitialPin(owner);
-                    Dialogs.Info(owner, "Activated", message);
+                    Dialogs.Info(Window.GetWindow(this), "Activated", message);
                     await Recheck(go);
                 }
                 catch (Exception ex)
@@ -148,44 +146,115 @@ namespace BBTech.LaptopTool.UI.Views
         }
     }
 
-    /// <summary>The start screen after activation: "Choose your department". Nobody is asked who they are here.</summary>
-    public sealed class DepartmentSelectView : UserControl
+    /// <summary>
+    /// The start screen after activation: two categories, General Testing and Departmental Work. Nobody is asked who
+    /// they are here; the department is the work's context, not a permission. The person is chosen at Finish.
+    /// </summary>
+    public sealed class StartView : UserControl
     {
         private readonly MainWindow _shell;
 
-        public DepartmentSelectView(MainWindow shell)
+        public StartView(MainWindow shell)
         {
             _shell = shell;
-            var sp = new StackPanel();
-            sp.Children.Add(Ui.Text("Choose your department", 24, true));
-            var dir = PlatformRecordService.Staff;
-            sp.Children.Add(Ui.Text(PlatformRecordService.HasHubDirectory
-                ? "Departments are set by the administrator in the bbtech Inspection Hub."
-                : "Departments from the bbtech Inspection Hub appear after the first sync; until then the standard departments are shown.", 13, false, "TextMuted"));
+            var sp = new StackPanel { Margin = new Thickness(28, 22, 28, 28), MaxWidth = 1100 };
             var act = PlatformRecordService.Activation;
             if (act?.State == ActivationState.OfflineAllowed) sp.Children.Add(Ui.Text(act.Message, 12, false, "WarnBrush"));
-            var grid = new UniformGrid { Columns = dir.Departments.Count > 4 ? 3 : 2, Margin = new Thickness(0, 10, 0, 0) };
+
+            sp.Children.Add(Section("General Testing", "Open to everyone. Hardware checks and Software/QC checks for any laptop."));
+            var general = Grid4();
+            general.Children.Add(Tile("\uE7F4", "Hardware Inspection", "Keyboard, touchpad, display, colours, battery, SSD and Advanced tests", () =>
+            {
+                SettingsService.Store.StartGeneralSession();
+                AppLog.Info("General Testing: Hardware Inspection");
+                _shell.ShowHardwareDashboard();
+            }));
+            general.Children.Add(Tile("\uE9D9", "Software/QC Inspection", "Software checks and the QC decision", () =>
+            {
+                SettingsService.Store.StartGeneralSession();
+                AppLog.Info("General Testing: Software/QC Inspection");
+                _shell.ShowQcDashboard();
+            }));
+            sp.Children.Add(general);
+
+            var dir = PlatformRecordService.Staff;
+            sp.Children.Add(Section("Departmental Work", PlatformRecordService.HasHubDirectory
+                ? "Each department's work as the administrator set it up in the bbtech Inspection Hub. Anyone may work for any department."
+                : "Departments from the bbtech Inspection Hub appear after the first sync; until then the standard departments are shown."));
+            var depts = Grid4();
             foreach (var d in dir.Departments)
             {
-                var label = new StackPanel();
-                label.Children.Add(new TextBlock { Text = d.Name, FontSize = 18, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
-                label.Children.Add(new TextBlock { Text = DepartmentWorkflow.ViewName(d.Workflow) + " workflow", FontSize = 12, Opacity = 0.75 });
-                var b = new Button { Content = label, Style = Ui.St("BaseButton"), MinHeight = 84, Margin = new Thickness(6), HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(16, 10, 16, 10) };
                 var dept = d;
-                b.Click += (s, e) => Choose(dept);
-                grid.Children.Add(b);
+                depts.Children.Add(Tile(Icon(d.Workflow), d.Name, DepartmentWorkflow.ViewName(d.Workflow) + " work", () => Choose(dept)));
             }
-            if (dir.Departments.Count == 0) sp.Children.Add(Ui.Text("No active department is set up. Ask an administrator to add departments in the bbtech Inspection Hub.", 14, false, "FailBrush"));
-            sp.Children.Add(grid);
-            Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = Ui.Card(sp, 760) };
+            if (dir.Departments.Count == 0) sp.Children.Add(Ui.Text("No active department is set up. An administrator adds departments in the bbtech Inspection Hub.", 14, false, "FailBrush"));
+            sp.Children.Add(depts);
+            Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = sp };
+        }
+
+        private static string Icon(string workflow)
+        {
+            switch (workflow)
+            {
+                case DepartmentWorkflow.Software: return "\uE756";
+                case DepartmentWorkflow.Qc: return "\uE9D9";
+                case DepartmentWorkflow.Ecommerce: return "\uE719";
+                case DepartmentWorkflow.Checklist: return "\uE762";
+                default: return "\uE7F4";
+            }
+        }
+
+        private static UIElement Section(string title, string text)
+        {
+            var sp = new StackPanel { Margin = new Thickness(6, 14, 6, 6) };
+            sp.Children.Add(new TextBlock { Text = title, FontSize = 22, FontWeight = FontWeights.SemiBold, Foreground = Ui.Res("TextPrimary") });
+            sp.Children.Add(new TextBlock { Text = text, FontSize = 13, TextWrapping = TextWrapping.Wrap, Foreground = Ui.Res("TextMuted"), Margin = new Thickness(0, 2, 0, 0) });
+            return sp;
+        }
+
+        private static UniformGrid Grid4() => new UniformGrid { Columns = 4, Margin = new Thickness(0, 4, 0, 8) };
+
+        /// <summary>A rounded card with an icon tile; a blue outline shows the hovered or focused (selected) card.</summary>
+        private static Button Tile(string glyph, string title, string sub, Action click)
+        {
+            var icon = new Border
+            {
+                Width = 44, Height = 44, CornerRadius = new CornerRadius(12), Background = Ui.Res("BrandSoft"), HorizontalAlignment = HorizontalAlignment.Left,
+                Child = new TextBlock { Text = glyph, FontFamily = (FontFamily)Application.Current.FindResource("IconFont"), FontSize = 20, Foreground = Ui.Res("Brand"),
+                                        HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+            };
+            var body = new StackPanel();
+            body.Children.Add(icon);
+            body.Children.Add(new TextBlock { Text = title, FontSize = 16, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 2), Foreground = Ui.Res("TextPrimary") });
+            body.Children.Add(new TextBlock { Text = sub, FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = Ui.Res("TextMuted") });
+            var card = new Border { CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(2), BorderBrush = Ui.Res("CardBorder"), Background = Ui.Res("CardBackground"),
+                                    Padding = new Thickness(16), Child = body, MinHeight = 150 };
+            var b = new Button { Content = card, Margin = new Thickness(6), Cursor = Cursors.Hand, Background = Brushes.Transparent, BorderThickness = new Thickness(0), Padding = new Thickness(0),
+                                 HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch, FocusVisualStyle = null,
+                                 Template = BareTemplate() };
+            System.Windows.Automation.AutomationProperties.SetName(b, title);
+            void Mark(bool on) => card.BorderBrush = Ui.Res(on ? "Brand" : "CardBorder");
+            b.MouseEnter += (s, e) => Mark(true);
+            b.MouseLeave += (s, e) => Mark(b.IsKeyboardFocused);
+            b.GotKeyboardFocus += (s, e) => Mark(true);
+            b.LostKeyboardFocus += (s, e) => Mark(b.IsMouseOver);
+            b.Click += (s, e) => { Mark(true); click(); };
+            return b;
+        }
+
+        private static ControlTemplate BareTemplate()
+        {
+            var t = new ControlTemplate(typeof(Button));
+            t.VisualTree = new FrameworkElementFactory(typeof(ContentPresenter));
+            return t;
         }
 
         private void Choose(DirectoryDepartment d)
         {
             var store = SettingsService.Store;
             store.StartDepartmentSession(d.Code, d.Name, d.Workflow);
-            AppLog.Info("Department chosen: " + d.Name + " (" + d.Workflow + ")");
-            _shell.ApplyDepartment(DepartmentWorkflow.ViewName(d.Workflow));
+            AppLog.Info("Departmental Work: " + d.Name + " (" + d.Workflow + ")");
+            _shell.OpenSessionWork();
         }
     }
 
@@ -200,7 +269,7 @@ namespace BBTech.LaptopTool.UI.Views
         {
             var store = SettingsService.Store;
             var dir = PlatformRecordService.Staff;
-            var dept = dir.Department(store.SessionDepartmentCode)
+            var dept = store.InGeneralTesting ? WorkCategory.GeneralContext() : dir.Department(store.SessionDepartmentCode)
                        ?? new DirectoryDepartment { Code = store.SessionDepartmentCode ?? store.CurrentDepartment ?? "Hardware", Name = store.SessionDepartmentName ?? store.CurrentDepartment ?? "Hardware" };
             if (dir.Employees.Count == 0)
             {
@@ -212,12 +281,13 @@ namespace BBTech.LaptopTool.UI.Views
             {
                 var chosen = Pick(owner, dir, dept);
                 if (chosen == null) return null;
-                bool mismatch = !chosen.BelongsTo(dept.Code);
+                bool mismatch = !WorkCategory.IsGeneral(dept.Code) && !chosen.BelongsTo(dept.Code);
                 if (!mismatch) return FinishAttribution.Create(dir, dept, chosen, false, DateTime.UtcNow);
                 string registered = dir.RegisteredDepartmentsText(chosen);
                 int answer = Dialogs.Choice(owner, "Department mismatch", "Department mismatch",
-                    chosen.Name + " is registered in " + (registered.Length == 0 ? "no department" : registered) + ", but this inspection was performed under " + dept.Name + ".\n\n" +
-                    "Go Back to choose another name, or Proceed Anyway to record cross-department work. Proceeding is recorded on the inspection and in the bbtech Inspection Hub.",
+                    "The selected employee belongs to a different department from the department selected for this inspection. Do you want to continue?\n\n" +
+                    chosen.Name + ": " + (registered.Length == 0 ? "no department" : registered) + "\nThis inspection: " + dept.Name + "\n\n" +
+                    "Proceed Anyway records both departments and your acknowledgement on the inspection and in the bbtech Inspection Hub.",
                     "Go Back", "Proceed Anyway");
                 if (answer == 1)
                 {
@@ -239,7 +309,7 @@ namespace BBTech.LaptopTool.UI.Views
             var root = new DockPanel { Margin = new Thickness(22) };
             var top = new StackPanel();
             top.Children.Add(Ui.Text("Who performed this inspection?", 20, true));
-            top.Children.Add(Ui.Text("Department: " + dept.Name + ". Choose your name.", 13, false, "TextMuted"));
+            top.Children.Add(Ui.Text((WorkCategory.IsGeneral(dept.Code) ? "General Testing" : "Department: " + dept.Name) + ". Choose your name.", 13, false, "TextMuted"));
             var search = new TextBox { FontSize = 15, Padding = new Thickness(8, 6, 8, 6), Margin = new Thickness(0, 0, 0, 8), ToolTip = "Type to search" };
             top.Children.Add(search);
             DockPanel.SetDock(top, Dock.Top);
@@ -260,7 +330,7 @@ namespace BBTech.LaptopTool.UI.Views
                 {
                     var row = new StackPanel { Margin = new Thickness(4, 6, 4, 6) };
                     row.Children.Add(new TextBlock { Text = e.Name, FontWeight = FontWeights.SemiBold });
-                    row.Children.Add(new TextBlock { Text = e.EmployeeId + " · " + (e.Departments.Count == 0 ? "no department" : dir.RegisteredDepartmentsText(e)) + (e.BelongsTo(dept.Code) ? "" : "  (other department)"), FontSize = 12, Opacity = 0.75 });
+                    row.Children.Add(new TextBlock { Text = e.EmployeeId + " · " + (e.Departments.Count == 0 ? "no department" : dir.RegisteredDepartmentsText(e)) + (WorkCategory.IsGeneral(dept.Code) || e.BelongsTo(dept.Code) ? "" : "  (other department)"), FontSize = 12, Opacity = 0.75 });
                     list.Items.Add(new ListBoxItem { Content = row, Tag = e });
                 }
             }
