@@ -104,3 +104,19 @@ window sizes; ITMS staging. See [HUMAN_ASSISTANCE.md](HUMAN_ASSISTANCE.md).
 Not done on production by Claude (owner actions): administrator sign-in, registering a real USB, creating an enrollment
 code and activating a physical stick, recording a real inspection. Those flows are covered by server end-to-end tests
 (AcceptanceScenario, UsbSyncEndToEnd) and by the real EXE against a local Hub with a **simulated** USB folder.
+
+### 2.2.0 (2026-12-06): generated employee IDs, shared USBs, automatic sync, Hub layout
+
+| Check | Result | Kind |
+|---|---|---|
+| Desktop/Core tests | 1114 passed | Automated |
+| Server tests | 137 passed (new: RegistrationAndLayoutTests 14, AutomaticSyncTests 11) | Automated, real PostgreSQL |
+| 25 simultaneous employee registrations | 25 distinct BBE IDs | Automated |
+| Desktop sync client vs test Hub: start-up pass, offline start, reconnect with receipt, no duplicate, update offer | passed | Automated (real Hub, unreachable address for offline) |
+| Hub pages in Light/Dark at 1400, 900 and 600 px | grouped navigation, Menu button under 860 px, tables scroll in their box, readable | Local Hub, headless Chrome screenshots |
+| Employee registration through the form (local Hub) | BBE-0001, BBE-0002, BBE-0003 generated and shown in the confirmation | Local Hub |
+| 2.2.0 EXE started from an empty folder | window opened, "Automatic sync every 15 minutes" logged, closed normally | This PC |
+| Production deployment | backup `hub-20261205T201220Z` (checksums OK), v2.2.0 healthy after 1 s, 14 migrations; existing IDs `hubadmin`, `1234` unchanged; BBT-USB-0001 last sync filled from the sync log | Production |
+| Production pages (administrator's own browser session, viewed only) | Employees: no ID field, new navigation; USB devices: no "Assigned to", last sync shown | Production |
+| Production security | `/` 302, sign-in 200, pages signed out 302, wrong password 401, APIs without key 401, foreign host 400, HTTPS 301, direct access 403, relay off, other sites unchanged | Production |
+| Not yet observed on production | registering a new employee through the live form; a 2.2.0 desktop syncing with the live Hub | Owner action |
