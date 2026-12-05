@@ -1,6 +1,7 @@
 using BBTech.Api;
 using BBTech.Api.Data;
 using Microsoft.AspNetCore.Http.Json;
+using BBTech.Core.Records;
 using Npgsql;
 
 // ---------------------------------------------------------------------------------------------
@@ -252,7 +253,122 @@ admin.MapGet("/audit", async (int? limit, Database db) =>
     return Results.Ok(await AdminOps.AuditAsync(conn, Math.Clamp(limit ?? 200, 1, 2000)));
 });
 
+// ---- v2: sealed inspections, registered USBs, versioned test definitions (see docs/platform/API.md)
+var v2 = app.MapGroup("/v2").AddEndpointFilter<WorkstationAuth>();
+
+v2.MapPost("/inspections", async (HttpContext ctx, Database db) =>
+{
+    string body = await V2.ReadBodyAsync(ctx, InspectionStore.MaxEnvelopeBytes);
+    if (body == null) return ApiReply.Error(413, "TOO_LARGE", "The record is larger than the server accepts.").ToResult();
+    return (await InspectionStore.IngestAsync(db, WorkstationAuth.Current(ctx), body)).ToResult();
+});
+v2.MapPost("/inspections/status", async (HttpContext ctx, Database db) =>
+{
+    var body = await V2.ReadObjectAsync(ctx);
+    await using var conn = await db.OpenAsync();
+    return (await InspectionStore.StatusManyAsync(conn, body)).ToResult();
+});
+v2.MapGet("/inspections/{id}", async (string id, Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    return (await InspectionStore.StatusAsync(conn, id)).ToResult();
+});
+v2.MapGet("/inspections/{id}/revisions/{revision:int}/record", async (HttpContext ctx, string id, int revision, Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    return (await InspectionStore.RecordAsync(conn, WorkstationAuth.Current(ctx), id, revision)).ToResult();
+});
+v2.MapPost("/inspections/{id}/revisions/{revision:int}/events", async (HttpContext ctx, string id, int revision, Database db) =>
+{
+    var body = await V2.ReadObjectAsync(ctx);
+    await using var conn = await db.OpenAsync();
+    return (await InspectionStore.AddClientEventsAsync(conn, id, revision, body)).ToResult();
+});
+v2.MapPost("/inspections/{id}/itms", async (HttpContext ctx, string id, Database db) =>
+{
+    var body = await V2.ReadObjectAsync(ctx);
+    await using var conn = await db.OpenAsync();
+    return (await InspectionStore.RequestItmsAsync(conn, id, body?.GetValueOrDefault("requested_by") as string)).ToResult();
+});
+v2.MapPost("/usb/heartbeat", async (HttpContext ctx, Database db) =>
+{
+    var body = await V2.ReadObjectAsync(ctx);
+    await using var conn = await db.OpenAsync();
+    return (await UsbRegistry.HeartbeatAsync(conn, WorkstationAuth.Current(ctx), body)).ToResult();
+});
+v2.MapGet("/usb/inspections", async (HttpContext ctx, int? limit, Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    return (await InspectionStore.ManifestAsync(conn, WorkstationAuth.Current(ctx), Math.Clamp(limit ?? 5000, 1, 20000))).ToResult();
+});
+v2.MapGet("/test-definitions", async (int? version, Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    var set = version == null ? await TestDefinitionStore.CurrentAsync(conn) : await TestDefinitionStore.VersionAsync(conn, version.Value);
+    return set == null ? ApiReply.Error(404, "NOT_FOUND", "No such version.").ToResult() : Results.Text(set.ToJson(), "application/json");
+});
+
+var admin2 = v2.MapGroup("/admin").AddEndpointFilter<AdminAuth>();
+admin2.MapPost("/usb", async (HttpContext ctx, Database db) =>
+{
+    var b = await V2.ReadObjectAsync(ctx) ?? new();
+    await using var conn = await db.OpenAsync();
+    return (await UsbRegistry.RegisterAsync(conn, b.GetValueOrDefault("label") as string, b.GetValueOrDefault("department") as string,
+        b.GetValueOrDefault("assigned_to") as string, b.GetValueOrDefault("notes") as string, AdminAuth.Actor(ctx).UserId)).ToResult();
+});
+admin2.MapPost("/usb/{registrationId}/reissue", async (HttpContext ctx, string registrationId, Database db) =>
+{
+    var b = await V2.ReadObjectAsync(ctx) ?? new();
+    await using var conn = await db.OpenAsync();
+    return (await UsbRegistry.ReissueAsync(conn, registrationId, b.GetValueOrDefault("reason") as string, AdminAuth.Actor(ctx).UserId)).ToResult();
+});
+admin2.MapPost("/usb/{registrationId}/status", async (HttpContext ctx, string registrationId, Database db) =>
+{
+    var b = await V2.ReadObjectAsync(ctx) ?? new();
+    await using var conn = await db.OpenAsync();
+    return (await UsbRegistry.SetStatusAsync(conn, registrationId, b.GetValueOrDefault("status") as string, b.GetValueOrDefault("reason") as string, AdminAuth.Actor(ctx).UserId)).ToResult();
+});
+admin2.MapPut("/usb/{registrationId}", async (HttpContext ctx, string registrationId, Database db) =>
+{
+    var b = await V2.ReadObjectAsync(ctx) ?? new();
+    await using var conn = await db.OpenAsync();
+    return (await UsbRegistry.UpdateAsync(conn, registrationId, b.GetValueOrDefault("label") as string, b.GetValueOrDefault("department") as string,
+        b.GetValueOrDefault("assigned_to") as string, b.GetValueOrDefault("notes") as string, AdminAuth.Actor(ctx).UserId)).ToResult();
+});
+admin2.MapPut("/test-definitions", async (HttpContext ctx, Database db) =>
+{
+    string body = await V2.ReadBodyAsync(ctx, 1024 * 1024);
+    if (body == null) return ApiReply.Error(413, "TOO_LARGE", "Too large.").ToResult();
+    await using var conn = await db.OpenAsync();
+    return (await TestDefinitionStore.PublishAsync(conn, body, AdminAuth.Actor(ctx).UserId)).ToResult();
+});
+
 app.Run();
 return 0;
 
 public partial class Program { }
+
+internal static class V2
+{
+    /// <summary>Reads the request body as UTF-8 text; null when it is larger than <paramref name="maxBytes"/>.</summary>
+    public static async Task<string> ReadBodyAsync(HttpContext ctx, int maxBytes)
+    {
+        using var ms = new MemoryStream();
+        var buffer = new byte[81920];
+        int n;
+        while ((n = await ctx.Request.Body.ReadAsync(buffer)) > 0)
+        {
+            if (ms.Length + n > maxBytes) return null;
+            ms.Write(buffer, 0, n);
+        }
+        return new System.Text.UTF8Encoding(false, false).GetString(ms.ToArray());
+    }
+
+    /// <summary>Reads a small JSON object body; null when the body is empty, too large or not an object.</summary>
+    public static async Task<Dictionary<string, object>> ReadObjectAsync(HttpContext ctx)
+    {
+        string body = await ReadBodyAsync(ctx, 256 * 1024);
+        if (string.IsNullOrWhiteSpace(body)) return null;
+        try { return BBTech.Core.Records.LenientJson.ParseObject(body); } catch (FormatException) { return null; }
+    }
+}

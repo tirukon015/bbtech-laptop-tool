@@ -1,0 +1,542 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using BBTech.Api.Data;
+using BBTech.Core.Records;
+using Npgsql;
+
+namespace BBTech.Api;
+
+/// <summary>A reply of the v2 API: an HTTP status and a JSON object written with sorted, snake_case keys.</summary>
+public sealed record ApiReply(int Status, Dictionary<string, object> Body)
+{
+    public static ApiReply Ok(Dictionary<string, object> body) => new(200, body);
+    public static ApiReply Error(int status, string code, string message) =>
+        new(status, new Dictionary<string, object> { ["error"] = code, ["message"] = message });
+    public IResult ToResult() => Results.Text(CanonicalJson.Write(Body), "application/json", Encoding.UTF8, Status);
+}
+
+internal static class Sql
+{
+    public static NpgsqlCommand Cmd(NpgsqlConnection conn, NpgsqlTransaction tx, string sql, params (string Name, object Value)[] p)
+    {
+        var cmd = new NpgsqlCommand(sql, conn, tx);
+        foreach (var (name, value) in p) cmd.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        return cmd;
+    }
+
+    public static async Task<int> ExecAsync(NpgsqlConnection conn, NpgsqlTransaction tx, string sql, params (string, object)[] p)
+    {
+        await using var cmd = Cmd(conn, tx, sql, p);
+        return await cmd.ExecuteNonQueryAsync();
+    }
+
+    public static async Task<object> ScalarAsync(NpgsqlConnection conn, NpgsqlTransaction tx, string sql, params (string, object)[] p)
+    {
+        await using var cmd = Cmd(conn, tx, sql, p);
+        object v = await cmd.ExecuteScalarAsync();
+        return v is DBNull ? null : v;
+    }
+
+    /// <summary>Runs a query and returns each row as a column-name to value map (DBNull becomes null).</summary>
+    public static async Task<List<Dictionary<string, object>>> RowsAsync(NpgsqlConnection conn, NpgsqlTransaction tx, string sql, params (string, object)[] p)
+    {
+        await using var cmd = Cmd(conn, tx, sql, p);
+        await using var r = await cmd.ExecuteReaderAsync();
+        var rows = new List<Dictionary<string, object>>();
+        while (await r.ReadAsync())
+        {
+            var row = new Dictionary<string, object>(StringComparer.Ordinal);
+            for (int i = 0; i < r.FieldCount; i++) row[r.GetName(i)] = r.IsDBNull(i) ? null : Wire(r.GetValue(i));
+            rows.Add(row);
+        }
+        return rows;
+    }
+
+    /// <summary>Converts a database value to something the canonical JSON writer accepts.</summary>
+    public static object Wire(object v) => v switch
+    {
+        null => null,
+        DateTime d => RecordTime.Utc(d.ToUniversalTime()),
+        DateOnly d => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        Guid g => g.ToString("D"),
+        int i => (long)i,
+        short s => (long)s,
+        long l => l,
+        bool b => b,
+        decimal m => m.ToString(CultureInfo.InvariantCulture),
+        double f => f.ToString("0.####", CultureInfo.InvariantCulture),
+        _ => v.ToString(),
+    };
+}
+
+/// <summary>Non-secret platform switches kept in the database.</summary>
+public static class PlatformSettings
+{
+    public const string RelayEnabled = "itms.relay.enabled";
+    public const string RelayAuto = "itms.relay.auto";
+    public const string RelayAutoModes = "itms.relay.auto_modes";
+    public const string Timezone = "reporting.timezone";
+    public const string RetentionDays = "retention.local.days";
+    public const string RetentionRequireItms = "retention.local.require_itms";
+
+    public static async Task<Dictionary<string, string>> AllAsync(NpgsqlConnection conn, NpgsqlTransaction tx = null)
+    {
+        var rows = await Sql.RowsAsync(conn, tx, "SELECT key, value FROM platform_settings");
+        return rows.ToDictionary(r => (string)r["key"], r => (string)r["value"], StringComparer.Ordinal);
+    }
+
+    public static bool IsTrue(Dictionary<string, string> s, string key) => s.TryGetValue(key, out string v) && string.Equals(v, "true", StringComparison.OrdinalIgnoreCase);
+
+    public static async Task SetAsync(NpgsqlConnection conn, string key, string value, string by) =>
+        await Sql.ExecAsync(conn, null,
+            @"INSERT INTO platform_settings (key, value, updated_by) VALUES (@k, @v, @b)
+              ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()",
+            ("k", key), ("v", value), ("b", by ?? ""));
+}
+
+/// <summary>The registered USB a request was made with, or null for a workstation that is not a USB.</summary>
+public sealed record UsbRow(string RegistrationId, int Generation, string Status, string Label, string Department);
+
+public static class UsbRegistry
+{
+    public static async Task<UsbRow> ForWorkstationAsync(NpgsqlConnection conn, NpgsqlTransaction tx, Guid workstationId)
+    {
+        var rows = await Sql.RowsAsync(conn, tx, "SELECT registration_id, generation, status, label, department FROM usb_devices WHERE workstation_id = @w", ("w", workstationId));
+        return rows.Count == 0 ? null : new UsbRow((string)rows[0]["registration_id"], (int)(long)rows[0]["generation"], (string)rows[0]["status"], (string)rows[0]["label"], (string)rows[0]["department"]);
+    }
+
+    private static string NewKey() => "bbt_" + Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).Replace('+', '-').Replace('/', '_').TrimEnd('=');
+
+    private static async Task<Guid> InsertWorkstationAsync(NpgsqlConnection conn, NpgsqlTransaction tx, string name, string key)
+    {
+        var id = Guid.NewGuid();
+        await Sql.ExecAsync(conn, tx, "INSERT INTO workstations (workstation_id, name, key_hash, is_admin) VALUES (@id, @n, @h, false)",
+            ("id", id), ("n", name), ("h", Database.Sha256Hex(key)));
+        return id;
+    }
+
+    private static Task EventAsync(NpgsqlConnection conn, NpgsqlTransaction tx, string regId, int generation, string type, string actor, string detail) =>
+        Sql.ExecAsync(conn, tx, "INSERT INTO usb_events (registration_id, generation, type, actor, detail) VALUES (@r, @g, @t, @a, @d)",
+            ("r", regId), ("g", generation), ("t", type), ("a", actor ?? ""), ("d", detail ?? ""));
+
+    /// <summary>
+    /// Registers a new USB: allocates the next BBT-USB number and creates its credential. The API key is
+    /// returned once and only its hash is stored.
+    /// </summary>
+    public static async Task<ApiReply> RegisterAsync(NpgsqlConnection conn, string label, string department, string assignedTo, string notes, string by)
+    {
+        await using var tx = await conn.BeginTransactionAsync();
+        int number = (int)(long)await Sql.ScalarAsync(conn, tx, "SELECT nextval('usb_registration_seq')");
+        string regId = UsbRegistrationId.FromNumber(number).ToString();
+        string key = NewKey();
+        Guid ws = await InsertWorkstationAsync(conn, tx, regId + " g1", key);
+        await Sql.ExecAsync(conn, tx,
+            @"INSERT INTO usb_devices (registration_id, number, label, workstation_id, department, assigned_to, notes, registered_by)
+              VALUES (@r, @n, @l, @w, @d, @a, @no, @b)",
+            ("r", regId), ("n", number), ("l", label ?? ""), ("w", ws), ("d", department ?? ""), ("a", assignedTo ?? ""), ("no", notes ?? ""), ("b", by ?? ""));
+        await EventAsync(conn, tx, regId, 1, "REGISTERED", by, label);
+        await ServerAudit.WriteAsync(conn, tx, by, by, "USB_REGISTERED", regId, "", "generation 1", label ?? "", null);
+        await tx.CommitAsync();
+        return ApiReply.Ok(new Dictionary<string, object> { ["registration_id"] = regId, ["generation"] = 1L, ["api_key"] = key, ["workstation_id"] = ws.ToString("D") });
+    }
+
+    /// <summary>
+    /// Starts a new generation of an existing registration (after formatting or replacing the stick).
+    /// The previous credential stops working immediately; the registration id and its history are kept.
+    /// </summary>
+    public static async Task<ApiReply> ReissueAsync(NpgsqlConnection conn, string registrationId, string reason, string by)
+    {
+        if (!UsbRegistrationId.TryParse(registrationId, out var id)) return ApiReply.Error(400, "INVALID_USB_ID", "Not a USB registration id.");
+        await using var tx = await conn.BeginTransactionAsync();
+        var rows = await Sql.RowsAsync(conn, tx, "SELECT generation, workstation_id, status FROM usb_devices WHERE registration_id = @r FOR UPDATE", ("r", id.ToString()));
+        if (rows.Count == 0) { return ApiReply.Error(404, "USB_NOT_FOUND", "No USB with that registration id."); }
+        if ((string)rows[0]["status"] == "RETIRED") return ApiReply.Error(409, "USB_RETIRED", "A retired USB cannot be reissued.");
+        int generation = (int)(long)rows[0]["generation"] + 1;
+        if (rows[0]["workstation_id"] is string oldWs)
+            await Sql.ExecAsync(conn, tx, "UPDATE workstations SET active = false WHERE workstation_id = @w", ("w", Guid.Parse(oldWs)));
+        string key = NewKey();
+        Guid ws = await InsertWorkstationAsync(conn, tx, id + " g" + generation.ToString(CultureInfo.InvariantCulture), key);
+        await Sql.ExecAsync(conn, tx, "UPDATE usb_devices SET generation = @g, workstation_id = @w, status = 'ACTIVE' WHERE registration_id = @r", ("g", generation), ("w", ws), ("r", id.ToString()));
+        await EventAsync(conn, tx, id.ToString(), generation, "REISSUED", by, reason);
+        await ServerAudit.WriteAsync(conn, tx, by, by, "USB_REISSUED", id.ToString(), "generation " + (generation - 1), "generation " + generation, reason ?? "", null);
+        await tx.CommitAsync();
+        return ApiReply.Ok(new Dictionary<string, object> { ["registration_id"] = id.ToString(), ["generation"] = (long)generation, ["api_key"] = key, ["workstation_id"] = ws.ToString("D") });
+    }
+
+    /// <summary>ACTIVE, SUSPENDED, LOST or RETIRED. Anything but ACTIVE blocks uploads; LOST and RETIRED also disable the credential.</summary>
+    public static async Task<ApiReply> SetStatusAsync(NpgsqlConnection conn, string registrationId, string status, string reason, string by)
+    {
+        if (!UsbRegistrationId.TryParse(registrationId, out var id)) return ApiReply.Error(400, "INVALID_USB_ID", "Not a USB registration id.");
+        status = (status ?? "").Trim().ToUpperInvariant();
+        if (status is not ("ACTIVE" or "SUSPENDED" or "LOST" or "RETIRED")) return ApiReply.Error(400, "INVALID_STATUS", "Status must be ACTIVE, SUSPENDED, LOST or RETIRED.");
+        await using var tx = await conn.BeginTransactionAsync();
+        var rows = await Sql.RowsAsync(conn, tx, "SELECT generation, workstation_id, status FROM usb_devices WHERE registration_id = @r FOR UPDATE", ("r", id.ToString()));
+        if (rows.Count == 0) return ApiReply.Error(404, "USB_NOT_FOUND", "No USB with that registration id.");
+        string old = (string)rows[0]["status"];
+        if (old == "RETIRED" && status != "RETIRED") return ApiReply.Error(409, "USB_RETIRED", "A retired USB cannot be reactivated; register a new one.");
+        await Sql.ExecAsync(conn, tx, "UPDATE usb_devices SET status = @s WHERE registration_id = @r", ("s", status), ("r", id.ToString()));
+        if (rows[0]["workstation_id"] is string ws)
+            await Sql.ExecAsync(conn, tx, "UPDATE workstations SET active = @a WHERE workstation_id = @w", ("a", status is "ACTIVE" or "SUSPENDED"), ("w", Guid.Parse(ws)));
+        await EventAsync(conn, tx, id.ToString(), (int)(long)rows[0]["generation"], "STATUS_" + status, by, reason);
+        await ServerAudit.WriteAsync(conn, tx, by, by, "USB_STATUS_CHANGED", id.ToString(), old, status, reason ?? "", null);
+        await tx.CommitAsync();
+        return ApiReply.Ok(new Dictionary<string, object> { ["registration_id"] = id.ToString(), ["status"] = status });
+    }
+
+    public static async Task<ApiReply> UpdateAsync(NpgsqlConnection conn, string registrationId, string label, string department, string assignedTo, string notes, string by)
+    {
+        if (!UsbRegistrationId.TryParse(registrationId, out var id)) return ApiReply.Error(400, "INVALID_USB_ID", "Not a USB registration id.");
+        int n = await Sql.ExecAsync(conn, null,
+            @"UPDATE usb_devices SET label = COALESCE(@l, label), department = COALESCE(@d, department),
+                     assigned_to = COALESCE(@a, assigned_to), notes = COALESCE(@n, notes) WHERE registration_id = @r",
+            ("l", label), ("d", department), ("a", assignedTo), ("n", notes), ("r", id.ToString()));
+        if (n == 0) return ApiReply.Error(404, "USB_NOT_FOUND", "No USB with that registration id.");
+        await ServerAudit.WriteAsync(conn, null, by, by, "USB_UPDATED", id.ToString(), "", "", "", null);
+        return ApiReply.Ok(new Dictionary<string, object> { ["registration_id"] = id.ToString() });
+    }
+
+    /// <summary>The USB reports its state; the reply tells it who it is and what the server expects of it.</summary>
+    public static async Task<ApiReply> HeartbeatAsync(NpgsqlConnection conn, WorkstationIdentity ws, Dictionary<string, object> body)
+    {
+        var usb = await ForWorkstationAsync(conn, null, ws.Id);
+        if (usb == null) return ApiReply.Error(404, "USB_NOT_REGISTERED", "This key does not belong to a registered USB.");
+        long? L(string k) => body != null && body.TryGetValue(k, out object v) && v is long l && l >= 0 ? l : null;
+        string version = body != null && body.TryGetValue("app_version", out object av) && av is string s ? s : "";
+        if (version.Length > 40) version = version.Substring(0, 40);
+        await Sql.ExecAsync(conn, null,
+            @"UPDATE usb_devices SET last_seen_at = now(), app_version = @v, config_version = COALESCE(@c, config_version),
+                     storage_total_bytes = COALESCE(@t, storage_total_bytes), storage_free_bytes = COALESCE(@f, storage_free_bytes),
+                     local_records = COALESCE(@lr, local_records), pending_records = COALESCE(@pr, pending_records)
+              WHERE registration_id = @r",
+            ("v", version), ("c", L("config_version")), ("t", L("storage_total_bytes")), ("f", L("storage_free_bytes")),
+            ("lr", (object)(int?)L("local_records")), ("pr", (object)(int?)L("pending_records")), ("r", usb.RegistrationId));
+        var settings = await PlatformSettings.AllAsync(conn);
+        var defs = await TestDefinitionStore.CurrentAsync(conn);
+        return ApiReply.Ok(new Dictionary<string, object>
+        {
+            ["registration_id"] = usb.RegistrationId, ["generation"] = (long)usb.Generation, ["status"] = usb.Status,
+            ["label"] = usb.Label, ["department"] = usb.Department, ["server_time"] = RecordTime.Utc(DateTime.UtcNow),
+            ["test_definitions_version"] = (long)defs.Version, ["test_definitions_sha256"] = defs.Sha256,
+            ["retention_days"] = long.TryParse(settings.GetValueOrDefault(PlatformSettings.RetentionDays), out long d) ? d : 30L,
+            ["retention_require_itms"] = PlatformSettings.IsTrue(settings, PlatformSettings.RetentionRequireItms),
+            ["itms_relay_enabled"] = PlatformSettings.IsTrue(settings, PlatformSettings.RelayEnabled),
+        });
+    }
+}
+
+/// <summary>Versioned test definitions. Version 1 is the built-in set until an administrator publishes another.</summary>
+public static class TestDefinitionStore
+{
+    public static async Task<TestDefinitionSet> CurrentAsync(NpgsqlConnection conn, NpgsqlTransaction tx = null)
+    {
+        string json = (string)await Sql.ScalarAsync(conn, tx, "SELECT json FROM test_definition_sets ORDER BY version DESC LIMIT 1");
+        return json == null ? TestDefinitionSet.BuiltIn() : TestDefinitionSet.FromJson(json);
+    }
+
+    public static async Task<TestDefinitionSet> VersionAsync(NpgsqlConnection conn, int version)
+    {
+        string json = (string)await Sql.ScalarAsync(conn, null, "SELECT json FROM test_definition_sets WHERE version = @v", ("v", version));
+        if (json != null) return TestDefinitionSet.FromJson(json);
+        var builtIn = TestDefinitionSet.BuiltIn();
+        return version == builtIn.Version ? builtIn : null;
+    }
+
+    /// <summary>Publishes an edited list as the next version. Existing versions are never changed.</summary>
+    public static async Task<ApiReply> PublishAsync(NpgsqlConnection conn, string definitionsJson, string by)
+    {
+        TestDefinitionSet edited;
+        try { edited = TestDefinitionSet.FromJson(definitionsJson); }
+        catch (Exception ex) when (ex is FormatException or ArgumentException) { return ApiReply.Error(400, "INVALID_DEFINITIONS", ex.Message); }
+
+        await using var tx = await conn.BeginTransactionAsync();
+        await Sql.ExecAsync(conn, tx, "SELECT pg_advisory_xact_lock(727002)");
+        var current = await CurrentAsync(conn, tx);
+        if (edited.Version != current.Version)
+            return ApiReply.Error(409, "STALE_VERSION", "The definitions were edited from version " + edited.Version + " but the current version is " + current.Version + ".");
+        TestDefinitionSet next;
+        try { next = current.Publish(edited.Definitions, by, DateTime.UtcNow); }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException) { return ApiReply.Error(422, "REJECTED", ex.Message); }
+        if (next.Sha256 == current.Sha256 || next.Version == current.Version)
+            return ApiReply.Ok(new Dictionary<string, object> { ["version"] = (long)current.Version, ["sha256"] = current.Sha256, ["changed"] = false });
+        // Keep the built-in set as a row too, so every version an inspection can name is stored.
+        if (current.Version == 1)
+            await Sql.ExecAsync(conn, tx, "INSERT INTO test_definition_sets (version, sha256, json, published_by) VALUES (1, @s, @j, 'built-in') ON CONFLICT DO NOTHING", ("s", current.Sha256), ("j", current.ToJson()));
+        await Sql.ExecAsync(conn, tx, "INSERT INTO test_definition_sets (version, sha256, json, published_by) VALUES (@v, @s, @j, @b)",
+            ("v", next.Version), ("s", next.Sha256), ("j", next.ToJson()), ("b", by ?? ""));
+        await ServerAudit.WriteAsync(conn, tx, by, by, "TEST_DEFINITIONS_PUBLISHED", "test_definitions", "version " + current.Version, "version " + next.Version, next.Sha256, null);
+        await tx.CommitAsync();
+        return ApiReply.Ok(new Dictionary<string, object> { ["version"] = (long)next.Version, ["sha256"] = next.Sha256, ["changed"] = true });
+    }
+}
+
+/// <summary>Stores sealed inspections and answers questions about them.</summary>
+public static class InspectionStore
+{
+    public const int MaxEnvelopeBytes = 4 * 1024 * 1024;
+    private static readonly string[] ClientEventTypes =
+        { DeliveryEventType.SavedOnUsb, DeliveryEventType.QrGenerated, DeliveryEventType.JsonExported, DeliveryEventType.LocalCopyCleaned };
+
+    private static Dictionary<string, object> Receipt(string receiptId, SealedInspection s, DateTime storedAt, bool duplicate) => new()
+    {
+        ["receipt_id"] = receiptId, ["inspection_id"] = s.InspectionId.ToString(), ["revision"] = (long)s.Revision,
+        ["sha256"] = s.Sha256, ["stored_at"] = RecordTime.Utc(storedAt.ToUniversalTime()), ["duplicate"] = duplicate,
+    };
+
+    /// <summary>
+    /// Stores one sealed inspection. Idempotent: the same record again returns the original receipt.
+    /// The receipt is issued only after the transaction that stores the record has committed.
+    /// </summary>
+    public static async Task<ApiReply> IngestAsync(Database db, WorkstationIdentity ws, string envelopeJson)
+    {
+        SealedInspection s;
+        InspectionDocument doc;
+        try { s = SealedInspection.Open(envelopeJson); doc = s.Document; }
+        catch (Exception ex) when (ex is FormatException or ArgumentException or InvalidOperationException or InvalidCastException)
+        { return ApiReply.Error(400, "INVALID_RECORD", ex.Message); }
+
+        await using var conn = await db.OpenAsync();
+        await using var tx = await conn.BeginTransactionAsync();
+        Guid id = Guid.Parse(s.InspectionId.ToString());
+        await Sql.ExecAsync(conn, tx, "SELECT pg_advisory_xact_lock(hashtext(@k))", ("k", "inspection:" + id.ToString("D")));
+
+        // The same record again: return the receipt it already has.
+        var existing = await Sql.RowsAsync(conn, tx, "SELECT sha256, receipt_id, received_at FROM inspections WHERE inspection_id = @i AND revision = @r", ("i", id), ("r", s.Revision));
+        if (existing.Count == 1)
+        {
+            if ((string)existing[0]["sha256"] != s.Sha256)
+                return ApiReply.Error(409, "REVISION_CONFLICT", "A different record is already stored as revision " + s.Revision + " of this inspection. A correction must be a new revision.");
+            RecordTime.TryParse((string)existing[0]["received_at"], out DateTime at);
+            return ApiReply.Ok(Receipt((string)existing[0]["receipt_id"], s, at, true));
+        }
+
+        // Which USB may claim this record.
+        var usb = await UsbRegistry.ForWorkstationAsync(conn, tx, ws.Id);
+        if (usb != null && usb.Status != "ACTIVE")
+            return ApiReply.Error(403, "USB_NOT_ACTIVE", "USB " + usb.RegistrationId + " is " + usb.Status + ". Ask an administrator.");
+        string usbId = null; int? usbGeneration = null;
+        if (doc.Usb != null)
+        {
+            usbId = doc.Usb.RegistrationId.ToString(); usbGeneration = doc.Usb.Generation;
+            if (!ws.IsAdmin && (usb == null || usb.RegistrationId != usbId || doc.Usb.Generation > usb.Generation))
+                return ApiReply.Error(403, "USB_MISMATCH", "The record says it was made on " + doc.Usb + ", which is not the USB this key belongs to.");
+            if (await Sql.ScalarAsync(conn, tx, "SELECT 1 FROM usb_devices WHERE registration_id = @r", ("r", usbId)) == null)
+                return ApiReply.Error(422, "USB_UNKNOWN", "USB " + usbId + " is not registered on this server.");
+        }
+
+        if (s.Revision > 1)
+        {
+            string prev = (string)await Sql.ScalarAsync(conn, tx, "SELECT sha256 FROM inspections WHERE inspection_id = @i AND revision = @r", ("i", id), ("r", s.Revision - 1));
+            if (prev == null) return ApiReply.Error(409, "PREVIOUS_REVISION_MISSING", "Revision " + (s.Revision - 1) + " must be uploaded first.");
+            if (prev != doc.SupersedesSha256) return ApiReply.Error(409, "SUPERSEDES_MISMATCH", "This correction does not follow the stored revision " + (s.Revision - 1) + ".");
+        }
+
+        RecordTime.TryParse(doc.StartedAt, out DateTime started);
+        RecordTime.TryParse(doc.CompletedAt, out DateTime completed);
+        var settings = await PlatformSettings.AllAsync(conn, tx);
+        string tz = settings.GetValueOrDefault(PlatformSettings.Timezone, "Asia/Kuala_Lumpur");
+
+        Guid? laptopId = null;
+        var identity = doc.Laptop.Identity;
+        if (identity.IsVerified)
+        {
+            laptopId = (Guid)await Sql.ScalarAsync(conn, tx,
+                @"INSERT INTO laptops (laptop_id, identity_key, identity_method, manufacturer, model, serial_number, first_seen_at, last_seen_at)
+                  VALUES (@id, @k, @m, @mf, @mo, @sn, @t, @t)
+                  ON CONFLICT (identity_key) DO UPDATE SET
+                      first_seen_at = LEAST(laptops.first_seen_at, EXCLUDED.first_seen_at),
+                      last_seen_at = GREATEST(laptops.last_seen_at, EXCLUDED.last_seen_at),
+                      manufacturer = CASE WHEN EXCLUDED.last_seen_at >= laptops.last_seen_at AND EXCLUDED.manufacturer <> '' THEN EXCLUDED.manufacturer ELSE laptops.manufacturer END,
+                      model = CASE WHEN EXCLUDED.last_seen_at >= laptops.last_seen_at AND EXCLUDED.model <> '' THEN EXCLUDED.model ELSE laptops.model END
+                  RETURNING laptop_id",
+                ("id", Guid.NewGuid()), ("k", identity.Key), ("m", identity.Method), ("mf", doc.Laptop.Manufacturer ?? ""), ("mo", doc.Laptop.Model ?? ""),
+                ("sn", doc.Laptop.SerialNumber ?? ""), ("t", completed));
+        }
+
+        await Sql.ExecAsync(conn, tx, "UPDATE inspections SET is_latest = false WHERE inspection_id = @i AND is_latest", ("i", id));
+        string receiptId = "rcpt_" + Guid.NewGuid().ToString("N");
+        var now = DateTime.UtcNow;
+        await Sql.ExecAsync(conn, tx,
+            @"INSERT INTO inspections (inspection_id, revision, sha256, receipt_id, mode, outcome, department, operator_name, operator_employee_id,
+                  department_mismatch, usb_registration_id, usb_generation, workstation_id, laptop_id, identity_method, manufacturer, model, serial_number,
+                  started_at, completed_at, local_date, clock_suspect, tool_version, test_definitions_version, itms_request_id, record_json, record, received_at)
+              VALUES (@i, @r, @sha, @rc, @mode, @out, @dep, @op, @emp, @mm, @usb, @gen, @ws, @lap, @im, @mf, @mo, @sn,
+                  @st, @ct, (@ct AT TIME ZONE @tz)::date, @cs, @tv, @tdv, @rid, @json, @json::jsonb, @now)",
+            ("i", id), ("r", s.Revision), ("sha", s.Sha256), ("rc", receiptId), ("mode", doc.Mode), ("out", doc.Outcome),
+            ("dep", doc.Operator.Department ?? ""), ("op", doc.Operator.Name ?? ""), ("emp", doc.Operator.EmployeeId ?? ""), ("mm", doc.Operator.DepartmentMismatch),
+            ("usb", usbId), ("gen", (object)usbGeneration), ("ws", ws.Id), ("lap", (object)laptopId), ("im", identity.Method),
+            ("mf", doc.Laptop.Manufacturer ?? ""), ("mo", doc.Laptop.Model ?? ""), ("sn", doc.Laptop.SerialNumber ?? ""),
+            ("st", started), ("ct", completed), ("tz", tz), ("cs", completed > now.AddHours(24)),
+            ("tv", doc.ToolVersion ?? ""), ("tdv", doc.TestDefinitionsVersion), ("rid", Guid.Parse(doc.ItmsRequestId)), ("json", s.RecordJson), ("now", now));
+
+        foreach (var t in doc.Tests)
+            await Sql.ExecAsync(conn, tx, "INSERT INTO inspection_tests (inspection_id, revision, test_id, name, status, mandatory) VALUES (@i, @r, @t, @n, @s, @m)",
+                ("i", id), ("r", s.Revision), ("t", t.TestId), ("n", t.Name ?? ""), ("s", t.Status), ("m", t.Mandatory));
+
+        await Sql.ExecAsync(conn, tx,
+            "INSERT INTO inspection_events (inspection_id, revision, type, occurred_at, actor, reference) VALUES (@i, @r, @t, @at, 'server', @ref)",
+            ("i", id), ("r", s.Revision), ("t", DeliveryEventType.BackupVerified), ("at", now), ("ref", receiptId));
+
+        // Queue for ITMS. Only a first revision of an automatically relayed mode is queued; a correction
+        // would create a second ITMS request, so it waits until somebody asks for it.
+        string autoModes = settings.GetValueOrDefault(PlatformSettings.RelayAutoModes, InspectionMode.Hardware);
+        bool auto = PlatformSettings.IsTrue(settings, PlatformSettings.RelayAuto) && s.Revision == 1 &&
+                    autoModes.Split(',').Select(m => m.Trim()).Contains(doc.Mode, StringComparer.OrdinalIgnoreCase);
+        await Sql.ExecAsync(conn, tx, "INSERT INTO itms_outbox (inspection_id, revision, request_id, state) VALUES (@i, @r, @rid, @s)",
+            ("i", id), ("r", s.Revision), ("rid", Guid.Parse(doc.ItmsRequestId)), ("s", auto ? "PENDING" : "HELD"));
+
+        if (usb != null) await Sql.ExecAsync(conn, tx, "UPDATE usb_devices SET last_sync_at = now(), last_seen_at = now() WHERE registration_id = @r", ("r", usb.RegistrationId));
+        await tx.CommitAsync();
+        return new ApiReply(201, Receipt(receiptId, s, now, false));
+    }
+
+    /// <summary>Appends events that happened on the USB (saved, QR shown, JSON exported, local copy cleaned).</summary>
+    public static async Task<ApiReply> AddClientEventsAsync(NpgsqlConnection conn, string inspectionId, int revision, Dictionary<string, object> body)
+    {
+        if (!InspectionId.TryParse(inspectionId, out var iid)) return ApiReply.Error(400, "INVALID_ID", "Not an inspection id.");
+        Guid id = Guid.Parse(iid.ToString());
+        if (await Sql.ScalarAsync(conn, null, "SELECT 1 FROM inspections WHERE inspection_id = @i AND revision = @r", ("i", id), ("r", revision)) == null)
+            return ApiReply.Error(404, "NOT_FOUND", "That inspection revision is not stored on the server.");
+        var events = body == null ? null : CanonicalJson.Arr(body, "events");
+        if (events == null || events.Count > 200) return ApiReply.Error(400, "INVALID_EVENTS", "Send between 0 and 200 events.");
+        long added = 0;
+        foreach (var o in events)
+        {
+            if (o is not Dictionary<string, object> e) return ApiReply.Error(400, "INVALID_EVENTS", "An event must be an object.");
+            string type = e.GetValueOrDefault("type") as string;
+            if (!ClientEventTypes.Contains(type)) return ApiReply.Error(400, "INVALID_EVENTS", "Event type \"" + type + "\" cannot be reported by a client.");
+            if (!RecordTime.TryParse(e.GetValueOrDefault("at") as string, out DateTime at)) return ApiReply.Error(400, "INVALID_EVENTS", "An event has no valid time.");
+            string Clip(string k, int max) { string v = e.GetValueOrDefault(k) as string; return v == null ? null : v.Length > max ? v.Substring(0, max) : v; }
+            added += await Sql.ExecAsync(conn, null,
+                @"INSERT INTO inspection_events (inspection_id, revision, type, occurred_at, actor, reference, detail) VALUES (@i, @r, @t, @at, @a, @ref, @d)
+                  ON CONFLICT (inspection_id, revision, type, occurred_at, actor)
+                      WHERE type IN ('SAVED_ON_USB', 'QR_GENERATED', 'JSON_EXPORTED', 'LOCAL_COPY_CLEANED') DO NOTHING",
+                ("i", id), ("r", revision), ("t", type), ("at", at), ("a", Clip("actor", 120) ?? ""), ("ref", Clip("reference", 200)), ("d", Clip("detail", 500)));
+        }
+        return ApiReply.Ok(new Dictionary<string, object> { ["added"] = added });
+    }
+
+    /// <summary>Rebuilds the delivery ledger of one revision from the stored events and returns its derived status.</summary>
+    public static async Task<Dictionary<string, object>> RevisionStatusAsync(NpgsqlConnection conn, Guid id, Dictionary<string, object> row)
+    {
+        int revision = (int)(long)row["revision"];
+        var events = await Sql.RowsAsync(conn, null,
+            "SELECT type, occurred_at AS at, actor, reference, item_id, path, detail FROM inspection_events WHERE inspection_id = @i AND revision = @r ORDER BY event_id",
+            ("i", id), ("r", revision));
+        var outbox = await Sql.RowsAsync(conn, null,
+            "SELECT state, request_id, request_no, item_id, item_status, path, attempts, last_error, last_attempt_at, requested_by FROM itms_outbox WHERE inspection_id = @i AND revision = @r",
+            ("i", id), ("r", revision));
+        var st = DeliveryStatusFrom(events);
+        var o = outbox.Count == 1 ? outbox[0] : null;
+        return new Dictionary<string, object>
+        {
+            ["revision"] = (long)revision, ["sha256"] = row["sha256"], ["receipt_id"] = row["receipt_id"], ["stored_at"] = row["received_at"],
+            ["is_latest"] = row["is_latest"], ["outcome"] = row["outcome"],
+            ["saved_on_usb"] = st.SavedOnUsb, ["backup"] = st.Backup,
+            ["itms"] = new Dictionary<string, object>
+            {
+                // The outbox is the working state of the relay; the events are its proof. Report the proved state.
+                ["state"] = st.Itms, ["queue_state"] = o?["state"], ["request_id"] = o?["request_id"], ["request_no"] = st.ItmsRequestNo,
+                ["item_id"] = st.ItmsItemId, ["item_status"] = o?["item_status"], ["path"] = st.ItmsPathUsed,
+                ["attempts"] = o?["attempts"] ?? 0L, ["last_error"] = st.ItmsSystemAccepted ? null : o?["last_error"], ["last_attempt_at"] = o?["last_attempt_at"],
+                ["system_accepted"] = st.ItmsSystemAccepted, ["reviewer_decided"] = st.ItmsReviewerDecided,
+            },
+            ["qr_generated"] = (long)st.QrGeneratedCount, ["json_exported"] = (long)st.JsonExportedCount, ["local_copy_cleaned"] = st.LocalCopyCleaned,
+            ["events"] = events.Cast<object>().ToList(),
+        };
+    }
+
+    /// <summary>Derives a status from stored event rows with the same rules the client uses.</summary>
+    public static DeliveryStatus DeliveryStatusFrom(List<Dictionary<string, object>> events)
+    {
+        var map = new Dictionary<string, object>(StringComparer.Ordinal)
+        {
+            ["schema"] = DeliveryLedger.Schema, ["inspection_id"] = Guid.NewGuid().ToString("D"), ["revision"] = 1L,
+            ["record_sha256"] = new string('0', 64), ["itms_request_id"] = "",
+            ["events"] = events.Select(e => (object)e.Where(kv => kv.Value != null).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal)).ToList(),
+        };
+        return DeliveryLedger.FromJson(CanonicalJson.Write(map)).Status();
+    }
+
+    public static async Task<ApiReply> StatusAsync(NpgsqlConnection conn, string inspectionId)
+    {
+        if (!InspectionId.TryParse(inspectionId, out var iid)) return ApiReply.Error(400, "INVALID_ID", "Not an inspection id.");
+        Guid id = Guid.Parse(iid.ToString());
+        var rows = await Sql.RowsAsync(conn, null, "SELECT revision, sha256, receipt_id, received_at, is_latest, outcome FROM inspections WHERE inspection_id = @i ORDER BY revision", ("i", id));
+        if (rows.Count == 0) return ApiReply.Error(404, "NOT_FOUND", "That inspection is not stored on the server.");
+        var revisions = new List<object>();
+        foreach (var row in rows) revisions.Add(await RevisionStatusAsync(conn, id, row));
+        return ApiReply.Ok(new Dictionary<string, object> { ["inspection_id"] = iid.ToString(), ["revisions"] = revisions });
+    }
+
+    /// <summary>Status of many inspections in one call (the USB asks this while syncing). Unknown ids are listed, not errors.</summary>
+    public static async Task<ApiReply> StatusManyAsync(NpgsqlConnection conn, Dictionary<string, object> body)
+    {
+        var ids = body == null ? null : CanonicalJson.Arr(body, "inspection_ids");
+        if (ids == null || ids.Count > 500) return ApiReply.Error(400, "INVALID_REQUEST", "Send between 0 and 500 inspection ids.");
+        var found = new List<object>(); var unknown = new List<object>();
+        foreach (var o in ids)
+        {
+            var reply = await StatusAsync(conn, o as string);
+            if (reply.Status == 200) found.Add(reply.Body); else unknown.Add(o as string ?? "");
+        }
+        return ApiReply.Ok(new Dictionary<string, object> { ["inspections"] = found, ["unknown"] = unknown });
+    }
+
+    /// <summary>
+    /// Returns a stored record as a sealed envelope, for recovery. A USB may read only records made on its own
+    /// registration; an admin workstation may read any.
+    /// </summary>
+    public static async Task<ApiReply> RecordAsync(NpgsqlConnection conn, WorkstationIdentity ws, string inspectionId, int revision)
+    {
+        if (!InspectionId.TryParse(inspectionId, out var iid)) return ApiReply.Error(400, "INVALID_ID", "Not an inspection id.");
+        var rows = await Sql.RowsAsync(conn, null, "SELECT sha256, record_json, usb_registration_id, workstation_id FROM inspections WHERE inspection_id = @i AND revision = @r",
+            ("i", Guid.Parse(iid.ToString())), ("r", revision));
+        if (rows.Count == 0) return ApiReply.Error(404, "NOT_FOUND", "That inspection revision is not stored on the server.");
+        if (!ws.IsAdmin)
+        {
+            var usb = await UsbRegistry.ForWorkstationAsync(conn, null, ws.Id);
+            bool own = (usb != null && usb.RegistrationId == rows[0]["usb_registration_id"] as string) || (rows[0]["workstation_id"] as string) == ws.Id.ToString("D");
+            if (!own) return ApiReply.Error(403, "NOT_YOUR_RECORD", "This record was made on a different USB.");
+        }
+        var record = (Dictionary<string, object>)CanonicalJson.Parse((string)rows[0]["record_json"]);
+        return ApiReply.Ok(new Dictionary<string, object> { ["format"] = SealedInspection.EnvelopeFormat, ["sha256"] = rows[0]["sha256"], ["record"] = record });
+    }
+
+    /// <summary>Everything the server holds for the calling USB, so a formatted USB can see what is safe and what to restore.</summary>
+    public static async Task<ApiReply> ManifestAsync(NpgsqlConnection conn, WorkstationIdentity ws, int limit)
+    {
+        var usb = await UsbRegistry.ForWorkstationAsync(conn, null, ws.Id);
+        if (usb == null) return ApiReply.Error(404, "USB_NOT_REGISTERED", "This key does not belong to a registered USB.");
+        var rows = await Sql.RowsAsync(conn, null,
+            @"SELECT inspection_id, revision, sha256, receipt_id, completed_at, usb_generation AS generation, mode, outcome, manufacturer, model, serial_number, operator_name
+              FROM inspections WHERE usb_registration_id = @u ORDER BY completed_at DESC, revision DESC LIMIT @l",
+            ("u", usb.RegistrationId), ("l", limit));
+        long total = (long)await Sql.ScalarAsync(conn, null, "SELECT count(*) FROM inspections WHERE usb_registration_id = @u", ("u", usb.RegistrationId));
+        return ApiReply.Ok(new Dictionary<string, object> { ["registration_id"] = usb.RegistrationId, ["generation"] = (long)usb.Generation, ["total"] = total, ["records"] = rows.Cast<object>().ToList() });
+    }
+
+    /// <summary>Somebody pressed "Send to ITMS": move a held or failed entry back into the relay queue.</summary>
+    public static async Task<ApiReply> RequestItmsAsync(NpgsqlConnection conn, string inspectionId, string requestedBy)
+    {
+        if (!InspectionId.TryParse(inspectionId, out var iid)) return ApiReply.Error(400, "INVALID_ID", "Not an inspection id.");
+        Guid id = Guid.Parse(iid.ToString());
+        var rows = await Sql.RowsAsync(conn, null,
+            @"SELECT o.revision, o.state FROM itms_outbox o JOIN inspections i USING (inspection_id, revision)
+              WHERE o.inspection_id = @i AND i.is_latest", ("i", id));
+        if (rows.Count == 0) return ApiReply.Error(404, "NOT_FOUND", "That inspection is not stored on the server. Sync it first.");
+        string state = (string)rows[0]["state"];
+        bool requeued = state is "HELD" or "FAILED" or "UNCONFIRMED";
+        if (requeued)
+            await Sql.ExecAsync(conn, null,
+                @"UPDATE itms_outbox SET state = CASE WHEN state = 'UNCONFIRMED' THEN state ELSE 'PENDING' END, path = 'RELAY_ON_REQUEST',
+                         requested_by = @b, next_attempt_at = now(), updated_at = now() WHERE inspection_id = @i AND revision = @r",
+                ("b", requestedBy ?? ""), ("i", id), ("r", (int)(long)rows[0]["revision"]));
+        var settings = await PlatformSettings.AllAsync(conn);
+        return new ApiReply(202, new Dictionary<string, object>
+        {
+            ["inspection_id"] = iid.ToString(), ["revision"] = rows[0]["revision"], ["queued"] = requeued, ["previous_state"] = state,
+            ["relay_enabled"] = PlatformSettings.IsTrue(settings, PlatformSettings.RelayEnabled),
+        });
+    }
+}
