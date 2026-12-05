@@ -169,7 +169,9 @@ namespace BBTech.Core.Settings
         [DataMember] public string AdminPinHash { get; set; }
         [DataMember] public int AdminPinIterations { get; set; }
         [DataMember] public List<WifiNetwork> WifiNetworks { get; set; } = new List<WifiNetwork>();
+        /// <summary>Obsolete: written by versions before 2.0; cleared on load (ITMS is reached through the BBTech server).</summary>
         [DataMember] public string ItmsBaseUrl { get; set; }
+        /// <summary>Obsolete: written by versions before 2.0; cleared on load. Never use.</summary>
         [DataMember] public string ItmsApiKey { get; set; }
         /// <summary>Central BBTech API (sync, master data). Separate from ITMS. Empty = sync disabled.</summary>
         [DataMember] public string BbtechApiBaseUrl { get; set; }
@@ -640,19 +642,21 @@ namespace BBTech.Core.Settings
         }
 
         // ---------------- ITMS Integration ----------------
+        // ITMS is reached only through the BBTech server's relay (decision D3). No ITMS address or key is kept on
+        // a USB or read from the laptop's environment; the old fields are kept only so older files still load.
 
-        public string EffectiveItmsUrl =>
-            !string.IsNullOrWhiteSpace(Settings.ItmsBaseUrl)
-                ? Settings.ItmsBaseUrl.TrimEnd('/')
-                : (Environment.GetEnvironmentVariable("ITMS_URL") ?? "").TrimEnd('/');
-
-        public string EffectiveItmsApiKey =>
-            !string.IsNullOrWhiteSpace(Settings.ItmsApiKey)
-                ? Settings.ItmsApiKey.Trim()
-                : (Environment.GetEnvironmentVariable("ITMS_API_KEY") ?? "").Trim();
-
-        public bool IsItmsConfigured =>
-            !string.IsNullOrWhiteSpace(EffectiveItmsUrl) && !string.IsNullOrWhiteSpace(EffectiveItmsApiKey);
+        /// <summary>
+        /// Removes an ITMS address and key left on this USB by an older version. Returns true when something was
+        /// removed (the caller logs it). The key is not logged or returned.
+        /// </summary>
+        public bool RemoveStoredItmsCredential()
+        {
+            if (string.IsNullOrEmpty(Settings.ItmsApiKey) && string.IsNullOrEmpty(Settings.ItmsBaseUrl)) return false;
+            Settings.ItmsApiKey = null;
+            Settings.ItmsBaseUrl = null;
+            Save();
+            return true;
+        }
 
         /// <summary>
         /// Server-authoritative operator list: replaces the local operators with the server's (same ids),
@@ -728,11 +732,5 @@ namespace BBTech.Core.Settings
             Save();
         }
 
-        public void SetItmsConfig(string url, string apiKey)
-        {
-            Settings.ItmsBaseUrl = (url ?? "").Trim().TrimEnd('/');
-            Settings.ItmsApiKey = (apiKey ?? "").Trim();
-            Save();
-        }
     }
 }

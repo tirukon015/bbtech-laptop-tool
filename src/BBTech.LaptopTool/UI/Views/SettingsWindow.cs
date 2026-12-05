@@ -390,49 +390,18 @@ namespace BBTech.LaptopTool.UI.Views
             Try(() => { S.SetPin(p1); AppLog.Info("Admin PIN changed"); Dialogs.Info(this, "Admin PIN", "The admin PIN was changed."); });
         }
 
+        /// <summary>ITMS is reached only through the BBTech server; nothing about ITMS is configured on a USB.</summary>
         private UIElement ItmsPage()
         {
             var sp = new StackPanel { Margin = new Thickness(16) };
             sp.Children.Add(new TextBlock
             {
-                Text = "Configure the Inventory Management System (ITMS) endpoint and API key. " +
-                       "These settings are stored encrypted on this USB and enable one-click direct submission from DETECT.\n\n" +
-                       "If not set here, the tool falls back to ITMS_URL and ITMS_API_KEY environment variables.",
-                TextWrapping = TextWrapping.Wrap,
-                Foreground = Res("TextMuted"),
-                Margin = new Thickness(0, 0, 0, 16)
+                Text = "Inspections are sent to ITMS by the BBTech server, never directly from this laptop. " +
+                       "No ITMS address or key is stored on this USB. \"Send to ITMS\" asks the server to send a saved inspection; " +
+                       "each inspection shows whether ITMS has confirmed it.\n\n" +
+                       "The ITMS connection is configured by an administrator on the BBTech server.",
+                TextWrapping = TextWrapping.Wrap, Foreground = Res("TextMuted"),
             });
-
-            var urlLabel = new TextBlock { Text = "ITMS Server URL (e.g. https://itms.bbtech.com.my or http://localhost:8000)", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4) };
-            var urlBox = new TextBox { Text = S.Settings.ItmsBaseUrl ?? "", Margin = new Thickness(0, 0, 0, 12), Padding = new Thickness(6, 4, 6, 4), FontSize = 13 };
-
-            var keyLabel = new TextBlock { Text = "ITMS API Key", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4) };
-            var keyBox = new PasswordBox { Password = S.Settings.ItmsApiKey ?? "", Margin = new Thickness(0, 0, 0, 16), Padding = new Thickness(6, 4, 6, 4), FontSize = 13 };
-
-            var statusText = new TextBlock
-            {
-                Text = S.IsItmsConfigured ? "Status: Configured (" + S.EffectiveItmsUrl + ")" : "Status: Not configured",
-                Foreground = S.IsItmsConfigured ? Res("PassBrush") : Res("NeutralBrush"),
-                FontWeight = FontWeights.SemiBold,
-                Margin = new Thickness(0, 0, 0, 16)
-            };
-
-            var saveBtn = new Button { Content = "Save ITMS Configuration", Style = St("PrimaryButton"), HorizontalAlignment = HorizontalAlignment.Left };
-            saveBtn.Click += (s, e) =>
-            {
-                S.SetItmsConfig(urlBox.Text, keyBox.Password);
-                statusText.Text = S.IsItmsConfigured ? "Status: Configured (" + S.EffectiveItmsUrl + ")" : "Status: Not configured";
-                statusText.Foreground = S.IsItmsConfigured ? Res("PassBrush") : Res("NeutralBrush");
-                MessageBox.Show("ITMS settings saved successfully to encrypted USB storage.", "Settings", MessageBoxButton.OK, MessageBoxImage.Information);
-            };
-
-            sp.Children.Add(urlLabel);
-            sp.Children.Add(urlBox);
-            sp.Children.Add(keyLabel);
-            sp.Children.Add(keyBox);
-            sp.Children.Add(statusText);
-            sp.Children.Add(saveBtn);
-
             return new ScrollViewer { Content = sp, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         }
 
