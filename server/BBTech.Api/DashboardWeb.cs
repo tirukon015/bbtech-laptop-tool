@@ -163,7 +163,7 @@ input,button{font:inherit;padding:6px 10px;border:1px solid var(--line);border-r
         ("/dashboard", "Overview"), ("/dashboard/usbs", "USB devices"), ("/dashboard/list?figure=total_inspections", "Inspections"),
         ("/dashboard/list?figure=unique_laptops", "Laptops"), ("/dashboard/analytics", "Analytics"), ("/dashboard/sync", "Sync &amp; backup"),
         ("/dashboard/itms", "ITMS"), ("/dashboard/recovery", "Formatting &amp; recovery"), ("/dashboard/config", "Configuration"),
-        ("/dashboard/updates", "Updates"), ("/dashboard/employees", "Employees"), ("/dashboard/audit", "Audit"), ("/dashboard/settings", "Settings"),
+        ("/dashboard/updates", "Updates"), ("/dashboard/activations", "Activations"), ("/dashboard/departments", "Departments"), ("/dashboard/employees", "Employees"), ("/dashboard/audit", "Audit"), ("/dashboard/settings", "Settings"),
     };
 
     public static IResult Page(string title, string body, ServerUser user = null, int status = 200)

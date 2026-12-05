@@ -2,6 +2,7 @@ using BBTech.Api;
 using BBTech.Api.Data;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using BBTech.Core.Records;
 using Npgsql;
 using Xunit;
 
@@ -55,6 +56,11 @@ public sealed class ApiFixture : IAsyncLifetime
         });
         _ = Factory.Server; // starts the app: migrations run here
         Db = new Database(ConnectionString);
+        // Computer activation: tests run as one labelled test computer, auto-activated unless a test turns approval on.
+        PlatformSyncClient.DefaultComputer ??= TestComputer;
+        await using (var pc = await Db.OpenAsync())
+        await using (var cmd = new NpgsqlCommand("UPDATE platform_settings SET value = 'false' WHERE key = 'activation.require_computer_approval'", pc))
+            await cmd.ExecuteNonQueryAsync();
 
         Guid wsId;
         (wsId, WorkstationKey) = await Db.CreateWorkstationAsync("USB-01", isAdmin: false);
@@ -76,9 +82,13 @@ public sealed class ApiFixture : IAsyncLifetime
         }
     }
 
-    public HttpClient Client(string key = null, string actor = null)
+    /// <summary>The labelled test-only computer every test client identifies as.</summary>
+    public static readonly ComputerIdentity TestComputer = ComputerIdentity.ForTests("fixture");
+
+    public HttpClient Client(string key = null, string actor = null, ComputerIdentity computer = null)
     {
         var http = Factory.CreateClient();
+        http.DefaultRequestHeaders.Add(PlatformSyncClient.ComputerHeader, (computer ?? TestComputer).Id);
         if (key != null) http.DefaultRequestHeaders.Add("X-BBTech-Api-Key", key);
         if (actor != null) http.DefaultRequestHeaders.Add("X-BBTech-Actor", actor);
         return http;

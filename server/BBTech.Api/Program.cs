@@ -285,12 +285,13 @@ app.MapPost("/v2/usb/enroll", async (HttpContext ctx, Database db) =>
 {
     var b = await V2.ReadObjectAsync(ctx) ?? new();
     await using var conn = await db.OpenAsync();
-    var reply = await UsbEnrollment.RedeemAsync(conn, b.GetValueOrDefault("code") as string, V2.ClientAddress(ctx), b.GetValueOrDefault("app_version") as string);
+    var reply = await UsbEnrollment.RedeemAsync(conn, b.GetValueOrDefault("code") as string, V2.ClientAddress(ctx), b.GetValueOrDefault("app_version") as string,
+        b.GetValueOrDefault("computer_id") as string, b.GetValueOrDefault("computer_name") as string, b.GetValueOrDefault("computer_model") as string);
     ctx.Response.Headers["Cache-Control"] = "no-store";
     return reply.ToResult();
 });
 
-var v2 = app.MapGroup("/v2").AddEndpointFilter<WorkstationAuth>();
+var v2 = app.MapGroup("/v2").AddEndpointFilter<WorkstationAuth>().AddEndpointFilter<InstallationGate>();
 
 v2.MapPost("/inspections", async (HttpContext ctx, Database db) =>
 {
@@ -344,6 +345,21 @@ v2.MapGet("/test-definitions", async (int? version, Database db) =>
     return set == null ? ApiReply.Error(404, "NOT_FOUND", "No such version.").ToResult() : Results.Text(set.ToJson(), "application/json");
 });
 
+v2.MapGet("/directory", async (HttpContext ctx, Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    var d = await StaffDirectoryStore.BuildAsync(conn);
+    ctx.Response.Headers["X-BBTech-Sha256"] = d.Sha256;
+    return Results.Text(d.ToJson(), "application/json", System.Text.Encoding.UTF8);
+});
+v2.MapPost("/usb/pin-reset", async (HttpContext ctx, Database db) =>
+{
+    var b = await V2.ReadObjectAsync(ctx) ?? new();
+    await using var conn = await db.OpenAsync();
+    var usb = await UsbRegistry.ForWorkstationAsync(conn, null, WorkstationAuth.Current(ctx).Id);
+    if (usb == null) return ApiReply.Error(404, "USB_NOT_REGISTERED", "This key does not belong to a registered USB.").ToResult();
+    return (await PinResets.RedeemAsync(conn, usb, b.GetValueOrDefault("code") as string)).ToResult();
+});
 v2.MapGet("/config", async (HttpContext ctx, Database db) =>
 {
     await using var conn = await db.OpenAsync();
@@ -403,6 +419,43 @@ admin2.MapGet("/usb/{registrationId}/events", async (string registrationId, Data
 {
     await using var conn = await db.OpenAsync();
     return Results.Ok(new { events = await HubQueries.UsbEventsAsync(conn, registrationId, null, 500), sync = await HubQueries.SyncLogAsync(conn, registrationId, 200) });
+});
+admin2.MapGet("/departments", async (Database db) => { await using var c = await db.OpenAsync(); return ApiReply.Ok(new() { ["departments"] = (await StaffDirectoryStore.DepartmentsAsync(c)).Cast<object>().ToList() }).ToResult(); });
+admin2.MapPost("/departments", async (HttpContext ctx, Database db) =>
+{
+    var b = await V2.ReadObjectAsync(ctx) ?? new();
+    await using var c = await db.OpenAsync();
+    return (await StaffDirectoryStore.UpsertDepartmentAsync(c, b.GetValueOrDefault("code") as string, b.GetValueOrDefault("name") as string, b.GetValueOrDefault("workflow") as string,
+        b.GetValueOrDefault("sort_order") is long o ? (int)Math.Clamp(o, -1, 100000) : 0, b.GetValueOrDefault("active") is not false, AdminAuth.Actor(ctx).UserId)).ToResult();
+});
+admin2.MapPost("/employees/{id}/active", async (HttpContext ctx, string id, Database db) =>
+{
+    var b = await V2.ReadObjectAsync(ctx) ?? new();
+    await using var c = await db.OpenAsync();
+    return (await StaffDirectoryStore.SetEmployeeActiveAsync(c, id, b.GetValueOrDefault("active") is true, AdminAuth.Actor(ctx).UserId)).ToResult();
+});
+admin2.MapGet("/directory", async (Database db) => { await using var c = await db.OpenAsync(); var d = await StaffDirectoryStore.BuildAsync(c); return Results.Text(d.ToJson(), "application/json"); });
+admin2.MapGet("/installations", async (HttpContext ctx, Database db) =>
+{
+    await using var c = await db.OpenAsync();
+    string usb = V2.Q(ctx, "usb");
+    return ApiReply.Ok(new() { ["installations"] = (await Installations.ListAsync(c, string.IsNullOrEmpty(usb) ? null : usb)).Cast<object>().ToList() }).ToResult();
+});
+admin2.MapPost("/installations/{id}/status", async (HttpContext ctx, string id, Database db) =>
+{
+    var b = await V2.ReadObjectAsync(ctx) ?? new();
+    await using var c = await db.OpenAsync();
+    return (await Installations.SetStatusAsync(c, id, b.GetValueOrDefault("status") as string, b.GetValueOrDefault("reason") as string, AdminAuth.Actor(ctx).UserId)).ToResult();
+});
+admin2.MapPost("/usb/{id}/accept-identity", async (HttpContext ctx, string id, Database db) =>
+{
+    await using var c = await db.OpenAsync();
+    return (await UsbRegistry.AcceptIdentityAsync(c, id, AdminAuth.Actor(ctx).UserId)).ToResult();
+});
+admin2.MapPost("/usb/{id}/pin-reset", async (HttpContext ctx, string id, Database db) =>
+{
+    await using var c = await db.OpenAsync();
+    return (await PinResets.CreateAsync(c, id, AdminAuth.Actor(ctx).UserId)).ToResult();
 });
 admin2.MapGet("/analytics", async (HttpContext ctx, Database db) =>
 {
@@ -627,13 +680,18 @@ web.MapPost("/usbs", (HttpContext ctx, Database db) => Posted(ctx, db, async (u,
     return Back("/dashboard/usbs/" + Uri.EscapeDataString(id), r, "Registered " + id + ". Create an enrollment code to put it on a USB.");
 }));
 
-async Task<IResult> UsbPage(HttpContext ctx, ServerUser u, Npgsql.NpgsqlConnection c, string id, string code, string codeExpires, string message, bool good)
+async Task<IResult> UsbPage(HttpContext ctx, ServerUser u, Npgsql.NpgsqlConnection c, string id, string code, string codeExpires, string message, bool good, string pinResetCode = null)
 {
     var usb = await HubQueries.UsbAsync(c, id);
     if (usb == null) return Results.NotFound();
     var cfg = await RemoteConfigStore.EffectiveAsync(c, id, (string)usb["department"]);
-    return DashboardPages.Page(id, HubPages.UsbDetail(usb, DashboardAuth.Csrf(ctx), code, codeExpires, message, good,
-        await HubQueries.UsbEventsAsync(c, id, null, 200), await HubQueries.SyncLogAsync(c, id, 50), await HubQueries.RecentReceiptsAsync(c, id, 25), cfg), u);
+    string hwJson = (string)await Sql.ScalarAsync(c, null, "SELECT hardware_identity::text FROM usb_devices WHERE registration_id = @r", ("r", id));
+    string hold = (string)await Sql.ScalarAsync(c, null, "SELECT identity_hold FROM usb_devices WHERE registration_id = @r", ("r", id));
+    var hw = hwJson == null ? null : CanonicalJson.ParseLenient(hwJson) as Dictionary<string, object>;
+    string csrf = DashboardAuth.Csrf(ctx);
+    return DashboardPages.Page(id, HubPages.UsbDetail(usb, csrf, code, codeExpires, message, good,
+        await HubQueries.UsbEventsAsync(c, id, null, 200), await HubQueries.SyncLogAsync(c, id, 50), await HubQueries.RecentReceiptsAsync(c, id, 25), cfg) +
+        HubPages.UsbSecurity(id, csrf, await Installations.ListAsync(c, id), hw, pinResetCode, hold), u);
 }
 web.MapGet("/usbs/{id}", (HttpContext ctx, string id, Database db) => Signed(ctx, db, (u, c, p, tz) => UsbPage(ctx, u, c, id, null, null, Msg(ctx), Good(ctx))));
 web.MapPost("/usbs/{id}/enrollment", (HttpContext ctx, string id, Database db) => Posted(ctx, db, async (u, c, f) =>
@@ -695,18 +753,53 @@ web.MapPost("/updates/{version}/status", (HttpContext ctx, string version, Datab
 web.MapGet("/employees", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
 {
     var roles = (await Sql.RowsAsync(c, null, "SELECT code FROM roles ORDER BY code")).Select(r => (string)r["code"]);
-    var depts = (await Sql.RowsAsync(c, null, "SELECT code FROM departments ORDER BY code")).Select(r => (string)r["code"]);
-    return DashboardPages.Page("Employees", HubPages.Employees(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), await HubQueries.UsersAsync(c), roles, depts), u);
+    var users = await HubQueries.UsersAsync(c);
+    string edit = V2.Q(ctx, "edit");
+    var editing = string.IsNullOrEmpty(edit) ? null : users.FirstOrDefault(r => (string)r["user_id"] == edit);
+    var editingDepts = editing == null ? null : (await Sql.RowsAsync(c, null, "SELECT department_code FROM user_departments WHERE user_id = @u", ("u", edit))).Select(r => (string)r["department_code"]).ToList();
+    return DashboardPages.Page("Employees", HubPages.Employees(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), users, roles,
+        await StaffDirectoryStore.DepartmentsAsync(c), editing, editingDepts), u);
 }));
 web.MapPost("/employees", (HttpContext ctx, Database db) => Posted(ctx, db, async (u, c, f) =>
 {
     var req = new UserUpsertRequest
     {
         UserId = f["user_id"].ToString().Trim(), Name = f["name"].ToString().Trim(), Role = f["role"], Active = f["active"] != "inactive",
-        Departments = f["departments"].ToString().Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList(),
+        Departments = f["dept"].Where(d => !string.IsNullOrWhiteSpace(d)).Select(d => d!.Trim()).Distinct().ToList(),
     };
     string problem = await AdminOps.UpsertUserAsync(c, req, u.UserId);
-    return Back("/dashboard/employees", problem == null ? ApiReply.Ok(new()) : ApiReply.Error(400, "INVALID", problem), "Saved " + req.Name + ".");
+    return Back("/dashboard/employees", problem == null ? ApiReply.Ok(new()) : ApiReply.Error(400, "INVALID", problem), "Saved " + req.Name + ". USBs receive it at their next sync.");
+}));
+web.MapPost("/employees/{id}/active", (HttpContext ctx, string id, Database db) => Posted(ctx, db, async (u, c, f) =>
+    Back("/dashboard/employees", await StaffDirectoryStore.SetEmployeeActiveAsync(c, id, f["active"] == "true", u.UserId),
+        f["active"] == "true" ? "Enabled " + id + "." : "Disabled " + id + ". It is no longer offered for new inspections after the next sync.")));
+
+web.MapGet("/departments", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+{
+    var rows = await StaffDirectoryStore.DepartmentsAsync(c);
+    string edit = V2.Q(ctx, "edit");
+    var editing = string.IsNullOrEmpty(edit) ? null : rows.FirstOrDefault(r => (string)r["code"] == edit);
+    return DashboardPages.Page("Departments", HubPages.Departments(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), rows, editing), u);
+}));
+web.MapPost("/departments", (HttpContext ctx, Database db) => Posted(ctx, db, async (u, c, f) =>
+{
+    int.TryParse(f["sort_order"], out int order);
+    return Back("/dashboard/departments", await StaffDirectoryStore.UpsertDepartmentAsync(c, f["code"], f["name"], f["workflow"], order, f["active"] != "inactive", u.UserId),
+        "Saved " + f["name"] + ". USBs receive it at their next sync.");
+}));
+
+web.MapGet("/activations", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+    DashboardPages.Page("Activations", HubPages.Activations(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), await Installations.ListAsync(c), await PlatformSettings.AllAsync(c)), u)));
+web.MapPost("/activations/{id}/status", (HttpContext ctx, string id, Database db) => Posted(ctx, db, async (u, c, f) =>
+    Back(string.IsNullOrEmpty(f["back"]) ? "/dashboard/activations" : "/dashboard/activations", await Installations.SetStatusAsync(c, id, f["status"], f["reason"], u.UserId),
+        f["status"] == "ACTIVE" ? "Computer approved." : "Computer revoked.")));
+web.MapPost("/usbs/{id}/accept-identity", (HttpContext ctx, string id, Database db) => Posted(ctx, db, async (u, c, f) =>
+    Back("/dashboard/usbs/" + Uri.EscapeDataString(id), await UsbRegistry.AcceptIdentityAsync(c, id, u.UserId), "Accepted. The stick's next report becomes its evidence.")));
+web.MapPost("/usbs/{id}/pin-reset", (HttpContext ctx, string id, Database db) => Posted(ctx, db, async (u, c, f) =>
+{
+    var r = await PinResets.CreateAsync(c, id, u.UserId);
+    if (r.Status >= 300) return Back("/dashboard/usbs/" + Uri.EscapeDataString(id), r, "");
+    return await UsbPage(ctx, u, c, id, null, null, "PIN reset code created.", true, (string)r.Body["code"]);
 }));
 
 web.MapGet("/audit", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>

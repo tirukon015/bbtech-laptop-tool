@@ -124,12 +124,15 @@ namespace BBTech.Core.Records
     }
 
     /// <summary>
-    /// Who did the inspection, as selected on screen. This is attribution: nobody signed in, so the
-    /// record states <c>identity_assurance = self_selected</c> wherever the name travels.
+    /// Who did the inspection, as chosen on screen. This is attribution, not authentication: nobody signed in.
+    /// Records from platform 1.8 state <c>identity_assurance = selected_at_finish</c> (the employee chose their name
+    /// from the Hub's list at Finish Inspection); older records say <c>self_selected</c>.
     /// </summary>
     public sealed class OperatorAttribution
     {
         public const string SelfSelected = "self_selected";
+        /// <summary>The employee was chosen from the Hub's employee list at Finish Inspection (platform 1.8+).</summary>
+        public const string SelectedAtFinish = "selected_at_finish";
 
         public string EmployeeId { get; set; } = "";
         public string Name { get; set; }
@@ -140,10 +143,18 @@ namespace BBTech.Core.Records
         public string MismatchReason { get; set; }
         public string MismatchApprovedBy { get; set; }
         public string IdentityAssurance { get; set; } = SelfSelected;
+        /// <summary>The Hub's code of the inspection department (platform 1.8+; null in older records).</summary>
+        public string DepartmentCode { get; set; }
+        /// <summary>The employee confirmed cross-department work ("Proceed Anyway").</summary>
+        public bool MismatchOverride { get; set; }
+        /// <summary>When the performing employee was chosen (UTC).</summary>
+        public string AttributedAt { get; set; }
+        /// <summary>The mismatch as decided when the record was made; null = derive from the department names.</summary>
+        public bool? ForceMismatch { get; set; }
 
-        /// <summary>True when an expected department is known and differs from the selected one.</summary>
-        public bool DepartmentMismatch =>
-            !string.IsNullOrWhiteSpace(ExpectedDepartment) && !string.Equals(ExpectedDepartment.Trim(), (Department ?? "").Trim(), StringComparison.OrdinalIgnoreCase);
+        /// <summary>True when the performing employee is registered in a different department from the inspection's.</summary>
+        public bool DepartmentMismatch => ForceMismatch ??
+            (!string.IsNullOrWhiteSpace(ExpectedDepartment) && !string.Equals(ExpectedDepartment.Trim(), (Department ?? "").Trim(), StringComparison.OrdinalIgnoreCase));
 
         internal Dictionary<string, object> ToMap()
         {
@@ -155,6 +166,12 @@ namespace BBTech.Core.Records
             if (ExpectedDepartment != null) m["expected_department"] = ExpectedDepartment;
             if (MismatchReason != null) m["mismatch_reason"] = MismatchReason;
             if (MismatchApprovedBy != null) m["mismatch_approved_by"] = MismatchApprovedBy;
+            if (DepartmentCode != null)
+            {
+                m["department_code"] = DepartmentCode;
+                m["mismatch_override"] = MismatchOverride;
+                if (AttributedAt != null) m["attributed_at"] = AttributedAt;
+            }
             return m;
         }
 
@@ -163,6 +180,10 @@ namespace BBTech.Core.Records
             EmployeeId = CanonicalJson.Str(m, "employee_id") ?? "", Name = CanonicalJson.Str(m, "name"), Department = CanonicalJson.Str(m, "department"),
             ExpectedDepartment = CanonicalJson.Str(m, "expected_department"), MismatchReason = CanonicalJson.Str(m, "mismatch_reason"),
             MismatchApprovedBy = CanonicalJson.Str(m, "mismatch_approved_by"), IdentityAssurance = CanonicalJson.Str(m, "identity_assurance"),
+            DepartmentCode = CanonicalJson.Str(m, "department_code"),
+            MismatchOverride = m.TryGetValue("mismatch_override", out object mo) && mo is bool b && b,
+            AttributedAt = CanonicalJson.Str(m, "attributed_at"),
+            ForceMismatch = m.TryGetValue("department_mismatch", out object dm) && dm is bool flag ? flag : (bool?)null,
         };
     }
 
@@ -311,7 +332,8 @@ namespace BBTech.Core.Records
             {
                 if (string.IsNullOrWhiteSpace(Operator.Name)) e.Add("The operator name is missing.");
                 if (string.IsNullOrWhiteSpace(Operator.Department)) e.Add("The department is missing.");
-                if (Operator.IdentityAssurance != OperatorAttribution.SelfSelected) e.Add("Operator identity assurance must be \"" + OperatorAttribution.SelfSelected + "\".");
+                if (Operator.IdentityAssurance != OperatorAttribution.SelfSelected && Operator.IdentityAssurance != OperatorAttribution.SelectedAtFinish)
+                    e.Add("Operator identity assurance must be \"" + OperatorAttribution.SelfSelected + "\" or \"" + OperatorAttribution.SelectedAtFinish + "\".");
                 if (Operator.DepartmentMismatch && string.IsNullOrWhiteSpace(Operator.MismatchReason)) e.Add("A department mismatch needs a recorded reason.");
             }
 

@@ -167,6 +167,8 @@ public static class UsbClientEvents
     {
         "FORMAT_PREPARED", "RECOVERED", "RECORDS_RESTORED", "CLEANUP", "INSTALLED",
         "UPDATE_STAGED", "UPDATE_INSTALLED", "UPDATE_REJECTED", "UPDATE_ROLLED_BACK", "CONFIG_APPLIED",
+        "CONFIG_REJECTED", "DIRECTORY_APPLIED", "DIRECTORY_REJECTED", "ADMIN_PIN_SET", "ADMIN_PIN_CHANGED", "ADMIN_PIN_FAILED", "ADMIN_PIN_LOCKED",
+        "ADMIN_PIN_RESET", "STORAGE_LOW", "OFFLINE_EXPIRED",
     };
 
     public static async Task<ApiReply> RecordAsync(NpgsqlConnection conn, WorkstationIdentity ws, Dictionary<string, object> body)

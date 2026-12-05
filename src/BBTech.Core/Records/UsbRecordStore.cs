@@ -126,6 +126,23 @@ namespace BBTech.Core.Records
             SafeFile.WriteAllBytesAtomic(Path.Combine(Root, ConfigFile), Utf8(config.ToJson()));
         }
 
+        public const string DirectoryFile = "staff-directory.json";
+
+        /// <summary>The Hub's departments and employees as last received and verified, or null.</summary>
+        public StaffDirectory ReadDirectory()
+        {
+            string p = Path.Combine(Root, DirectoryFile);
+            try { return File.Exists(p) ? StaffDirectory.FromJson(File.ReadAllText(p, Encoding.UTF8)) : null; }
+            catch (IOException) { return null; }
+            catch (FormatException) { return null; }
+        }
+
+        public void WriteDirectory(StaffDirectory directory)
+        {
+            Directory.CreateDirectory(Root);
+            SafeFile.WriteAllBytesAtomic(Path.Combine(Root, DirectoryFile), Utf8(directory.ToJson()));
+        }
+
         // ------------------------------------------------------------------ before formatting
 
         /// <summary>

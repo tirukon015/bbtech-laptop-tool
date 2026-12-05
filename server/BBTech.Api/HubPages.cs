@@ -219,16 +219,117 @@ public static class HubPages
 
     // ---------------------------------------------------------------- Employees
 
-    public static string Employees(string csrf, string message, bool good, List<Dictionary<string, object>> users, IEnumerable<string> roles, IEnumerable<string> departments) =>
-        "<h2>Employees</h2>" + Notice(message, good) +
-        "<p class=\"muted\">Employees choose their name and department in the desktop app; no PIN is used. Inspections record the name as chosen (self-selected).</p>" +
-        Table(users, (k, r) => k == "active" ? ((bool)r[k] ? "<span class=\"good\">active</span>" : "<span class=\"muted\">inactive</span>") : null,
-            ("user_id", "Id"), ("name", "Name"), ("role_code", "Role"), ("departments", "Departments"), ("active", "Status")) +
-        "<h3>Add or update an employee</h3>" +
-        Form("/dashboard/employees", csrf,
-            Field("user_id", "Id", "", "required pattern=\"[A-Za-z0-9._-]{1,64}\"") + Field("name", "Name", "", "required maxlength=\"100\"") +
-            Select("role", "Role", roles) + Field("departments", "Departments (comma separated: " + string.Join(", ", departments) + ")") +
-            Select("active", "Status", new[] { "active", "inactive" }), "Save employee");
+    public static string Employees(string csrf, string message, bool good, List<Dictionary<string, object>> users, IEnumerable<string> roles,
+        List<Dictionary<string, object>> departments, Dictionary<string, object> editing, List<string> editingDepartments)
+    {
+        var sb = new StringBuilder("<h2>Employees</h2>").Append(Notice(message, good));
+        sb.Append("<p class=\"muted\">Employees are registered only here. The desktop app asks only for the department at start; at Finish Inspection the employee picks their own name from this list. ")
+          .Append("Changes reach each USB at its next sync. A disabled employee is no longer offered for new inspections; inspections already made keep their name.</p>");
+        sb.Append(Table(users, (k, r) => k switch
+        {
+            "active" => (bool)r[k] ? "<span class=\"good\">active</span>" : "<span class=\"muted\">disabled</span>",
+            "actions" => "<a href=\"/dashboard/employees?edit=" + U((string)r["user_id"]) + "\">Edit</a> " +
+                         Form("/dashboard/employees/" + U((string)r["user_id"]) + "/active", csrf,
+                              "<input type=\"hidden\" name=\"active\" value=\"" + ((bool)r["active"] ? "false" : "true") + "\">", (bool)r["active"] ? "Disable" : "Enable"),
+            _ => null,
+        }, ("user_id", "Employee id"), ("name", "Name"), ("departments", "Departments"), ("role_code", "Role"), ("active", "Status"), ("actions", "")));
+        bool edit = editing != null;
+        string id = edit ? (string)editing["user_id"] : "";
+        sb.Append("<h3>").Append(edit ? "Edit " + E(editing["name"]) : "Register an employee").Append("</h3>");
+        var inner = new StringBuilder();
+        inner.Append(edit ? "<input type=\"hidden\" name=\"user_id\" value=\"" + E(id) + "\"><p>Employee id <b>" + E(id) + "</b> (cannot change)</p>"
+                          : Field("user_id", "Employee id", "", "required pattern=\"[A-Za-z0-9._-]{1,64}\""));
+        inner.Append(Field("name", "Name", edit ? (string)editing["name"] : "", "required maxlength=\"100\""));
+        inner.Append(Select("role", "Role", roles, edit ? (string)editing["role_code"] : "Technician"));
+        inner.Append(Select("active", "Status", new[] { "active", "inactive" }, edit && !(bool)editing["active"] ? "inactive" : "active"));
+        inner.Append("<fieldset><legend>Departments</legend>");
+        foreach (var d in departments.Where(d => (bool)d["active"]))
+        {
+            string code = (string)d["code"];
+            bool on = editingDepartments != null && editingDepartments.Contains(code);
+            inner.Append("<label><input type=\"checkbox\" name=\"dept\" value=\"").Append(E(code)).Append("\"").Append(on ? " checked" : "").Append("> ").Append(E(d["name"])).Append("</label> ");
+        }
+        inner.Append("</fieldset>");
+        sb.Append(Form("/dashboard/employees", csrf, inner.ToString(), edit ? "Save changes" : "Register employee", "block"));
+        if (edit) sb.Append("<p><a href=\"/dashboard/employees\">Cancel</a></p>");
+        return sb.ToString();
+    }
+
+    // ---------------------------------------------------------------- Departments
+
+    public static string Departments(string csrf, string message, bool good, List<Dictionary<string, object>> rows, Dictionary<string, object> editing)
+    {
+        var sb = new StringBuilder("<h2>Departments</h2>").Append(Notice(message, good));
+        sb.Append("<p class=\"muted\">The desktop app starts with \"Choose your department\" and lists the active departments below. Each department opens one workflow ")
+          .Append("(Hardware, Software, QC or E-Commerce); QC tests per department are set on the Configuration page. A department's code never changes because records refer to it.</p>");
+        sb.Append(Table(rows, (k, r) => k switch
+        {
+            "active" => (bool)r[k] ? "<span class=\"good\">active</span>" : "<span class=\"muted\">inactive</span>",
+            "actions" => "<a href=\"/dashboard/departments?edit=" + U((string)r["code"]) + "\">Edit</a>",
+            _ => null,
+        }, ("code", "Code"), ("name", "Name"), ("workflow", "Workflow"), ("sort_order", "Order"), ("employees", "Active employees"), ("active", "Status"), ("updated_by", "Changed by"), ("actions", "")));
+        bool edit = editing != null;
+        sb.Append("<h3>").Append(edit ? "Edit " + E(editing["name"]) : "Add a department").Append("</h3>");
+        string inner = (edit ? "<input type=\"hidden\" name=\"code\" value=\"" + E(editing["code"]) + "\"><p>Code <b>" + E(editing["code"]) + "</b></p>"
+                             : Field("code", "Code", "", "required maxlength=\"40\"")) +
+                       Field("name", "Name", edit ? (string)editing["name"] : "", "required maxlength=\"80\"") +
+                       Select("workflow", "Workflow", DepartmentWorkflow.All, edit ? (string)editing["workflow"] : DepartmentWorkflow.Hardware) +
+                       Field("sort_order", "Order", edit ? Convert.ToString(editing["sort_order"], CultureInfo.InvariantCulture) : "10", "type=\"number\" min=\"0\" max=\"1000\"") +
+                       Select("active", "Status", new[] { "active", "inactive" }, edit && !(bool)editing["active"] ? "inactive" : "active");
+        sb.Append(Form("/dashboard/departments", csrf, inner, edit ? "Save changes" : "Add department", "block"));
+        return sb.ToString();
+    }
+
+    // ---------------------------------------------------------------- Activations
+
+    private static string InstallationRows(List<Dictionary<string, object>> rows, string csrf, bool showUsb) =>
+        Table(rows, (k, r) => k switch
+        {
+            "registration_id" => "<a href=\"/dashboard/usbs/" + U((string)r[k]) + "\">" + E(r[k]) + "</a>",
+            "status" => (string)r[k] switch
+            {
+                "ACTIVE" => "<span class=\"good\">active</span>", "PENDING" => "<span class=\"warn\">waiting for approval</span>",
+                _ => "<span class=\"bad\">revoked</span>",
+            } + (string.IsNullOrEmpty(r["status_reason"] as string) ? "" : "<br><span class=\"muted\">" + E(r["status_reason"]) + "</span>"),
+            "actions" => (string)r["status"] != "ACTIVE"
+                ? Form("/dashboard/activations/" + U((string)r["installation_id"]) + "/status", csrf, "<input type=\"hidden\" name=\"status\" value=\"ACTIVE\">", "Approve")
+                : Form("/dashboard/activations/" + U((string)r["installation_id"]) + "/status", csrf,
+                       "<input type=\"hidden\" name=\"status\" value=\"REVOKED\">" + Field("reason", "Reason", "", "required maxlength=\"200\""), "Revoke"),
+            _ => null,
+        }, showUsb
+            ? new[] { ("reference", "Computer"), ("registration_id", "USB"), ("computer_name", "Computer name"), ("computer_model", "Model"), ("status", "Status"), ("activated_by", "Activated by"), ("last_seen_at", "Last seen"), ("app_version", "App"), ("actions", "") }
+            : new[] { ("reference", "Computer"), ("computer_name", "Computer name"), ("computer_model", "Model"), ("status", "Status"), ("activated_by", "Activated by"), ("last_seen_at", "Last seen"), ("app_version", "App"), ("actions", "") });
+
+    public static string Activations(string csrf, string message, bool good, List<Dictionary<string, object>> rows, Dictionary<string, string> settings) =>
+        "<h2>Application activations</h2>" + Notice(message, good) +
+        "<p class=\"muted\">A USB works only on computers activated for it. The computer that redeemed the USB's enrollment code is activated by that code. " +
+        "When the USB is used on another computer, it appears here as <b>waiting for approval</b> with the same computer reference the app shows; approve it or leave it. " +
+        "Revoking stops that computer at its next connection. Offline, the app keeps working for " + E(settings.GetValueOrDefault(Installations.OfflineDays) ?? "7") +
+        " day(s) after its last confirmed check; revocation is known only when it reconnects. Policies are on the Settings page.</p>" +
+        InstallationRows(rows, csrf, true);
+
+    /// <summary>Computers and admin PIN reset for one USB (appended to the USB page).</summary>
+    public static string UsbSecurity(string id, string csrf, List<Dictionary<string, object>> installations, Dictionary<string, object> hardwareIdentity, string pinResetCode, string identityHold = "")
+    {
+        var sb = new StringBuilder();
+        if (!string.IsNullOrEmpty(identityHold))
+            sb.Append("<h3 class=\"bad\">Held: different stick</h3><p class=\"bad notice\">This USB's credential was used from a stick that does not match the one it was enrolled on (")
+              .Append(E(identityHold)).Append("). Every sync from it is refused. If the change is expected (for example the stick was replaced and its files restored), accept it; otherwise ")
+              .Append("leave it held, or mark the USB lost and enroll the real stick again.</p>")
+              .Append(Form("/dashboard/usbs/" + U(id) + "/accept-identity", csrf, "", "Accept the stick now in use"));
+        sb.Append("<h3>Computers activated for this USB</h3>");
+        sb.Append(InstallationRows(installations, csrf, false));
+        sb.Append("<h3>USB hardware evidence</h3>");
+        sb.Append(hardwareIdentity == null || hardwareIdentity.Count == 0 ? "<p class=\"muted\">Not reported yet.</p>"
+            : Table(new[] { hardwareIdentity }, ("manufacturer", "Manufacturer"), ("product", "Product"), ("hardware_serial", "Hardware serial"), ("volume_serial", "Volume serial"), ("size_bytes", "Size (bytes)"), ("file_system", "File system")));
+        sb.Append("<p class=\"muted\">Evidence only: hardware serials can be missing or shared, and the volume serial changes when the stick is formatted. The USB id and its credential are what identify it; changes are listed in the events above.</p>");
+        sb.Append("<h3>Admin PIN reset</h3>");
+        if (!string.IsNullOrEmpty(pinResetCode))
+            sb.Append("<p class=\"good notice\">PIN reset code: <code class=\"code\">").Append(E(pinResetCode)).Append("</code> valid for 30 minutes, once, for this USB only. It is not shown again.</p>");
+        sb.Append("<p class=\"muted\">If the local admin PIN on this USB is forgotten, create a code and type it in the app (Settings → Forgot PIN). The app needs internet to check it.</p>");
+        sb.Append(Form("/dashboard/usbs/" + U(id) + "/pin-reset", csrf, "", "Create PIN reset code"));
+        return sb.ToString();
+    }
 
     // ---------------------------------------------------------------- Audit
 

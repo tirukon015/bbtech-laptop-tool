@@ -26,6 +26,11 @@ namespace BBTech.Core.Records
         public HeartbeatInfo Heartbeat { get; set; }
         /// <summary>A new configuration was received and saved on the USB in this pass.</summary>
         public EffectiveConfig ConfigApplied { get; set; }
+        /// <summary>A new list of departments and employees was received and saved in this pass.</summary>
+        public StaffDirectory DirectoryApplied { get; set; }
+        /// <summary>The Hub refused this computer (not activated yet, or revoked) or this stick (identity changed).</summary>
+        public string RefusalCode { get; set; }
+        public bool ComputerNotActivated => RefusalCode == "COMPUTER_NOT_ACTIVATED" || RefusalCode == "COMPUTER_REVOKED" || RefusalCode == "COMPUTER_ID_REQUIRED";
         public bool Success => Reachable && Failed == 0 && !UsbBlocked && Errors.Count == 0;
     }
 
@@ -52,6 +57,12 @@ namespace BBTech.Core.Records
         /// <summary>The configuration the Hub wants this USB to run with (0 = defaults).</summary>
         public long ConfigVersion { get; set; }
         public string ConfigSha256 { get; set; }
+        /// <summary>The SHA-256 of the Hub's current departments and employees.</summary>
+        public string DirectorySha256 { get; set; }
+        /// <summary>Days the app may keep working without reaching the Hub (0 = must check every start).</summary>
+        public int OfflineDays { get; set; } = 7;
+        /// <summary>The lowest app version the administrator allows ("" = no minimum).</summary>
+        public string MinimumVersion { get; set; } = "";
     }
 
     /// <summary>
@@ -61,6 +72,16 @@ namespace BBTech.Core.Records
     public sealed class PlatformSyncClient
     {
         public const string ApiKeyHeader = "X-BBTech-Api-Key";
+        public const string ComputerHeader = "X-BBTech-Computer";
+        public const string ComputerNameHeader = "X-BBTech-Computer-Name";
+        public const string ComputerModelHeader = "X-BBTech-Computer-Model";
+
+        /// <summary>The computer this app runs on; set once at start-up by the app (tests set a labelled test identity).</summary>
+        public static ComputerIdentity DefaultComputer { get; set; }
+        /// <summary>The computer sent with every request (defaults to <see cref="DefaultComputer"/>).</summary>
+        public ComputerIdentity Computer { get; set; }
+        /// <summary>USB hardware evidence sent with the heartbeat (keys: manufacturer, product, hardware_serial, volume_serial, ...).</summary>
+        public Dictionary<string, object> UsbIdentity { get; set; }
         private readonly HttpClient _http;
         private readonly string _baseUrl;
         private readonly string _apiKey;
@@ -72,6 +93,17 @@ namespace BBTech.Core.Records
             _apiKey = apiKey ?? "";
             _http = http ?? new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
             _clock = clock ?? (() => DateTime.UtcNow);
+            Computer = DefaultComputer;
+        }
+
+        private static void AddComputer(HttpRequestMessage req, ComputerIdentity c)
+        {
+            if (c == null) return;
+            req.Headers.Add(ComputerHeader, c.Id);
+            // Header values must be ASCII; names with other characters are sent without them.
+            string Ascii(string v) => new string((v ?? "").Where(ch => ch >= 32 && ch < 127).ToArray());
+            if (c.Name.Length > 0) req.Headers.TryAddWithoutValidation(ComputerNameHeader, Ascii(c.Name));
+            if (c.Model.Length > 0) req.Headers.TryAddWithoutValidation(ComputerModelHeader, Ascii(c.Model));
         }
 
         /// <summary>HTTPS, or plain HTTP to this machine only (development).</summary>
@@ -94,6 +126,7 @@ namespace BBTech.Core.Records
             {
                 req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
                 req.Headers.Add(ApiKeyHeader, _apiKey);
+                AddComputer(req, Computer);
                 if (json != null) req.Content = new StringContent(json, new UTF8Encoding(false), "application/json");
                 using (var resp = await _http.SendAsync(req, ct).ConfigureAwait(false))
                 {
@@ -115,7 +148,10 @@ namespace BBTech.Core.Records
             if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var u) || !(u.Scheme == Uri.UriSchemeHttps || (u.Scheme == Uri.UriSchemeHttp && u.IsLoopback)))
                 throw new ArgumentException("The bbtech Inspection Hub address must start with https://");
             var client = new PlatformSyncClient(baseUrl, "", http);
-            var body = CanonicalJson.Write(new Dictionary<string, object>(StringComparer.Ordinal) { ["code"] = code ?? "", ["app_version"] = appVersion ?? "" });
+            var fields = new Dictionary<string, object>(StringComparer.Ordinal) { ["code"] = code ?? "", ["app_version"] = appVersion ?? "" };
+            var computer = DefaultComputer;
+            if (computer != null) { fields["computer_id"] = computer.Id; fields["computer_name"] = computer.Name; fields["computer_model"] = computer.Model; }
+            var body = CanonicalJson.Write(fields);
             using (var req = new HttpRequestMessage(HttpMethod.Post, baseUrl + "/v2/usb/enroll"))
             {
                 req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
@@ -154,8 +190,9 @@ namespace BBTech.Core.Records
             var cfg = store.ReadConfig();
             if (cfg != null) body["config_version"] = cfg.Version;
             if (space.HasValue) { body["storage_total_bytes"] = space.Value.Total; body["storage_free_bytes"] = space.Value.Free; }
+            if (UsbIdentity != null && UsbIdentity.Count > 0) body["usb_identity"] = UsbIdentity;
             var r = await SendAsync(HttpMethod.Post, "/v2/usb/heartbeat", CanonicalJson.Write(body), ct).ConfigureAwait(false);
-            if (!r.Ok || r.Body == null) throw new SyncRefusedException((int)r.Status, r.Error);
+            if (!r.Ok || r.Body == null) throw new SyncRefusedException((int)r.Status, r.Error, r.Body != null && r.Body.TryGetValue("error", out object ec) ? ec as string : null);
             var b = r.Body;
             return new HeartbeatInfo
             {
@@ -173,6 +210,9 @@ namespace BBTech.Core.Records
                 ItmsRelayEnabled = b.TryGetValue("itms_relay_enabled", out object ie) && ie is bool ib && ib,
                 ConfigVersion = b.TryGetValue("config_version", out object cv) && cv is long cvl ? cvl : 0,
                 ConfigSha256 = b.TryGetValue("config_sha256", out object cs) ? cs as string : null,
+                DirectorySha256 = b.TryGetValue("directory_sha256", out object ds) ? ds as string : null,
+                OfflineDays = b.TryGetValue("offline_days", out object od) && od is long odl ? (int)Math.Max(0, Math.Min(365, odl)) : 7,
+                MinimumVersion = b.TryGetValue("minimum_version", out object mv) ? mv as string ?? "" : "",
             };
         }
 
@@ -192,7 +232,7 @@ namespace BBTech.Core.Records
                 string code = r.Body != null && r.Body.TryGetValue("error", out object c) ? c as string : null;
                 s.Ledger.RecordBackupFailed(_clock(), "HTTP " + (int)r.Status + (code == null ? "" : " " + code) + ": " + r.Error);
                 store.SaveLedger(s);
-                if (r.Status == HttpStatusCode.Unauthorized || code == "USB_NOT_ACTIVE") throw new SyncRefusedException((int)r.Status, r.Error);
+                if (r.Status == HttpStatusCode.Unauthorized || (int)r.Status == 403 || (int)r.Status == 428 || code == "USB_NOT_ACTIVE") throw new SyncRefusedException((int)r.Status, r.Error, code);
                 return false;
             }
             var b = r.Body;
@@ -285,6 +325,24 @@ namespace BBTech.Core.Records
             return cfg != null && string.Equals(cfg.Sha256, expectedSha256, StringComparison.Ordinal) ? cfg : null;
         }
 
+        /// <summary>The Hub's departments and employees, accepted only if they match the hash the heartbeat announced.</summary>
+        public async Task<StaffDirectory> FetchDirectoryAsync(string expectedSha256, CancellationToken ct = default(CancellationToken))
+        {
+            var r = await SendAsync(HttpMethod.Get, "/v2/directory", null, ct).ConfigureAwait(false);
+            if (!r.Ok) return null;
+            try { return StaffDirectory.FromJson(r.Text, expectedSha256); }
+            catch (FormatException) { return null; }
+        }
+
+        /// <summary>Checks a PIN reset code an administrator created for this USB. True when the Hub allows the reset (the code is then used up).</summary>
+        public async Task<bool> RedeemPinResetAsync(string code, CancellationToken ct = default(CancellationToken))
+        {
+            var r = await SendAsync(HttpMethod.Post, "/v2/usb/pin-reset", CanonicalJson.Write(new Dictionary<string, object>(StringComparer.Ordinal) { ["code"] = code ?? "" }), ct).ConfigureAwait(false);
+            if (r.Ok) return true;
+            if ((int)r.Status == 400) return false;
+            throw new SyncRefusedException((int)r.Status, r.Error, r.Body != null && r.Body.TryGetValue("error", out object ec) ? ec as string : null);
+        }
+
         /// <summary>Tells the Hub about something that happened to this USB (formatting, recovery, update...).</summary>
         public async Task<bool> ReportUsbEventAsync(string type, string detail, CancellationToken ct = default(CancellationToken))
         {
@@ -313,6 +371,7 @@ namespace BBTech.Core.Records
             using (var req = new HttpRequestMessage(HttpMethod.Get, _baseUrl + "/v2/updates/" + Uri.EscapeDataString(release.Version) + "/file"))
             {
                 req.Headers.Add(ApiKeyHeader, _apiKey);
+                AddComputer(req, Computer);
                 using (var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
                 {
                     if (!resp.IsSuccessStatusCode) throw new SyncRefusedException((int)resp.StatusCode, "The update could not be downloaded (HTTP " + (int)resp.StatusCode + ").");
@@ -382,7 +441,27 @@ namespace BBTech.Core.Records
                         result.ConfigApplied = cfg;
                         await ReportUsbEventAsync("CONFIG_APPLIED", "configuration version " + cfg.Version, ct).ConfigureAwait(false);
                     }
-                    else result.Errors.Add("The configuration from the bbtech Inspection Hub could not be verified; the previous one stays in use.");
+                    else
+                    {
+                        result.Errors.Add("The configuration from the bbtech Inspection Hub could not be verified; the previous one stays in use.");
+                        await ReportUsbEventAsync("CONFIG_REJECTED", "expected " + result.Heartbeat.ConfigSha256, ct).ConfigureAwait(false);
+                    }
+                }
+
+                if (!string.IsNullOrEmpty(result.Heartbeat.DirectorySha256) && result.Heartbeat.DirectorySha256 != store.ReadDirectory()?.Sha256)
+                {
+                    var dir = await FetchDirectoryAsync(result.Heartbeat.DirectorySha256, ct).ConfigureAwait(false);
+                    if (dir != null)
+                    {
+                        store.WriteDirectory(dir);
+                        result.DirectoryApplied = dir;
+                        await ReportUsbEventAsync("DIRECTORY_APPLIED", dir.Departments.Count + " departments, " + dir.Employees.Count + " employees", ct).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        result.Errors.Add("The employee list from the bbtech Inspection Hub could not be verified; the previous one stays in use.");
+                        await ReportUsbEventAsync("DIRECTORY_REJECTED", "expected " + result.Heartbeat.DirectorySha256, ct).ConfigureAwait(false);
+                    }
                 }
 
                 var all = store.All(out var damaged);
@@ -409,7 +488,8 @@ namespace BBTech.Core.Records
             catch (SyncRefusedException ex)
             {
                 result.Reachable = ex.StatusCode != 0;
-                result.UsbBlocked = ex.StatusCode == 401 || ex.StatusCode == 403;
+                result.UsbBlocked = ex.StatusCode == 401 || ex.StatusCode == 403 || ex.StatusCode == 428;
+                result.RefusalCode = ex.ErrorCode;
                 result.Errors.Add(ex.Message);
             }
             catch (Exception ex) when (ex is HttpRequestException || ex is TaskCanceledException)
@@ -423,6 +503,9 @@ namespace BBTech.Core.Records
     public sealed class SyncRefusedException : Exception
     {
         public int StatusCode { get; }
-        public SyncRefusedException(int statusCode, string message) : base(message) { StatusCode = statusCode; }
+        /// <summary>The server's error code, e.g. COMPUTER_NOT_ACTIVATED, COMPUTER_REVOKED, USB_NOT_ACTIVE (null if none).</summary>
+        public string ErrorCode { get; }
+        public SyncRefusedException(int statusCode, string message, string errorCode = null) : base(message) { StatusCode = statusCode; ErrorCode = errorCode; }
+        public bool ComputerNotActivated => ErrorCode == "COMPUTER_NOT_ACTIVATED" || ErrorCode == "COMPUTER_REVOKED" || ErrorCode == "COMPUTER_ID_REQUIRED";
     }
 }

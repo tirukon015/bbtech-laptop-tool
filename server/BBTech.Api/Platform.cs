@@ -87,7 +87,8 @@ public static class PlatformSettings
     }
 
     /// <summary>Non-secret switches an administrator may change. Secrets live in the server's environment, never here.</summary>
-    public static readonly string[] Editable = { RelayEnabled, RelayAuto, RelayAutoModes, RetentionDays, RetentionRequireItms };
+    public static readonly string[] Editable = { RelayEnabled, RelayAuto, RelayAutoModes, RetentionDays, RetentionRequireItms,
+        Installations.RequireApproval, Installations.MaxComputers, Installations.OfflineDays, Installations.MinimumVersion };
 
     /// <summary>Null when the value may be stored; otherwise why not.</summary>
     public static string EditProblem(string key, string value)
@@ -96,6 +97,10 @@ public static class PlatformSettings
         if (value == null || value.Length > 200) return "Send {\"value\": \"...\"}.";
         if ((key.EndsWith(".enabled") || key.EndsWith(".auto") || key.EndsWith("require_itms")) && value is not ("true" or "false")) return "Use true or false.";
         if (key == RetentionDays && !(int.TryParse(value, out int days) && days >= 1 && days <= 3650)) return "Retention must be 1 to 3650 days.";
+        if (key == Installations.RequireApproval && value is not ("true" or "false")) return "Use true or false.";
+        if (key == Installations.MaxComputers && !(int.TryParse(value, out int mc) && mc >= 0 && mc <= 1000)) return "Use 0 (no limit) to 1000.";
+        if (key == Installations.OfflineDays && !(int.TryParse(value, out int off) && off >= 0 && off <= 365)) return "Offline days must be 0 to 365 (0 = always check online).";
+        if (key == Installations.MinimumVersion && value.Length > 0 && !System.Text.RegularExpressions.Regex.IsMatch(value, "^[0-9]{1,4}\\.[0-9]{1,4}\\.[0-9]{1,6}$")) return "Use a version like 1.8.0, or leave empty.";
         if (key == RelayAutoModes && value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Any(m => m is not ("HARDWARE" or "SOFTWARE_QC")))
             return "Modes are HARDWARE and/or SOFTWARE_QC, separated by commas.";
         return null;
@@ -180,7 +185,7 @@ public static class UsbRegistry
             await Sql.ExecAsync(conn, tx, "UPDATE workstations SET active = false WHERE workstation_id = @w", ("w", Guid.Parse(oldWs)));
         string key = NewKey();
         Guid ws = await InsertWorkstationAsync(conn, tx, id + " g" + generation.ToString(CultureInfo.InvariantCulture), key);
-        await Sql.ExecAsync(conn, tx, "UPDATE usb_devices SET generation = @g, workstation_id = @w, status = 'ACTIVE' WHERE registration_id = @r", ("g", generation), ("w", ws), ("r", id));
+        await Sql.ExecAsync(conn, tx, "UPDATE usb_devices SET generation = @g, workstation_id = @w, status = 'ACTIVE', identity_hold = '' WHERE registration_id = @r", ("g", generation), ("w", ws), ("r", id));
         await EventAsync(conn, tx, id, generation, "REISSUED", by, reason);
         await ServerAudit.WriteAsync(conn, tx, by, by, "USB_REISSUED", id, "generation " + (generation - 1), "generation " + generation, reason ?? "", null);
         return ApiReply.Ok(new Dictionary<string, object> { ["registration_id"] = id, ["generation"] = (long)generation, ["api_key"] = key, ["workstation_id"] = ws.ToString("D") });
@@ -238,7 +243,13 @@ public static class UsbRegistry
               VALUES (@r, @g, @v, @c, @lr, @pr, @f, @t)",
             ("r", usb.RegistrationId), ("g", usb.Generation), ("v", version), ("c", L("config_version")), ("lr", (object)(int?)L("local_records")),
             ("pr", (object)(int?)L("pending_records")), ("f", L("storage_free_bytes")), ("t", L("storage_total_bytes")));
+        if (body != null && body.TryGetValue("usb_identity", out object ui) && ui is Dictionary<string, object> identity)
+        {
+            var held = await RecordUsbIdentityAsync(conn, usb, identity);
+            if (held != null) return held;
+        }
         var settings = await PlatformSettings.AllAsync(conn);
+        var directory = await StaffDirectoryStore.BuildAsync(conn);
         var defs = await TestDefinitionStore.CurrentAsync(conn);
         var config = await RemoteConfigStore.EffectiveAsync(conn, usb.RegistrationId, usb.Department);
         return ApiReply.Ok(new Dictionary<string, object>
@@ -252,7 +263,61 @@ public static class UsbRegistry
             ["retention_require_itms"] = config.ExplicitKeys.Contains(RemoteSettings.RetentionRequireItms) ? RemoteSettings.Bool(config.Settings, RemoteSettings.RetentionRequireItms)
                 : PlatformSettings.IsTrue(settings, PlatformSettings.RetentionRequireItms),
             ["itms_relay_enabled"] = PlatformSettings.IsTrue(settings, PlatformSettings.RelayEnabled),
+            ["directory_sha256"] = directory.Sha256,
+            ["computer_activated"] = true,
+            ["offline_days"] = long.TryParse(settings.GetValueOrDefault(Installations.OfflineDays), out long od) && od >= 0 ? od : 7L,
+            ["minimum_version"] = settings.GetValueOrDefault(Installations.MinimumVersion) ?? "",
         });
+    }
+
+    private static readonly string[] IdentityFields = { "manufacturer", "product", "hardware_serial", "volume_serial", "instance_id", "pnp_device_id", "size_bytes", "file_system" };
+
+    /// <summary>
+    /// Keeps the USB's hardware evidence. Within one credential generation the stick must stay the same: if the
+    /// volume serial or the hardware serial changes without a new enrollment (for example the app's folder was
+    /// copied to another stick), the USB is held until an administrator accepts it on the USB page. Formatting
+    /// erases the credential, so a formatted stick comes back through enrollment, which starts a new generation.
+    /// Returns the refusal, or null.
+    /// </summary>
+    public static async Task<ApiReply> RecordUsbIdentityAsync(NpgsqlConnection conn, UsbRow usb, Dictionary<string, object> identity)
+    {
+        var clean = new Dictionary<string, object>(StringComparer.Ordinal);
+        foreach (var f in IdentityFields)
+            if (identity.TryGetValue(f, out object v) && (v is string str && str.Length <= 200 || v is long)) clean[f] = v;
+        string json = CanonicalJson.Write(clean);
+        var prevRows = await Sql.RowsAsync(conn, null, "SELECT hardware_identity::text AS j, hardware_identity_generation AS g, identity_hold FROM usb_devices WHERE registration_id = @r", ("r", usb.RegistrationId));
+        if (prevRows.Count == 0) return null;
+        if (!string.IsNullOrEmpty(prevRows[0]["identity_hold"] as string)) return IdentityHeld(usb);
+        Dictionary<string, object> old = null;
+        try { old = prevRows[0]["j"] is string pj ? CanonicalJson.ParseLenient(pj) as Dictionary<string, object> : null; } catch (FormatException) { }
+        bool sameGeneration = prevRows[0]["g"] is long pg ? pg == usb.Generation : prevRows[0]["g"] is int pi && pi == usb.Generation;
+        var changed = old == null ? new List<string>() : new[] { "hardware_serial", "volume_serial" }
+            .Where(f => old.TryGetValue(f, out object a) && a is string sa && sa.Length > 0 && clean.TryGetValue(f, out object b) && b is string sb && sb.Length > 0 && sa != sb).ToList();
+        if (changed.Count > 0 && sameGeneration)
+        {
+            string detail = string.Join("; ", changed.Select(f => f + ": " + old[f] + " -> " + clean[f]));
+            await Sql.ExecAsync(conn, null, "UPDATE usb_devices SET identity_hold = @d WHERE registration_id = @r", ("d", detail), ("r", usb.RegistrationId));
+            await Sql.ExecAsync(conn, null, "INSERT INTO usb_events (registration_id, generation, type, actor, detail) VALUES (@r, @g, 'USB_IDENTITY_CHANGED', 'server', @d)",
+                ("r", usb.RegistrationId), ("g", usb.Generation), ("d", detail + " (held for an administrator)"));
+            return IdentityHeld(usb);
+        }
+        await Sql.ExecAsync(conn, null, "UPDATE usb_devices SET hardware_identity = @j::jsonb, hardware_identity_at = now(), hardware_identity_generation = @g WHERE registration_id = @r",
+            ("j", json), ("g", usb.Generation), ("r", usb.RegistrationId));
+        return null;
+    }
+
+    public static ApiReply IdentityHeld(UsbRow usb) => ApiReply.Error(403, "USB_IDENTITY_CHANGED",
+        "This USB's credential is being used from a different stick than the one it was enrolled on. Ask an administrator to check " + usb.RegistrationId + " in the bbtech Inspection Hub.");
+
+    /// <summary>The administrator accepts the stick now reporting (clears the hold; the next report becomes the evidence).</summary>
+    public static async Task<ApiReply> AcceptIdentityAsync(NpgsqlConnection conn, string registrationId, string by)
+    {
+        int n = await Sql.ExecAsync(conn, null, "UPDATE usb_devices SET identity_hold = '', hardware_identity = NULL, hardware_identity_generation = NULL WHERE registration_id = @r", ("r", registrationId ?? ""));
+        if (n == 0) return ApiReply.Error(404, "USB_NOT_FOUND", "No USB with that registration id.");
+        await Sql.ExecAsync(conn, null, "INSERT INTO usb_events (registration_id, generation, type, actor, detail) SELECT @r, generation, 'USB_IDENTITY_ACCEPTED', @a, '' FROM usb_devices WHERE registration_id = @r",
+            ("r", registrationId), ("a", by ?? ""));
+        await ServerAudit.WriteAsync(conn, null, by, by, "USB_IDENTITY_ACCEPTED", registrationId, "", "", "", null);
+        return ApiReply.Ok(new Dictionary<string, object> { ["registration_id"] = registrationId });
     }
 }
 
@@ -390,15 +455,17 @@ public static class InspectionStore
         await Sql.ExecAsync(conn, tx,
             @"INSERT INTO inspections (inspection_id, revision, sha256, receipt_id, mode, outcome, department, operator_name, operator_employee_id,
                   department_mismatch, usb_registration_id, usb_generation, workstation_id, laptop_id, identity_method, manufacturer, model, serial_number,
-                  started_at, completed_at, local_date, clock_suspect, tool_version, test_definitions_version, itms_request_id, record_json, record, received_at)
+                  started_at, completed_at, local_date, clock_suspect, tool_version, test_definitions_version, itms_request_id, record_json, record, received_at,
+                  performer_department, department_override)
               VALUES (@i, @r, @sha, @rc, @mode, @out, @dep, @op, @emp, @mm, @usb, @gen, @ws, @lap, @im, @mf, @mo, @sn,
-                  @st, @ct, (@ct AT TIME ZONE @tz)::date, @cs, @tv, @tdv, @rid, @json, @json::jsonb, @now)",
+                  @st, @ct, (@ct AT TIME ZONE @tz)::date, @cs, @tv, @tdv, @rid, @json, @json::jsonb, @now, @pd, @ov)",
             ("i", id), ("r", s.Revision), ("sha", s.Sha256), ("rc", receiptId), ("mode", doc.Mode), ("out", doc.Outcome),
             ("dep", doc.Operator.Department ?? ""), ("op", doc.Operator.Name ?? ""), ("emp", doc.Operator.EmployeeId ?? ""), ("mm", doc.Operator.DepartmentMismatch),
             ("usb", usbId), ("gen", (object)usbGeneration), ("ws", ws.Id), ("lap", (object)laptopId), ("im", identity.Method),
             ("mf", doc.Laptop.Manufacturer ?? ""), ("mo", doc.Laptop.Model ?? ""), ("sn", doc.Laptop.SerialNumber ?? ""),
             ("st", started), ("ct", completed), ("tz", tz), ("cs", completed > now.AddHours(24)),
-            ("tv", doc.ToolVersion ?? ""), ("tdv", doc.TestDefinitionsVersion), ("rid", Guid.Parse(doc.ItmsRequestId)), ("json", s.RecordJson), ("now", now));
+            ("tv", doc.ToolVersion ?? ""), ("tdv", doc.TestDefinitionsVersion), ("rid", Guid.Parse(doc.ItmsRequestId)), ("json", s.RecordJson), ("now", now),
+            ("pd", doc.Operator.ExpectedDepartment ?? ""), ("ov", doc.Operator.MismatchOverride));
 
         foreach (var t in doc.Tests)
             await Sql.ExecAsync(conn, tx, "INSERT INTO inspection_tests (inspection_id, revision, test_id, name, status, mandatory) VALUES (@i, @r, @t, @n, @s, @m)",

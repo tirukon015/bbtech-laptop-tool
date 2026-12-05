@@ -76,7 +76,8 @@ public static class UsbEnrollment
     }
 
     /// <summary>Redeems a code. Every failure gives the same answer, so a guess reveals nothing.</summary>
-    public static async Task<ApiReply> RedeemAsync(NpgsqlConnection conn, string code, string client, string appVersion)
+    public static async Task<ApiReply> RedeemAsync(NpgsqlConnection conn, string code, string client, string appVersion,
+        string computerId = null, string computerName = null, string computerModel = null)
     {
         client = string.IsNullOrEmpty(client) ? "unknown" : client.Length > 64 ? client.Substring(0, 64) : client;
         long recent = (long)await Sql.ScalarAsync(conn, null, "SELECT count(*) FROM usb_enrollment_failures WHERE client = @c AND at > now() - @w", ("c", client), ("w", FailureWindow));
@@ -86,7 +87,7 @@ public static class UsbEnrollment
         string normalized = Normalize(code);
         await using var tx = await conn.BeginTransactionAsync();
         var rows = normalized == null ? new List<Dictionary<string, object>>() : await Sql.RowsAsync(conn, tx,
-            "SELECT registration_id FROM usb_enrollments WHERE code_hash = @h AND used_at IS NULL AND expires_at > now() FOR UPDATE", ("h", Hash(normalized)));
+            "SELECT registration_id, created_by FROM usb_enrollments WHERE code_hash = @h AND used_at IS NULL AND expires_at > now() FOR UPDATE", ("h", Hash(normalized)));
         if (rows.Count == 0)
         {
             await tx.RollbackAsync();
@@ -103,6 +104,7 @@ public static class UsbEnrollment
         if (issued.Status >= 300) { await tx.RollbackAsync(); return issued; }
         var info = await Sql.RowsAsync(conn, tx, "SELECT label, department FROM usb_devices WHERE registration_id = @r", ("r", regId));
         await tx.CommitAsync();
+        await Installations.ActivateForEnrollmentAsync(conn, regId, (computerId ?? "").Trim().ToLowerInvariant(), computerName, computerModel, appVersion, rows[0]["created_by"] as string);
         var body = new Dictionary<string, object>(issued.Body)
         {
             ["label"] = info[0]["label"] ?? "", ["department"] = info[0]["department"] ?? "",
