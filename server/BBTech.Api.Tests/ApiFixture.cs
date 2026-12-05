@@ -50,6 +50,7 @@ public sealed class ApiFixture : IAsyncLifetime
         Factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
         {
             b.UseSetting("ConnectionStrings:Postgres", ConnectionString);
+            b.UseSetting("Itms:RelayWorker", "false"); // tests drive the relay explicitly
             b.UseEnvironment("Development");
         });
         _ = Factory.Server; // starts the app: migrations run here

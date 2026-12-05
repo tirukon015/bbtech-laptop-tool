@@ -49,6 +49,11 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.Configure<JsonOptions>(o => ApiJson.Configure(o.SerializerOptions));
 builder.Services.AddSingleton(sp => new Database(builder.Configuration.GetConnectionString("Postgres")));
 builder.Services.AddSingleton<SyncProcessor>();
+var itmsOptions = builder.Configuration.GetSection("Itms").Get<ItmsRelayOptions>() ?? new ItmsRelayOptions();
+builder.Services.AddSingleton(itmsOptions);
+builder.Services.AddSingleton(sp => new ItmsRelay(sp.GetRequiredService<Database>(), itmsOptions, new HttpClient(), sp.GetRequiredService<ILogger<ItmsRelay>>()));
+if (!string.Equals(builder.Configuration["Itms:RelayWorker"], "false", StringComparison.OrdinalIgnoreCase))
+    builder.Services.AddHostedService<ItmsRelayService>();
 builder.WebHost.ConfigureKestrel(k => k.Limits.MaxRequestBodySize = 20 * 1024 * 1024);
 
 var app = builder.Build();
@@ -334,6 +339,48 @@ admin2.MapPut("/usb/{registrationId}", async (HttpContext ctx, string registrati
     await using var conn = await db.OpenAsync();
     return (await UsbRegistry.UpdateAsync(conn, registrationId, b.GetValueOrDefault("label") as string, b.GetValueOrDefault("department") as string,
         b.GetValueOrDefault("assigned_to") as string, b.GetValueOrDefault("notes") as string, AdminAuth.Actor(ctx).UserId)).ToResult();
+});
+admin2.MapGet("/settings", async (Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    var all = await PlatformSettings.AllAsync(conn);
+    return ApiReply.Ok(all.ToDictionary(kv => kv.Key, kv => (object)kv.Value)).ToResult();
+});
+admin2.MapPut("/settings/{key}", async (HttpContext ctx, string key, Database db) =>
+{
+    // Only these non-secret switches can be changed over the API. Secrets live in the server's environment.
+    var allowed = new[] { PlatformSettings.RelayEnabled, PlatformSettings.RelayAuto, PlatformSettings.RelayAutoModes,
+                          PlatformSettings.RetentionDays, PlatformSettings.RetentionRequireItms };
+    if (!allowed.Contains(key)) return ApiReply.Error(400, "NOT_EDITABLE", "This setting cannot be changed here.").ToResult();
+    var b = await V2.ReadObjectAsync(ctx);
+    string value = b?.GetValueOrDefault("value") as string;
+    if (value == null || value.Length > 200) return ApiReply.Error(400, "INVALID_VALUE", "Send {\"value\": \"...\"}.").ToResult();
+    if ((key.EndsWith(".enabled") || key.EndsWith(".auto") || key.EndsWith("require_itms")) && value is not ("true" or "false"))
+        return ApiReply.Error(400, "INVALID_VALUE", "Use true or false.").ToResult();
+    if (key == PlatformSettings.RetentionDays && !(int.TryParse(value, out int days) && days >= 1 && days <= 3650))
+        return ApiReply.Error(400, "INVALID_VALUE", "Retention must be 1 to 3650 days.").ToResult();
+    await using var conn = await db.OpenAsync();
+    await PlatformSettings.SetAsync(conn, key, value, AdminAuth.Actor(ctx).UserId);
+    await ServerAudit.WriteAsync(conn, null, AdminAuth.Actor(ctx).UserId, AdminAuth.Actor(ctx).Name, "SETTING_CHANGED", key, "", value, "", null);
+    return ApiReply.Ok(new Dictionary<string, object> { ["key"] = key, ["value"] = value }).ToResult();
+});
+admin2.MapGet("/itms/status", async (Database db, ItmsRelayOptions opt) =>
+{
+    await using var conn = await db.OpenAsync();
+    var counts = await Sql.RowsAsync(conn, null, "SELECT state, count(*) AS n FROM itms_outbox GROUP BY state ORDER BY state");
+    var settings = await PlatformSettings.AllAsync(conn);
+    return ApiReply.Ok(new Dictionary<string, object>
+    {
+        ["relay_enabled"] = PlatformSettings.IsTrue(settings, PlatformSettings.RelayEnabled),
+        ["configuration_problem"] = opt.Problem(), ["environment"] = opt.Environment ?? "",
+        ["queue"] = counts.ToDictionary(r => (string)r["state"], r => r["n"]),
+    }).ToResult();
+});
+admin2.MapPost("/itms/relay-once", async (ItmsRelay relay) =>
+{
+    var r = await relay.RunOnceAsync();
+    return ApiReply.Ok(new Dictionary<string, object> { ["attempted"] = (long)r.Attempted, ["accepted"] = (long)r.Accepted,
+        ["unconfirmed"] = (long)r.Unconfirmed, ["failed"] = (long)r.Failed, ["skipped"] = r.Skipped }).ToResult();
 });
 admin2.MapPut("/test-definitions", async (HttpContext ctx, Database db) =>
 {
