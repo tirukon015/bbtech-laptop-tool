@@ -39,6 +39,24 @@ namespace BBTech.LaptopTool.Services
         /// <summary>The departments and employees from the Hub (the built-in departments until the first sync).</summary>
         public static StaffDirectory Staff => Store.ReadDirectory() ?? StaffDirectory.BuiltIn();
 
+        /// <summary>Raised after a sync applied a new department/employee list from the Hub.</summary>
+        public static event Action DirectoryChanged;
+
+        /// <summary>
+        /// True when the open departmental session's department is no longer in the Hub's list (an administrator
+        /// disabled or removed it). Work must not be sealed under it; the employee goes back to the start screen.
+        /// </summary>
+        public static bool SessionDepartmentWithdrawn
+        {
+            get
+            {
+                var s = SettingsService.Store;
+                if (!s.InDepartmentSession || s.InGeneralTesting || string.IsNullOrEmpty(s.SessionDepartmentCode)) return false;
+                var dir = Store.ReadDirectory();
+                return dir != null && dir.Department(s.SessionDepartmentCode) == null;
+            }
+        }
+
         /// <summary>True when the Hub's directory has been received at least once.</summary>
         public static bool HasHubDirectory => Store.ReadDirectory() != null;
 
@@ -256,7 +274,10 @@ namespace BBTech.LaptopTool.Services
                     catch (Exception ex) { AppLog.Warn("The Wi-Fi list from the Hub could not be stored: " + ex.Message); }
                 }
                 if (result.DirectoryApplied != null)
+                {
                     AppLog.Info("Departments and employees updated from the Hub: " + result.DirectoryApplied.Departments.Count + " departments, " + result.DirectoryApplied.Employees.Count + " employees.");
+                    try { DirectoryChanged?.Invoke(); } catch (Exception ex) { AppLog.Warn("Directory change not shown: " + ex.Message); }
+                }
                 Publish(result);
                 return result;
             }

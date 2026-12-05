@@ -190,6 +190,35 @@ namespace BBTech.LaptopTool.Services
         /// <summary>The sealed record of the inspection completed last (null when sealing failed).</summary>
         public BBTech.Core.Records.StoredInspection LastSealed { get; private set; }
 
+        /// <summary>
+        /// A finished inspection whose sealed record could not be written (USB removed or full). Kept with its
+        /// attribution so it can be sealed again with the same inspection id; it is never lost silently.
+        /// </summary>
+        private readonly List<Func<BBTech.Core.Records.StoredInspection>> _pendingSeals = new List<Func<BBTech.Core.Records.StoredInspection>>();
+        public bool HasPendingSeal => _pendingSeals.Count > 0;
+
+        private BBTech.Core.Records.StoredInspection SealOrKeepPending(Func<BBTech.Core.Records.StoredInspection> seal)
+        {
+            var stored = seal();
+            if (stored == null) { _pendingSeals.Add(seal); AppLog.Warn("Sealed record not written; it will be retried (same inspection id)."); }
+            return stored;
+        }
+
+        /// <summary>Tries every pending seal again, oldest first. Returns true when nothing is pending any more.</summary>
+        public bool RetryPendingSeal()
+        {
+            foreach (var seal in _pendingSeals.ToList())
+            {
+                try
+                {
+                    var again = seal();
+                    if (again != null) { LastSealed = again; _pendingSeals.Remove(seal); }
+                }
+                catch (Exception ex) { AppLog.Warn("Pending seal retry failed: " + ex.Message); }
+            }
+            return _pendingSeals.Count == 0;
+        }
+
         public bool HasResults => Current != null && Repo.GetResults(Current.InspectionId).Any(r => r.Status != "NOT TESTED");
 
         /// <summary>
@@ -470,13 +499,15 @@ namespace BBTech.LaptopTool.Services
         {
             if (performedBy == null && SettingsService.Store.InDepartmentSession) throw new InvalidOperationException("Choose who performed this inspection.");
             if (UnsavedHardwareTests().Count == 0) throw new InvalidOperationException("No Hardware test has been recorded since the last saved inspection.");
+            RetryPendingSeal();   // an earlier inspection that could not be written goes first
             var missing = MissingDefaultHardwareTests();
             string summary = missing.Count == 0 ? "All default tests recorded" : "Not tested: " + string.Join(", ", missing);
             var saved = RecordDepartmentTest(LifecycleEvents.HardwareInspectionSaved, "Hardware inspection saved", "PASS", Departments.Hardware, null, summary);
             var session = BBTech.Core.Records.InspectionSealer.HardwareSession(History(), saved, AppPaths.Version, TestCatalog.RequiredTests.Select(t => t.ToString()));
             if (session == null) throw new InvalidOperationException("No Hardware test has been recorded since the last saved inspection.");
-            LastSealed = PlatformRecordService.SealAndSave(session.Value.Inspection, session.Value.Results, Detection, LatestInventory(),
-                SettingsService.Store.CurrentOperator, BBTech.Core.Records.InspectionMode.Hardware, Departments.Hardware, null, performedBy);
+            var hw = session.Value;
+            LastSealed = SealOrKeepPending(() => PlatformRecordService.SealAndSave(hw.Inspection, hw.Results, Detection, LatestInventory(),
+                SettingsService.Store.CurrentOperator, BBTech.Core.Records.InspectionMode.Hardware, Departments.Hardware, null, performedBy));
             return LastSealed;
         }
 
@@ -488,10 +519,12 @@ namespace BBTech.LaptopTool.Services
         {
             try
             {
+                RetryPendingSeal();
                 var session = BBTech.Core.Records.InspectionSealer.SoftwareQcSession(History(), decision, AppPaths.Version);
                 if (session == null) { AppLog.Warn("Software/QC inspection not sealed: the decision has no usable id."); return; }
-                LastSealed = PlatformRecordService.SealAndSave(session.Value.Inspection, session.Value.Results, Detection, LatestInventory(),
-                    SettingsService.Store.CurrentOperator, BBTech.Core.Records.InspectionMode.SoftwareQc, Departments.Qc, null, performedBy);
+                var qc = session.Value;
+                LastSealed = SealOrKeepPending(() => PlatformRecordService.SealAndSave(qc.Inspection, qc.Results, Detection, LatestInventory(),
+                    SettingsService.Store.CurrentOperator, BBTech.Core.Records.InspectionMode.SoftwareQc, Departments.Qc, null, performedBy));
             }
             catch (Exception ex) { AppLog.Error("Software/QC inspection could not be sealed; the decision is saved", ex); }
         }

@@ -244,6 +244,7 @@ input,button{font:inherit;padding:6px 10px;border:1px solid var(--line);border-r
         ("identity_unverified", "identity unverified"), ("average_per_laptop", "average per laptop"),
         ("hardware_inspections", "Hardware inspections"), ("hardware_unique_laptops", "unique with Hardware"),
         ("software_qc_inspections", "Software/QC inspections"), ("software_qc_unique_laptops", "unique with Software/QC"),
+        ("checklist_inspections", "departmental checklists"), ("general_testing_inspections", "General Testing"), ("departmental_inspections", "Departmental Work"),
         ("passed", "passed"), ("failed", "failed"), ("incomplete", "incomplete"), ("unknown", "unknown"),
         ("pending_itms", "pending ITMS"), ("department_mismatches", "department mismatches"), ("clock_suspect", "clock suspect"),
     };

@@ -476,9 +476,11 @@ public static class InspectionStore
             @"INSERT INTO inspections (inspection_id, revision, sha256, receipt_id, mode, outcome, department, operator_name, operator_employee_id,
                   department_mismatch, usb_registration_id, usb_generation, workstation_id, laptop_id, identity_method, manufacturer, model, serial_number,
                   started_at, completed_at, local_date, clock_suspect, tool_version, test_definitions_version, itms_request_id, record_json, record, received_at,
-                  performer_department, department_override, work_category, operator_employee_ref)
+                  performer_department, department_override, work_category, operator_employee_ref,
+                  department_code, test_definitions_sha256, mismatch_reason, config_version)
               VALUES (@i, @r, @sha, @rc, @mode, @out, @dep, @op, @emp, @mm, @usb, @gen, @ws, @lap, @im, @mf, @mo, @sn,
-                  @st, @ct, (@ct AT TIME ZONE @tz)::date, @cs, @tv, @tdv, @rid, @json, @json::jsonb, @now, @pd, @ov, @wc, @eref)",
+                  @st, @ct, (@ct AT TIME ZONE @tz)::date, @cs, @tv, @tdv, @rid, @json, @json::jsonb, @now, @pd, @ov, @wc, @eref,
+                  @dcode, @tdsha, @mreason, @cfgv)",
             ("i", id), ("r", s.Revision), ("sha", s.Sha256), ("rc", receiptId), ("mode", doc.Mode), ("out", doc.Outcome),
             ("dep", doc.Operator.Department ?? ""), ("op", doc.Operator.Name ?? ""), ("emp", doc.Operator.EmployeeId ?? ""), ("mm", doc.Operator.DepartmentMismatch),
             ("usb", usbId), ("gen", (object)usbGeneration), ("ws", ws.Id), ("lap", (object)laptopId), ("im", identity.Method),
@@ -486,7 +488,9 @@ public static class InspectionStore
             ("st", started), ("ct", completed), ("tz", tz), ("cs", completed > now.AddHours(24)),
             ("tv", doc.ToolVersion ?? ""), ("tdv", doc.TestDefinitionsVersion), ("rid", Guid.Parse(doc.ItmsRequestId)), ("json", s.RecordJson), ("now", now),
             ("pd", doc.Operator.ExpectedDepartment ?? ""), ("ov", doc.Operator.MismatchOverride),
-            ("wc", doc.Operator.WorkCategory ?? (doc.Mode == InspectionMode.Checklist ? WorkCategory.Departmental : "")), ("eref", doc.Operator.EmployeeRef ?? ""));
+            ("wc", doc.Operator.WorkCategory ?? (doc.Mode == InspectionMode.Checklist ? WorkCategory.Departmental : "")), ("eref", doc.Operator.EmployeeRef ?? ""),
+            ("dcode", doc.Operator.DepartmentCode ?? ""), ("tdsha", doc.TestDefinitionsSha256 ?? ""), ("mreason", doc.Operator.MismatchReason ?? ""),
+            ("cfgv", doc.ConfigVersion.HasValue ? (object)doc.ConfigVersion.Value : DBNull.Value));
 
         foreach (var t in doc.Tests)
             await Sql.ExecAsync(conn, tx, "INSERT INTO inspection_tests (inspection_id, revision, test_id, name, status, mandatory) VALUES (@i, @r, @t, @n, @s, @m)",

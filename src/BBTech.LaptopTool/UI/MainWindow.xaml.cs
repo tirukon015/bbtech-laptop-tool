@@ -41,6 +41,11 @@ namespace BBTech.LaptopTool.UI
 
             UpdateUserDeptChip();
             PlatformRecordService.StatusChanged += st => Dispatcher.BeginInvoke(new Action(() => RenderStatus(st)));
+            // New departments appear, and disabled ones disappear, on the start screen as soon as a sync brings them.
+            PlatformRecordService.DirectoryChanged += () => Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (Host.Content is StartView && IsLoaded) ShowDepartmentSelect();
+            }));
             RenderStatus(PlatformRecordService.Status);
 
             // Activation, this computer and this USB are checked first (in the background); then the department.
@@ -101,6 +106,12 @@ namespace BBTech.LaptopTool.UI
         public void OpenSessionWork()
         {
             var store = SettingsService.Store;
+            if (PlatformRecordService.SessionDepartmentWithdrawn)
+            {
+                Logging.AppLog.Warn("Session department " + store.SessionDepartmentCode + " is no longer active in the Hub; back to the start screen.");
+                ShowDepartmentSelect();
+                return;
+            }
             if (store.InGeneralTesting) { ShowHardwareDashboard(); return; }
             if (store.SessionWorkflow == BBTech.Core.Records.DepartmentWorkflow.Checklist) { ShowChecklist(); return; }
             ApplyDepartment(BBTech.Core.Records.DepartmentWorkflow.ViewName(store.SessionWorkflow));

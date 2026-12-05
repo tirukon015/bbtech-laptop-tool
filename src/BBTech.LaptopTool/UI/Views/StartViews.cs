@@ -271,6 +271,12 @@ namespace BBTech.LaptopTool.UI.Views
         public static FinishAttribution Ask(Window owner)
         {
             var store = SettingsService.Store;
+            if (PlatformRecordService.SessionDepartmentWithdrawn)
+            {
+                Dialogs.Info(owner, "Finish inspection", "The department \"" + (store.SessionDepartmentName ?? store.SessionDepartmentCode) +
+                    "\" is no longer active in the bbtech Inspection Hub, so work cannot be saved under it. Press Start and choose an active department or General Testing.");
+                return null;
+            }
             var dir = PlatformRecordService.Staff;
             var dept = store.InGeneralTesting ? WorkCategory.GeneralContext() : dir.Department(store.SessionDepartmentCode)
                        ?? new DirectoryDepartment { Code = store.SessionDepartmentCode ?? store.CurrentDepartment ?? "Hardware", Name = store.SessionDepartmentName ?? store.CurrentDepartment ?? "Hardware" };

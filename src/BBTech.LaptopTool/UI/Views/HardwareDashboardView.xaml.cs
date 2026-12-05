@@ -465,8 +465,10 @@ namespace BBTech.LaptopTool.UI.Views
             try
             {
                 int unsaved = _mgr.CanSave ? _mgr.UnsavedHardwareTests().Count : 0;
-                SaveInspectionButton.IsEnabled = unsaved > 0;
-                SaveInspectionButton.ToolTip = unsaved > 0
+                SaveInspectionButton.IsEnabled = unsaved > 0 || _mgr.HasPendingSeal;
+                SaveInspectionButton.ToolTip = _mgr.HasPendingSeal && unsaved == 0
+                    ? "The last inspection is not yet on the USB. Save again to write it (same inspection)."
+                    : unsaved > 0
                     ? unsaved + " test result(s) not yet in a saved inspection. Saving seals them onto the USB."
                     : "Run at least one test first. Saved inspections are on the USB.";
             }
@@ -478,6 +480,16 @@ namespace BBTech.LaptopTool.UI.Views
         {
             var owner = Window.GetWindow(this);
             if (!DashboardGuard.CanStartTest(this, _shell, _saveBlocked)) return;
+            if (_mgr.HasPendingSeal && _mgr.UnsavedHardwareTests().Count == 0)
+            {
+                bool done = _mgr.RetryPendingSeal();
+                RefreshSaveState();
+                Dialogs.Info(owner, done ? "Inspection saved" : "Inspection not on the USB",
+                    done ? "The inspection is now saved on the USB and will be backed up to the bbtech Inspection Hub."
+                         : "It still could not be written. Check that the USB is inserted and not full, then press Save again.");
+                if (done) _shell.InspectionFinished();
+                return;
+            }
             var missing = _mgr.MissingDefaultHardwareTests();
             if (missing.Count > 0)
             {
@@ -499,7 +511,8 @@ namespace BBTech.LaptopTool.UI.Views
             if (sealedRecord == null)
             {
                 Dialogs.Info(owner, "Inspection not on the USB",
-                    "The results are kept in this laptop's history, but the sealed inspection could not be written to the USB. Check that the USB is inserted and not full, then save again.");
+                    "The results are kept in this laptop's history, but the sealed inspection could not be written to the USB. Check that the USB is inserted and not full, then press Save again (the same inspection is written; nothing is lost).");
+                RefreshSaveState();
                 return;
             }
             var doc = sealedRecord.Record.Document;
