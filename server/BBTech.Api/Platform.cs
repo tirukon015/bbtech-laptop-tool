@@ -149,7 +149,15 @@ public static class UsbRegistry
     {
         if (!UsbRegistrationId.TryParse(registrationId, out var id)) return ApiReply.Error(400, "INVALID_USB_ID", "Not a USB registration id.");
         await using var tx = await conn.BeginTransactionAsync();
-        var rows = await Sql.RowsAsync(conn, tx, "SELECT generation, workstation_id, status FROM usb_devices WHERE registration_id = @r FOR UPDATE", ("r", id.ToString()));
+        var reply = await ReissueInTxAsync(conn, tx, id.ToString(), reason, by);
+        if (reply.Status < 300) await tx.CommitAsync();
+        return reply;
+    }
+
+    /// <summary>The reissue itself, inside the caller's transaction (also used by enrollment).</summary>
+    internal static async Task<ApiReply> ReissueInTxAsync(NpgsqlConnection conn, NpgsqlTransaction tx, string id, string reason, string by)
+    {
+        var rows = await Sql.RowsAsync(conn, tx, "SELECT generation, workstation_id, status FROM usb_devices WHERE registration_id = @r FOR UPDATE", ("r", id));
         if (rows.Count == 0) { return ApiReply.Error(404, "USB_NOT_FOUND", "No USB with that registration id."); }
         if ((string)rows[0]["status"] == "RETIRED") return ApiReply.Error(409, "USB_RETIRED", "A retired USB cannot be reissued.");
         int generation = (int)(long)rows[0]["generation"] + 1;
@@ -157,11 +165,10 @@ public static class UsbRegistry
             await Sql.ExecAsync(conn, tx, "UPDATE workstations SET active = false WHERE workstation_id = @w", ("w", Guid.Parse(oldWs)));
         string key = NewKey();
         Guid ws = await InsertWorkstationAsync(conn, tx, id + " g" + generation.ToString(CultureInfo.InvariantCulture), key);
-        await Sql.ExecAsync(conn, tx, "UPDATE usb_devices SET generation = @g, workstation_id = @w, status = 'ACTIVE' WHERE registration_id = @r", ("g", generation), ("w", ws), ("r", id.ToString()));
-        await EventAsync(conn, tx, id.ToString(), generation, "REISSUED", by, reason);
-        await ServerAudit.WriteAsync(conn, tx, by, by, "USB_REISSUED", id.ToString(), "generation " + (generation - 1), "generation " + generation, reason ?? "", null);
-        await tx.CommitAsync();
-        return ApiReply.Ok(new Dictionary<string, object> { ["registration_id"] = id.ToString(), ["generation"] = (long)generation, ["api_key"] = key, ["workstation_id"] = ws.ToString("D") });
+        await Sql.ExecAsync(conn, tx, "UPDATE usb_devices SET generation = @g, workstation_id = @w, status = 'ACTIVE' WHERE registration_id = @r", ("g", generation), ("w", ws), ("r", id));
+        await EventAsync(conn, tx, id, generation, "REISSUED", by, reason);
+        await ServerAudit.WriteAsync(conn, tx, by, by, "USB_REISSUED", id, "generation " + (generation - 1), "generation " + generation, reason ?? "", null);
+        return ApiReply.Ok(new Dictionary<string, object> { ["registration_id"] = id, ["generation"] = (long)generation, ["api_key"] = key, ["workstation_id"] = ws.ToString("D") });
     }
 
     /// <summary>ACTIVE, SUSPENDED, LOST or RETIRED. Anything but ACTIVE blocks uploads; LOST and RETIRED also disable the credential.</summary>

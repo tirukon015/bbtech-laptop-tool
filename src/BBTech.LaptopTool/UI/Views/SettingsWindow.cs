@@ -463,6 +463,33 @@ namespace BBTech.LaptopTool.UI.Views
                               (queue.GetTamperedItems().Count > 0 ? "\nWARNING: " + queue.GetTamperedItems().Count + " record(s) were modified on the USB and will not be uploaded." : "");
             }
 
+            // ---- enroll this USB with a one-time code (the administrator creates it on the server)
+            var reg = PlatformRecordService.Registration;
+            var enrollInfo = new TextBlock
+            {
+                TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8),
+                Text = reg == null ? "This USB is not enrolled. Ask an administrator for a one-time code, enter the server address above, then the code here."
+                                   : "This USB is " + reg.RegistrationId + ", credential generation " + reg.Generation + (string.IsNullOrEmpty(reg.Label) ? "" : " (" + reg.Label + ")") + ". " +
+                                     "Enrolling again with a new code replaces its key.",
+            };
+            var codeBox = new TextBox { Margin = new Thickness(0, 0, 0, 8), Padding = new Thickness(6, 4, 6, 4), FontSize = 15, MaxLength = 20, CharacterCasing = CharacterCasing.Upper };
+            var enrollBtn = Btn("Enroll this USB", async () =>
+            {
+                try
+                {
+                    string msg = await PlatformRecordService.EnrollAsync(urlBox.Text, codeBox.Text);
+                    codeBox.Text = "";
+                    keyBox.Password = S.Settings.BbtechApiKey ?? "";
+                    Audit(AuditActions.ConfigChanged, "USB enrolled with a one-time code");
+                    Refresh();
+                    Dialogs.Info(this, "USB enrolled", msg);
+                }
+                catch (BBTech.Core.Records.SyncRefusedException ex) { Dialogs.Info(this, "USB not enrolled", ex.Message); }
+                catch (ArgumentException ex) { Dialogs.Info(this, "USB not enrolled", ex.Message); }
+                catch (System.Net.Http.HttpRequestException) { Dialogs.Info(this, "USB not enrolled", "The BBTech server could not be reached. Check the address and the network."); }
+                catch (System.Threading.Tasks.TaskCanceledException) { Dialogs.Info(this, "USB not enrolled", "The BBTech server did not answer in time."); }
+            }, "PrimaryButton");
+
             var buttons = new WrapPanel();
             buttons.Children.Add(Btn("Save", () =>
             {
@@ -492,6 +519,11 @@ namespace BBTech.LaptopTool.UI.Views
             sp.Children.Add(keyBox);
             sp.Children.Add(status);
             sp.Children.Add(buttons);
+            sp.Children.Add(new TextBlock { Text = "Enroll this USB", FontWeight = FontWeights.SemiBold, FontSize = 15, Margin = new Thickness(0, 24, 0, 4) });
+            sp.Children.Add(enrollInfo);
+            sp.Children.Add(new TextBlock { Text = "One-time code (for example 7KQ2-M9XD-4TRB)", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4) });
+            sp.Children.Add(codeBox);
+            sp.Children.Add(enrollBtn);
             Refresh();
             return new ScrollViewer { Content = sp, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         }

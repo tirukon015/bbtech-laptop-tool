@@ -268,6 +268,16 @@ admin.MapGet("/audit", async (int? limit, Database db) =>
 });
 
 // ---- v2: sealed inspections, registered USBs, versioned test definitions (see docs/platform/API.md)
+// A stick redeeming its one-time enrollment code has no key yet: this is the only unauthenticated v2 route.
+app.MapPost("/v2/usb/enroll", async (HttpContext ctx, Database db) =>
+{
+    var b = await V2.ReadObjectAsync(ctx) ?? new();
+    await using var conn = await db.OpenAsync();
+    var reply = await UsbEnrollment.RedeemAsync(conn, b.GetValueOrDefault("code") as string, V2.ClientAddress(ctx), b.GetValueOrDefault("app_version") as string);
+    ctx.Response.Headers["Cache-Control"] = "no-store";
+    return reply.ToResult();
+});
+
 var v2 = app.MapGroup("/v2").AddEndpointFilter<WorkstationAuth>();
 
 v2.MapPost("/inspections", async (HttpContext ctx, Database db) =>
@@ -335,6 +345,13 @@ admin2.MapPost("/usb/{registrationId}/reissue", async (HttpContext ctx, string r
     var b = await V2.ReadObjectAsync(ctx) ?? new();
     await using var conn = await db.OpenAsync();
     return (await UsbRegistry.ReissueAsync(conn, registrationId, b.GetValueOrDefault("reason") as string, AdminAuth.Actor(ctx).UserId)).ToResult();
+});
+admin2.MapPost("/usb/{registrationId}/enrollment", async (HttpContext ctx, string registrationId, Database db) =>
+{
+    var b = await V2.ReadObjectAsync(ctx) ?? new();
+    int minutes = b.GetValueOrDefault("minutes") is long m ? (int)Math.Min(m, int.MaxValue) : 0;
+    await using var conn = await db.OpenAsync();
+    return (await UsbEnrollment.CreateAsync(conn, registrationId, minutes, AdminAuth.Actor(ctx).UserId)).ToResult();
 });
 admin2.MapPost("/usb/{registrationId}/status", async (HttpContext ctx, string registrationId, Database db) =>
 {
@@ -495,6 +512,22 @@ public partial class Program { }
 
 internal static class V2
 {
+    /// <summary>
+    /// The caller's address for rate limiting. X-Forwarded-For is believed only from a proxy on this host
+    /// (the deployment design puts the TLS proxy in front on the same machine); otherwise the socket address.
+    /// </summary>
+    public static string ClientAddress(HttpContext ctx)
+    {
+        var remote = ctx.Connection.RemoteIpAddress;
+        if (remote == null || System.Net.IPAddress.IsLoopback(remote))
+        {
+            string fwd = ctx.Request.Headers["X-Forwarded-For"].ToString();
+            string first = fwd.Split(',')[0].Trim();
+            if (first.Length > 0 && System.Net.IPAddress.TryParse(first, out var ip)) return ip.ToString();
+        }
+        return remote?.ToString() ?? "local";
+    }
+
     public static string Q(HttpContext ctx, string key) { string v = ctx.Request.Query[key].ToString(); return string.IsNullOrWhiteSpace(v) ? null : v.Trim(); }
 
     /// <summary>Resolves ?period=&amp;from=&amp;to= in the reporting time zone and runs a dashboard query.</summary>

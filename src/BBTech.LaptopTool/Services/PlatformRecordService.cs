@@ -34,6 +34,25 @@ namespace BBTech.LaptopTool.Services
             return new PlatformSyncClient(s.EffectiveBbtechApiUrl, s.EffectiveBbtechApiKey);
         }
 
+        /// <summary>
+        /// Puts this USB's own server credential onto the stick using a one-time code from an administrator: the key
+        /// goes into the encrypted settings, the registration into usb.json (no secret). Returns a message for the user.
+        /// </summary>
+        public static async Task<string> EnrollAsync(string serverUrl, string code)
+        {
+            var result = await PlatformSyncClient.EnrollAsync(serverUrl, code, AppPaths.Version);
+            SettingsService.Store.SetBbtechApiConfig(serverUrl, result.ApiKey);
+            Store.WriteRegistration(new UsbRegistrationInfo
+            {
+                RegistrationId = result.RegistrationId, Generation = result.Generation, Label = result.Label ?? "",
+                RegisteredAt = RecordTime.Utc(DateTime.UtcNow),
+            });
+            AppLog.Info("USB enrolled as " + result.RegistrationId + " generation " + result.Generation + ".");
+            TriggerSyncInBackground();
+            return "This USB is now " + result.RegistrationId + (string.IsNullOrEmpty(result.Label) ? "" : " (" + result.Label + ")") +
+                   ". Any earlier key for it no longer works. Saved inspections will be backed up at the next sync.";
+        }
+
         public static SealerOperator OperatorFrom(OperatorRecord op) => op == null ? null : new SealerOperator
         {
             EmployeeId = op.OperatorId ?? "", Name = op.Name, ListedDepartments = op.Departments, IsAdmin = op.IsAdmin,

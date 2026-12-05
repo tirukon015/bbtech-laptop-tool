@@ -27,6 +27,16 @@ namespace BBTech.Core.Records
         public bool Success => Reachable && Failed == 0 && !UsbBlocked && Errors.Count == 0;
     }
 
+    public sealed class EnrollmentResult
+    {
+        public UsbRegistrationId RegistrationId { get; set; }
+        public int Generation { get; set; }
+        /// <summary>The USB's own credential. Store it encrypted; never log or display it.</summary>
+        public string ApiKey { get; set; }
+        public string Label { get; set; }
+        public string Department { get; set; }
+    }
+
     public sealed class HeartbeatInfo
     {
         public string RegistrationId { get; set; }
@@ -85,6 +95,43 @@ namespace BBTech.Core.Records
                     var r = new Reply { Status = resp.StatusCode, Text = await resp.Content.ReadAsStringAsync().ConfigureAwait(false) };
                     try { r.Body = string.IsNullOrWhiteSpace(r.Text) ? null : LenientJson.ParseObject(r.Text); } catch (FormatException) { r.Body = null; }
                     return r;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Redeems a one-time enrollment code (from an administrator) for this USB's own credential. The server
+        /// address must be HTTPS (or this machine). Throws <see cref="SyncRefusedException"/> with the server's
+        /// message when the code is refused; the key is returned to the caller only, never logged.
+        /// </summary>
+        public static async Task<EnrollmentResult> EnrollAsync(string baseUrl, string code, string appVersion, HttpClient http = null, CancellationToken ct = default(CancellationToken))
+        {
+            baseUrl = (baseUrl ?? "").Trim().TrimEnd('/');
+            if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var u) || !(u.Scheme == Uri.UriSchemeHttps || (u.Scheme == Uri.UriSchemeHttp && u.IsLoopback)))
+                throw new ArgumentException("The BBTech server address must start with https://");
+            var client = new PlatformSyncClient(baseUrl, "", http);
+            var body = CanonicalJson.Write(new Dictionary<string, object>(StringComparer.Ordinal) { ["code"] = code ?? "", ["app_version"] = appVersion ?? "" });
+            using (var req = new HttpRequestMessage(HttpMethod.Post, baseUrl + "/v2/usb/enroll"))
+            {
+                req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+                req.Content = new StringContent(body, new UTF8Encoding(false), "application/json");
+                using (var resp = await client._http.SendAsync(req, ct).ConfigureAwait(false))
+                {
+                    string text = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                    Dictionary<string, object> b = null;
+                    try { b = string.IsNullOrWhiteSpace(text) ? null : LenientJson.ParseObject(text); } catch (FormatException) { }
+                    if (!resp.IsSuccessStatusCode || b == null)
+                        throw new SyncRefusedException((int)resp.StatusCode, b != null && b.TryGetValue("message", out object m) && m is string ms ? ms : "HTTP " + (int)resp.StatusCode);
+                    if (!UsbRegistrationId.TryParse(b.TryGetValue("registration_id", out object id) ? id as string : null, out var regId)
+                        || !(b.TryGetValue("api_key", out object k) && k is string key && key.Length >= 20)
+                        || !(b.TryGetValue("generation", out object g) && g is long gen && gen >= 1 && gen <= int.MaxValue))
+                        throw new SyncRefusedException((int)resp.StatusCode, "The server's reply was not a valid enrollment.");
+                    return new EnrollmentResult
+                    {
+                        RegistrationId = regId, Generation = (int)gen, ApiKey = key,
+                        Label = b.TryGetValue("label", out object l) ? l as string ?? "" : "",
+                        Department = b.TryGetValue("department", out object d) ? d as string ?? "" : "",
+                    };
                 }
             }
         }
