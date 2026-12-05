@@ -382,6 +382,35 @@ admin2.MapPost("/itms/relay-once", async (ItmsRelay relay) =>
     return ApiReply.Ok(new Dictionary<string, object> { ["attempted"] = (long)r.Attempted, ["accepted"] = (long)r.Accepted,
         ["unconfirmed"] = (long)r.Unconfirmed, ["failed"] = (long)r.Failed, ["skipped"] = r.Skipped }).ToResult();
 });
+// ---- dashboard data (the HTML pages use the same queries)
+var dash = admin2.MapGroup("/dashboard");
+dash.MapGet("/summary", async (HttpContext ctx, Database db) => await V2.DashboardAsync(ctx, db, async (c, p, tz) => ApiReply.Ok(await Dashboard.SummaryAsync(c, p, tz))));
+dash.MapGet("/list", async (HttpContext ctx, Database db) => await V2.DashboardAsync(ctx, db, async (c, p, tz) =>
+{
+    string figure = ctx.Request.Query["figure"].ToString();
+    var rows = Dashboard.LaptopFigures.ContainsKey(figure)
+        ? await Dashboard.LaptopListAsync(c, p, tz, figure)
+        : await Dashboard.InspectionListAsync(c, p, tz, string.IsNullOrEmpty(figure) ? "total_inspections" : figure,
+            V2.Q(ctx, "usb"), V2.Q(ctx, "serial"), V2.Q(ctx, "operator"));
+    return ApiReply.Ok(new Dictionary<string, object> { ["figure"] = figure, ["count"] = (long)rows.Count, ["rows"] = rows.Cast<object>().ToList() });
+}));
+dash.MapGet("/daily", async (HttpContext ctx, Database db) => await V2.DashboardAsync(ctx, db, async (c, p, tz) =>
+    ApiReply.Ok(new Dictionary<string, object> { ["days"] = (await Dashboard.DailyAsync(c, p, tz)).Cast<object>().ToList() })));
+dash.MapGet("/usbs", async (HttpContext ctx, Database db) => await V2.DashboardAsync(ctx, db, async (c, p, tz) =>
+    ApiReply.Ok(new Dictionary<string, object> { ["usbs"] = (await Dashboard.UsbTableAsync(c, p, tz)).Cast<object>().ToList() })));
+dash.MapGet("/laptops/{id:guid}", async (Guid id, Database db) =>
+{
+    await using var c = await db.OpenAsync();
+    var r = await Dashboard.LaptopAsync(c, id, await Dashboard.TimeZoneAsync(c));
+    return (r == null ? ApiReply.Error(404, "NOT_FOUND", "No such laptop.") : ApiReply.Ok(r)).ToResult();
+});
+dash.MapGet("/inspections/{id:guid}", async (Guid id, Database db) =>
+{
+    await using var c = await db.OpenAsync();
+    var r = await Dashboard.InspectionAsync(c, id);
+    return (r == null ? ApiReply.Error(404, "NOT_FOUND", "No such inspection.") : ApiReply.Ok(r)).ToResult();
+});
+
 admin2.MapPut("/test-definitions", async (HttpContext ctx, Database db) =>
 {
     string body = await V2.ReadBodyAsync(ctx, 1024 * 1024);
@@ -397,6 +426,20 @@ public partial class Program { }
 
 internal static class V2
 {
+    public static string Q(HttpContext ctx, string key) { string v = ctx.Request.Query[key].ToString(); return string.IsNullOrWhiteSpace(v) ? null : v.Trim(); }
+
+    /// <summary>Resolves ?period=&amp;from=&amp;to= in the reporting time zone and runs a dashboard query.</summary>
+    public static async Task<IResult> DashboardAsync(HttpContext ctx, Database db, Func<Npgsql.NpgsqlConnection, ReportPeriod, string, Task<ApiReply>> query)
+    {
+        await using var c = await db.OpenAsync();
+        string tz = await Dashboard.TimeZoneAsync(c);
+        ReportPeriod p;
+        try { p = ReportPeriod.Parse(Q(ctx, "period"), Q(ctx, "from"), Q(ctx, "to"), await Dashboard.TodayAsync(c, tz)); }
+        catch (ArgumentException ex) { return ApiReply.Error(400, "INVALID_PERIOD", ex.Message).ToResult(); }
+        try { return (await query(c, p, tz)).ToResult(); }
+        catch (ArgumentException ex) { return ApiReply.Error(400, "INVALID_REQUEST", ex.Message).ToResult(); }
+    }
+
     /// <summary>Reads the request body as UTF-8 text; null when it is larger than <paramref name="maxBytes"/>.</summary>
     public static async Task<string> ReadBodyAsync(HttpContext ctx, int maxBytes)
     {
