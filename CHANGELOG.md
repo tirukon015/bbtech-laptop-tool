@@ -2,6 +2,15 @@
 
 All notable changes to BBTech Laptop Tool. Dates are in YYYY-MM-DD format.
 
+## [2.1.2] — 2026-12-06 — Hub: the site root opens the Hub
+
+Hub-only fix. The desktop application is unchanged: **desktop 2.1.1 remains the current EXE**.
+
+### Fixed (Hub)
+- `https://inspection.neksdev.tech/` returned HTTP 404 because the application mapped no route for `/`. It now
+  redirects to `/dashboard`, which shows the overview when signed in or redirects to the sign-in page.
+  Authentication, Host validation, HTTPS and API security are unchanged. Test: `SiteRoot_OpensTheHub_ThroughSignIn`.
+
 ## [2.1.1] — 2026-12-06 — Security and data-model review fixes, verified backups, one architecture document
 
 Supersedes 2.1.0. Desktop 1.8.0 and 2.0.0 remain unusable for activation; use 2.1.1.

@@ -23,6 +23,18 @@ public sealed class DashboardWebTests : IClassFixture<ApiFixture>
         b.PostAsync("/dashboard/login", new FormUrlEncodedContent(new Dictionary<string, string> { ["user"] = user, ["password"] = password }));
 
     [Fact]
+    public async Task SiteRoot_OpensTheHub_ThroughSignIn()
+    {
+        var b = Browser();
+        var root = await b.GetAsync("/");
+        Assert.Equal(HttpStatusCode.Redirect, root.StatusCode);
+        Assert.Equal("/dashboard", root.Headers.Location?.OriginalString);
+        var dash = await b.GetAsync("/dashboard");
+        Assert.Equal(HttpStatusCode.Redirect, dash.StatusCode);
+        Assert.StartsWith("/dashboard/login", dash.Headers.Location?.OriginalString);
+    }
+
+    [Fact]
     public async Task PagesRedirectToSignIn_UntilAnAdminSignsIn()
     {
         var b = Browser();

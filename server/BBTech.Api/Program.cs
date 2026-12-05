@@ -107,6 +107,9 @@ app.Use(async (ctx, next) =>
     await next();
 });
 
+// The site root opens the Hub: /dashboard shows the overview when signed in, otherwise redirects to the sign-in page.
+app.MapGet("/", () => Results.Redirect("/dashboard"));
+
 app.MapGet("/health", async (Database db) =>
 {
     await using var conn = await db.OpenAsync();
