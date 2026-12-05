@@ -88,15 +88,15 @@ physical testing. Open items refer to [KNOWN_ISSUES.md](KNOWN_ISSUES.md) (K-numb
 | Hub pages complete (overview, activations, USBs, employees, departments, General Testing, history, laptops, analytics, sync, backups, recovery, configuration, Wi-Fi, updates, ITMS, audit, health, settings) | Verified | HubPagesTests (every page opens) |
 | Security review incl. dependency vulnerabilities | Verified | [SECURITY.md §2](../SECURITY.md); no vulnerable packages |
 | nginx limited to the tunnel | Verified 2026-12-06 | direct LAN/Tailscale 403, Cloudflare route 200; other sites' status codes unchanged |
-| Updates verified by SHA-256; previous kept; not during inspection | Verified | UpdaterAndFormatTests; 2.1.1 guard |
+| Updates verified by SHA-256; previous kept; not during inspection | Verified | UpdaterAndFormatTests; 2.1.1 guard; 2.1.1 published to the production Hub's update store (stable, same SHA-256 as GitHub) |
 | Code signing | Blocked | needs a certificate (owner) |
 
 ## Release, ITMS, documentation
 
 | Requirement | Status | Evidence |
 |---|---|---|
-| v2.1.1 pre-release with EXE, Hub package, SHA256SUMS, verified by re-download | Verified | TEST_RESULTS.md (2.1.1 release) |
-| Superseded notes on 1.8.0, 2.0.0, 2.1.0 (and 1.7.0, 1.6.0) | Verified | GitHub release pages |
+| v2.1.1 release (Latest, validation limitations in the title and notes) with EXE, Hub package, BUILD-INFO, install/activation guide, SHA256SUMS; verified by re-download | Verified 2026-12-06 | all four assets pass `sha256sum -c` after download |
+| Superseded notes on every older release (2.1.0 … 1.0.0) | Verified | GitHub release pages |
 | ITMS boundary: relay off, no credentials, ITMS untouched | Verified | `itms.relay.enabled=false`; no ITMS system changed |
 | ITMS staging validation | Blocked | needs ITMS staging access and authorization |
 | One authoritative architecture document; outdated docs marked historical | Verified | [ARCHITECTURE.md](../ARCHITECTURE.md), [docs index](../README.md) |

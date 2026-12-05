@@ -83,3 +83,24 @@ window sizes; ITMS staging. See [HUMAN_ASSISTANCE.md](HUMAN_ASSISTANCE.md).
 | Nightly backup **through the cron daemon** (one-shot `/etc/cron.d` entry with the nightly command, 03:18; removed after) | cron ran it as `bbtech-inspection-hub`; `hub-20261205T191801Z.dump` + releases archive written; `sha256sum -c` OK | Production |
 | Off-server copy with `offsite-pull.sh` to a separate PC over Tailscale | set `20261205T191801Z` copied, all checksums verified; a second run skips it | Production → separate machine |
 | Restore of the off-server copy on that PC (PostgreSQL 17, scratch database) | 43 of 43 tables row-identical to the live database; scratch dropped | Separate machine |
+
+### Production verification (2026-12-06, after nginx, backups and release)
+
+| Check | Result |
+|---|---|
+| `/health`, sign-in page | 200 |
+| Every dashboard page without a session (overview, employees, departments, General Testing, inspections, USBs, activations, backups, health, updates, sync) | 302 to sign-in |
+| Sign-in with a wrong password | 401 |
+| `/v1` and `/v2` USB routes, update metadata and file, `/v2/admin/usb` without or with an invalid key | 401 |
+| Activation API (`POST /v2/usb/enroll`) with an invalid code | `INVALID_CODE` with the user-facing message (contract intact) |
+| Foreign Host header (at the Hub) | 400 |
+| HTTP → HTTPS 301; HSTS, CSP `default-src 'none'`, nosniff | present |
+| Direct LAN / Tailscale access bypassing Cloudflare | 403 |
+| Migrations | 13 applied (001–013) |
+| ITMS relay | `itms.relay.enabled=false` |
+| Update store | 2.1.1 published on `stable` (SHA-256 `b1c9d2f5…`, identical to the GitHub asset); 1.7.0 stays on `preview` |
+| GitHub v2.1.1 | Latest; four assets re-downloaded, `sha256sum -c` OK; v1.0.0–v2.1.0 carry superseded notes |
+
+Not done on production by Claude (owner actions): administrator sign-in, registering a real USB, creating an enrollment
+code and activating a physical stick, recording a real inspection. Those flows are covered by server end-to-end tests
+(AcceptanceScenario, UsbSyncEndToEnd) and by the real EXE against a local Hub with a **simulated** USB folder.
