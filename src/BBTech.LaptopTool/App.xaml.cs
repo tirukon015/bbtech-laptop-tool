@@ -58,7 +58,10 @@ namespace BBTech.LaptopTool
             // Theme before any window exists, so every view picks it up.
             string theme = ThemeManager.System;
             try { theme = SettingsService.Store.Settings.UiTheme ?? ThemeManager.System; } catch (Exception ex) { AppLog.Warn("Theme setting unreadable", ex); }
+            string forced = Environment.GetEnvironmentVariable("BBTECH_THEME");   // for checking a theme without changing settings
+            if (!string.IsNullOrEmpty(forced)) theme = forced;
             ThemeManager.Apply(this, theme);
+            AppLog.Info("Theme: " + theme + (ThemeManager.IsDarkActive ? " (dark)" : " (light)"));
 
             // Only the UI is loaded here: no scans, no hardware access, no tool extraction.
             new MainWindow().Show();
