@@ -127,6 +127,27 @@
 - Overall: `PASS`, `FAIL`, `INCOMPLETE`, `DETECTED`, `UNKNOWN`
 - Individual tests: `PASS`, `FAIL`, `SKIPPED`, `NOT_RUN`
 
+### What the Laptop Tool sends through the bbtech Inspection Hub relay (platform v2)
+
+Recorded here so ITMS can check its intake against it (open item K8: not yet verified on ITMS staging, H1).
+
+**Individual test `status`:** `PASS`, `FAIL`, `WARNING`, `SKIPPED`, `COULD NOT CHECK`, `NOT TESTED`.
+
+* `WARNING`: the part works with a condition the reviewer should see; counts as passed for the overall result.
+* `COULD NOT CHECK`: the test needs a measurement that could not be taken (for example drive health not readable).
+  Never a pass; the inspection is `INCOMPLETE` while a required test has this status.
+* `NOT TESTED` corresponds to the `NOT_RUN` listed above.
+
+**`storage_devices[]`** (first entry is the Windows system drive when that is known):
+
+| Field | Type | Meaning |
+|---|---|---|
+| `model` | string | Drive model as reported by Windows |
+| `health_assessment` | string | Exactly one of `HEALTHY`, `WARNING`, `CRITICAL`, `UNKNOWN`, `NOT SUPPORTED`, `READ ERROR`. Always present, so ITMS's `GOOD` default never applies. |
+| `is_system_drive` | bool or null | `true`/`false` from evidence (the disk holding the Windows volume); `null` when it could not be determined. An external drive never decides the SSD Health result. |
+| `health_percent`, `wear_percent`, `power_on_hours`, `temperature_c`, `capacity_bytes` | number | Present only when measured; never estimated. |
+| `serial_number`, `media_type`, `bus_type`, `capacity_label`, `firmware_version` | string | Present only when known. |
+
 ---
 
 ### 3.4 Traceability record and hash receipt (contract 1.1, required for VERIFIED)

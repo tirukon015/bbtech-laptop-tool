@@ -9,5 +9,10 @@ See `docs/IMPLEMENTATION_TRACKER.md`, section "Implemented but defective", for t
 | K3 | HD Sentinel history files can supply health from their last entry, which may be days old (matching is now by serial only). | 2026-12-05 | Open |
 | K4 | HD Sentinel XML parsing of `Hard_Disk_Serial_Number` follows the documented element name; not checked against a real report. Serial last-8 matching only verified for the Micron fixture. | 2026-12-05 | Needs real hardware (H6) |
 | K5 | The JSON export's `itms_payload` follows the intake format, but whether ITMS can import the export file directly is not verified (`itms_import_verified: false`). | 2026-12-05 | Needs ITMS staging (H1) |
-| K6 | `docs/ITMS-LAPTOP-TOOL-CONTRACT.md` does not yet list the six SSD statuses or `is_system_disk`. | 2026-12-05 | Open: doc update |
+| K6 | `docs/ITMS-LAPTOP-TOOL-CONTRACT.md` did not list the six SSD statuses or the system-drive flag. | 2026-12-05 | Closed: contract section "What the Laptop Tool sends" added |
 | K7 | Agent worktree `.claude/worktrees/agent-a5b8bfd20f9e08625` and its branch remain locally (excluded from Git); merged in 04aa310. Not deleted without owner approval. | 2026-12-05 | Info |
+| K8 | The tool sends test statuses `WARNING`, `COULD NOT CHECK` and `NOT TESTED`; the ITMS contract lists `PASS`, `FAIL`, `SKIPPED`, `NOT_RUN`. Whether ITMS accepts them is not verified. | 2026-12-05 | Needs ITMS staging (H1) |
+| K9 | A theme change applies at the next start of the app (not immediately). | 2026-12-05 | By design (D22) |
+| K10 | The Hub's foreign-Host refusal applies in the Production configuration only; a Development run accepts any Host (`healthcheck.sh` reports this check as failed locally). | 2026-12-05 | By design |
+| K11 | Windows PowerShell 5.1 adds a byte-order mark when piping text to a program; the CLI now ignores it when reading a dashboard password. | 2026-12-05 | Fixed |
+| K12 | The dark and light themes were checked by starting the app and reading its log; the screens have not been reviewed visually by a person. | 2026-12-05 | Open: owner review |

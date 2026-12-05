@@ -40,7 +40,7 @@ if (args.Length > 0 && args[0] is "migrate" or "create-user" or "create-workstat
     {
         // set-dashboard-password <userId>: reads the password from standard input (one line). Never printed or logged.
         Console.Error.Write("Password for " + args[1] + " (at least 12 characters): ");
-        string password = Console.ReadLine() ?? "";
+        string password = (Console.ReadLine() ?? "").TrimStart((char)0xFEFF);   // Windows PowerShell pipes may add a byte-order mark
         await using var conn = await db.OpenAsync();
         try { await DashboardAuth.SetPasswordAsync(conn, args[1], password, "cli"); Console.WriteLine("Dashboard password set for " + args[1] + "."); }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { Console.Error.WriteLine(ex.Message); return 1; }

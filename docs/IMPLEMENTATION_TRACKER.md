@@ -93,15 +93,15 @@ Software/QC tests with versions; department mismatch record; light theme.
 |---|---|---|
 | 0 | Source audit and protection | Tested |
 | 1 | Core data model: inspection, laptop and USB identity; versioned schema; provenance; immutable records | Tested (`BBTech.Core.Records`, 129 unit tests) |
-| 2 | Desktop: workflow, independent modes, hardware accuracy, SSD evidence, JSON, QR, ITMS payload | Partly done: completed hardware inspections are sealed to the USB; storage accuracy fixed (28ee1cb); JSON export, QR and Send to ITMS use the sealed record (77227bd). Not done: Software/QC mode, six-test default + Advanced Testing, Screen Colour test, new card-grid UI (needs design approval, H8). |
-| 3 | USB local storage and registration | Implemented and tested; the desktop saves through it. Registration screen not done (registration is done by an administrator through the API today). |
+| 2 | Desktop: workflow, independent modes, hardware accuracy, SSD evidence, JSON, QR, ITMS payload | Implemented and tested: independent modes, six-test default + Advanced Testing (Camera, Microphone, Speaker, Network, Ports first), Screen Colour, results WARNING and COULD NOT CHECK, SSD/Battery cannot pass without a measurement, card grid (four per row) with light/dark themes. Not tested on physical hardware beyond one laptop (H6). |
+| 3 | USB local storage and registration | Implemented and tested. Registration from the Hub's USB pages; the USB is enrolled with a one-time code in the desktop (USB & Sync → Recovery, or Settings). |
 | 4 | Server foundation | Implemented and tested: migration 006, `/v2` API (inspections, USB registry, test definitions). Not deployed. |
-| 5 | USB synchronisation | Implemented and tested end to end; the desktop syncs in the background after each save. No sync status screen yet. |
-| 6 | Dashboard | Implemented and tested (019e99d, c2597b5): counting queries, admin API, administrator sign-in, read-only pages. Styling is neutral pending design approval. Not deployed. |
+| 5 | USB synchronisation | Implemented and tested end to end; background sync after each save and at the configured interval; USB & Sync status screen with Sync now. |
+| 6 | Dashboard | Implemented and tested: overview, USB management and details, enrollment codes, revoke, analytics (hardware, QC, department, operator, model, USB), sync, ITMS, recovery history, configuration, updates, employees, audit, settings. Verified running locally. Not deployed (H3). |
 | 7 | ITMS integration: relay, send workflow, staging contract, extension | Relay implemented and tested against a simulated ITMS (f0a1d6c); off by default. Blocked: real staging test (H1), reviewer status route (H4). |
-| 8 | Formatting and recovery | Not started |
-| 9 | Remote management and updates | Not started |
-| 10 | Security, testing, deployment readiness | Not started |
+| 8 | Formatting and recovery | Implemented and tested (end-to-end test with two USBs): pre-format check listing local-only records, recovery by enrollment code with hash-checked restore, events on the Hub. Not tested with a physical USB (H7). |
+| 9 | Remote management and updates | Implemented and tested: versioned configuration (all / department / USB), hash-checked on the USB; releases with Hub-computed SHA-256, withdraw/rollback, verified download, install with undo. |
+| 10 | Security, testing, deployment readiness | Tests and deployment package done (backup, restore, health check verified locally); secrets scan done; production deployment awaits approval (H3). |
 
 ## Migration and data-loss risks
 
@@ -128,16 +128,17 @@ Software/QC tests with versions; department mismatch record; light theme.
 | 2026-12-05 | 6a7c074 | USB enrollment with one-time codes (migration 009); desktop "Enroll this USB". |
 | 2026-12-05 | 28c4c47 | Shared ITMS key removed from USBs; ITMS only through the server relay. |
 | 2026-12-05 | 0d726e7, 6d9738d | Server and desktop branded **bbtech Inspection Hub**; public address from configuration (`Hub:PublicBaseUrl`, one desktop constant). |
-| 2026-12-05 | (this commit) | Deployment package prepared for `inspection.neksdev.tech` (not applied): systemd unit, Nginx site, tunnel snippet, env example, publish script. |
+| 2026-12-05 | ce3b22b | Deployment package prepared for `inspection.neksdev.tech` (not applied): systemd unit, Nginx site, tunnel snippet, env example, publish script. |
+| 2026-12-05 | 2a7a7db | Hub operations: remote configuration, releases and updates, USB events, analytics and admin pages (migration 010). |
+| 2026-12-05 | c5e72ad, 1f00994 | Desktop card grid and themes, WARNING / COULD NOT CHECK, USB & Sync screen (status, format check, recovery, updates), 18-step end-to-end test. |
+| 2026-12-05 | (this commit) | Local test setup, backup/restore/health-check scripts, contract and platform docs. |
 
 ### Remaining work, in order
 
-1. Desktop: sync status screen; enrollment codes created from the Inspection Hub pages (today: admin API only).
-2. Desktop visual redesign (card grid, light and dark) after the owner approves the design direction (H8).
-3. Formatting preparation and recovery screens; remote configuration; update manifest and rollback.
-4. Security review.
-5. Deploy the Inspection Hub to `inspection.neksdev.tech` once approved (H3; plan in `platform/INSPECTION_HUB_DEPLOYMENT.md`).
-6. Staging ITMS test once H1 is provided; reviewer status polling once H4 exists.
+1. Owner approvals: deploy the Hub (H3), ITMS staging key (H1), rotation of old ITMS keys (H9).
+2. Physical checks: real USB sticks, formatting and recovery, QR scanner (H7); more laptop models (H6).
+3. Owner decisions K1/K2 (drive health thresholds); ITMS acceptance of the statuses in K8.
+4. Code signing (H5).
 
 ## Migration history (server, `server/BBTech.Api/Migrations`)
 
@@ -148,3 +149,4 @@ Software/QC tests with versions; department mismatch record; light theme.
 | 007 | Dashboard credentials and sessions | Additive |
 | 008 | `require_handover_order = false`; Screen Colour test definition | Adds settings rows; changes the default to independent modes |
 | 009 | USB enrollment codes (hash only) and failure log | Additive |
+| 010 | Hub operations: USB sync log, remote configurations (versioned), app releases | Additive |

@@ -20,3 +20,10 @@
 | 2026-12-05 | 6d9738d | Desktop build (Release) | 0 errors | Build |
 | 2026-12-05 | 6d9738d | Inspection Hub in Production mode on the development PC (scratch database) | Passed: health names the service, branded sign-in and 404, foreign Host refused with 400 | Local, simulated proxy |
 | 2026-12-05 | 6d9738d | Tunnel, Nginx and Cloudflare path for `inspection.neksdev.tech` | Not tested: not installed (needs H3) | Blocked |
+| 2026-12-05 | 2a7a7db | Server `BBTech.Api.Tests` | 92 passed, 0 failed (remote configuration, releases and updates, USB events, analytics, every Hub page, CSRF) | Automated |
+| 2026-12-05 | c5e72ad | Server `BBTech.Api.Tests` | 93 passed, 0 failed, including `PlatformEndToEndTests`: two USBs through enrollment, inspections, offline, sync and receipts, dashboard figures, QR, JSON export, ITMS relay queue, repeat vs duplicate, format, recovery, cleanup, revocation, analytics | Automated, simulated USB folders and ITMS |
+| 2026-12-05 | c5e72ad | Client `BBTech.Core.Tests` | 1073 passed, 0 failed | Automated |
+| 2026-12-05 | 1f00994 | Desktop build (Release) and start in Dark and Light themes | 0 errors; starts and stays running; log confirms the theme applied | Local |
+| 2026-12-05 | (this commit) | Hub run locally (`run-local.ps1` on `bbtech_localtest`) | Passed: sign-in, register USB, enrollment code (single use), USB enrolled and heartbeat, all 11 Hub pages 200, no key on any page | Local, test-only admin |
+| 2026-12-05 | (this commit) | `backup.sh` / `restore.sh` / `healthcheck.sh` (Git Bash, local PostgreSQL) | Passed: backup with SHA-256; restore into a new database; refused: non-empty target, ITMS name, tampered dump | Local |
+| 2026-12-05 | (this commit) | Physical USB, formatting a real stick, QR scanner, ITMS staging | Not tested | Needs H1, H7 |

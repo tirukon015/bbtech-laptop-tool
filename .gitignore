@@ -10,3 +10,4 @@ third_party/
 
 # BBTech server local secrets
 server/.env
+server/.local-test-admin.txt

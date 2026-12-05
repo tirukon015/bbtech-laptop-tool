@@ -41,6 +41,9 @@ reuse its folders, service name, port (3010) or hostnames. All names below start
 | `hub.env.example` | `/etc/bbtech-inspection-hub/hub.env` (0600 root) | Connection string, public address, ITMS staging relay key |
 | `inspection.neksdev.tech.conf` | `/etc/nginx/sites-available/` | Nginx → `127.0.0.1:5080`, real client address from Cloudflare |
 | `cloudflared-ingress.snippet.yml` | added to `/etc/cloudflared/config.yml` | Tunnel ingress rule and the DNS route command |
+| `backup.sh` | release `deploy/` folder; nightly cron | `pg_dump` + release store, SHA-256, keeps 14 |
+| `restore.sh` | release `deploy/` folder | Checksum-verified restore into an empty database |
+| `healthcheck.sh` | release `deploy/` folder | Health, sign-in page, key required, Host filter, HTTPS redirect |
 
 ## Configuration: one setting for the address
 
@@ -69,7 +72,7 @@ hostname (the same as the other tunnel sites). Requirements that must hold:
    `/srv/apps/bbtech-inspection-hub/releases/<version>`, symlink `current`, `/srv/data/bbtech-inspection-hub`.
 3. **[approval]** Database: `CREATE ROLE bbtech_inspection_hub LOGIN PASSWORD …; CREATE DATABASE bbtech_inspection_hub OWNER bbtech_inspection_hub;`
    The password is created on the server and written only into `hub.env`. The Hub creates its tables itself on start
-   (migrations 001–009). No ITMS database or role is touched.
+   (migrations 001–010). No ITMS database or role is touched.
 4. **[approval]** Install `hub.env` (0600 root) and the systemd unit; `systemctl enable --now bbtech-inspection-hub`;
    check `curl -s http://127.0.0.1:5080/health -H 'Host: inspection.neksdev.tech'`.
 5. **[approval]** Create the first administrator and dashboard password with the CLI commands in `docs/SERVER.md`
@@ -78,8 +81,9 @@ hostname (the same as the other tunnel sites). Requirements that must hold:
 7. **[approval, Cloudflare and DNS]** Add the ingress rule, `cloudflared tunnel route dns … inspection.neksdev.tech`,
    restart `cloudflared`.
 8. Verify from outside: `/health`, the sign-in page, HTTPS redirect, a wrong Host header is refused.
-9. Backups: nightly `pg_dump` of `bbtech_inspection_hub` to `/srv/data/bbtech-inspection-hub/backups`, kept 14 days,
-   and one restore test into a scratch database before go-live.
+9. Backups: install the cron entry from `backup.sh` (nightly to `/srv/data/bbtech-inspection-hub/backups`, 14 kept);
+   run `deploy/restore.sh <dump> bbtech_inspection_hub_restore` once and drop that database afterwards.
+10. Health: `deploy/healthcheck.sh` on the host, then `deploy/healthcheck.sh https://inspection.neksdev.tech` from outside.
 
 ## Rollback
 
