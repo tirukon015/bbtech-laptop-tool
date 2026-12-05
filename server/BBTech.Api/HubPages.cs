@@ -24,8 +24,18 @@ public static partial class HubPages
         "<form method=\"post\" action=\"" + E(action) + "\" class=\"inline " + cls + "\"><input type=\"hidden\" name=\"csrf\" value=\"" + E(csrf) + "\">" + inner +
         "<button type=\"submit\">" + E(button) + "</button></form>";
 
+    /// <summary>A labelled input. Required fields are marked with a red asterisk; the browser and the server both validate.</summary>
     private static string Field(string name, string label, string value = "", string extra = "") =>
-        "<label>" + E(label) + " <input name=\"" + E(name) + "\" value=\"" + E(value) + "\" " + extra + "></label> ";
+        "<label>" + LabelText(label, extra) + " <input name=\"" + E(name) + "\" value=\"" + E(value) + "\" " + extra + "></label> ";
+
+    private static string LabelText(string label, string extra) =>
+        "<span class=\"lt\">" + E(label) + ((extra ?? "").Contains("required") ? " <span class=\"req\" aria-hidden=\"true\">*</span>" : "") + "</span>";
+
+    /// <summary>An optional field, labelled as such.</summary>
+    private static string Optional(string name, string label, string value = "", string extra = "") =>
+        "<label><span class=\"lt\">" + E(label) + " <span class=\"opt\">(optional)</span></span> <input name=\"" + E(name) + "\" value=\"" + E(value) + "\" " + extra + "></label> ";
+
+    private const string RequiredNote = "<p class=\"formnote\"><span class=\"req\">*</span> required</p>";
 
     private static string Select(string name, string label, IEnumerable<string> options, string selected = "") =>
         "<label>" + E(label) + " <select name=\"" + E(name) + "\">" +
@@ -39,17 +49,29 @@ public static partial class HubPages
     public static string Table(IEnumerable<Dictionary<string, object>> rows, Func<string, Dictionary<string, object>, string> cell, params (string Key, string Label)[] cols)
     {
         var list = rows.ToList();
-        if (list.Count == 0) return "<p class=\"muted\">Nothing recorded.</p>";
-        var sb = new StringBuilder("<table><tr>");
+        if (list.Count == 0) return "<div class=\"empty\">Nothing recorded yet.</div>";
+        var sb = new StringBuilder("<div class=\"tablewrap\"><table><tr>");
         foreach (var c in cols) sb.Append("<th>").Append(E(c.Label)).Append("</th>");
         sb.Append("</tr>");
         foreach (var r in list)
         {
             sb.Append("<tr>");
-            foreach (var c in cols) sb.Append("<td>").Append(cell?.Invoke(c.Key, r) ?? E(r.GetValueOrDefault(c.Key))).Append("</td>");
+            foreach (var c in cols) sb.Append("<td>").Append(cell?.Invoke(c.Key, r) ?? (c.Key == "status" ? Status(r.GetValueOrDefault(c.Key)) : E(r.GetValueOrDefault(c.Key)))).Append("</td>");
             sb.Append("</tr>");
         }
-        return sb.Append("</table>").ToString();
+        return sb.Append("</table></div>").ToString();
+    }
+
+    /// <summary>A status value as a coloured badge (text stays readable in Light and Dark).</summary>
+    public static string Status(object value)
+    {
+        string v = Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture) ?? "";
+        if (v.Length == 0) return "";
+        string u = v.ToUpperInvariant();
+        string cls = u is "ACTIVE" or "OK" or "VERIFIED" or "ACCEPTED" or "DELIVERED" or "PASS" or "PASSED" ? "ok"
+                   : u is "LOST" or "RETIRED" or "REVOKED" or "REJECTED" or "FAILED" or "FAIL" or "WITHDRAWN" or "BLOCKED" or "INTEGRITY" ? "bad"
+                   : u is "SUSPENDED" or "PENDING" or "RETRY" or "HELD" or "WAITING" or "DISABLED" ? "warn" : "";
+        return "<span class=\"pill " + cls + "\">" + E(v) + "</span>";
     }
 
     private static string Bytes(object v) => v is long b ? (b / 1048576.0).ToString("0", CultureInfo.InvariantCulture) + " MB" : "";
@@ -64,9 +86,13 @@ public static partial class HubPages
 
     // ---------------------------------------------------------------- USB devices
 
-    public static string RegisterUsbForm(string csrf) =>
-        "<h3>Register a USB</h3><p class=\"muted\">Creates the next USB id. Then create an enrollment code on its page and type it into the desktop app on that USB.</p>" +
-        Form("/dashboard/usbs", csrf, Field("label", "Label", "", "required maxlength=\"80\"") + Field("department", "Department") + Field("assigned_to", "Assigned to"), "Register");
+    public static string RegisterUsbForm(string csrf, IEnumerable<Dictionary<string, object>> departments = null) =>
+        "<h3>Register a USB</h3><p class=\"muted\">Creates the next USB id (BBT-USB-NNNN). Then open the USB, create an enrollment code and type it into the desktop app on that USB. " +
+        "A USB is a shared device: it is not assigned to an employee; whoever performs an inspection chooses their name at Finish.</p>" +
+        Form("/dashboard/usbs", csrf, Field("label", "Label", "", "required maxlength=\"80\" placeholder=\"e.g. Bench 3 stick\"") +
+             "<label><span class=\"lt\">Home department <span class=\"opt\">(optional)</span></span> <select name=\"department\"><option value=\"\">None (any department)</option>" +
+             string.Concat((departments ?? Enumerable.Empty<Dictionary<string, object>>()).Where(d => d.GetValueOrDefault("active") is true)
+                 .Select(d => "<option value=\"" + E(d["code"]) + "\">" + E(d["name"]) + "</option>")) + "</select></label> " + RequiredNote, "Register USB", "block");
 
     public static string UsbDetail(Dictionary<string, object> u, string csrf, string code, string codeExpires, string message, bool good,
         List<Dictionary<string, object>> events, List<Dictionary<string, object>> sync, List<Dictionary<string, object>> receipts, EffectiveConfig config)
@@ -77,12 +103,14 @@ public static partial class HubPages
         if (code != null)
             sb.Append("<div class=\"code\"><p>One-time enrollment code (shown only now, valid until ").Append(E(codeExpires)).Append("):</p><p class=\"big\">").Append(E(code))
               .Append("</p><p class=\"muted\">Start BBTech Laptop Tools from the USB and enter this code on the activation screen. The code works once; making a new code cancels this one.</p></div>");
-        sb.Append("<table>");
+        sb.Append("<div class=\"tablewrap\"><table>");
         void Row(string k, object v) => sb.Append("<tr><th>").Append(E(k)).Append("</th><td>").Append(E(v)).Append("</td></tr>");   // always encoded: values come from the database and from USB reports
         Row("Status", status);
         Row("Credential generation", u["generation"]);
-        Row("Department", u["department"]);
-        Row("Assigned to", u["assigned_to"]);
+        Row("Home department", string.IsNullOrEmpty(u["department"] as string) ? "none (any department)" : u["department"]);
+        Row("Use", "Shared device: any active employee may use it; each inspection records who performed it");
+        if (!string.IsNullOrEmpty(u.GetValueOrDefault("assigned_to") as string)) Row("Assigned to (recorded before 2.2.0, not used)", u["assigned_to"]);
+        Row("Last sync", u.GetValueOrDefault("last_sync_at") ?? "never");
         Row("Registered", u["registered_at"]);
         Row("Last connected", u["last_seen_at"]);
         Row("Last backup received", u["last_backup_at"]);
@@ -92,7 +120,7 @@ public static partial class HubPages
         Row("Records on the USB / waiting for backup (reported)", (u["local_records"] ?? "?") + " / " + (u["pending_records"] ?? "?"));
         Row("Inspections backed up / unique laptops", u["inspections"] + " / " + u["unique_laptops"]);
         Row("Open enrollment code", u["open_code_expires"] == null ? "none" : "valid until " + u["open_code_expires"]);
-        sb.Append("</table><p><a href=\"/dashboard/list?period=year&figure=total_inspections&usb=").Append(U(id)).Append("\">This year's inspections from this USB</a></p>");
+        sb.Append("</table></div><p><a href=\"/dashboard/list?period=year&figure=total_inspections&usb=").Append(U(id)).Append("\">This year's inspections from this USB</a></p>");
 
         sb.Append("<h3>Actions</h3><div class=\"actions\">");
         if (status is "ACTIVE" or "SUSPENDED")
@@ -179,11 +207,11 @@ public static partial class HubPages
         sb.Append("<p class=\"muted\">Each publish is a new version and is never edited. A USB uses: settings for everyone, then its department, then the USB itself. " +
                   "USBs pick up a new version at their next connection and keep working offline with the last one. Saved inspections are not changed.</p>");
         sb.Append("<h3>Publish settings</h3>");
-        var inner = new StringBuilder(Select("scope", "Applies to", RemoteConfigStore.Scopes) + Field("target", "Department or USB id (not for ALL)") + "<table>");
+        var inner = new StringBuilder(Select("scope", "Applies to", RemoteConfigStore.Scopes) + Field("target", "Department or USB id (not for ALL)") + "<div class=\"tablewrap\"><table>");
         foreach (string key in RemoteSettings.Keys)
             inner.Append("<tr><th>").Append(E(key)).Append("</th><td><input name=\"s:").Append(E(key)).Append("\" placeholder=\"").Append(E(RemoteSettings.Range(key)))
                  .Append("\"></td><td class=\"muted\">").Append(E(RemoteSettings.Help(key))).Append(" Default: ").Append(E(RemoteSettings.Defaults()[key])).Append("</td></tr>");
-        inner.Append("</table>").Append(Field("note", "Note", "", "maxlength=\"200\""));
+        inner.Append("</table></div>").Append(Field("note", "Note", "", "maxlength=\"200\""));
         sb.Append(Form("/dashboard/config", csrf, inner.ToString(), "Publish new version", "block"));
         sb.Append("<p class=\"muted\">Leave a setting empty to keep what applies from the wider scope.</p>");
         sb.Append("<h3>Versions</h3>").Append(Table(versions, (k, r) => k switch
@@ -231,7 +259,7 @@ public static partial class HubPages
           .Append("Changes reach each USB at its next sync. A disabled employee is no longer offered for new inspections; inspections already made keep their name.</p>");
         sb.Append(Table(users, (k, r) => k switch
         {
-            "active" => (bool)r[k] ? "<span class=\"good\">active</span>" : "<span class=\"muted\">disabled</span>",
+            "active" => (bool)r[k] ? Status("ACTIVE") : Status("DISABLED"),
             "actions" => "<a href=\"/dashboard/employees?edit=" + U((string)r["user_id"]) + "\">Edit</a> · <a href=\"/dashboard/employees/" + U((string)r["user_id"]) + "/history\">History</a> " +
                          Form("/dashboard/employees/" + U((string)r["user_id"]) + "/active", csrf,
                               "<input type=\"hidden\" name=\"active\" value=\"" + ((bool)r["active"] ? "false" : "true") + "\">", (bool)r["active"] ? "Disable" : "Enable"),
@@ -241,21 +269,22 @@ public static partial class HubPages
         string id = edit ? (string)editing["user_id"] : "";
         sb.Append("<h3>").Append(edit ? "Edit " + E(editing["name"]) : "Register an employee").Append("</h3>");
         var inner = new StringBuilder();
-        inner.Append(edit ? "<input type=\"hidden\" name=\"user_id\" value=\"" + E(id) + "\">" +
-                              Field("employee_number", "Employee ID", editing.GetValueOrDefault("employee_number") as string ?? id, "required pattern=\"[A-Za-z0-9._/-]{1,64}\"") +
-                              "<span class=\"muted\">(internal reference " + E(id) + " stays the same, so history follows the employee)</span><br>"
-                          : Field("user_id", "Employee ID", "", "required pattern=\"[A-Za-z0-9._-]{1,64}\""));
-        inner.Append(Field("name", "Name", edit ? (string)editing["name"] : "", "required maxlength=\"100\""));
+        // The employee ID is generated by the Hub (BBE-0001, BBE-0002, ...) and never typed or changed here.
+        if (edit)
+            inner.Append("<input type=\"hidden\" name=\"user_id\" value=\"" + E(id) + "\">")
+                 .Append("<label>Employee ID <input value=\"" + E(editing.GetValueOrDefault("employee_number") as string ?? id) + "\" readonly aria-readonly=\"true\"></label> ");
+        inner.Append(Field("name", "Employee name", edit ? (string)editing["name"] : "", "required maxlength=\"100\" autocomplete=\"off\""));
         inner.Append(Select("role", "Role", roles, edit ? (string)editing["role_code"] : "Technician"));
         inner.Append(Select("active", "Status", new[] { "active", "inactive" }, edit && !(bool)editing["active"] ? "inactive" : "active"));
-        inner.Append("<fieldset><legend>Departments</legend>");
+        inner.Append("<fieldset><legend>Departments <span class=\"opt\">(optional; used to flag cross-department work)</span></legend>");
         foreach (var d in departments.Where(d => (bool)d["active"]))
         {
             string code = (string)d["code"];
             bool on = editingDepartments != null && editingDepartments.Contains(code);
-            inner.Append("<label><input type=\"checkbox\" name=\"dept\" value=\"").Append(E(code)).Append("\"").Append(on ? " checked" : "").Append("> ").Append(E(d["name"])).Append("</label> ");
+            inner.Append("<label class=\"check\"><input type=\"checkbox\" name=\"dept\" value=\"").Append(E(code)).Append("\"").Append(on ? " checked" : "").Append("> ").Append(E(d["name"])).Append("</label> ");
         }
         inner.Append("</fieldset>");
+        inner.Append(edit ? RequiredNote : "<p class=\"formnote\"><span class=\"req\">*</span> required · the employee ID (BBE-0001, BBE-0002, …) is generated by the Hub when you register.</p>");
         sb.Append(Form("/dashboard/employees", csrf, inner.ToString(), edit ? "Save changes" : "Register employee", "block"));
         if (edit) sb.Append("<p><a href=\"/dashboard/employees\">Cancel</a></p>");
         return sb.ToString();
@@ -351,9 +380,9 @@ public static partial class HubPages
 
     public static string Settings(string csrf, string message, bool good, Dictionary<string, string> settings, string relayEnvironment, string relayProblem, string publicUrl) =>
         "<h2>Settings</h2>" + Notice(message, good) +
-        "<table><tr><th>Product</th><td>" + E(InspectionHub.Name) + "</td></tr><tr><th>Public address</th><td>" + E(string.IsNullOrEmpty(publicUrl) ? "not set" : publicUrl) + "</td></tr>" +
+        "<div class=\"tablewrap\"><table><tr><th>Product</th><td>" + E(InspectionHub.Name) + "</td></tr><tr><th>Public address</th><td>" + E(string.IsNullOrEmpty(publicUrl) ? "not set" : publicUrl) + "</td></tr>" +
         "<tr><th>Reporting time zone</th><td>" + E(settings.GetValueOrDefault(PlatformSettings.Timezone, "Asia/Kuala_Lumpur")) + " (weeks start Monday)</td></tr>" +
-        "<tr><th>ITMS relay target</th><td>" + E(string.IsNullOrEmpty(relayEnvironment) ? "not configured" : relayEnvironment) + (relayProblem == null ? "" : " · <span class=\"bad\">" + E(relayProblem) + "</span>") + "</td></tr></table>" +
+        "<tr><th>ITMS relay target</th><td>" + E(string.IsNullOrEmpty(relayEnvironment) ? "not configured" : relayEnvironment) + (relayProblem == null ? "" : " · <span class=\"bad\">" + E(relayProblem) + "</span>") + "</td></tr></table></div>" +
         "<p class=\"muted\">The ITMS address and key are set in the server's environment file, never here and never on a USB.</p>" +
         "<h3>Switches</h3>" + string.Concat(PlatformSettings.Editable.Select(k =>
             Form("/dashboard/settings", csrf, "<input type=\"hidden\" name=\"key\" value=\"" + E(k) + "\"><code>" + E(k) + "</code> " + Field("value", "", settings.GetValueOrDefault(k, "")), "Save", "row") +

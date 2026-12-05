@@ -232,7 +232,7 @@ public static class UsbRegistry
         string version = body != null && body.TryGetValue("app_version", out object av) && av is string s ? s : "";
         if (version.Length > 40) version = version.Substring(0, 40);
         await Sql.ExecAsync(conn, null,
-            @"UPDATE usb_devices SET last_seen_at = now(), app_version = @v, config_version = COALESCE(@c, config_version),
+            @"UPDATE usb_devices SET last_seen_at = now(), last_sync_at = now(), app_version = @v, config_version = COALESCE(@c, config_version),
                      storage_total_bytes = COALESCE(@t, storage_total_bytes), storage_free_bytes = COALESCE(@f, storage_free_bytes),
                      local_records = COALESCE(@lr, local_records), pending_records = COALESCE(@pr, pending_records)
               WHERE registration_id = @r",

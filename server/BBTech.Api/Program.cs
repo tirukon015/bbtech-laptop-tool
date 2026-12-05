@@ -544,7 +544,7 @@ admin2.MapPost("/usb", async (HttpContext ctx, Database db) =>
     var b = await V2.ReadObjectAsync(ctx) ?? new();
     await using var conn = await db.OpenAsync();
     return (await UsbRegistry.RegisterAsync(conn, b.GetValueOrDefault("label") as string, b.GetValueOrDefault("department") as string,
-        b.GetValueOrDefault("assigned_to") as string, b.GetValueOrDefault("notes") as string, AdminAuth.Actor(ctx).UserId)).ToResult();
+        "", b.GetValueOrDefault("notes") as string, AdminAuth.Actor(ctx).UserId)).ToResult();   // "assigned_to" is accepted but ignored: USBs are shared
 });
 admin2.MapPost("/usb/{registrationId}/reissue", async (HttpContext ctx, string registrationId, Database db) =>
 {
@@ -709,7 +709,7 @@ web.MapGet("", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p,
     DashboardPages.Page("Overview", DashboardPages.Overview(p, await Dashboard.SummaryAsync(c, p, tz), await Dashboard.UsbTableAsync(c, p, tz), await Dashboard.DailyAsync(c, p, tz), await Dashboard.AttentionAsync(c)), u)));
 web.MapGet("/usbs", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
     DashboardPages.Page("USB devices", "<h2>USB devices</h2>" + HubPages.Notice(V2.Q(ctx, "msg"), V2.Q(ctx, "ok") != "0") +
-        DashboardPages.UsbTable(await Dashboard.UsbTableAsync(c, p, tz)) + HubPages.RegisterUsbForm(DashboardAuth.Csrf(ctx)), u)));
+        DashboardPages.UsbTable(await Dashboard.UsbTableAsync(c, p, tz)) + HubPages.RegisterUsbForm(DashboardAuth.Csrf(ctx), await StaffDirectoryStore.DepartmentsAsync(c)), u)));
 web.MapGet("/list", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
 {
     string figure = V2.Q(ctx, "figure") ?? "total_inspections";
@@ -750,7 +750,7 @@ static IResult Back(string path, ApiReply r, string okMessage) =>
 
 web.MapPost("/usbs", (HttpContext ctx, Database db) => Posted(ctx, db, async (u, c, f) =>
 {
-    var r = await UsbRegistry.RegisterAsync(c, f["label"], f["department"], f["assigned_to"], "", u.UserId);
+    var r = await UsbRegistry.RegisterAsync(c, f["label"], f["department"], "", "", u.UserId);   // USBs are shared devices: no assignee
     if (r.Status >= 300) return Back("/dashboard/usbs", r, "");
     string id = (string)r.Body["registration_id"]; // the API key in r.Body is discarded: USBs get their key by enrollment code
     return Back("/dashboard/usbs/" + Uri.EscapeDataString(id), r, "Registered " + id + ". Create an enrollment code to put it on a USB.");
@@ -847,8 +847,11 @@ web.MapPost("/employees", (HttpContext ctx, Database db) => Posted(ctx, db, asyn
         UserId = f["user_id"].ToString().Trim(), EmployeeNumber = f["employee_number"].ToString().Trim(), Name = f["name"].ToString().Trim(), Role = f["role"], Active = f["active"] != "inactive",
         Departments = f["dept"].Where(d => !string.IsNullOrWhiteSpace(d)).Select(d => d!.Trim()).Distinct().ToList(),
     };
+    bool registering = string.IsNullOrWhiteSpace(req.UserId);
     string problem = await AdminOps.UpsertUserAsync(c, req, u.UserId);
-    return Back("/dashboard/employees", problem == null ? ApiReply.Ok(new()) : ApiReply.Error(400, "INVALID", problem), "Saved " + req.Name + ". USBs receive it at their next sync.");
+    return Back("/dashboard/employees", problem == null ? ApiReply.Ok(new()) : ApiReply.Error(400, "INVALID", problem),
+        registering ? "Registered " + req.Name + " with employee ID " + req.EmployeeNumber + ". USBs receive it at their next sync."
+                    : "Saved " + req.Name + " (" + req.UserId + "). USBs receive it at their next sync.");
 }));
 web.MapPost("/employees/{id}/active", (HttpContext ctx, string id, Database db) => Posted(ctx, db, async (u, c, f) =>
     Back("/dashboard/employees", await StaffDirectoryStore.SetEmployeeActiveAsync(c, id, f["active"] == "true", u.UserId),
