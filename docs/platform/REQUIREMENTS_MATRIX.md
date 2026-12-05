@@ -87,7 +87,7 @@ physical testing. Open items refer to [KNOWN_ISSUES.md](KNOWN_ISSUES.md) (K-numb
 |---|---|---|
 | Hub pages complete (overview, activations, USBs, employees, departments, General Testing, history, laptops, analytics, sync, backups, recovery, configuration, Wi-Fi, updates, ITMS, audit, health, settings) | Verified | HubPagesTests (every page opens) |
 | Security review incl. dependency vulnerabilities | Verified | [SECURITY.md §2](../SECURITY.md); no vulnerable packages |
-| nginx limited to the tunnel | Partial | repo config ready; server change awaits confirmation (K24) |
+| nginx limited to the tunnel | Verified 2026-12-06 | direct LAN/Tailscale 403, Cloudflare route 200; other sites' status codes unchanged |
 | Updates verified by SHA-256; previous kept; not during inspection | Verified | UpdaterAndFormatTests; 2.1.1 guard |
 | Code signing | Blocked | needs a certificate (owner) |
 

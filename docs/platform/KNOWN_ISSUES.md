@@ -27,7 +27,7 @@ See `docs/IMPLEMENTATION_TRACKER.md`, section "Implemented but defective", for t
 | K21 | The legacy Home screen (`HomeView`) was still in the code but no longer reachable from the start flow. | 2026-12-06 | Fixed in 2.1.1: removed |
 | K22 | 1.8.0 and 2.0.0 could not activate a USB from the activation screen (thread error). Fixed in 2.1.0: use 2.1.0 for all new activations. | 2026-12-06 | Fixed in 2.1.0 |
 | K23 | Desktop tabs in USB & Sync used the standard Windows tab look. | 2026-12-06 | Fixed in 2.1.1: themed tabs |
-| K24 | nginx answers for the Hub on port 80 on the LAN and Tailscale interfaces and sets X-Forwarded-Proto/For itself, so a direct request bypasses Cloudflare (verified: HTTP 200 over Tailscale). Not reachable from the internet. The repo's site config now allows only the local tunnel; applying it to the server's nginx needs the owner's confirmation. | 2026-12-06 | Open: owner confirmation |
+| K24 | nginx answered for the Hub on port 80 on the LAN and Tailscale interfaces and set X-Forwarded-Proto/For itself, so a direct request bypassed Cloudflare (HTTP 200 over Tailscale). | 2026-12-06 | Fixed 2026-12-06: the Hub's nginx site allows only the local tunnel (direct LAN/Tailscale now 403); other sites unchanged |
 | K25 | Hub backups are kept only on the Hub server; a disk loss loses them with the database. | 2026-12-06 | Open: owner decision on an off-host copy |
 | K26 | The admin API's acting user is a header on a shared admin key (audit attribution trusts it); sign-in lockout is per account only (no per-address limit). Only the Hub itself holds an admin key today. | 2026-12-06 | Open |
 | K27 | Failed enrollment attempts are stored without a retention limit. | 2026-12-06 | Open (low) |

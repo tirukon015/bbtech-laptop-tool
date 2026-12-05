@@ -20,7 +20,7 @@ Versions before 2.0 had an admin PIN, operator logins and a Settings window; the
 | Updates verified by size and SHA-256 before install; previous version kept; never during an inspection | IMPLEMENTED |
 | Dependency vulnerability scan (`dotnet list package --vulnerable --include-transitive`) | DONE 2026-12-06: none found (desktop and Hub) |
 | Laptop history journal: AES-256 + HMAC, dual-locked key | IMPLEMENTED (§4) |
-| nginx refuses requests not coming from the local tunnel | PREPARED in the repo; **not applied** on the server (needs owner confirmation, K24) |
+| nginx refuses requests not coming from the local tunnel | IMPLEMENTED 2026-12-06 (Hub site only; K24 fixed) |
 | Per-administrator API keys (admin API identity is a header on a shared admin key) | NOT IMPLEMENTED (K26) |
 | Code signing of the EXE | NOT IMPLEMENTED (needs a certificate) |
 | External penetration test | NOT DONE |
@@ -47,7 +47,7 @@ code issues are fixed in 2.1.1 with regression tests (`server/BBTech.Api.Tests/S
 |---|---|---|
 | A USB credential could use `/v1` without the USB-status and computer checks | High | Fixed: `LegacyUsbGate` |
 | A value reported by the USB (app version) was written to an admin page without encoding | Medium | Fixed: always encoded |
-| nginx serves the Hub on port 80 to the LAN/Tailscale and sets forwarding headers unconditionally | Medium | Repo config restricts to the local tunnel; server change awaits confirmation (K24). Exposure: LAN and Tailscale only, not the internet |
+| nginx serves the Hub on port 80 to the LAN/Tailscale and sets forwarding headers unconditionally | Medium | Fixed 2026-12-06: Hub site allows only the local tunnel (K24) |
 | Events / ITMS re-queue for another USB's inspection | Medium | Fixed: ownership check; `requested_by` set by the server |
 | Admin API actor is a header on a shared admin key | Medium | Open (K26); only the Hub itself holds an admin key today |
 | Legacy workstation keys could read Wi-Fi passwords | Low | Fixed |

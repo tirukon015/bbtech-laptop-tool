@@ -134,7 +134,8 @@ See [ITMS-LAPTOP-TOOL-CONTRACT.md](ITMS-LAPTOP-TOOL-CONTRACT.md).
 ## 8. Security
 
 - TLS ends at Cloudflare; the tunnel reaches nginx on the same host, nginx reaches the Hub on 127.0.0.1:5080.
-  Plain HTTP is accepted only from loopback; HSTS is sent; `AllowedHosts` is restricted.
+  nginx serves the Hub only to the tunnel (`allow 127.0.0.1; allow ::1; deny all` in the Hub's site); plain HTTP is
+  accepted only from loopback; HSTS is sent; `AllowedHosts` is restricted.
 - USB credentials: 256-bit, only their SHA-256 stored; never shown again after enrollment.
 - Hub administrators: PBKDF2-HMAC-SHA256 (600,000 iterations; older hashes upgraded at sign-in), 8-hour sessions,
   HttpOnly + SameSite=Strict cookies, CSRF tokens on every form, lockout after 5 failures.

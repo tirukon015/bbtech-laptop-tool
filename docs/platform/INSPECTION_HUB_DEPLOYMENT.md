@@ -183,3 +183,22 @@ HTTP → HTTPS 301. Rollback: switch `current` to `releases/v2.0.0` and restart.
    HTTP → HTTPS 301, **HSTS now sent**, no errors in the service journal.
 6. Rollback: switch `current` to `releases/v2.1.0` and restart (migration 013 is additive, 2.1.0 runs on it).
 7. Untouched: ITMS, nginx (the restricted site config in the repo is **not** applied; K24), Cloudflare Tunnel, DNS.
+
+## nginx: Hub reachable only through the Cloudflare Tunnel (2026-12-06, authorized by the owner)
+
+Before: the Hub's site (`listen 80`) answered direct requests on the LAN and Tailscale (HTTP 200) and set
+`X-Forwarded-Proto: https` / `X-Forwarded-For` itself, bypassing Cloudflare. cloudflared reaches nginx at
+`http://127.0.0.1:80` for every hostname on this host.
+
+Change (Hub `server` block only): `allow 127.0.0.1; allow ::1; deny all;` in `location /`. `listen 127.0.0.1:80`
+was rejected because nginx would then stop serving the other `listen 80` sites to the tunnel on 127.0.0.1.
+
+1. Full backup of `/etc/nginx` to `/root/nginx-backup-20261206T031443`.
+2. Diff against the live file: only the header comment and the three access lines.
+3. `nginx -t` successful; `systemctl reload nginx`.
+4. Verified: Hub through Cloudflare 200 (`/health`, `/dashboard/login`), HTTP → HTTPS 301, through the tunnel path
+   (127.0.0.1) 200; direct over Tailscale (100.73.68.80) **403**, over the LAN (192.168.8.173) **403**.
+   hoststg-itms, itms, erthone, mvp-erthone, mvp-bbtech: same status codes before and after (307/307/200/200/200),
+   publicly and directly. nginx and cloudflared active. DNS, Cloudflare Tunnel and Tailscale unchanged.
+
+Rollback: `sudo cp -a /root/nginx-backup-20261206T031443/sites-available/inspection.neksdev.tech.conf /etc/nginx/sites-available/ && sudo nginx -t && sudo systemctl reload nginx`.
