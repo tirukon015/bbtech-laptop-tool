@@ -120,7 +120,8 @@ namespace BBTech.LaptopTool.UI.Views
             AddField("Generation", r.Generation);
             AddField("RAM", r.Ram);
             var internalDrives = r.StorageDevices.Where(d => !d.IsExternal).ToList();
-            var primeDrive = internalDrives.FirstOrDefault() ?? r.StorageDevices.FirstOrDefault();
+            // The Windows system disk (by evidence) when known; see StorageOrdering.
+            var primeDrive = BBTech.Core.Storage.StorageOrdering.Primary(r.StorageDevices);
             AddField("Storage", internalDrives.Count > 1 ? string.Join("\n", internalDrives.Select(d => d.DisplayValue)) : r.Storage);
             AddField("Battery Health", r.BatteryHealth, BatteryAccent(r.Battery.HealthPercent));
             AddField("SSD Health", r.SsdHealth, SsdAccent(primeDrive), onSsdClick: async (tb) =>
@@ -135,7 +136,11 @@ namespace BBTech.LaptopTool.UI.Views
                 {
                     AppLog.Warn("Manual SSD health re-scan failed", ex);
                 }
-            }, ssdTooltip: primeDrive != null ? $"{primeDrive.Model}\nStatus: {primeDrive.HealthAssessment} {primeDrive.HealthPercent}%\nSource: {primeDrive.HealthSource ?? "Windows NVMe SMART"}\nClick to re-scan SSD Health" : null);
+            }, ssdTooltip: primeDrive != null
+                ? $"{primeDrive.Model}\nStatus: {BBTech.Core.Storage.SsdHealthStatusText.Normalize(primeDrive.HealthAssessment)}" +
+                  (primeDrive.HealthPercent.HasValue ? $" {primeDrive.HealthPercent}%" : "") +
+                  $"\nSource: {(string.IsNullOrWhiteSpace(primeDrive.HealthSource) ? "not read" : primeDrive.HealthSource)}\nClick to re-scan SSD Health"
+                : null);
 
             WarningsList.ItemsSource = r.Warnings;
             WarningsBox.Visibility = r.Warnings.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -245,11 +250,14 @@ namespace BBTech.LaptopTool.UI.Views
                 if (d.HealthPercent.Value >= 50) return (Brush)Application.Current.FindResource("WarnBrush");
                 return (Brush)Application.Current.FindResource("FailBrush");
             }
-            if (d.HealthAssessment == "OPTIMAL" || d.HealthAssessment == "GOOD" || d.WindowsHealth == "Healthy")
+            // Parse accepts the six current labels and the older stored ones (OPTIMAL / GOOD / FAILED).
+            var status = BBTech.Core.Storage.SsdHealthStatusText.Parse(d.HealthAssessment);
+            if (status == BBTech.Core.Storage.SsdHealthStatus.Unknown) status = BBTech.Core.Storage.SsdHealthStatusText.Parse(d.WindowsHealth);
+            if (status == BBTech.Core.Storage.SsdHealthStatus.Healthy)
                 return (Brush)Application.Current.FindResource("PassBrush");
-            if (d.HealthAssessment == "WARNING" || d.WindowsHealth == "Warning")
+            if (status == BBTech.Core.Storage.SsdHealthStatus.Warning)
                 return (Brush)Application.Current.FindResource("WarnBrush");
-            if (d.HealthAssessment == "CRITICAL" || d.HealthAssessment == "FAILED" || d.WindowsHealth == "Unhealthy")
+            if (status == BBTech.Core.Storage.SsdHealthStatus.Critical)
                 return (Brush)Application.Current.FindResource("FailBrush");
             return null;
         }

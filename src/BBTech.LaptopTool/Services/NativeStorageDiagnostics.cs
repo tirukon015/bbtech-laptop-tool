@@ -493,13 +493,9 @@ namespace BBTech.LaptopTool.Services
             return false;
         }
 
-        private static string EvaluateAssessment(int healthPercent, byte criticalWarning, ulong mediaErrors)
-        {
-            if (criticalWarning != 0 || mediaErrors > 50 || healthPercent < 20) return "CRITICAL";
-            if (healthPercent < 80 || mediaErrors > 0) return "WARNING";
-            if (healthPercent >= 90) return "OPTIMAL";
-            return "GOOD";
-        }
+        /// <summary>One of the six status labels (Healthy / Warning / Critical ...), decided in BBTech.Core.</summary>
+        private static string EvaluateAssessment(int healthPercent, byte criticalWarning, ulong mediaErrors) =>
+            BBTech.Core.Storage.SsdHealthStatusText.Label(BBTech.Core.Storage.SsdHealthStatusText.FromSmart(healthPercent, criticalWarning, mediaErrors));
 
         public static int ExtractDiskNumber(string deviceId)
         {

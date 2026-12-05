@@ -95,10 +95,11 @@ namespace BBTech.LaptopTool.UI.Views
             });
 
             string ssdHealth = "";
-            var primeDisk = _detection.StorageDevices?.Count > 0 ? _detection.StorageDevices[0] : null;
+            // The Windows system disk (by evidence), the same drive the QR payload describes.
+            var primeDisk = BBTech.Core.Storage.StorageOrdering.Primary(_detection.StorageDevices);
             if (primeDisk != null && !string.IsNullOrEmpty(primeDisk.HealthAssessment))
             {
-                ssdHealth = $"  ·  SSD: {primeDisk.HealthAssessment}";
+                ssdHealth = $"  ·  SSD: {BBTech.Core.Storage.SsdHealthStatusText.Normalize(primeDisk.HealthAssessment)}";
                 if (primeDisk.HealthPercent.HasValue) ssdHealth += $" ({primeDisk.HealthPercent}%)";
             }
 

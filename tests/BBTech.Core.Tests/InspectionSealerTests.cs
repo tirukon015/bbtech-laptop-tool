@@ -106,5 +106,35 @@ namespace BBTech.Core.Tests
             Assert.Equal(2, doc.Usb.Generation);
             Assert.Equal("57000", doc.Components.Single().Get("design_capacity_mwh"));
         }
-    }
+    
+        [Fact]
+        public void SystemDiskEvidence_IsCopiedBySerial_AndNeverGuessed()
+        {
+            RecordComponent Drive(string serial) => new RecordComponent
+            {
+                Category = "storage", Name = serial ?? "no serial",
+                Values = serial == null ? new List<RecordValue>() : new List<RecordValue> { new RecordValue { Field = "serial_number", Value = serial, Status = ValueStatus.Ok, Evidence = Evidence.Detected } },
+            };
+            var comps = new List<RecordComponent> { Drive("DATA-0001-XYZ"), Drive("0000_0000_SYS1_2345."), Drive("UNANSWERED1"), Drive(null) };
+            var det = new DetectionResult
+            {
+                StorageDevices = new List<StorageDevice>
+                {
+                    new StorageDevice { SerialNumber = "DATA0001XYZ", IsSystemDisk = false },
+                    new StorageDevice { SerialNumber = "00000000SYS12345", IsSystemDisk = true },
+                    new StorageDevice { SerialNumber = "UNANSWERED1", IsSystemDisk = null },
+                },
+            };
+            InspectionSealer.MarkSystemDisk(comps, det);
+            Assert.Equal("false", comps[0].Get("system_disk"));
+            Assert.Equal("true", comps[1].Get("system_disk"));
+            Assert.Null(comps[2].Find("system_disk"));
+            Assert.Null(comps[3].Find("system_disk"));
+
+            var doc = InspectionDocumentTests.NewHardwareDocument();
+            doc.Components = comps;
+            var drives = (List<object>)ItmsPayloadBuilder.Build(SealedInspection.Seal(doc))["storage_devices"];
+            Assert.Equal(true, ((Dictionary<string, object>)drives[0])["is_system_drive"]);
+        }
+}
 }

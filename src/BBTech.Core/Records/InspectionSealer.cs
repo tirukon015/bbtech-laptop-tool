@@ -64,6 +64,30 @@ namespace BBTech.Core.Records
         }
 
         /// <summary>Builds (does not seal) the document for a completed inspection.</summary>
+        /// <summary>
+        /// Copies Windows' system-disk evidence from detection onto storage components, matched by drive serial
+        /// (exact after removing separators). Drives with no serial match, or where Windows gave no answer, get no
+        /// marker, so nothing is guessed. Existing values are kept.
+        /// </summary>
+        public static void MarkSystemDisk(List<RecordComponent> components, DetectionResult detection)
+        {
+            if (components == null || detection?.StorageDevices == null) return;
+            string at = RecordTime.Utc(detection.DetectedAt == default ? DateTime.UtcNow : detection.DetectedAt.ToUniversalTime());
+            foreach (var c in components.Where(x => x.Category == "storage" && x.Find("system_disk") == null))
+            {
+                string serial = Storage.DriveSerial.Clean(c.Get("serial_number"));
+                if (serial.Length == 0) continue;
+                var drives = detection.StorageDevices.Where(d => Storage.DriveSerial.Clean(d.SerialNumber) == serial).ToList();
+                if (drives.Count != 1 || !drives[0].IsSystemDisk.HasValue) continue;
+                c.Values.Add(new RecordValue
+                {
+                    Field = "system_disk", Value = drives[0].IsSystemDisk.Value ? "true" : "false",
+                    Source = "Windows storage (MSFT_Disk.IsBoot / Windows drive letter)", Method = "WMI query",
+                    CollectedAt = at, Evidence = Evidence.Detected, Status = ValueStatus.Ok,
+                });
+            }
+        }
+
         public static InspectionDocument Build(
             InspectionRecord inspection, IEnumerable<TestResultRecord> results, DetectionResult detection, TechnicalInventory inventory,
             OperatorAttribution op, UsbSource usb, TestDefinitionSet definitions, string mode, string toolVersion, int utcOffsetMinutes)
@@ -91,6 +115,7 @@ namespace BBTech.Core.Records
                 Laptop = LaptopFrom(detection),
                 Components = inventory == null ? new List<RecordComponent>() : InventoryMapper.FromTechnicalInventory(inventory),
             };
+            MarkSystemDisk(doc.Components, detection);
 
             var selected = new HashSet<string>(inspection.SelectedTests ?? new List<string>(), StringComparer.Ordinal);
             string department = op?.Department ?? Departments.Hardware;
