@@ -64,6 +64,10 @@ builder.Services.AddSingleton(sp => new ItmsRelay(sp.GetRequiredService<Database
 if (!string.Equals(builder.Configuration["Itms:RelayWorker"], "false", StringComparison.OrdinalIgnoreCase))
     builder.Services.AddHostedService<ItmsRelayService>();
 builder.WebHost.ConfigureKestrel(k => k.Limits.MaxRequestBodySize = 20 * 1024 * 1024);
+var hubOptions = builder.Configuration.GetSection("Hub").Get<InspectionHubOptions>() ?? new InspectionHubOptions();
+if (hubOptions.Problem() is string hubProblem) throw new InvalidOperationException(InspectionHub.Name + ": " + hubProblem);
+builder.Services.AddSingleton(hubOptions);
+DashboardPages.PublicBaseUrl = hubOptions.PublicBaseUrl;
 
 var app = builder.Build();
 await app.Services.GetRequiredService<Database>().MigrateAsync();
@@ -89,7 +93,7 @@ app.MapGet("/health", async (Database db) =>
     await using var conn = await db.OpenAsync();
     await using var cmd = new NpgsqlCommand("SELECT 1", conn);
     await cmd.ExecuteScalarAsync();
-    return Results.Ok(new { status = "ok" });
+    return Results.Ok(new { status = "ok", service = InspectionHub.Name });
 });
 
 var v1 = app.MapGroup("/v1").AddEndpointFilter<WorkstationAuth>();
@@ -448,13 +452,28 @@ admin2.MapPut("/test-definitions", async (HttpContext ctx, Database db) =>
 // ---- dashboard pages (administrator sign-in, read-only, no scripts)
 var web = app.MapGroup("/dashboard").AddEndpointFilter(async (ctx, next) =>
 {
+    object result;
+    try { result = await NextWithHeaders(ctx, next); }
+    catch (Exception ex) when (ex is not OperationCanceledException)
+    {
+        ctx.HttpContext.RequestServices.GetRequiredService<ILogger<Program>>().LogError(ex, "Dashboard page failed");
+        return DashboardPages.Error(500, "Something went wrong", "The page could not be shown. Nothing was changed. Try again; if it keeps happening, tell an administrator.");
+    }
+    return result is IResult r && r.GetType().Name.StartsWith("NotFound", StringComparison.Ordinal)
+        ? DashboardPages.Error(404, "Not found", "There is no such page or record.")
+        : result;
+});
+web.MapFallback(() => DashboardPages.Error(404, "Not found", "There is no such page."));
+
+static async ValueTask<object> NextWithHeaders(EndpointFilterInvocationContext ctx, EndpointFilterDelegate next)
+{
     var h = ctx.HttpContext.Response.Headers;
     h["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
     h["X-Content-Type-Options"] = "nosniff";
     h["Referrer-Policy"] = "no-referrer";
     h["Cache-Control"] = "no-store";
     return await next(ctx);
-});
+}
 web.MapGet("/login", () => DashboardPages.Login(null));
 web.MapPost("/login", async (HttpContext ctx, Database db) =>
 {
@@ -462,7 +481,7 @@ web.MapPost("/login", async (HttpContext ctx, Database db) =>
     var form = await ctx.Request.ReadFormAsync();
     await using var conn = await db.OpenAsync();
     var (token, problem) = await DashboardAuth.SignInAsync(conn, form["user"].ToString(), form["password"].ToString());
-    if (token == null) { ctx.Response.StatusCode = 401; return DashboardPages.Login(problem); }
+    if (token == null) return DashboardPages.Login(problem ?? "Sign-in failed.");
     ctx.Response.Cookies.Append(DashboardAuth.Cookie, token, DashboardAuth.CookieOptions(ctx));
     return Results.Redirect("/dashboard");
 });

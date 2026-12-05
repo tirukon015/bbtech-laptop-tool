@@ -122,7 +122,7 @@ public static class DashboardPages
 @media (prefers-color-scheme:dark){:root{--bg:#111418;--card:#1a1e24;--text:#e8eaed;--muted:#9aa3ad;--line:#2b3138;--accent:#6ea0ff;--bad:#ff8a80;--good:#6fdc9c;--warn:#ffc163}}
 *{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}
 header{display:flex;gap:16px;align-items:center;padding:12px 24px;border-bottom:1px solid var(--line);background:var(--card)}
-header b{font-size:15px}header nav a{margin-right:14px}header form{margin-left:auto}
+header b{font-size:15px}header nav a{margin-right:14px}header form{margin-left:auto}.brand{letter-spacing:.2px}footer{padding:16px 24px;border-top:1px solid var(--line);font-size:12px}
 a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}main{padding:20px 24px;max-width:1400px}
 .periods a{display:inline-block;padding:4px 10px;border:1px solid var(--line);border-radius:6px;margin:0 6px 6px 0;background:var(--card)}
 .periods a.on{border-color:var(--accent);font-weight:600}
@@ -137,25 +137,43 @@ input,button{font:inherit;padding:6px 10px;border:1px solid var(--line);border-r
 .login{max-width:360px;margin:80px auto;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:24px}.login input{width:100%;margin:6px 0 12px}
 ";
 
-    public static IResult Page(string title, string body, ServerUser user = null)
+    /// <summary>The configured public address (Hub:PublicBaseUrl), shown in the footer. Set once at startup.</summary>
+    public static string PublicBaseUrl { get; set; } = "";
+
+    private static string Version => typeof(DashboardPages).Assembly.GetName().Version?.ToString(3) ?? "";
+
+    public static IResult Page(string title, string body, ServerUser user = null, int status = 200)
     {
+        string name = InspectionHub.Name;
         var sb = new StringBuilder();
         sb.Append("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">");
-        sb.Append("<title>").Append(E(title)).Append(" · BBTech USB Dashboard</title><style>").Append(Css).Append("</style></head><body>");
+        sb.Append("<meta name=\"application-name\" content=\"").Append(E(name)).Append("\">");
+        sb.Append("<meta name=\"description\" content=\"").Append(E(InspectionHub.Description)).Append("\">");
+        sb.Append("<meta name=\"robots\" content=\"noindex, nofollow\">");
+        sb.Append("<title>").Append(E(title)).Append(" · ").Append(E(name)).Append("</title><style>").Append(Css).Append("</style></head><body>");
+        sb.Append("<header><b class=\"brand\">").Append(E(name)).Append("</b>");
         if (user != null)
-            sb.Append("<header><b>BBTech USB Dashboard</b><nav><a href=\"/dashboard\">Overview</a><a href=\"/dashboard/usbs\">USB devices</a>")
+            sb.Append("<nav><a href=\"/dashboard\">Overview</a><a href=\"/dashboard/usbs\">USB devices</a>")
               .Append("<a href=\"/dashboard/list?figure=unique_laptops\">Laptops</a><a href=\"/dashboard/list?figure=total_inspections\">Inspections</a></nav>")
-              .Append("<form method=\"post\" action=\"/dashboard/logout\"><span class=\"muted\">").Append(E(user.Name)).Append("</span> <button>Sign out</button></form></header>");
-        sb.Append("<main>").Append(body).Append("</main></body></html>");
-        return Results.Content(sb.ToString(), "text/html; charset=utf-8");
+              .Append("<form method=\"post\" action=\"/dashboard/logout\"><span class=\"muted\">").Append(E(user.Name)).Append("</span> <button>Sign out</button></form>");
+        sb.Append("</header><main>").Append(body).Append("</main>");
+        sb.Append("<footer class=\"muted\">").Append(E(name)).Append(" ").Append(E(Version))
+          .Append(string.IsNullOrEmpty(PublicBaseUrl) ? "" : " · " + E(PublicBaseUrl))
+          .Append(" · separate from ITMS · times in the reporting time zone</footer></body></html>");
+        return Results.Content(sb.ToString(), "text/html; charset=utf-8", Encoding.UTF8, status);
     }
 
     public static IResult Login(string problem) => Page("Sign in",
-        "<form class=\"login\" method=\"post\" action=\"/dashboard/login\"><h2>BBTech USB Dashboard</h2>" +
+        "<form class=\"login\" method=\"post\" action=\"/dashboard/login\"><h2>" + E(InspectionHub.Name) + "</h2>" +
+        "<p class=\"muted\">Administrator sign-in</p>" +
         (problem == null ? "" : "<p class=\"bad\">" + E(problem) + "</p>") +
         "<label>User id<input name=\"user\" autocomplete=\"username\" required></label>" +
         "<label>Password<input name=\"password\" type=\"password\" autocomplete=\"current-password\" required></label>" +
-        "<button type=\"submit\">Sign in</button></form>");
+        "<button type=\"submit\">Sign in</button></form>", status: problem == null ? 200 : 401);
+
+    /// <summary>Branded error page: a plain explanation, never exception details.</summary>
+    public static IResult Error(int status, string heading, string message) => Page(heading,
+        "<div class=\"login\"><h2>" + E(heading) + "</h2><p>" + E(message) + "</p><p><a href=\"/dashboard\">Back to the overview</a></p></div>", null, status);
 
     private static string PeriodQuery(ReportPeriod p) =>
         "period=" + U(p.Name) + (p.Name == "custom" ? "&from=" + p.From.ToString("yyyy-MM-dd") + "&to=" + p.ToExclusive.AddDays(-1).ToString("yyyy-MM-dd") : "");
@@ -285,7 +303,7 @@ input,button{font:inherit;padding:6px 10px;border:1px solid var(--line);border-r
               .Append("<tr><th>Started · completed</th><td>").Append(E(r["started_at"] + " · " + r["completed_at"])).Append(r["clock_suspect"] is true ? " <span class=\"warn\">laptop clock looks wrong</span>" : "").Append("</td></tr>")
               .Append("<tr><th>USB</th><td>").Append(E(r["usb_registration_id"] ?? "unregistered")).Append("</td></tr>")
               .Append("<tr><th>1 Saved on USB</th><td>").Append(E(d["saved_on_usb"])).Append("</td></tr>")
-              .Append("<tr><th>2 Backed up to BBTech server</th><td>").Append(E(d["backup"] + " · receipt " + r["receipt_id"] + " · stored " + r["received_at"])).Append("</td></tr>")
+              .Append("<tr><th>2 Backed up to bbtech Inspection Hub</th><td>").Append(E(d["backup"] + " · receipt " + r["receipt_id"] + " · stored " + r["received_at"])).Append("</td></tr>")
               .Append("<tr><th>3 Submitted to ITMS</th><td>").Append(E(itms["state"] + " · queue " + itms["queue_state"] + " · attempts " + itms["attempts"])).Append(itms["last_error"] == null ? "" : " · <span class=\"bad\">" + E(itms["last_error"]) + "</span>").Append("</td></tr>")
               .Append("<tr><th>4 Accepted by ITMS system</th><td>").Append(itms["system_accepted"] is true ? E("yes · request " + itms["request_no"] + " · item " + itms["item_id"] + " · via " + itms["path"]) : "<span class=\"muted\">not proved</span>").Append("</td></tr>")
               .Append("<tr><th>5 Approved by ITMS reviewer</th><td>").Append(itms["reviewer_decided"] is true ? E(itms["state"]) : "<span class=\"muted\">awaiting review</span>").Append("</td></tr>")

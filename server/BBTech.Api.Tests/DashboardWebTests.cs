@@ -90,7 +90,7 @@ public sealed class DashboardWebTests : IClassFixture<ApiFixture>
         Assert.DoesNotContain("<script>alert(1)</script>", list);
         Assert.Contains("&lt;script&gt;alert(1)&lt;/script&gt;", list);
         Assert.DoesNotContain("<script>", detail);
-        Assert.Contains("2 Backed up to BBTech server", detail);
+        Assert.Contains("2 Backed up to bbtech Inspection Hub", detail);
     }
 
     [Fact]
@@ -105,5 +105,43 @@ public sealed class DashboardWebTests : IClassFixture<ApiFixture>
         string q = "&period=custom&from=2024-03-01&to=2024-03-31";
         Assert.Contains("<h2>2 total inspections", await b.GetStringAsync("/dashboard/list?figure=total_inspections" + q));
         Assert.Contains("<h2>1 unique laptops", await b.GetStringAsync("/dashboard/list?figure=unique_laptops" + q));
+    }
+
+    [Fact]
+    public async Task EveryPage_IsBrandedBbtechInspectionHub_IncludingErrors()
+    {
+        var b = Browser();
+        string login = await b.GetStringAsync("/dashboard/login");
+        Assert.Contains("<title>Sign in · bbtech Inspection Hub</title>", login);
+        Assert.Contains("<meta name=\"application-name\" content=\"bbtech Inspection Hub\">", login);
+        Assert.Contains("<h2>bbtech Inspection Hub</h2>", login);
+        Assert.Contains("<footer", login);
+
+        await SetPassword();
+        await SignIn(b, "touhidul", Password);
+        string overview = await b.GetStringAsync("/dashboard");
+        Assert.Contains("<b class=\"brand\">bbtech Inspection Hub</b>", overview);
+
+        var missing = await b.GetAsync("/dashboard/inspections/" + Guid.NewGuid());
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        Assert.Contains("bbtech Inspection Hub", await missing.Content.ReadAsStringAsync());
+        var nowhere = await b.GetAsync("/dashboard/no-such-page");
+        Assert.Equal(HttpStatusCode.NotFound, nowhere.StatusCode);
+        Assert.Contains("Not found", await nowhere.Content.ReadAsStringAsync());
+
+        foreach (var page in new[] { login, overview })
+            foreach (var wrong in new[] { "BBTech Inspection Hub", "BBTECH Inspection Hub", "Bbtech Inspection Hub", "USB Dashboard" })
+                Assert.DoesNotContain(wrong, page);
+    }
+
+    [Fact]
+    public void PublicAddress_IsConfiguration_AndMustBeHttps()
+    {
+        Assert.Null(new InspectionHubOptions { PublicBaseUrl = "https://inspection.example.test" }.Problem());
+        Assert.Null(new InspectionHubOptions { PublicBaseUrl = "" }.Problem());
+        Assert.Null(new InspectionHubOptions { PublicBaseUrl = "http://localhost:5080" }.Problem());
+        Assert.NotNull(new InspectionHubOptions { PublicBaseUrl = "http://inspection.example.test" }.Problem());
+        Assert.NotNull(new InspectionHubOptions { PublicBaseUrl = "https://inspection.example.test/hub" }.Problem());
+        Assert.Equal("bbtech Inspection Hub", InspectionHub.Name);
     }
 }
