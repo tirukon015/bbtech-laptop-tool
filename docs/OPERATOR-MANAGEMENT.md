@@ -1,7 +1,7 @@
 # Employees and departments
 
 > **Version 2.0:** every employee may do General Testing and any department's work (the department is context,
-> not permission); the employee ID is editable in the Hub while history follows a permanent reference; departments
+> not permission); since 2.2.0 the Hub generates the employee ID (BBE-0001, …) and it is not edited; history follows a permanent reference; departments
 > can run a Hub-published CHECKLIST. See [ADMIN-GUIDE.md](ADMIN-GUIDE.md) and DECISIONS D33–D34.
 
 Since platform 1.8 every employee, department and department assignment is registered **only by an administrator
@@ -23,7 +23,11 @@ Source: Hub `HubActivation.cs` (`StaffDirectoryStore`), pages **Departments** an
 
 ## Employees (Hub → Employees)
 
-Employee id (fixed), name, role, status and one or more departments (checkboxes). **Disable** removes the employee
+Register with **name, role, status and departments** (optional checkboxes). The Hub generates the **employee ID**
+(`BBE-0001`, `BBE-0002`, … from a database sequence, so two administrators registering at the same moment never get
+the same ID; an ID already used by hand is skipped) and shows it in the confirmation. The ID is shown read-only when
+editing; the internal reference (`user_id`) never changes, so history always follows the employee. Employees
+registered before 2.2.0 keep their IDs. **Disable** removes the employee
 from new inspections at the USB's next sync; inspections already made keep the sealed name. Every change is audited.
 
 ## Delivery to the USB

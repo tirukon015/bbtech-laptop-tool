@@ -2,6 +2,41 @@
 
 All notable changes to BBTech Laptop Tool. Dates are in YYYY-MM-DD format.
 
+## [2.2.0] — 2026-12-06 — Automatic employee IDs, shared USBs, automatic sync, reorganised Hub
+
+Desktop and Hub. Requires Hub 2.2.0 for the generated employee IDs; desktop 2.1.1 keeps working with Hub 2.2.0.
+
+### Employees (Hub, database)
+- The Hub **generates employee IDs** `BBE-0001`, `BBE-0002`, … from a database sequence (migration 014): no ID is
+  typed, simultaneous registrations never share an ID, an ID already used by hand is skipped, and uniqueness stays
+  enforced by the database. The confirmation shows the new ID. Existing employees keep their IDs; the internal
+  reference never changes and the ID is read-only when editing. The registration form has name, role, status and
+  departments only.
+
+### USBs (Hub)
+- A USB is a **shared operational device**: "Assigned to" is gone from registration (the API ignores it), and the
+  home department is an optional choice from the Hub's departments. Assignments recorded earlier are kept and shown
+  as historical. Nothing ever restricted a USB to an employee; each inspection records who performed it.
+- **"Last sync" was wrong**: it changed only when an inspection was uploaded, so a USB that synced without new
+  inspections showed "never". Every successful sync now sets it; migration 014 fills it from the sync log.
+
+### Synchronisation (desktop)
+- Every automatic pass (start-up, after each saved inspection, network return, every 15 minutes) now also checks the
+  update metadata, so a newer approved version is shown as **Update x.y.z available** within 15 minutes (it was an
+  hourly check). Installing stays separate, SHA-256-verified and refused during an inspection.
+- The status bar says **Synced HH:mm** or **Offline / Hub not reachable: using the saved configuration**.
+- Finish inspection explains an empty employee list (no employees in the Hub yet, or nobody matches the search).
+
+### Hub pages
+- Grouped navigation (Monitor · People & devices · Configuration · Data & system) that wraps instead of running off
+  the screen, with the current page highlighted and a **Menu** button on narrow windows (CSS only; no scripts).
+- Every table scrolls inside its own box; the page never scrolls sideways.
+- Breadcrumb and a short description on every page; consistent buttons, status badges, notices and empty states;
+  required fields marked, optional ones labelled; inline validation styling. Light and Dark checked for contrast.
+
+### Tests
+- Server: RegistrationAndLayoutTests (14) and AutomaticSyncTests (11).
+
 ## [2.1.2] — 2026-12-06 — Hub: the site root opens the Hub
 
 Hub-only fix. The desktop application is unchanged: **desktop 2.1.1 remains the current EXE**.

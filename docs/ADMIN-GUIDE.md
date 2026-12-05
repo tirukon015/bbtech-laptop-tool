@@ -9,12 +9,17 @@ at the top right.
 
 ## Hub areas
 
+The navigation is grouped: **Monitor** (Overview, Inspection history, Laptops, Analytics) · **People & devices**
+(Employees, Departments, USB devices, Activations) · **Configuration** (General Testing, Remote configuration, Wi-Fi,
+Updates, Settings) · **Data & system** (Sync & backup, Server backups, Storage & recovery, ITMS, Audit, System health).
+On a narrow window it folds into a **Menu** button. Required fields are marked with a red \*.
+
 | Area | What you do there |
 |---|---|
 | Overview | Today's figures from real records only |
 | Activations | Every computer each USB has been used on; revoke a computer; approve one when binding is on |
-| USB devices | Register a USB, enrollment code, status (active, suspended, lost, retired), replace (re-enroll), hardware evidence, identity hold, **technician codes**, sync and backup state, history |
-| Employees | Register, edit name and **employee ID**, departments, enable/disable, **history** (every inspection they performed, as sealed) |
+| USB devices | Register a USB (label; home department optional; **no employee assignment**: a USB is a shared device), enrollment code, status (active, suspended, lost, retired), replace (re-enroll), hardware evidence, identity hold, **technician codes**, sync and backup state, history |
+| Employees | Register (name, role, status, departments: the Hub **generates the employee ID**, BBE-0001, BBE-0002, …), edit name/role/departments, enable/disable, **history** (every inspection they performed, as sealed) |
 | Departments | Create, rename, order, retire; workflow (Hardware, Software, QC, E-Commerce or **CHECKLIST**); the department's **Checklist** |
 | General Testing | Per built-in test and per area (Hardware, Software, QC): offered, mandatory, Advanced-only, skip allowed, order |
 | Inspection history | Every stored inspection: work (General / Departmental), mode, department, performer, cross-department, backup receipt, ITMS state |

@@ -41,7 +41,7 @@ The desktop never connects to PostgreSQL and never talks to ITMS.
 |---|---|---|
 | USB | `registration_id` `BBT-USB-NNNN` + `generation` (rises when re-issued) | label |
 | Computer using a USB | `installations.installation_id`; computer reference = hash of hardware ids | computer name |
-| Employee | `users.user_id` (sealed as `employee_ref`) | `employee_number`, name |
+| Employee | `users.user_id` (sealed as `employee_ref`) | `employee_number` (generated `BBE-NNNN` since 2.2.0), name |
 | Department | `departments.code` | display name |
 | Inspection | `inspection_id` (UUID) + `revision` | – |
 | Laptop | `laptop_id` from verified identifiers (serial/UUID rules, [DEVICE-IDENTITY.md](DEVICE-IDENTITY.md)) | manufacturer, model, serial |
@@ -100,7 +100,8 @@ the start screen and cannot be finished under it. A department without a publish
 
 ## 5. USB lifecycle
 
-REGISTERED (in Hub) → enrollment code → ACTIVE (credential issued) → used on any computer (each recorded in
+A USB is a **shared operational device**: it has no assigned employee; any active employee may use any active USB,
+and each inspection records who performed it. REGISTERED (in Hub) → enrollment code → ACTIVE (credential issued) → used on any computer (each recorded in
 `installations`; optional administrator approval and a per-USB computer limit) → SUSPENDED / LOST / RETIRED by an
 administrator → or **re-issued** after formatting (same registration id, generation + 1, the old credential stops
 working; records are recovered from the Hub). Codes: single use, 15-minute default expiry, hashed, 10 wrong
@@ -111,6 +112,11 @@ versions (`/v2` InstallationGate, `/v1` LegacyUsbGate).
 
 ## 6. Sync and delivery
 
+- **Automatic:** a full pass runs at start-up, after every saved inspection, when the network returns and every 15
+  minutes (Hub setting, 5–60). Order: authorization (heartbeat; also sets the Hub's "last sync"), configuration,
+  employees and departments, test definitions, Wi-Fi, uploads with receipts, events, ITMS status, cleanup, update
+  metadata (offered only; installing is separate, verified and refused during an inspection). Offline, the cached
+  copies stay in use and the status bar says so.
 - **Queue:** the USB's sealed records are the queue; nothing is lost if the app closes, the laptop restarts or the
   connection drops.
 - **Upload:** `POST /v2/inspections` with the sealed envelope. The server checks the hash, the USB named in the

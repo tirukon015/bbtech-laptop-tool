@@ -35,9 +35,16 @@ menu on work screens.
 ## Backups happen by themselves
 
 Inspections are saved on the USB first and work offline. They are sent to the bbtech Inspection Hub automatically
-(at start, every few minutes, when the internet comes back and after each inspection). A record counts as backed up
-only when the Hub confirms it with a receipt. Moving the USB to another computer is fine: it keeps its identity and
-nothing is sent twice. *USB & Sync* shows the status; *Sync now* only starts it sooner.
+(at start, every 15 minutes, when the internet comes back and after each inspection); the same pass brings the
+latest employees, departments, General Testing tests, checklists and policies, and checks for a newer approved
+version. You never need to open a Sync page. The top bar says **Synced 10:42**, or **Offline: using the saved
+configuration** (you can keep working; inspections wait safely on the USB). A record counts as backed up only when
+the Hub confirms it with a receipt. Moving the USB to another computer is fine: it keeps its identity and nothing is
+sent twice. *USB & Sync* shows the details; *Sync now* only starts it sooner. An **Update x.y.z available** notice
+means a newer version is approved; it is installed from *USB & Sync → Updates*, never during an inspection.
+
+Any registered BBTECH USB may be used by any employee: at **Finish** you choose your own name. If your name is not
+listed, check the search box; if the list is empty, your administrator has not registered employees in the Hub yet.
 
 ## The bar at the top
 
