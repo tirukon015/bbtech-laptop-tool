@@ -16,7 +16,8 @@ case "$body" in *'"status":"ok"'*'bbtech Inspection Hub'*) echo "OK    /health n
 check "dashboard sign-in page" "$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "${HOST_HEADER[@]}" "$BASE/dashboard/login")" 200
 check "dashboard requires sign-in" "$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "${HOST_HEADER[@]}" "$BASE/dashboard")" 302
 check "USB API refuses a missing key" "$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "${HOST_HEADER[@]}" -X POST -H 'Content-Type: application/json' -d '{}' "$BASE/v2/usb/heartbeat")" 401
-check "foreign Host header refused" "$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 -H 'Host: not-this-site.example' "$BASE/health")" 400
+code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 -H 'Host: not-this-site.example' "$BASE/health")"
+case "$code" in 400|403) echo "OK    foreign Host header refused ($code; 403 = refused by Cloudflare)";; *) echo "FAIL  foreign Host header refused (got $code)"; fail=1;; esac
 case "$BASE" in https://*)
   code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "http://${BASE#https://}/health")"
   case "$code" in 301|308) echo "OK    HTTP redirects to HTTPS ($code)";; *) echo "FAIL  HTTP redirects to HTTPS (got $code)"; fail=1;; esac ;;

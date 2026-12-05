@@ -101,7 +101,7 @@ Software/QC tests with versions; department mismatch record; light theme.
 | 7 | ITMS integration: relay, send workflow, staging contract, extension | Relay implemented and tested against a simulated ITMS (f0a1d6c); off by default. Blocked: real staging test (H1), reviewer status route (H4). |
 | 8 | Formatting and recovery | Implemented and tested (end-to-end test with two USBs): pre-format check listing local-only records, recovery by enrollment code with hash-checked restore, events on the Hub. Not tested with a physical USB (H7). |
 | 9 | Remote management and updates | Implemented and tested: versioned configuration (all / department / USB), hash-checked on the USB; releases with Hub-computed SHA-256, withdraw/rollback, verified download, install with undo. |
-| 10 | Security, testing, deployment readiness | Tests and deployment package done (backup, restore, health check verified locally); secrets scan done; production deployment awaits approval (H3). |
+| 10 | Security, testing, deployment | Done: tests, secrets scan, deployed to https://inspection.neksdev.tech on 2026-12-05 with backups. |
 
 ## Migration and data-loss risks
 

@@ -27,3 +27,4 @@
 | 2026-12-05 | (this commit) | Hub run locally (`run-local.ps1` on `bbtech_localtest`) | Passed: sign-in, register USB, enrollment code (single use), USB enrolled and heartbeat, all 11 Hub pages 200, no key on any page | Local, test-only admin |
 | 2026-12-05 | (this commit) | `backup.sh` / `restore.sh` / `healthcheck.sh` (Git Bash, local PostgreSQL) | Passed: backup with SHA-256; restore into a new database; refused: non-empty target, ITMS name, tampered dump | Local |
 | 2026-12-05 | (this commit) | Physical USB, formatting a real stick, QR scanner, ITMS staging | Not tested | Needs H1, H7 |
+| 2026-12-05 | 6b6b730 (deployed) | Production at https://inspection.neksdev.tech | Passed: health, sign-in page, sign-in required, key required, foreign Host refused, HTTP→HTTPS, admin sign-in with Secure cookie; backup + restore test on the host; other tunnelled sites unaffected | Production |

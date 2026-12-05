@@ -100,3 +100,31 @@ probed as Nginx would forward requests: `/health` answered `{"status":"ok","serv
 sign-in page carried the branding and security headers, a request with a foreign Host header got 400, and an
 unknown dashboard page got the branded 404. The scratch database was dropped afterwards. **Not tested:** the tunnel,
 Nginx and Cloudflare path (nothing installed), and the self-contained Linux build on the host.
+
+## Deployment record (2026-12-05, approved by the owner)
+
+Deployed release `v1.6.0-27-g6b6b730` (commit `6b6b730`, tarball SHA-256 `9a2d0e38…638281b9`, checked on the host).
+
+| Step | Done |
+|---|---|
+| Host re-checked before deploying | Port 5080 free, account absent, DNS absent, cloudflared/Nginx/PostgreSQL active |
+| Account `bbtech-inspection-hub` (system, no shell) | Created |
+| `/srv/apps/bbtech-inspection-hub/releases/<version>` (root-owned, read-only to the service), `current` symlink | Created |
+| `/srv/data/bbtech-inspection-hub` (service-owned: releases, backups, `.pgpass`) | Created |
+| Database `bbtech_inspection_hub`, role `bbtech_inspection_hub` (PostgreSQL 18, 127.0.0.1:5432), PUBLIC access revoked | Created; password generated on the host, only in `hub.env` and the service's `.pgpass` |
+| `/etc/bbtech-inspection-hub/hub.env` (0600 root) | Connection string, public address, release store. **No ITMS values: the relay is not configured.** |
+| systemd `bbtech-inspection-hub.service` | Enabled and running on 127.0.0.1:5080; 10 migrations applied |
+| First administrator `hubadmin` (Super Admin) | Password generated on the host, in `/root/bbtech-inspection-hub-admin.txt` (0600 root). Change it after first sign-in, then delete the file. |
+| Nginx site `inspection.neksdev.tech.conf` | Installed, `nginx -t` passed, reloaded |
+| Cloudflare tunnel `bbtech-tunnel` (eb16ca8b): ingress rule above the final 404 | Added; backup `/etc/cloudflared/config.yml.bak_20261205_222718`; `ingress validate` OK; cloudflared restarted (all tunnelled sites reconnected within seconds) |
+| DNS | `cloudflared tunnel route dns` added the proxied CNAME `inspection.neksdev.tech` |
+| Nightly backup | `/etc/cron.d/bbtech-inspection-hub-backup`, 02:30 Asia/Kuala_Lumpur; first backup taken; restore test into a scratch database passed and the scratch database was dropped |
+
+**Verified from outside:** `/health` names the bbtech Inspection Hub; sign-in page 200; dashboard requires sign-in;
+USB API refuses a missing key; foreign Host refused (403 at Cloudflare); HTTP → HTTPS 301; real administrator sign-in
+302 to `/dashboard` with a `Secure; HttpOnly; SameSite=Strict` cookie. ITMS production and staging, mvp-bbtech and
+erthone answered as before.
+
+**Rollback:** remove the `inspection.neksdev.tech` rule from `/etc/cloudflared/config.yml` (or restore the backup above)
+and restart cloudflared; delete the DNS record in Cloudflare; remove the Nginx site and reload;
+`systemctl disable --now bbtech-inspection-hub`. The database stays until the owner decides.

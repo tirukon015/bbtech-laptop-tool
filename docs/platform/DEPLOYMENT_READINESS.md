@@ -1,6 +1,6 @@
 # Deployment readiness checklist
 
-Nothing is deployed. Every item needs the owner's approval before execution.
+**Deployed 2026-12-05** with the owner's approval: https://inspection.neksdev.tech (see the deployment record in `INSPECTION_HUB_DEPLOYMENT.md`). ITMS relay not configured.
 
 | Item | Status |
 |---|---|
@@ -19,3 +19,4 @@ Nothing is deployed. Every item needs the owner's approval before execution.
 | Health check | `healthcheck.sh` (local and public), packaged with each release |
 | Release store writable by the service | `Hub__ReleaseStore` under `/srv/data` in `hub.env.example` |
 | Old ITMS keys from USBs rotated | Awaiting decision (H9) |
+| Deployment to `inspection.neksdev.tech` | Done 2026-12-05; public checks passed |
