@@ -121,6 +121,8 @@ namespace BBTech.LaptopTool.UI.Views
                     ("Inspection records", ready.TotalRecords + " (" + ready.OnUsb + " kept on the USB)", null),
                     ("Backed up (receipt verified)", ready.BackedUp.ToString(), "PassBrush"),
                     ("Waiting for backup", ready.NotBackedUp.ToString(), ready.NotBackedUp > 0 ? "WarnBrush" : null),
+                    ("Backup states", string.Join(" · ", store.All(out _).GroupBy(x => x.Status.UploadState(PlatformRecordService.Status.Uploading && x.Status.Backup != BackupState.Verified))
+                        .OrderBy(g => Array.IndexOf(UploadState.All, g.Key)).Select(g => g.Key + ": " + g.Count()).DefaultIfEmpty("no records")), null),
                     ("Damaged files (quarantined)", ready.Damaged.ToString(), ready.Damaged > 0 ? "FailBrush" : null),
                     ("Last backup confirmed", ready.LastBackupAt ?? "never", null),
                     ("Free space", space.HasValue ? Mb(space.Value.Free) + " of " + Mb(space.Value.Total) + (low ? " — below the " + Mb(minFree) + " minimum" : "") : "unknown", low ? "WarnBrush" : null),
@@ -199,6 +201,7 @@ namespace BBTech.LaptopTool.UI.Views
 
         private async Task ReportFormat()
         {
+            if (!AdminGate.Unlock(this)) return;   // formatting is an administrator action
             var r = PlatformRecordService.Store.FormatReadiness();
             if (r.NotBackedUp > 0 &&
                 Dialogs.Choice(this, "Records would be lost", "Not everything is backed up",

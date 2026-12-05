@@ -32,27 +32,98 @@ namespace BBTech.LaptopTool.UI
 
             SizeChanged += (s, e) => UsbChip.Visibility = ActualWidth < 960 ? Visibility.Collapsed : Visibility.Visible;
 
+            // Employees are registered only in the bbtech Inspection Hub; a session is a department, never a person.
+            // A person's session from an older version is not carried over.
             var store = SettingsService.Store;
-            store.EnsureDefaultTeamProfiles();
-
-            // Validate and restore persistent operator session (1 hour duration)
-            var activeOp = store.GetActiveSessionOperator();
-            if (activeOp != null)
-            {
-                if (string.IsNullOrEmpty(store.CurrentDepartment) || !activeOp.HasDepartment(store.CurrentDepartment))
-                {
-                    store.SelectDepartment(activeOp.Departments != null && activeOp.Departments.Count > 0 ? activeOp.Departments[0] : "Hardware");
-                }
-            }
-            else
-            {
-                store.ResetSession();
-            }
+            if (!store.InDepartmentSession) store.ResetSession();
 
             UpdateUserDeptChip();
+            PlatformRecordService.StatusChanged += st => Dispatcher.BeginInvoke(new Action(() => RenderStatus(st)));
+            RenderStatus(PlatformRecordService.Status);
 
-            // Open to the simple, clean start screen
-            ShowHome();
+            // Activation, this computer and this USB are checked first (in the background); then the department.
+            Host.Content = new TextBlock { Text = "Checking activation…", FontSize = 16, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Foreground = (System.Windows.Media.Brush)FindResource("TextMuted") };
+            UpdateSidebar();
+            Loaded += async (s, e) => await StartAsync();
+        }
+
+        private async System.Threading.Tasks.Task StartAsync()
+        {
+            BBTech.Core.Records.ActivationDecision d;
+            try { d = await System.Threading.Tasks.Task.Run(() => PlatformRecordService.CheckActivationAsync()); }
+            catch (Exception ex)
+            {
+                Logging.AppLog.Error("Activation check failed", ex);
+                d = new BBTech.Core.Records.ActivationDecision { State = BBTech.Core.Records.ActivationState.NeedsConnection, Message = "The activation could not be checked: " + ex.Message };
+            }
+            if (!d.MayWork) { ShowActivation(d); return; }
+            var store = SettingsService.Store;
+            if (store.InDepartmentSession) ApplyDepartment(store.CurrentDepartment);
+            else ShowDepartmentSelect();
+        }
+
+        /// <summary>True when the app may be used now; otherwise shows why (activation, approval, revocation...).</summary>
+        private bool EnsureActivated()
+        {
+            var a = PlatformRecordService.Activation;
+            if (a == null || a.MayWork) return true;
+            ShowActivation(a);
+            return false;
+        }
+
+        public void ShowActivation(BBTech.Core.Records.ActivationDecision d)
+        {
+            SettingsService.Store.ResetSession();
+            Host.Content = new ActivationView(this, d);
+            BackButton.Visibility = Visibility.Collapsed;
+            SectionTitle.Text = "·  Activation";
+            UpdateUserDeptChip();
+            UpdateSidebar();
+        }
+
+        /// <summary>The start screen: "Choose your department". Also shown after every finished inspection.</summary>
+        public void ShowDepartmentSelect()
+        {
+            if (!EnsureActivated()) return;
+            SettingsService.Store.ResetSession();
+            Host.Content = new DepartmentSelectView(this);
+            BackButton.Visibility = Visibility.Collapsed;
+            SectionTitle.Text = "·  Choose your department";
+            UpdateUserDeptChip();
+            UpdateSidebar();
+        }
+
+        /// <summary>After an inspection was saved: back to department selection for the next one.</summary>
+        public void InspectionFinished() => ShowDepartmentSelect();
+
+        private void RenderStatus(PlatformStatus st)
+        {
+            // Revoked computer, held or blocked USB: authorized operations stop at once (results already recorded stay).
+            var act = PlatformRecordService.Activation;
+            if (act != null && !act.MayWork && act.State != BBTech.Core.Records.ActivationState.NotEnrolled && !(Host.Content is ActivationView) && Host.Content is UserControl)
+                ShowActivation(act);
+            StatusStrip.Children.Clear();
+            void Chip(string text, string brush, string tip)
+            {
+                var sp = new StackPanel { Orientation = Orientation.Horizontal };
+                sp.Children.Add(new System.Windows.Shapes.Ellipse { Width = 8, Height = 8, Fill = (System.Windows.Media.Brush)FindResource(brush), VerticalAlignment = VerticalAlignment.Center });
+                sp.Children.Add(new TextBlock { Text = text, FontSize = 11, Margin = new Thickness(5, 0, 0, 0), Foreground = (System.Windows.Media.Brush)FindResource("TextMuted"), VerticalAlignment = VerticalAlignment.Center });
+                StatusStrip.Children.Add(new Border { Child = sp, Margin = new Thickness(0, 0, 10, 0), ToolTip = tip, VerticalAlignment = VerticalAlignment.Center });
+            }
+            var a = PlatformRecordService.Activation;
+            if (a == null) { Chip("Checking…", "TextMuted", "Activation is being checked."); return; }
+            if (st.UsbProblem) Chip("USB authorization problem", "FailBrush", st.Message);
+            else Chip(st.Offline ? "Activated (offline)" : st.Activated ? "Activated" : "Not activated", st.Activated ? (st.Offline ? "WarnBrush" : "PassBrush") : "FailBrush", a.Message);
+            Chip(st.UsbRecognized ? "USB " + st.RegistrationId : "USB not recognized", st.UsbRecognized ? "PassBrush" : "WarnBrush",
+                st.UsbRecognized ? "This BBTECH USB is registered." : "The app is not running from a registered BBTECH USB.");
+            Chip(st.Internet ? "Internet" : "No internet", st.Internet ? "PassBrush" : "WarnBrush", st.Internet ? "A network is available." : "No network connection.");
+            Chip(st.HubConnected ? "Hub connected" : "Hub not connected", st.HubConnected ? "PassBrush" : "WarnBrush",
+                st.LastSyncUtc.HasValue ? "Last confirmed " + st.LastSyncUtc.Value.ToLocalTime().ToString("HH:mm") : "Not reached yet in this session.");
+            if (st.HubConnected) Chip(st.ConfigUpToDate ? "Config up to date" : "Config updating", st.ConfigUpToDate ? "PassBrush" : "WarnBrush", "Configuration and employee list from the Hub.");
+            if (st.Uploading) Chip("Backing up…", "WarnBrush", "Uploading inspections to the bbtech Inspection Hub.");
+            else if (st.BackupPending > 0) Chip("Backup pending: " + st.BackupPending, "WarnBrush", st.BackupPending + " inspection(s) are saved on the USB and not yet confirmed by the Hub.");
+            else if (st.BackedUp > 0) Chip("Backup completed", "PassBrush", "Every inspection on this USB has a verified receipt from the Hub.");
+            if (st.UpdateAvailable) Chip("Update available", "WarnBrush", "Open USB & Sync → Updates.");
         }
 
         public void StartTestingWorkflow()
@@ -66,8 +137,7 @@ namespace BBTech.LaptopTool.UI
             }
             else
             {
-                // Session expired or none: open operator selection ("Select your name")
-                ShowUserProfileSetup(allowCancel: true);
+                ShowDepartmentSelect();
             }
         }
 
@@ -95,7 +165,13 @@ namespace BBTech.LaptopTool.UI
             string op = store.CurrentOperator?.Name;
             string dept = store.CurrentDepartment;
 
-            if (!string.IsNullOrEmpty(op) && !string.IsNullOrEmpty(dept))
+            if (store.InDepartmentSession)
+            {
+                UserDeptText.Text = store.SessionDepartmentName;
+                UserDeptChip.ToolTip = "Department: " + store.SessionDepartmentName + ". Who performed each inspection is chosen at Finish Inspection.";
+                UserDeptChip.Visibility = Visibility.Visible;
+            }
+            else if (!string.IsNullOrEmpty(op) && !string.IsNullOrEmpty(dept))
             {
                 UserDeptText.Text = op + " • " + dept;
                 UserDeptChip.ToolTip = "Active Operator Session: " + op + " (" + dept + ")";
@@ -115,7 +191,7 @@ namespace BBTech.LaptopTool.UI
 
         public void UpdateSidebar()
         {
-            if (Host.Content is HomeView || Host.Content is UserProfileSelectView || Host.Content == null)
+            if (Host.Content is HomeView || Host.Content is DepartmentSelectView || Host.Content is ActivationView || !(Host.Content is UserControl))
             {
                 SidebarBorder.Visibility = Visibility.Collapsed;
                 SidebarCol.Width = new GridLength(0);
@@ -173,7 +249,7 @@ namespace BBTech.LaptopTool.UI
         {
             if (op == null)
             {
-                ShowUserProfileSetup(allowCancel: false);
+                ShowDepartmentSelect();
                 return;
             }
 
@@ -204,6 +280,7 @@ namespace BBTech.LaptopTool.UI
 
         public void ApplyDepartment(string dept)
         {
+            if (!EnsureActivated()) return;
             UpdateUserDeptChip();
             if (string.Equals(dept, "QC", StringComparison.OrdinalIgnoreCase))
             {
@@ -226,7 +303,7 @@ namespace BBTech.LaptopTool.UI
         public void ShowHardwareDashboard()
         {
             var op = SettingsService.Store.CurrentOperator;
-            if (op == null) { ShowUserProfileSetup(allowCancel: false); return; }
+            if (op == null || !EnsureActivated()) { if (op == null) ShowDepartmentSelect(); return; }
             if (!op.CanAccessHardware)
             {
                 MessageBox.Show("Access Denied: Your profile (" + op.Name + ") is not authorized for the Hardware department.",
@@ -245,7 +322,7 @@ namespace BBTech.LaptopTool.UI
         public void ShowQcDashboard()
         {
             var op = SettingsService.Store.CurrentOperator;
-            if (op == null) { ShowUserProfileSetup(allowCancel: false); return; }
+            if (op == null || !EnsureActivated()) { if (op == null) ShowDepartmentSelect(); return; }
             if (!op.CanAccessQc)
             {
                 MessageBox.Show("Access Denied: Your profile (" + op.Name + ") is not authorized for the QC department.",
@@ -264,7 +341,7 @@ namespace BBTech.LaptopTool.UI
         public void ShowEcommerceDashboard()
         {
             var op = SettingsService.Store.CurrentOperator;
-            if (op == null) { ShowUserProfileSetup(allowCancel: false); return; }
+            if (op == null || !EnsureActivated()) { if (op == null) ShowDepartmentSelect(); return; }
             if (!op.CanAccessEcommerce)
             {
                 MessageBox.Show("Access Denied: Your profile (" + op.Name + ") is not authorized for E-Commerce intake.",
@@ -283,7 +360,7 @@ namespace BBTech.LaptopTool.UI
         public void ShowSoftwareDashboard()
         {
             var op = SettingsService.Store.CurrentOperator;
-            if (op == null) { ShowUserProfileSetup(allowCancel: false); return; }
+            if (op == null || !EnsureActivated()) { if (op == null) ShowDepartmentSelect(); return; }
             if (!op.CanAccessSoftware)
             {
                 MessageBox.Show("Access Denied: Your profile (" + op.Name + ") is not authorized for Software tools.",
@@ -299,14 +376,8 @@ namespace BBTech.LaptopTool.UI
             UpdateSidebar();
         }
 
-        public void ShowUserProfileSetup(bool allowCancel = false)
-        {
-            Host.Content = new UserProfileSelectView(this);
-            BackButton.Visibility = allowCancel ? Visibility.Visible : Visibility.Collapsed;
-            SectionTitle.Text = "·  Select Operator";
-            UpdateUserDeptChip();
-            UpdateSidebar();
-        }
+        /// <summary>Older entry point: there is no operator selection any more; the start is the department.</summary>
+        public void ShowUserProfileSetup(bool allowCancel = false) => ShowDepartmentSelect();
 
         public void ShowDepartmentSetup(bool allowCancel = false)
         {
@@ -322,7 +393,7 @@ namespace BBTech.LaptopTool.UI
             }
             else
             {
-                ShowHome();
+                ShowDepartmentSelect();
             }
         }
 
@@ -362,7 +433,7 @@ namespace BBTech.LaptopTool.UI
 
         private void Back_Click(object sender, RoutedEventArgs e)
         {
-            if (Host.Content is UserProfileSelectView)
+            if (Host.Content is DepartmentSelectView || Host.Content is ActivationView)
             {
                 ShowHome();
                 return;

@@ -11,12 +11,15 @@ using BBTech.LaptopTool.Services;
 
 namespace BBTech.LaptopTool.UI.Views
 {
-    /// <summary>Admin PIN check with a short lockout after repeated wrong attempts.</summary>
+    /// <summary>
+    /// The local admin PIN. Stored only as a salted PBKDF2 hash in the USB's encrypted settings. Wrong PINs lock it
+    /// for longer each time (1 min, 5 min, 30 min, then 2 h) and the lockout survives a restart. A first PIN can be
+    /// created only during activation; a forgotten PIN is replaced with a one-time reset code an administrator
+    /// creates in the bbtech Inspection Hub. PIN events are reported to the Hub. This protects the app's admin
+    /// functions on this USB; it does not protect against someone with full control of Windows.
+    /// </summary>
     public static class AdminGate
     {
-        private static int _failures;
-        private static DateTime _lockedUntil = DateTime.MinValue;
-
         /// <summary>
         /// The identity used for admin actions authorised by the PIN (for example viewing the audit log
         /// inside Settings). Only available after a successful <see cref="Unlock"/>.
@@ -29,6 +32,16 @@ namespace BBTech.LaptopTool.UI.Views
             catch (Exception ex) { AppLog.Warn("Admin PIN audit failed: " + ex.Message); }
         }
 
+        /// <summary>Tells the Hub (in the background; best effort when offline).</summary>
+        private static void Report(string type, string detail)
+        {
+            System.Threading.Tasks.Task.Run(async () =>
+            {
+                try { var c = PlatformRecordService.CreateClient(); if (c.IsConfigured) await c.ReportUsbEventAsync(type, detail); }
+                catch (Exception ex) { AppLog.Warn("PIN event not reported to the Hub: " + ex.Message); }
+            });
+        }
+
         public static bool Unlock(Window owner)
         {
             PinPrincipal = null;
@@ -38,14 +51,59 @@ namespace BBTech.LaptopTool.UI.Views
                 var cur = SettingsService.Store.CurrentOperator;
                 PinPrincipal = new OperatorRecord
                 {
-                    OperatorId = cur?.OperatorId ?? "admin-pin",
-                    Name = (cur?.Name ?? "Admin") + " (admin PIN)",
+                    OperatorId = "admin-pin",
+                    Name = "Admin (PIN" + (cur != null ? ", " + cur.Name : "") + ")",
                     Role = "Admin",
                     Active = true,
                     Permissions = new System.Collections.Generic.List<string> { BBTech.Core.Security.AppPermissions.All },
                 };
             }
             return ok;
+        }
+
+        /// <summary>Asks for a new PIN twice and sets it, when the settings allow a PIN to be set now.</summary>
+        private static bool SetNewPin(Window owner, string title)
+        {
+            var store = SettingsService.Store;
+            string p1 = Dialogs.Pin(owner, title, "Create the BBTech admin PIN for this USB (4–12 digits)");
+            if (p1 == null) return false;
+            if (!Core.Security.PinHasher.IsValidPin(p1)) { Dialogs.Info(owner, "Admin PIN", "The PIN must be 4 to 12 digits."); return false; }
+            string p2 = Dialogs.Pin(owner, title, "Enter the same PIN again");
+            if (p2 != p1) { Dialogs.Info(owner, "Admin PIN", "The PINs did not match."); return false; }
+            try { store.SetPinWithAuthorization(p1, DateTime.UtcNow); }
+            catch (InvalidOperationException ex) { Dialogs.Info(owner, "Admin PIN", ex.Message); return false; }
+            AppLog.Info("Admin PIN set");
+            Audit(AuditActions.ConfigChanged, "Admin PIN set");
+            Report("ADMIN_PIN_SET", "");
+            return true;
+        }
+
+        /// <summary>Right after activation: the administrator who activated the USB creates its admin PIN.</summary>
+        public static void CreateInitialPin(Window owner)
+        {
+            if (SettingsService.Store.HasPin || !SettingsService.Store.PinSetAllowed(DateTime.UtcNow)) return;
+            while (!SetNewPin(owner, "Create admin PIN"))
+                if (Dialogs.Choice(owner, "Admin PIN", "Create the admin PIN now?",
+                        "Settings, USB management, formatting and recovery need it. If you skip it, an administrator can allow it later with a PIN reset code from the bbtech Inspection Hub.",
+                        "Create PIN", "Skip") != 0) return;
+        }
+
+        /// <summary>Forgotten PIN: a one-time reset code from the Hub (checked online, for this USB only), then a new PIN.</summary>
+        public static bool ResetWithCode(Window owner)
+        {
+            var client = PlatformRecordService.CreateClient();
+            if (!client.IsConfigured) { Dialogs.Info(owner, "Admin PIN", "This USB is not activated, so the bbtech Inspection Hub cannot confirm a reset."); return false; }
+            string code = Dialogs.TextInput(owner, "Reset admin PIN", "PIN reset code from the bbtech Inspection Hub (USB devices → this USB → Create PIN reset code)");
+            if (string.IsNullOrWhiteSpace(code)) return false;
+            bool allowed;
+            try { allowed = System.Threading.Tasks.Task.Run(() => client.RedeemPinResetAsync(code.Trim())).GetAwaiter().GetResult(); }
+            catch (Exception ex) { Dialogs.Info(owner, "Admin PIN", "The bbtech Inspection Hub could not check the code: " + ex.Message); return false; }
+            if (!allowed) { Dialogs.Info(owner, "Admin PIN", "This code is not valid for this USB, was already used or has expired."); Report("ADMIN_PIN_FAILED", "reset code refused"); return false; }
+            SettingsService.Store.AllowPinSet(DateTime.UtcNow, TimeSpan.FromMinutes(10));
+            if (!SetNewPin(owner, "New admin PIN")) return false;
+            Audit(AuditActions.ConfigChanged, "Admin PIN reset with a Hub code");
+            Report("ADMIN_PIN_RESET", "");
+            return true;
         }
 
         private static bool UnlockCore(Window owner)
@@ -58,40 +116,46 @@ namespace BBTech.LaptopTool.UI.Views
             }
             if (!store.HasPin)
             {
-                string p1 = Dialogs.Pin(owner, "Create admin PIN", "Create a BBTech admin PIN (4–12 digits)");
-                if (p1 == null) return false;
-                if (!Core.Security.PinHasher.IsValidPin(p1)) { Dialogs.Info(owner, "Admin PIN", "The PIN must be 4 to 12 digits."); return false; }
-                string p2 = Dialogs.Pin(owner, "Create admin PIN", "Enter the same PIN again");
-                if (p2 != p1) { Dialogs.Info(owner, "Admin PIN", "The PINs did not match."); return false; }
-                store.SetPin(p1);
-                AppLog.Info("Admin PIN created");
-                Audit(AuditActions.ConfigChanged, "Admin PIN created");
-                return true;
+                if (store.PinSetAllowed(DateTime.UtcNow)) return SetNewPin(owner, "Create admin PIN");
+                if (Dialogs.Choice(owner, "Admin PIN", "No admin PIN on this USB",
+                        "A PIN can be created during activation, or with a PIN reset code an administrator creates in the bbtech Inspection Hub.",
+                        "Use a reset code", "Close") == 0)
+                    return ResetWithCode(owner);
+                return false;
             }
-            if (DateTime.Now < _lockedUntil)
+            var until = store.PinLockedUntilUtc;
+            if (until.HasValue && DateTime.UtcNow < until.Value)
             {
-                Dialogs.Info(owner, "Admin PIN", "Too many wrong attempts. Try again in " + Math.Ceiling((_lockedUntil - DateTime.Now).TotalSeconds) + " seconds.");
+                if (Dialogs.Choice(owner, "Admin PIN", "Locked", "Too many wrong attempts. Try again after " + until.Value.ToLocalTime().ToString("HH:mm") +
+                        ", or use a PIN reset code from the bbtech Inspection Hub.", "Close", "Use a reset code") == 1)
+                    return ResetWithCode(owner);
                 return false;
             }
             string error = null;
             while (true)
             {
                 string pin = Dialogs.Pin(owner, "Admin PIN", "Enter the BBTech admin PIN", error);
-                if (pin == null) return false;
+                if (pin == null)
+                {
+                    if (error != null && Dialogs.Choice(owner, "Admin PIN", "Forgot the PIN?", "An administrator can create a PIN reset code for this USB in the bbtech Inspection Hub.",
+                            "Close", "Use a reset code") == 1)
+                        return ResetWithCode(owner);
+                    return false;
+                }
                 if (store.VerifyPin(pin))
                 {
-                    _failures = 0;
+                    store.RecordPinSuccess();
                     Audit(AuditActions.AdminUnlocked, null);
                     return true;
                 }
-                _failures++;
+                var lockFor = store.RecordPinFailure(DateTime.UtcNow);
                 AppLog.Warn("Wrong admin PIN entered");
-                Audit(AuditActions.AdminUnlockFailed, "Wrong PIN (" + _failures + ")");
-                if (_failures >= 5)
+                Audit(AuditActions.AdminUnlockFailed, "Wrong PIN");
+                Report("ADMIN_PIN_FAILED", "");
+                if (lockFor > TimeSpan.Zero)
                 {
-                    _failures = 0;
-                    _lockedUntil = DateTime.Now.AddSeconds(60);
-                    Dialogs.Info(owner, "Admin PIN", "Too many wrong attempts. Settings are locked for 60 seconds.");
+                    Report("ADMIN_PIN_LOCKED", "locked for " + lockFor.TotalMinutes + " minute(s)");
+                    Dialogs.Info(owner, "Admin PIN", "Too many wrong attempts. Admin functions are locked for " + (lockFor.TotalMinutes >= 60 ? lockFor.TotalHours + " hour(s)." : lockFor.TotalMinutes + " minute(s)."));
                     return false;
                 }
                 error = "Wrong PIN. Try again.";
@@ -131,11 +195,12 @@ namespace BBTech.LaptopTool.UI.Views
             var tabs = new TabControl { Margin = new Thickness(16), FontSize = 14 };
 
             var profileActions = new StackPanel { Orientation = Orientation.Horizontal };
-            profileActions.Children.Add(Btn("Add Profile", AddOperator, "PrimaryButton"));
-            profileActions.Children.Add(Btn("Reset Active Session (Sign Out)", ResetSession, "BaseButton"));
+            profileActions.Children.Add(Btn("Sync now", () => { PlatformRecordService.TriggerSyncInBackground(); Dialogs.Info(this, "Employees", "A sync was started. The list updates when it completes."); }, "BaseButton"));
+            profileActions.Children.Add(Btn("Change department (end session)", ResetSession, "BaseButton"));
 
-            tabs.Items.Add(new TabItem { Header = "Team Profiles", Content = Page(
-                "Team member profiles determine workstation workflow and access permissions. Select a profile on startup to automatically route to assigned departments.",
+            tabs.Items.Add(new TabItem { Header = "Departments & employees", Content = Page(
+                "Departments and employees are registered only by an administrator in the bbtech Inspection Hub (Departments and Employees pages) and reach this USB automatically. " +
+                "Nothing can be added or changed here. Employees choose their name only at Finish Inspection.",
                 profileActions, _operators) });
             tabs.Items.Add(new TabItem { Header = "Audit Logs", Content = AuditLogPage() });
             tabs.Items.Add(new TabItem { Header = "BBTech Wi-Fi", Content = Page(
@@ -218,19 +283,13 @@ namespace BBTech.LaptopTool.UI.Views
         private void Refresh()
         {
             _operators.Children.Clear();
-            foreach (var op in S.Settings.Operators.OrderByDescending(o => o.Active).ThenBy(o => o.Name))
-            {
-                string depts = (op.Departments != null && op.Departments.Count > 0)
-                    ? string.Join(", ", op.Departments)
-                    : "Hardware";
-                var row = Row(op.Name + "  ·  " + op.Role + "  (" + depts + ")" + (op.Active ? "" : "  ·  DEACTIVATED") + (S.Settings.CurrentOperatorId == op.OperatorId ? "  ·  ACTIVE" : ""),
-                    !op.Active);
-                var id = op.OperatorId;
-                row.Item2.Children.Add(Btn("Edit", () => EditOperator(id), "BaseButton"));
-                row.Item2.Children.Add(Btn(op.Active ? "Deactivate" : "Reactivate", () => ToggleOperator(id), "BaseButton"));
-                _operators.Children.Add(row.Item1);
-            }
-            if (S.Settings.Operators.Count == 0) _operators.Children.Add(new TextBlock { Text = "No operators yet.", Foreground = Res("TextMuted") });
+            var dir = PlatformRecordService.Staff;
+            _operators.Children.Add(new TextBlock { Text = PlatformRecordService.HasHubDirectory ? "From the bbtech Inspection Hub" + (string.IsNullOrEmpty(dir.PublishedAt) ? "" : " (changed " + dir.PublishedAt + ")") : "Not received from the bbtech Inspection Hub yet.",
+                Foreground = Res("TextMuted"), Margin = new Thickness(0, 0, 0, 8) });
+            foreach (var d in dir.Departments)
+                _operators.Children.Add(Row("Department: " + d.Name + "  ·  " + DepartmentWorkflowLabel(d.Workflow), false).Item1);
+            foreach (var e in dir.Employees.OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase))
+                _operators.Children.Add(Row(e.Name + "  ·  " + e.EmployeeId + "  (" + (e.Departments.Count == 0 ? "no department" : dir.RegisteredDepartmentsText(e)) + ")", false).Item1);
 
             _networks.Children.Clear();
             foreach (var n in S.WifiNetworks)
@@ -267,45 +326,12 @@ namespace BBTech.LaptopTool.UI.Views
             }
         }
 
-        private void AddOperator()
-        {
-            var r = Dialogs.OperatorProfile(this, "Add team profile");
-            if (r != null) Try(() =>
-            {
-                var newOp = S.AddOperator(r.Name, r.Role, r.Departments, r.Permissions);
-                var audit = new AuditStore(AppPaths.AuditLogPath);
-                audit.Log(S.CurrentOperator, AuditActions.UserCreated, r.Name, null, r.Role, string.Join(", ", r.Departments));
-                AppLog.Info("Operator profile added: " + r.Name);
-            });
-        }
-
-        private void EditOperator(string id)
-        {
-            var op = S.FindOperator(id);
-            var r = Dialogs.OperatorProfile(this, "Edit team profile", op);
-            if (r != null) Try(() =>
-            {
-                var audit = new AuditStore(AppPaths.AuditLogPath);
-                audit.Log(S.CurrentOperator, AuditActions.UserChanged, op.Name, op.Name + " / " + op.Role, r.Name + " / " + r.Role);
-                if (!string.Equals(op.Role, r.Role, StringComparison.OrdinalIgnoreCase))
-                {
-                    audit.Log(S.CurrentOperator, AuditActions.RoleChanged, op.Name, op.Role, r.Role);
-                }
-                string oldDepts = string.Join(", ", op.Departments ?? new System.Collections.Generic.List<string>());
-                string newDepts = string.Join(", ", r.Departments ?? new System.Collections.Generic.List<string>());
-                if (!string.Equals(oldDepts, newDepts, StringComparison.OrdinalIgnoreCase))
-                {
-                    audit.Log(S.CurrentOperator, AuditActions.PermissionChanged, op.Name, oldDepts, newDepts);
-                }
-
-                S.UpdateOperator(id, r.Name, r.Role, r.Departments, r.Permissions);
-            });
-        }
+        private static string DepartmentWorkflowLabel(string workflow) => BBTech.Core.Records.DepartmentWorkflow.ViewName(workflow) + " workflow";
 
         private void ResetSession()
         {
             if (Dialogs.Choice(this, "Reset Active Session", "Reset active workstation session?",
-                "This clears the active technician profile on this computer. The next technician will select their name upon launch.",
+                "This ends the department session on this computer. The app then asks to choose the department again.",
                 "Reset Session", "Cancel") == 0)
             {
                 Try(() =>
@@ -315,17 +341,6 @@ namespace BBTech.LaptopTool.UI.Views
                     Dialogs.Info(this, "Session Reset", "The active workstation session has been cleared.");
                 });
             }
-        }
-
-        private void ToggleOperator(string id)
-        {
-            var op = S.FindOperator(id);
-            Try(() =>
-            {
-                var audit = new AuditStore(AppPaths.AuditLogPath);
-                audit.Log(S.CurrentOperator, op.Active ? AuditActions.UserDisabled : AuditActions.UserEnabled, op.Name);
-                S.SetOperatorActive(id, !op.Active);
-            });
         }
 
         private void AddNetwork()
@@ -387,7 +402,13 @@ namespace BBTech.LaptopTool.UI.Views
             if (p1 == null) return;
             string p2 = Dialogs.Pin(this, "Change admin PIN", "Enter the new PIN again");
             if (p1 != p2) { Dialogs.Info(this, "Admin PIN", "The PINs did not match."); return; }
-            Try(() => { S.SetPin(p1); AppLog.Info("Admin PIN changed"); Dialogs.Info(this, "Admin PIN", "The admin PIN was changed."); });
+            Try(() =>
+            {
+                S.SetPin(p1);   // allowed: Settings opens only after the current PIN was entered
+                AppLog.Info("Admin PIN changed");
+                System.Threading.Tasks.Task.Run(async () => { try { var c = PlatformRecordService.CreateClient(); if (c.IsConfigured) await c.ReportUsbEventAsync("ADMIN_PIN_CHANGED", ""); } catch { } });
+                Dialogs.Info(this, "Admin PIN", "The admin PIN was changed.");
+            });
         }
 
         /// <summary>ITMS is reached only through the BBTech server; nothing about ITMS is configured on a USB.</summary>

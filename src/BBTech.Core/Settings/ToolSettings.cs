@@ -116,6 +116,10 @@ namespace BBTech.Core.Settings
 
         /// <summary>Longest session ever accepted, even if a file claims otherwise.</summary>
         public static readonly TimeSpan MaxDuration = TimeSpan.FromHours(1);
+        /// <summary>A department session (no person chosen) may last a working day.</summary>
+        public static readonly TimeSpan MaxDepartmentDuration = TimeSpan.FromHours(12);
+
+        public bool IsDepartmentSession => (OperatorId ?? "").StartsWith(SettingsStore.DepartmentSessionPrefix, StringComparison.Ordinal);
 
         /// <summary>
         /// Expired when past its end, when it claims to last longer than <see cref="MaxDuration"/>,
@@ -124,7 +128,7 @@ namespace BBTech.Core.Settings
         public bool IsExpired(DateTime? now = null)
         {
             var current = now ?? DateTime.Now;
-            if (SessionExpiresAt - SelectedAt > MaxDuration + TimeSpan.FromSeconds(1)) return true;
+            if (SessionExpiresAt - SelectedAt > (IsDepartmentSession ? MaxDepartmentDuration : MaxDuration) + TimeSpan.FromSeconds(1)) return true;
             if (current < SelectedAt - TimeSpan.FromMinutes(5)) return true;
             return current >= SessionExpiresAt;
         }
@@ -140,7 +144,8 @@ namespace BBTech.Core.Settings
         {
             if (op == null) throw new ArgumentNullException(nameof(op));
             var validDuration = duration ?? MaxDuration;
-            if (validDuration > MaxDuration) validDuration = MaxDuration;
+            var max = (op.OperatorId ?? "").StartsWith(SettingsStore.DepartmentSessionPrefix, StringComparison.Ordinal) ? MaxDepartmentDuration : MaxDuration;
+            if (validDuration > max) validDuration = max;
             var session = new OperatorSession
             {
                 OperatorId = op.OperatorId,
@@ -179,6 +184,21 @@ namespace BBTech.Core.Settings
         /// <summary>Desktop theme: System (follow Windows), Light or Dark. Applied at the next start.</summary>
         [DataMember] public string UiTheme { get; set; }
         [DataMember] public string BbtechApiKey { get; set; }
+        /// <summary>The department chosen at start (code, name and workflow from the Hub's directory).</summary>
+        [DataMember] public string SessionDepartmentCode { get; set; }
+        [DataMember] public string SessionDepartmentName { get; set; }
+        [DataMember] public string SessionDepartmentWorkflow { get; set; }
+        /// <summary>The last confirmation from the Hub (computer, stick, time, offline policy, minimum version).</summary>
+        [DataMember] public string AuthorizedComputerId { get; set; }
+        [DataMember] public string AuthorizedUsbVolume { get; set; }
+        [DataMember] public DateTime? AuthorizedAtUtc { get; set; }
+        [DataMember] public int AuthorizedOfflineDays { get; set; } = 7;
+        [DataMember] public string MinimumVersion { get; set; }
+        /// <summary>Consecutive wrong admin PINs and the lockout end (UTC); survive restarts.</summary>
+        [DataMember] public int PinFailures { get; set; }
+        [DataMember] public DateTime? PinLockedUntilUtc { get; set; }
+        /// <summary>A new admin PIN may be set once: after activation or a Hub PIN reset code (UTC deadline).</summary>
+        [DataMember] public DateTime? PinSetAllowedUntilUtc { get; set; }
     }
 
     /// <summary>
@@ -358,6 +378,13 @@ namespace BBTech.Core.Settings
                 return null;
             }
 
+            if (session.IsDepartmentSession)
+            {
+                var dop = DepartmentOperator();
+                if (dop == null || dop.OperatorId != session.OperatorId) { ClearSession(); return null; }
+                return dop;
+            }
+
             var op = FindOperator(session.OperatorId);
             if (op == null || !op.Active)
             {
@@ -367,6 +394,58 @@ namespace BBTech.Core.Settings
             }
 
             return op;
+        }
+
+        public const string DepartmentSessionPrefix = "dept:";
+
+        /// <summary>
+        /// Starts work in a department chosen at start-up. Nobody is asked who they are here: the person who
+        /// performed the inspection is chosen at Finish Inspection. The session stands for the department, with
+        /// the permissions of its workflow only (never administrator rights).
+        /// </summary>
+        public OperatorRecord StartDepartmentSession(string code, string name, string workflow)
+        {
+            if (string.IsNullOrWhiteSpace(code)) throw new ArgumentException("Choose a department.");
+            Settings.SessionDepartmentCode = code.Trim();
+            Settings.SessionDepartmentName = string.IsNullOrWhiteSpace(name) ? code.Trim() : name.Trim();
+            Settings.SessionDepartmentWorkflow = (workflow ?? "HARDWARE").Trim().ToUpperInvariant();
+            var op = DepartmentOperator();
+            Settings.CurrentDepartment = op.Departments[0];
+            var now = _clock();
+            var session = OperatorSession.Create(op, now, OperatorSession.MaxDepartmentDuration);
+            Settings.ActiveSession = session;
+            Settings.CurrentOperatorId = null;
+            Save();
+            SaveWorkstationSession(session);
+            return op;
+        }
+
+        /// <summary>True when work runs under a department chosen at start (platform 1.8 and later).</summary>
+        public bool InDepartmentSession => Settings.ActiveSession?.IsDepartmentSession == true && GetActiveSessionOperator() != null;
+
+        /// <summary>The chosen department's code from the Hub (null when none is chosen).</summary>
+        public string SessionDepartmentCode => Settings.SessionDepartmentCode;
+        public string SessionDepartmentName => Settings.SessionDepartmentName;
+
+        /// <summary>The stand-in for the department session: workflow permissions only, no person.</summary>
+        public OperatorRecord DepartmentOperator()
+        {
+            if (string.IsNullOrWhiteSpace(Settings.SessionDepartmentCode)) return null;
+            string wf = (Settings.SessionDepartmentWorkflow ?? "HARDWARE").ToUpperInvariant();
+            string view; List<string> perms;
+            switch (wf)
+            {
+                case "SOFTWARE": view = "Software"; perms = new List<string> { AppPermissions.SoftwareTest, AppPermissions.SoftwareInstall, AppPermissions.SoftwareActivationCheck }; break;
+                case "QC": view = "QC"; perms = new List<string> { AppPermissions.QcInspect, AppPermissions.QcApprove }; break;
+                case "ECOMMERCE": view = "E-Commerce"; perms = new List<string> { AppPermissions.Ecommerce }; break;
+                default: view = "Hardware"; perms = new List<string> { AppPermissions.HardwareTest }; break;
+            }
+            return new OperatorRecord
+            {
+                OperatorId = DepartmentSessionPrefix + Settings.SessionDepartmentCode,
+                Name = Settings.SessionDepartmentName ?? Settings.SessionDepartmentCode,
+                Role = "Department", Active = true, Departments = new List<string> { view }, Permissions = perms,
+            };
         }
 
         /// <summary>Clears the active session from USB and workstation context.</summary>
@@ -505,6 +584,9 @@ namespace BBTech.Core.Settings
         public void ResetSession()
         {
             Settings.CurrentDepartment = null;
+            Settings.SessionDepartmentCode = null;
+            Settings.SessionDepartmentName = null;
+            Settings.SessionDepartmentWorkflow = null;
             ClearSession();
         }
 
@@ -734,6 +816,70 @@ namespace BBTech.Core.Settings
             !string.IsNullOrWhiteSpace(Settings.BbtechApiKey)
                 ? Settings.BbtechApiKey.Trim()
                 : (Environment.GetEnvironmentVariable("BBTECH_API_KEY") ?? "").Trim();
+
+        public Records.LocalAuthorization Authorization => new Records.LocalAuthorization
+        {
+            ComputerId = Settings.AuthorizedComputerId, UsbVolumeSerial = Settings.AuthorizedUsbVolume, ConfirmedAtUtc = Settings.AuthorizedAtUtc,
+            OfflineDays = Settings.AuthorizedOfflineDays, MinimumVersion = Settings.MinimumVersion ?? "",
+        };
+
+        /// <summary>Records a confirmation from the Hub (only after the Hub accepted this computer and stick).</summary>
+        public void RecordAuthorization(string computerId, string usbVolume, DateTime confirmedUtc, int offlineDays, string minimumVersion)
+        {
+            Settings.AuthorizedComputerId = computerId;
+            Settings.AuthorizedUsbVolume = usbVolume;
+            Settings.AuthorizedAtUtc = confirmedUtc;
+            Settings.AuthorizedOfflineDays = Math.Max(0, Math.Min(365, offlineDays));
+            Settings.MinimumVersion = minimumVersion ?? "";
+            Save();
+        }
+
+        /// <summary>Forgets the confirmation (the Hub revoked this computer or held the stick).</summary>
+        public void ClearAuthorization()
+        {
+            Settings.AuthorizedAtUtc = null;
+            Save();
+        }
+
+        public DateTime? PinLockedUntilUtc => Settings.PinLockedUntilUtc;
+
+        /// <summary>Counts a wrong PIN; returns the lockout now in force (zero when none).</summary>
+        public TimeSpan RecordPinFailure(DateTime nowUtc)
+        {
+            Settings.PinFailures++;
+            var lockFor = Records.PinLockout.After(Settings.PinFailures);
+            if (lockFor > TimeSpan.Zero) Settings.PinLockedUntilUtc = nowUtc + lockFor;
+            Save();
+            return lockFor;
+        }
+
+        public void RecordPinSuccess()
+        {
+            if (Settings.PinFailures == 0 && Settings.PinLockedUntilUtc == null) return;
+            Settings.PinFailures = 0;
+            Settings.PinLockedUntilUtc = null;
+            Save();
+        }
+
+        /// <summary>Opens a short window in which a new admin PIN may be set (activation, or a Hub reset code).</summary>
+        public void AllowPinSet(DateTime nowUtc, TimeSpan window)
+        {
+            Settings.PinSetAllowedUntilUtc = nowUtc + window;
+            Save();
+        }
+
+        public bool PinSetAllowed(DateTime nowUtc) => Settings.PinSetAllowedUntilUtc.HasValue && nowUtc < Settings.PinSetAllowedUntilUtc.Value;
+
+        /// <summary>Sets the admin PIN when allowed (no PIN yet during activation, or after a Hub reset code). Closes the window.</summary>
+        public void SetPinWithAuthorization(string pin, DateTime nowUtc)
+        {
+            if (!PinSetAllowed(nowUtc)) throw new InvalidOperationException("A new admin PIN can be set only during activation or with a PIN reset code from the bbtech Inspection Hub.");
+            SetPin(pin);
+            Settings.PinSetAllowedUntilUtc = null;
+            Settings.PinFailures = 0;
+            Settings.PinLockedUntilUtc = null;
+            Save();
+        }
 
         public void SetBbtechApiConfig(string url, string apiKey)
         {

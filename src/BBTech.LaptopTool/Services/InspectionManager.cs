@@ -196,7 +196,7 @@ namespace BBTech.LaptopTool.Services
         /// Completes the current inspection; returns it (immutable from now on). The selected tests are
         /// recorded exactly and the overall result is calculated from them only.
         /// </summary>
-        public InspectionRecord Complete(IEnumerable<TestItem> items, TestPlan plan)
+        public InspectionRecord Complete(IEnumerable<TestItem> items, TestPlan plan, BBTech.Core.Records.FinishAttribution performedBy = null)
         {
             if (Current == null) throw new InvalidOperationException("No inspection in progress.");
             var selected = items.Where(i => plan.IsSelected(i.Kind)).ToList();
@@ -208,7 +208,7 @@ namespace BBTech.LaptopTool.Services
             AppLog.Info("QC: inspection #" + done.Number + " completed");
             // The sealed record on the USB: what the server, the JSON export and the QR code use.
             LastSealed = PlatformRecordService.SealAndSave(done, Repo.GetResults(done.InspectionId), Detection, LatestInventory(),
-                SettingsService.Store.CurrentOperator, BBTech.Core.Records.InspectionMode.Hardware, BBTech.Core.Testing.Departments.Hardware);
+                SettingsService.Store.CurrentOperator, BBTech.Core.Records.InspectionMode.Hardware, BBTech.Core.Testing.Departments.Hardware, null, performedBy);
             return done;
         }
 
@@ -403,12 +403,12 @@ namespace BBTech.LaptopTool.Services
         }
 
         /// <summary>QC FAIL: records the decision and sends the laptop back to the department that must fix it.</summary>
-        public TestResultRecord ReturnFromQc(string targetDepartment, string reason)
+        public TestResultRecord ReturnFromQc(string targetDepartment, string reason, BBTech.Core.Records.FinishAttribution performedBy = null)
         {
             string target = BBTech.Core.Security.ResultAuthorization.Normalize(targetDepartment);
             if (target != Departments.Hardware && target != Departments.Software) throw new ArgumentException("Return to Hardware or Software.");
             if (string.IsNullOrWhiteSpace(reason)) throw new ArgumentException("Say what the problem is.");
-            RecordQcDecision("FAIL", reason);
+            RecordQcDecision("FAIL", reason, performedBy);
             return RecordDepartmentTest(LifecycleEvents.QcReturn, "Returned to " + target, "FAIL", Departments.Qc, reason, target);
         }
 
@@ -424,8 +424,9 @@ namespace BBTech.LaptopTool.Services
         /// Records the final QC decision. PASS is refused unless the gate allows it; FAIL is always allowed.
         /// The record carries a snapshot of what QC saw (Details), so the decision stays explainable later.
         /// </summary>
-        public TestResultRecord RecordQcDecision(string outcome, string notes)
+        public TestResultRecord RecordQcDecision(string outcome, string notes, BBTech.Core.Records.FinishAttribution performedBy = null)
         {
+            if (performedBy == null && SettingsService.Store.InDepartmentSession) throw new InvalidOperationException("Choose who performed this inspection.");
             if (outcome != "PASS" && outcome != "FAIL") throw new ArgumentException("The decision must be PASS or FAIL.");
             var report = EvaluateQcGate();
             if (outcome == "PASS" && !report.CanPass)
@@ -439,7 +440,7 @@ namespace BBTech.LaptopTool.Services
                 report.QcChecklist.Summary);
             var saved = RecordDepartmentTest(QcGate.QcDecisionTestId, "Final QC Decision", outcome, Departments.Qc, notes, snapshot);
             SnapshotInBackground("QC_DECISION");   // what hardware the laptop had when QC decided
-            SealSoftwareQc(saved);
+            SealSoftwareQc(saved, performedBy);
             return saved;
         }
         /// <summary>Hardware test ids recorded since the last saved Hardware inspection (the unsaved work).</summary>
@@ -465,8 +466,9 @@ namespace BBTech.LaptopTool.Services
         /// sealed record is Incomplete. Returns the sealed record, or null when it could not be written to the USB
         /// (the results themselves stay in the laptop history either way).
         /// </summary>
-        public BBTech.Core.Records.StoredInspection SaveHardwareInspection()
+        public BBTech.Core.Records.StoredInspection SaveHardwareInspection(BBTech.Core.Records.FinishAttribution performedBy = null)
         {
+            if (performedBy == null && SettingsService.Store.InDepartmentSession) throw new InvalidOperationException("Choose who performed this inspection.");
             if (UnsavedHardwareTests().Count == 0) throw new InvalidOperationException("No Hardware test has been recorded since the last saved inspection.");
             var missing = MissingDefaultHardwareTests();
             string summary = missing.Count == 0 ? "All default tests recorded" : "Not tested: " + string.Join(", ", missing);
@@ -474,7 +476,7 @@ namespace BBTech.LaptopTool.Services
             var session = BBTech.Core.Records.InspectionSealer.HardwareSession(History(), saved, AppPaths.Version, TestCatalog.RequiredTests.Select(t => t.ToString()));
             if (session == null) throw new InvalidOperationException("No Hardware test has been recorded since the last saved inspection.");
             LastSealed = PlatformRecordService.SealAndSave(session.Value.Inspection, session.Value.Results, Detection, LatestInventory(),
-                SettingsService.Store.CurrentOperator, BBTech.Core.Records.InspectionMode.Hardware, Departments.Hardware);
+                SettingsService.Store.CurrentOperator, BBTech.Core.Records.InspectionMode.Hardware, Departments.Hardware, null, performedBy);
             return LastSealed;
         }
 
@@ -482,14 +484,14 @@ namespace BBTech.LaptopTool.Services
         /// The QC decision ends a Software/QC inspection: seal it onto the USB (mode SOFTWARE_QC) so it is backed up,
         /// counted on the dashboard and can be sent to ITMS on request. A failure here never undoes the decision.
         /// </summary>
-        private void SealSoftwareQc(TestResultRecord decision)
+        private void SealSoftwareQc(TestResultRecord decision, BBTech.Core.Records.FinishAttribution performedBy)
         {
             try
             {
                 var session = BBTech.Core.Records.InspectionSealer.SoftwareQcSession(History(), decision, AppPaths.Version);
                 if (session == null) { AppLog.Warn("Software/QC inspection not sealed: the decision has no usable id."); return; }
                 LastSealed = PlatformRecordService.SealAndSave(session.Value.Inspection, session.Value.Results, Detection, LatestInventory(),
-                    SettingsService.Store.CurrentOperator, BBTech.Core.Records.InspectionMode.SoftwareQc, Departments.Qc);
+                    SettingsService.Store.CurrentOperator, BBTech.Core.Records.InspectionMode.SoftwareQc, Departments.Qc, null, performedBy);
             }
             catch (Exception ex) { AppLog.Error("Software/QC inspection could not be sealed; the decision is saved", ex); }
         }

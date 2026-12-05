@@ -560,8 +560,10 @@ namespace BBTech.LaptopTool.UI.Views
             if (outcome == "PASS")
             {
                 if (!report.CanPass) { Dialogs.Info(owner, "QC PASS not possible yet", string.Join("\n", report.BlockingReasons)); return; }
-                if (Dialogs.Choice(owner, "QC", "QC PASS?", "This laptop becomes ready for E-Commerce / ITMS.\nRecorded as " + op.Name + ". It cannot be edited or deleted.", "QC PASS", "Cancel") != 0) return;
-                if (DashboardGuard.TrySave(this, () => _mgr.RecordQcDecision("PASS", ""))) RefreshAll();
+                if (Dialogs.Choice(owner, "QC", "QC PASS?", "This laptop becomes ready for E-Commerce / ITMS. It cannot be edited or deleted.", "QC PASS", "Cancel") != 0) return;
+                var passedBy = FinishInspection.Ask(owner);   // who performed this inspection (Hub employee list)
+                if (passedBy == null) return;
+                if (DashboardGuard.TrySave(this, () => _mgr.RecordQcDecision("PASS", "", passedBy))) { RefreshAll(); _shell.InspectionFinished(); }
                 return;
             }
 
@@ -573,7 +575,9 @@ namespace BBTech.LaptopTool.UI.Views
             string reason = string.Join("; ", problems);
             int pick = Dialogs.Choice(owner, "QC FAIL", "Return the laptop to...", "Problem: " + reason, "Hardware", "Software", "Cancel");
             if (pick != 0 && pick != 1) return;
-            if (DashboardGuard.TrySave(this, () => _mgr.ReturnFromQc(pick == 0 ? Departments.Hardware : Departments.Software, reason))) RefreshAll();
+            var failedBy = FinishInspection.Ask(owner);
+            if (failedBy == null) return;
+            if (DashboardGuard.TrySave(this, () => _mgr.ReturnFromQc(pick == 0 ? Departments.Hardware : Departments.Software, reason, failedBy))) { RefreshAll(); _shell.InspectionFinished(); }
         }
 
         private async void Rescan_Click(object sender, RoutedEventArgs e)

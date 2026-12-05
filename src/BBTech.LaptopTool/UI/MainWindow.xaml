@@ -37,6 +37,9 @@
                     <TextBlock x:Name="SectionTitle" Foreground="{StaticResource TextMuted}" FontSize="13" Margin="10,0,0,0" VerticalAlignment="Center" />
                 </StackPanel>
 
+                <!-- Status indicators (from the last real check; filled in code) -->
+                <WrapPanel x:Name="StatusStrip" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="12,0,8,0" />
+
                 <!-- Right Identity / System Status -->
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                     <!-- Read-only User & Department Chip -->

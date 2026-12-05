@@ -490,8 +490,11 @@ namespace BBTech.LaptopTool.UI.Views
                 if (Dialogs.Choice(owner, "Save inspection", "Some default tests were not run",
                         "Not run: " + names + ".\nThe inspection will be saved as INCOMPLETE.", "Save as incomplete", "Cancel") != 0) return;
             }
+            // Finish Inspection: who performed it (from the Hub's employee list), with the department check.
+            var performedBy = FinishInspection.Ask(owner);
+            if (performedBy == null) return;   // went back: nothing is saved
             BBTech.Core.Records.StoredInspection sealedRecord = null;
-            if (!DashboardGuard.TrySave(this, () => sealedRecord = _mgr.SaveHardwareInspection())) return;
+            if (!DashboardGuard.TrySave(this, () => sealedRecord = _mgr.SaveHardwareInspection(performedBy))) return;
             RefreshCardStatuses();
             if (sealedRecord == null)
             {
@@ -502,7 +505,9 @@ namespace BBTech.LaptopTool.UI.Views
             var doc = sealedRecord.Record.Document;
             Dialogs.Info(owner, "Inspection saved",
                 "Saved on the USB as " + doc.Outcome + ".\nInspection " + sealedRecord.Record.InspectionId + ".\n" +
+                "Performed by " + performedBy.Employee.Name + (performedBy.DepartmentMismatch ? " (cross-department, acknowledged)" : "") + ".\n" +
                 "It is backed up to the bbtech Inspection Hub at the next sync; the delivery status shows when that has been confirmed.");
+            _shell.InspectionFinished();
         }
 
         private void AllHistory_Click(object sender, RoutedEventArgs e)

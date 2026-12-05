@@ -68,11 +68,38 @@ namespace BBTech.LaptopTool
 
             // Retry anything left on the USB queue (also recovers uploads interrupted by a crash/restart).
             // Background only; does nothing until a BBTech server is configured.
+            // (The activation check in the main window runs the first sync pass.)
             System.Threading.Tasks.Task.Run(async () =>
             {
                 AppLog.Info(await MasterDataService.RefreshAsync(null));
                 UsbSyncService.TriggerInBackground(null);
             });
+
+            // Back up automatically as soon as the network returns: no Sync button needed.
+            System.Net.NetworkInformation.NetworkChange.NetworkAvailabilityChanged += (s, a) =>
+            {
+                AppLog.Info("Network " + (a.IsAvailable ? "available: syncing" : "lost: inspections stay queued on the USB"));
+                if (a.IsAvailable) PlatformRecordService.TriggerSyncInBackground();
+            };
+            System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += (s, a) => PlatformRecordService.TriggerSyncInBackground();
+
+            // Whether the Hub offers a newer version (shown as an indicator; installing stays an administrator action).
+            var updateTimer = new DispatcherTimer { Interval = TimeSpan.FromHours(1) };
+            EventHandler checkUpdate = (s, a) => System.Threading.Tasks.Task.Run(async () =>
+            {
+                try
+                {
+                    var c = PlatformRecordService.CreateClient();
+                    if (!c.IsConfigured || PlatformRecordService.Activation?.MayWork != true) return;
+                    PlatformRecordService.SetUpdateAvailable(await c.CheckForUpdateAsync(AppPaths.Version) != null);
+                }
+                catch (Exception ex) { AppLog.Warn("Update check failed: " + ex.Message); }
+            });
+            updateTimer.Tick += checkUpdate;
+            updateTimer.Start();
+            var firstUpdateCheck = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
+            firstUpdateCheck.Tick += (s, a) => { firstUpdateCheck.Stop(); checkUpdate(s, a); };
+            firstUpdateCheck.Start();
 
             // Keep backing up while the app runs, at the interval the Hub configured (default 15 minutes).
             long minutes = 15;

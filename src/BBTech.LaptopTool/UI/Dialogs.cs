@@ -86,6 +86,28 @@ namespace BBTech.LaptopTool.UI
             return result;
         }
 
+        /// <summary>Asks for one line of text. Returns null if cancelled.</summary>
+        public static string TextInput(Window owner, string title, string prompt)
+        {
+            var w = Frame(owner, title, 460);
+            string result = null;
+            var sp = new StackPanel { Margin = new Thickness(22) };
+            sp.Children.Add(Text(prompt, 14, true));
+            var box = new TextBox { FontSize = 18, Padding = new Thickness(8, 6, 8, 6), MaxLength = 40, CharacterCasing = CharacterCasing.Upper, FontFamily = new FontFamily("Consolas") };
+            sp.Children.Add(box);
+            var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
+            var ok = new Button { Content = "OK", Style = St("PrimaryButton"), MinWidth = 90, IsDefault = true };
+            var cancel = new Button { Content = "Cancel", Style = St("BaseButton"), MinWidth = 90, Margin = new Thickness(8, 0, 0, 0) };
+            ok.Click += (s, e) => { result = box.Text; w.Close(); };
+            cancel.Click += (s, e) => w.Close();
+            row.Children.Add(ok); row.Children.Add(cancel);
+            sp.Children.Add(row);
+            w.Content = sp;
+            w.Loaded += (s, e) => box.Focus();
+            w.ShowDialog();
+            return result;
+        }
+
         /// <summary>Add/edit operator. Returns (name, role) or null.</summary>
         public static Tuple<string, string> Operator(Window owner, string title, string name = "", string role = "QC")
         {

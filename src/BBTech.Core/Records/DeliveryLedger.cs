@@ -146,6 +146,18 @@ namespace BBTech.Core.Records
     }
 
     /// <summary>The current standing of one inspection, derived from its ledger.</summary>
+    /// <summary>The six backup states staff see for one inspection.</summary>
+    public static class UploadState
+    {
+        public const string Pending = "Pending";
+        public const string Uploading = "Uploading";
+        public const string BackupConfirmed = "Backup confirmed";
+        public const string RetryRequired = "Retry required";
+        public const string IntegrityFailure = "Integrity failure";
+        public const string ServerRejected = "Server rejected";
+        public static readonly string[] All = { Pending, Uploading, BackupConfirmed, RetryRequired, IntegrityFailure, ServerRejected };
+    }
+
     public sealed class DeliveryStatus
     {
         public bool SavedOnUsb { get; set; }
@@ -161,6 +173,40 @@ namespace BBTech.Core.Records
         public int JsonExportedCount { get; set; }
         public bool LocalCopyCleaned { get; set; }
         public string LastError { get; set; }
+        /// <summary>The last failure's kind (null when none): RETRY, INTEGRITY or REJECTED.</summary>
+        public string LastFailureKind { get; set; }
+
+        /// <summary>
+        /// Where the backup stands, in the words shown to staff. Uploading is known only to the running sync pass,
+        /// so the caller passes it. Nothing here claims a backup without a verified receipt.
+        /// </summary>
+        public string UploadState(bool uploadingNow = false)
+        {
+            if (Backup == BackupState.Verified) return Records.UploadState.BackupConfirmed;
+            if (uploadingNow) return Records.UploadState.Uploading;
+            switch (LastFailureKind)
+            {
+                case "INTEGRITY": return Records.UploadState.IntegrityFailure;
+                case "REJECTED": return Records.UploadState.ServerRejected;
+                case "RETRY": return Records.UploadState.RetryRequired;
+                default: return Records.UploadState.Pending;
+            }
+        }
+
+        /// <summary>The ITMS state in the words shown to staff.</summary>
+        public string ItmsLabel()
+        {
+            switch (Itms)
+            {
+                case ItmsState.NotSubmitted: return "Not submitted";
+                case ItmsState.Failed: return "Rejected / failed";
+                case ItmsState.Unconfirmed: return "Submitted (not yet confirmed)";
+                case ItmsState.SystemAccepted: return "Accepted by ITMS system · human review pending";
+                case ItmsState.ReviewerApproved: return "Human review accepted";
+                case ItmsState.ReviewerRejected: return "Human review rejected";
+                default: return Itms;
+            }
+        }
 
         /// <summary>The system-level and reviewer-level states of ITMS are different facts.</summary>
         public bool ItmsSystemAccepted => Itms == ItmsState.SystemAccepted || Itms == ItmsState.ReviewerApproved || Itms == ItmsState.ReviewerRejected;
@@ -324,6 +370,22 @@ namespace BBTech.Core.Records
             return st.Backup == BackupState.Verified && (!requireItmsSystemAccepted || st.ItmsSystemAccepted);
         }
 
+        /// <summary>
+        /// Sorts a failed backup: a receipt that did not match, or a server answer about the record's hash, is an
+        /// integrity failure; any other refusal from the server is a rejection; no answer is a retry.
+        /// </summary>
+        private static string FailureKind(DeliveryEvent e)
+        {
+            if (e.Type == DeliveryEventType.BackupReceiptRejected) return "INTEGRITY";
+            string d = e.Detail ?? "";
+            if (!d.StartsWith("HTTP ", StringComparison.Ordinal)) return "RETRY";
+            if (d.IndexOf("HASH", StringComparison.OrdinalIgnoreCase) >= 0 || d.IndexOf("INTEGRITY", StringComparison.OrdinalIgnoreCase) >= 0 || d.IndexOf("SHA", StringComparison.Ordinal) >= 0)
+                return "INTEGRITY";
+            int code = 0;
+            int.TryParse(new string(d.Substring(5).TakeWhile(char.IsDigit).ToArray()), out code);
+            return code >= 500 || code == 408 || code == 429 ? "RETRY" : "REJECTED";
+        }
+
         /// <summary>Derives the current standing by replaying the events in order.</summary>
         public DeliveryStatus Status()
         {
@@ -336,7 +398,7 @@ namespace BBTech.Core.Records
                     case DeliveryEventType.BackupVerified: st.Backup = BackupState.Verified; st.BackupReceiptId = e.Reference; break;
                     case DeliveryEventType.BackupFailed:
                     case DeliveryEventType.BackupReceiptRejected:
-                        if (st.Backup != BackupState.Verified) { st.Backup = BackupState.Failed; st.LastError = e.Detail; }
+                        if (st.Backup != BackupState.Verified) { st.Backup = BackupState.Failed; st.LastError = e.Detail; st.LastFailureKind = FailureKind(e); }
                         break;
                     case DeliveryEventType.ItmsSubmitFailed:
                         if (!st.ItmsSystemAccepted && st.Itms != ItmsState.Unconfirmed) st.Itms = ItmsState.Failed;
