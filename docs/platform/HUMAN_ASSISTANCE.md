@@ -1,0 +1,14 @@
+# Human assistance required
+
+Items that cannot be completed without the owner. Work continues on everything else.
+
+| # | Needed | Why | Affects | Status |
+|---|---|---|---|---|
+| H1 | Laptop Tool API key for ITMS **staging** | To observe one real submission end to end | ITMS contract tests against staging | Open |
+| H2 | Permission for a present-or-absent check of the ITMS service-role key in production | ITMS returns 503 to every tool submission when it is missing | ITMS delivery in production | Open |
+| H3 | Approval to deploy the BBTech server (dedicated Linux user, database, systemd unit, Nginx site, Cloudflare hostname) | Production infrastructure change | Sync, backup, dashboard in production | Open |
+| H4 | Approval for an ITMS extension, developed on staging | Detailed RAM/storage/SMART data stays in ITMS's raw record without it | ITMS inventory fields; QR-first upgrade rule | Open |
+| H5 | Code-signing decision | Windows shows an unknown-publisher warning for an unsigned EXE | Release | Open |
+| H6 | Physical laptops beyond one ThinkPad T14 Gen 3 (AMD, DDR5, SATA SSD, HDD, multi-drive, no battery) | Hardware compatibility cannot be claimed from one machine | Hardware validation | Open |
+| H7 | Physical USB sticks and a handheld QR scanner | Formatting/recovery and QR scan tests on real devices | USB and QR acceptance tests | Open |
+| H8 | Remaining UI reference screenshots (start screen, test in progress, results, admin, dashboard) | Visual direction for screens not yet shown | Final UI styling | Open |

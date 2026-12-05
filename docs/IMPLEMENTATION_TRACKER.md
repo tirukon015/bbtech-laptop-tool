@@ -13,7 +13,7 @@ Statuses: Not started, In progress, Implemented, Tested, Blocked, Awaiting appro
 | Working branch | Implemented | `impl/platform-v2` in a local clone. Baseline tag untouched. |
 | Desktop app builds | Tested | `dotnet build` Release: 0 errors, 2 warnings (duplicate using). |
 | Client tests | Tested | 829 passed, 0 failed (net472, 2 min 12 s). |
-| Server tests | Blocked | 58 of 58 fail at fixture start: no test database (`BBTECH_TEST_PG` unset, compose stack not running). Not a code failure. Needs a local throwaway PostgreSQL. |
+| Server tests | Tested | 29 passed, 0 failed against a private local PostgreSQL 17 cluster (see docs/platform/DECISIONS.md D6). |
 | Architecture review compared with source | Implemented | Review revision 3, sections 1 to 31. Inventory below. |
 
 ## Implementation inventory
@@ -92,8 +92,8 @@ Software/QC tests with versions; department mismatch record; light theme.
 
 | Phase | Scope | Status |
 |---|---|---|
-| 0 | Source audit and protection | Implemented (server tests Blocked) |
-| 1 | Core data model: inspection, laptop and USB identity; versioned schema; provenance; immutable records | Awaiting approval |
+| 0 | Source audit and protection | Tested |
+| 1 | Core data model: inspection, laptop and USB identity; versioned schema; provenance; immutable records | In progress |
 | 2 | Desktop: workflow, independent modes, hardware accuracy, SSD evidence, JSON, QR, ITMS payload | Not started |
 | 3 | USB local storage and registration | Not started |
 | 4 | Server foundation | Not started |
