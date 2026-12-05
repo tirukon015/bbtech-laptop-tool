@@ -7,7 +7,7 @@ BBTech's **laptop lifecycle, traceability and QC system**. A portable Windows to
 | **Organization** | BBTech |
 | **Lead Developer / System Architect** | Touhidul Islam Rukon ([@tirukon015](https://github.com/tirukon015)) |
 | **Platform** | Windows 10 / Windows 11, x64 |
-| **Version** | 2.0.0 (see [CHANGELOG](CHANGELOG.md)) |
+| **Version** | 2.1.0 (see [CHANGELOG](CHANGELOG.md)) |
 | **Status** | Implemented end to end and verified by 1098 client + 103 server automated tests, including an end-to-end acceptance scenario (one USB, two laptops, admin changes, revocation) against a real PostgreSQL database. Hands-on acceptance on real laptops and USB sticks is still to be done: see [KNOWN_ISSUES](docs/platform/KNOWN_ISSUES.md) |
 
 ---

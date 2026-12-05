@@ -86,7 +86,8 @@ namespace BBTech.LaptopTool.UI.Views
             if (!string.IsNullOrWhiteSpace(item.Definition.ExpectedResult)) sp.Children.Add(Ui.Text("Expected: " + item.Definition.ExpectedResult, 13, false, "TextMuted"));
             var choices = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 6) };
             var comment = new TextBox { FontSize = 13, Padding = new Thickness(6, 4, 6, 4), AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 30, MaxLength = 1000,
-                                        ToolTip = item.Definition.EvidenceRequirement == EvidenceRequirement.CommentAlways ? "A comment is required" : "Comment (required when it fails)" };
+                                        ToolTip = CommentLabel(item.Definition.EvidenceRequirement) };
+            System.Windows.Automation.AutomationProperties.SetName(comment, item.Definition.Name + ": " + CommentLabel(item.Definition.EvidenceRequirement));
             var options = new List<(string Label, string Status)> { ("Pass", TestStatus.Pass), ("Fail", TestStatus.Fail) };
             if (item.SkipAllowed) options.Add(("Not applicable", TestStatus.Skipped));
             foreach (var o in options)
@@ -98,6 +99,7 @@ namespace BBTech.LaptopTool.UI.Views
             }
             comment.TextChanged += (s, e) => { answer.Comment = comment.Text; Refresh(); };
             sp.Children.Add(choices);
+            sp.Children.Add(Ui.Text(CommentLabel(item.Definition.EvidenceRequirement), 12, false, "TextMuted"));
             sp.Children.Add(comment);
             return new Border { Style = Ui.St("Card"), Padding = new Thickness(18, 14, 18, 14), Margin = new Thickness(0, 8, 0, 0), Child = sp };
         }
@@ -129,5 +131,10 @@ namespace BBTech.LaptopTool.UI.Views
             Dialogs.Info(owner, "Saved", "The inspection is saved on this USB and will be backed up to the bbtech Inspection Hub automatically.");
             _shell.InspectionFinished();
         }
+    
+        private static string CommentLabel(string evidence) =>
+            evidence == EvidenceRequirement.CommentAlways ? "Comment (required)"
+            : evidence == EvidenceRequirement.CommentOnFail ? "Comment (required when it fails)"
+            : "Comment (optional)";
     }
 }

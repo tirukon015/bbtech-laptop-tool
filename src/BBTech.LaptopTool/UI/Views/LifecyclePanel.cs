@@ -48,7 +48,9 @@ namespace BBTech.LaptopTool.UI.Views
             if (!_mgr.CanSave) { Visibility = Visibility.Collapsed; return; }
             Visibility = Visibility.Visible;
             var s = State = _mgr.Lifecycle();
-            if (!_snapshotStarted) { _snapshotStarted = true; CaptureSnapshot(); }
+            // Started after this pass has finished building: a capture that completes at once calls Refresh() again, and
+            // running that inside this pass appended every row twice.
+            if (!_snapshotStarted) { _snapshotStarted = true; Dispatcher.BeginInvoke(new Action(CaptureSnapshot), System.Windows.Threading.DispatcherPriority.Background); }
 
             // ---- row 1: status + actions
             var top = new Grid();

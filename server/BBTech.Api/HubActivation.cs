@@ -216,10 +216,19 @@ public static class PinResets
         return ApiReply.Ok(new Dictionary<string, object> { ["registration_id"] = id.ToString(), ["code"] = code, ["expires_in_minutes"] = 30L });
     }
 
+    public const int MaxWrongCodes = 5;
+
     public static Task<ApiReply> RedeemAsync(NpgsqlConnection conn, UsbRow usb, string code) => RedeemAsync(conn, usb, code, PinReset);
 
     public static async Task<ApiReply> RedeemAsync(NpgsqlConnection conn, UsbRow usb, string code, string purpose)
     {
+        // Guessing is pointless (12 random characters), but wrong codes are still limited per USB: 5 per 15 minutes.
+        string refused = purpose == Technician ? "TECHNICIAN_REFUSED" : "ADMIN_PIN_RESET_REFUSED";
+        long recent = Convert.ToInt64(await Sql.ScalarAsync(conn, null,
+            "SELECT count(*) FROM usb_events WHERE registration_id = @r AND type = @t AND occurred_at > now() - interval '15 minutes'",
+            ("r", usb.RegistrationId), ("t", refused)));
+        if (recent >= MaxWrongCodes)
+            return ApiReply.Error(429, "TOO_MANY_ATTEMPTS", "Too many wrong codes for this USB. Wait 15 minutes and try again.");
         string normalized = UsbEnrollment.Normalize(code);
         int n = normalized == null ? 0 : await Sql.ExecAsync(conn, null,
             "UPDATE usb_pin_resets SET used_at = now() WHERE code_hash = @h AND registration_id = @r AND purpose = @p AND used_at IS NULL AND expires_at > now()",

@@ -101,7 +101,12 @@ namespace BBTech.Core.Models
     public sealed class MemoryModule
     {
         public long CapacityBytes { get; set; }
+        /// <summary>The operating (configured) speed when reported, otherwise the rated speed; 0 when unknown.</summary>
         public int SpeedMhz { get; set; }
+        /// <summary>The module's rated speed (SMBIOS Speed, MT/s); 0 when not reported.</summary>
+        public int RatedMts { get; set; }
+        /// <summary>The speed the memory controller runs it at (SMBIOS ConfiguredClockSpeed, MT/s); 0 when not reported.</summary>
+        public int ConfiguredMts { get; set; }
         public string Type { get; set; } = "";
         public string Slot { get; set; } = "";
         public string Manufacturer { get; set; } = "";

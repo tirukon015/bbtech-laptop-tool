@@ -149,6 +149,31 @@ public static class Dashboard
                    count(DISTINCT i.laptop_id) AS unique_laptops, count(*) FILTER (WHERE i.laptop_id IS NULL) AS identity_unverified
             FROM inspections i WHERE {InPeriod} GROUP BY 1 ORDER BY 1", P(p, tz));
 
+    /// <summary>
+    /// Devices that need an administrator, from stored facts only: records waiting for backup for more than a day,
+    /// refused uploads in the last 7 days, identity holds, low USB storage, computers waiting for approval.
+    /// </summary>
+    public static Task<List<Dictionary<string, object>>> AttentionAsync(NpgsqlConnection conn) => Sql.RowsAsync(conn, null, @"
+        SELECT * FROM (
+        SELECT d.registration_id, d.label, 'Backup waiting' AS reason,
+               d.pending_records || ' record(s) not backed up; last sync ' || coalesce(to_char(d.last_sync_at, 'YYYY-MM-DD HH24:MI'), 'never') AS detail
+          FROM usb_devices d WHERE d.status = 'ACTIVE' AND coalesce(d.pending_records, 0) > 0 AND (d.last_sync_at IS NULL OR d.last_sync_at < now() - interval '1 day')
+        UNION ALL
+        SELECT e.registration_id, d.label, 'Uploads refused',
+               count(*) || ' in 7 days; last: ' || (array_agg(e.detail ORDER BY e.occurred_at DESC))[1]
+          FROM usb_events e JOIN usb_devices d USING (registration_id)
+         WHERE e.type = 'UPLOAD_REJECTED' AND e.occurred_at > now() - interval '7 days' GROUP BY e.registration_id, d.label
+        UNION ALL
+        SELECT d.registration_id, d.label, 'Identity held', d.identity_hold FROM usb_devices d WHERE d.identity_hold <> ''
+        UNION ALL
+        SELECT d.registration_id, d.label, 'USB storage low',
+               round(d.storage_free_bytes / 1073741824.0, 1) || ' GB free of ' || round(d.storage_total_bytes / 1073741824.0, 0) || ' GB'
+          FROM usb_devices d WHERE d.status = 'ACTIVE' AND d.storage_total_bytes > 0 AND d.storage_free_bytes < greatest(d.storage_total_bytes / 10, 536870912)
+        UNION ALL
+        SELECT i.registration_id, d.label, 'Computer waiting for approval', i.computer_name || ' ' || i.computer_model
+          FROM installations i JOIN usb_devices d USING (registration_id) WHERE i.status = 'PENDING'
+        ) a ORDER BY registration_id, reason");
+
     public static Task<List<Dictionary<string, object>>> UsbTableAsync(NpgsqlConnection conn, ReportPeriod p, string tz) =>
         Sql.RowsAsync(conn, null, $@"
             SELECT u.registration_id, u.label, u.status, u.generation, u.department, u.last_seen_at, u.last_sync_at, u.app_version,

@@ -54,7 +54,8 @@ public static partial class HubPages
 
     // ---------------------------------------------------------------- Departmental Work checklist
 
-    public static string DepartmentChecklistPage(string csrf, string message, bool good, Dictionary<string, object> dept, TestDefinitionSet defs, string editId)
+    public static string DepartmentChecklistPage(string csrf, string message, bool good, Dictionary<string, object> dept, TestDefinitionSet defs, string editId,
+                                                 List<Dictionary<string, object>> versions = null)
     {
         string code = (string)dept["code"];
         var items = BBTech.Core.Records.DepartmentChecklist.For(defs, code);
@@ -90,6 +91,21 @@ public static partial class HubPages
              .Append(TextArea("instructions", "Instructions", editing?.Definition.Instructions ?? ""))
              .Append(TextArea("expected", "Expected result", editing?.Definition.ExpectedResult ?? ""));
         sb.Append(Form("/dashboard/departments/" + U(code) + "/checklist", csrf, inner.ToString(), editing == null ? "Add and publish" : "Save and publish", "block"));
+        if (versions != null && versions.Count > 1)
+        {
+            sb.Append("<h3>Configuration versions</h3><p class=\"muted\">Every save is a new version; inspections name the version they ran under. ")
+              .Append("Restoring publishes an earlier version's content as a new version for every department (tests added later are taken out of the checklists).</p>")
+              .Append("<table><tr><th>Version</th><th>Published</th><th>By</th><th>SHA-256</th><th></th></tr>");
+            foreach (var v in versions)
+            {
+                long ver = Convert.ToInt64(v["version"], CultureInfo.InvariantCulture);
+                sb.Append("<tr><td>").Append(ver).Append(ver == defs.Version ? " (current)" : "").Append("</td><td>").Append(E(v["published_at"])).Append("</td><td>").Append(E(v["published_by"]))
+                  .Append("</td><td><code>").Append(E(v["sha"])).Append("</code></td><td>")
+                  .Append(ver == defs.Version ? "" : Form("/dashboard/departments/" + U(code) + "/checklist/restore", csrf, "<input type=\"hidden\" name=\"version\" value=\"" + ver + "\">", "Restore", "inline"))
+                  .Append("</td></tr>");
+            }
+            sb.Append("</table>");
+        }
         return sb.ToString();
     }
 
@@ -147,6 +163,14 @@ public static partial class HubPages
     }
 
     // ---------------------------------------------------------------- Server backups
+
+    public static string SystemHealth(List<(string Item, string Value, string State)> facts)
+    {
+        var sb = new StringBuilder("<h2>System health</h2><p class=\"muted\">Read from the running Hub, its database and its backup folder when this page opened. No secret values are shown.</p><table><tr><th>Item</th><th>State</th></tr>");
+        foreach (var (item, value, state) in facts)
+            sb.Append("<tr><td>").Append(E(item)).Append("</td><td class=\"").Append(state == "ok" ? "" : state).Append("\">").Append(E(value)).Append("</td></tr>");
+        return sb.Append("</table>").ToString();
+    }
 
     public static string Backups(string dir, List<HubHistory.BackupFile> files, string problem)
     {

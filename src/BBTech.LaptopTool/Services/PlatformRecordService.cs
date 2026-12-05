@@ -151,9 +151,8 @@ namespace BBTech.LaptopTool.Services
                 RegisteredAt = RecordTime.Utc(DateTime.UtcNow),
             });
             AppLog.Info("USB enrolled as " + result.RegistrationId + " generation " + result.Generation + ".");
-            // The enrolling computer is activated by the administrator's code; the PIN may be created now.
+            // The enrolling computer is activated by the administrator's code (there is no USB PIN since 2.0).
             SettingsService.Store.RecordAuthorization(MachineIdentity.Computer.Id, MachineIdentity.VolumeSerial, DateTime.UtcNow, 7, "");
-            if (!SettingsService.Store.HasPin) SettingsService.Store.AllowPinSet(DateTime.UtcNow, TimeSpan.FromMinutes(30));
             TriggerSyncInBackground();
             return "This USB is now " + result.RegistrationId + (string.IsNullOrEmpty(result.Label) ? "" : " (" + result.Label + ")") +
                    ". Any earlier key for it no longer works. Saved inspections will be backed up at the next sync.";

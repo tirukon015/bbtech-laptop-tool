@@ -415,6 +415,8 @@ namespace BBTech.LaptopTool.Detect
                 {
                     CapacityBytes = cap,
                     SpeedMhz = speed,
+                    RatedMts = Wmi.Int(m, "Speed"),
+                    ConfiguredMts = Wmi.Int(m, "ConfiguredClockSpeed"),
                     Type = MemoryTypeName(type),
                     Slot = Wmi.Str(m, "DeviceLocator"),
                     Manufacturer = Wmi.Str(m, "Manufacturer"),

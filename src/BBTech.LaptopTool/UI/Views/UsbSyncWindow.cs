@@ -132,9 +132,10 @@ namespace BBTech.LaptopTool.UI.Views
                     ("Backup states", string.Join(" · ", store.All(out _).GroupBy(x => x.Status.UploadState(PlatformRecordService.Status.Uploading && x.Status.Backup != BackupState.Verified))
                         .OrderBy(g => Array.IndexOf(UploadState.All, g.Key)).Select(g => g.Key + ": " + g.Count()).DefaultIfEmpty("no records")), null),
                     ("Damaged files (quarantined)", ready.Damaged.ToString(), ready.Damaged > 0 ? "FailBrush" : null),
-                    ("Last backup confirmed", ready.LastBackupAt ?? "never", null),
+                    ("Last backup confirmed", LocalTime(ready.LastBackupAt) ?? "never", null),
                     ("Free space", space.HasValue ? Mb(space.Value.Free) + " of " + Mb(space.Value.Total) + (low ? " — below the " + Mb(minFree) + " minimum" : "") : "unknown", low ? "WarnBrush" : null),
-                    ("Configuration", cfg == null ? "defaults (none received yet)" : "version " + cfg.Version, null),
+                    ("Remote settings", cfg == null || cfg.Version == 0 ? "Hub defaults (no settings published)" : "version " + cfg.Version, null),
+                    ("Test configuration", "version " + BBTech.LaptopTool.Services.MasterDataService.TestDefinitions.Version, null),
                     ("App version", AppPaths.Version, null)));
             }
             catch (Exception ex)
@@ -397,5 +398,10 @@ namespace BBTech.LaptopTool.UI.Views
             }
             catch (Exception ex) { _audit.Children.Add(P("The audit log could not be read: " + ex.Message, "FailBrush")); }
         }
+    
+        /// <summary>A stored UTC time shown in this computer's local time; null stays null.</summary>
+        private static string LocalTime(string utc) =>
+            utc != null && DateTime.TryParse(utc, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var t)
+                ? t.ToLocalTime().ToString("yyyy-MM-dd HH:mm") : utc;
     }
 }

@@ -86,6 +86,7 @@ namespace BBTech.LaptopTool.UI
         {
             var app = Application.Current;
             Apply(app, choice);
+            BBTech.LaptopTool.Logging.AppLog.Info("Theme switched to " + choice + (IsDarkActive ? " (dark)" : " (light)"));
             var old = app.MainWindow;
             var fresh = new MainWindow();
             app.MainWindow = fresh;

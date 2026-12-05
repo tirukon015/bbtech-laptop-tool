@@ -530,8 +530,10 @@ namespace BBTech.LaptopTool.UI.Tests
             {
                 KV("Total Installed", detection.Ram ?? (mem.TotalBytes > 0 ? (mem.TotalBytes / (1024.0 * 1024.0 * 1024.0)).ToString("0.#") + " GB" : "Unknown")),
                 KV("Modules Found", mem.Modules != null ? mem.Modules.Count.ToString() : "Unknown"),
-                KV("Speed", mem.Modules?.FirstOrDefault(m => m.SpeedMhz > 0)?.SpeedMhz > 0 ? mem.Modules.First(m => m.SpeedMhz > 0).SpeedMhz + " MHz" : "Unknown"),
-                KV("Type", mem.Modules?.FirstOrDefault(m => !string.IsNullOrEmpty(m.Type))?.Type ?? "DDR"),
+                KV("Rated speed", SpeedText(mem.Modules?.Select(m => m.RatedMts))),
+                KV("Operating speed", SpeedText(mem.Modules?.Select(m => m.ConfiguredMts))),
+                KV("Type", mem.Modules?.FirstOrDefault(m => !string.IsNullOrEmpty(m.Type))?.Type ?? "Unknown (not reported)"),
+                KV("Source", "SMBIOS via WMI Win32_PhysicalMemory · read " + DateTime.Now.ToString("yyyy-MM-dd HH:mm")),
             };
 
             _result.Children.Add(KeyValue(rows));
@@ -546,22 +548,34 @@ namespace BBTech.LaptopTool.UI.Tests
                     string cap = mod.CapacityBytes > 0 ? (mod.CapacityBytes / (1024.0 * 1024.0 * 1024.0)).ToString("0.#") + " GB " : "";
                     string info = (!string.IsNullOrEmpty(mod.Slot) ? mod.Slot + ": " : "Module " + idx + ": ") +
                                   cap + (!string.IsNullOrEmpty(mod.Type) ? mod.Type + " " : "") +
-                                  (mod.SpeedMhz > 0 ? mod.SpeedMhz + "MHz " : "") +
+                                  (mod.RatedMts > 0 ? "rated " + mod.RatedMts + " MT/s " : "") +
+                                  (mod.ConfiguredMts > 0 ? "running " + mod.ConfiguredMts + " MT/s " : "") +
+                                  (mod.RatedMts == 0 && mod.ConfiguredMts == 0 ? "speed not reported " : "") +
                                   (mod.Manufacturer ?? "") + " " + (mod.PartNumber ?? "");
                     _result.Children.Add(T("•  " + info.Trim(), 13, false, "TextMuted"));
                     idx++;
                 }
             }
 
-            bool healthy = mem.TotalBytes >= 1024L * 1024 * 1024 * 2; // >= 2GB
+            bool healthy = mem.TotalBytes >= 1024L * 1024 * 1024 * 2; // capacity check only: Windows reports no RAM health
             string summary = (detection.Ram ?? "RAM") + " detected" + (mem.Modules != null ? " (" + mem.Modules.Count + " module(s))" : "");
             _notes = summary;
 
-            if (healthy) Host?.SetSuggestion("RAM Healthy: " + summary, SuggestionKind.Good);
+            var slower = mem.Modules?.Where(m => m.RatedMts > 0 && m.ConfiguredMts > 0 && m.ConfiguredMts < m.RatedMts).ToList();
+            if (slower != null && slower.Count > 0)
+                _result.Children.Add(T("Note: " + slower.Count + " module(s) run below their rated speed (often normal when modules are mixed or the CPU supports less).", 12, false, "WarnBrush"));
+            _result.Children.Add(T("Windows does not report RAM health; this checks what is installed. Run a memory test for errors.", 12, false, "TextMuted"));
+            if (healthy) Host?.SetSuggestion("RAM detected: " + summary, SuggestionKind.Good);
             else Host?.SetSuggestion("Low or undetectable memory (" + summary + ").", SuggestionKind.Bad);
         }
 
         public override string Notes => _notes;
+
+        private static string SpeedText(IEnumerable<int> speeds)
+        {
+            var known = (speeds ?? Enumerable.Empty<int>()).Where(s => s > 0).Distinct().OrderBy(s => s).ToList();
+            return known.Count == 0 ? "Unknown (not reported)" : string.Join(" / ", known) + " MT/s";
+        }
     }
 
     /// <summary>Physical inspection for QC & Hardware: body, hinges, casing, screws, cosmetics.</summary>

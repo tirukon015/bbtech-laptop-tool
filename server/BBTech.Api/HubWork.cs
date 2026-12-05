@@ -80,6 +80,39 @@ public static class WorkConfig
         return reply;
     }
 
+    /// <summary>
+    /// Makes an earlier test-configuration version current again by publishing its content as a new version (history is
+    /// never rewritten). Tests added after that version are taken out of every checklist; retired tests stay retired.
+    /// </summary>
+    public static async Task<ApiReply> RestoreVersionAsync(NpgsqlConnection conn, int version, string by)
+    {
+        var old = await TestDefinitionStore.VersionAsync(conn, version);
+        if (old == null) return ApiReply.Error(404, "NO_VERSION", "No such test-configuration version.");
+        var reply = await EditAsync(conn, by, defs =>
+        {
+            var restored = new List<TestDefinition>();
+            foreach (var cur in defs)
+            {
+                var o = old.Find(cur.Id);
+                if (cur.Retired || o == null || o.Retired)
+                {
+                    var keep = cur.Copy();
+                    if (!keep.Retired) { keep.Assignments.Clear(); if (!keep.IsBuiltIn) keep.Enabled = false; }
+                    restored.Add(keep);
+                }
+                else restored.Add(o.Copy());
+            }
+            defs.Clear(); defs.AddRange(restored);
+            return null;
+        });
+        if (reply.Status < 300)
+            await ServerAudit.WriteAsync(conn, null, by, by, "TEST_DEFINITIONS_RESTORED", "test_definitions", "", "content of version " + version, "", null);
+        return reply;
+    }
+
+    public static Task<List<Dictionary<string, object>>> VersionsAsync(NpgsqlConnection conn) => Sql.RowsAsync(conn, null,
+        "SELECT version, published_by, published_at, left(sha256, 12) AS sha FROM test_definition_sets ORDER BY version DESC LIMIT 15");
+
     /// <summary>Removes a task from a department's checklist. Its definition stays for history (never deleted).</summary>
     public static async Task<ApiReply> RemoveTaskAsync(NpgsqlConnection conn, string department, string id, string by)
     {

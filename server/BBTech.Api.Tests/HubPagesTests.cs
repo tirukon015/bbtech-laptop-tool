@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Text.RegularExpressions;
 using BBTech.Core.Records;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -164,5 +164,65 @@ public sealed class HubPagesTests : IClassFixture<ApiFixture>
         string shown = await (await Post(b, "/dashboard/usbs/" + usb.Id + "/technician-code", csrf)).Content.ReadAsStringAsync();
         Assert.Contains("Technician code", shown);
         Assert.Matches("[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}", shown);
+    }
+
+    [Fact]
+    public async Task RefusedUploads_AndWrongTechnicianCodes_AreLimitedRecorded_AndShownForAttention()
+    {
+        var b = await SignedIn();
+        var usb = await _f.NewUsb("P21 Attention USB");
+        // A refused upload is answered as before and recorded (error code only) for the administrator.
+        var (st, body) = await usb.Http.Send(HttpMethod.Post, "/v2/inspections", "{\"not\":\"a record\"}");
+        Assert.Equal(HttpStatusCode.BadRequest, st);
+        Assert.Equal("INVALID_RECORD", body["error"]);
+        Assert.Equal(1L, await _f.ScalarAsync<long>("SELECT count(*) FROM usb_events WHERE registration_id = @r AND type = 'UPLOAD_REJECTED' AND detail = 'INVALID_RECORD'", ("r", usb.Id)));
+        string home = await b.GetStringAsync("/dashboard");
+        Assert.Contains("Needs attention", home);
+        Assert.Matches("(?s)" + Regex.Escape(usb.Id) + ".{0,400}Uploads refused", home);
+
+        // Wrong technician codes: 5 in 15 minutes, then refused with 429 even for a valid code.
+        for (int i = 0; i < 5; i++)
+            Assert.Equal(HttpStatusCode.BadRequest, (await usb.Http.Send(HttpMethod.Post, "/v2/usb/admin-authorization", PlatformTestKit.Obj(("code", "WRNG-CODE-000" + i)))).Status);
+        var (_, tcode) = await _f.Client(_f.AdminKey, "touhidul").Send(HttpMethod.Post, "/v2/admin/usb/" + usb.Id + "/technician-code", "{}");
+        var (limited, lb) = await usb.Http.Send(HttpMethod.Post, "/v2/usb/admin-authorization", PlatformTestKit.Obj(("code", (string)tcode["code"])));
+        Assert.Equal((HttpStatusCode)429, limited);
+        Assert.Equal("TOO_MANY_ATTEMPTS", lb["error"]);
+
+        // System health shows real facts and no secret values.
+        string health = await b.GetStringAsync("/dashboard/health");
+        Assert.Contains("Migrations applied", health);
+        Assert.Contains("Refused uploads (24 h)", health);
+        Assert.Contains("ITMS relay", health);
+        Assert.DoesNotContain("Password=", health);
+        Assert.DoesNotContain(_f.AdminKey, health);
+    }
+
+    [Fact]
+    public async Task AnEarlierChecklistVersion_CanBeRestored_AsANewVersion_WithoutRewritingHistory()
+    {
+        var b = await SignedIn();
+        Assert.Equal(HttpStatusCode.OK, (await _f.Client(_f.AdminKey, "touhidul").Send(HttpMethod.Post, "/v2/admin/departments",
+            PlatformTestKit.Obj(("code", "P21 Restore"), ("name", "P21 Restore"), ("workflow", "CHECKLIST"), ("sort_order", 90L)))).Status);
+        string page = "/dashboard/departments/" + Uri.EscapeDataString("P21 Restore") + "/checklist";
+        string csrf = Csrf(await b.GetStringAsync(page));
+        Assert.Equal(HttpStatusCode.Redirect, (await Post(b, page, csrf, ("name", "First task"), ("order", "1"), ("mandatory", "true"), ("evidence", "NONE"))).StatusCode);
+        int withOne;
+        await using (var c = await _f.Db.OpenAsync()) withOne = (await TestDefinitionStore.CurrentAsync(c)).Version;
+        Assert.Equal(HttpStatusCode.Redirect, (await Post(b, page, csrf, ("name", "Second task"), ("order", "2"), ("mandatory", "true"), ("evidence", "NONE"))).StatusCode);
+        await using (var c = await _f.Db.OpenAsync())
+            Assert.Equal(2, DepartmentChecklist.For(await TestDefinitionStore.CurrentAsync(c), "P21 Restore").Count);
+        Assert.Contains("Configuration versions", await b.GetStringAsync(page));
+
+        Assert.Equal(HttpStatusCode.Redirect, (await Post(b, page + "/restore", csrf, ("version", withOne.ToString()))).StatusCode);
+        await using (var c = await _f.Db.OpenAsync())
+        {
+            var now = await TestDefinitionStore.CurrentAsync(c);
+            Assert.True(now.Version > withOne + 1);                                // a new version, not a rewind
+            var items = DepartmentChecklist.For(now, "P21 Restore");
+            Assert.Single(items);
+            Assert.Equal("First task", items[0].Definition.Name);
+            Assert.NotNull(await TestDefinitionStore.VersionAsync(c, withOne + 1)); // the later version is still stored
+        }
+        Assert.Equal(1L, await _f.ScalarAsync<long>("SELECT count(*) FROM audit_logs WHERE action = 'TEST_DEFINITIONS_RESTORED' AND new_value = @v", ("v", "content of version " + withOne)));
     }
 }

@@ -123,13 +123,16 @@ namespace BBTech.LaptopTool.UI.Views
                 go.IsEnabled = false; status.Text = "Contacting the bbtech Inspection Hub…"; status.Foreground = Ui.Res("TextMuted");
                 try
                 {
-                    string message = await Task.Run(() => PlatformRecordService.EnrollAsync(url.Text.Trim(), code.Text.Trim()));
+                    // Read the boxes here, on the UI thread: a WPF control cannot be touched from the worker thread.
+                    string hub = url.Text.Trim(), oneTimeCode = code.Text.Trim();
+                    string message = await Task.Run(() => PlatformRecordService.EnrollAsync(hub, oneTimeCode));
                     AppLog.Info("Activation completed on computer " + reference);
                     Dialogs.Info(Window.GetWindow(this), "Activated", message);
                     await Recheck(go);
                 }
                 catch (Exception ex)
                 {
+                    AppLog.Warn("Activation failed: " + ex.GetType().Name + ": " + ex.Message);
                     status.Foreground = Ui.Res("FailBrush");
                     status.Text = ex is SyncRefusedException || ex is ArgumentException ? ex.Message : "The bbtech Inspection Hub could not be reached: " + ex.Message;
                     go.IsEnabled = true;
@@ -331,7 +334,9 @@ namespace BBTech.LaptopTool.UI.Views
                     var row = new StackPanel { Margin = new Thickness(4, 6, 4, 6) };
                     row.Children.Add(new TextBlock { Text = e.Name, FontWeight = FontWeights.SemiBold });
                     row.Children.Add(new TextBlock { Text = e.EmployeeId + " · " + (e.Departments.Count == 0 ? "no department" : dir.RegisteredDepartmentsText(e)) + (WorkCategory.IsGeneral(dept.Code) || e.BelongsTo(dept.Code) ? "" : "  (other department)"), FontSize = 12, Opacity = 0.75 });
-                    list.Items.Add(new ListBoxItem { Content = row, Tag = e });
+                    var item = new ListBoxItem { Content = row, Tag = e };
+                    System.Windows.Automation.AutomationProperties.SetName(item, e.Name + ", " + e.EmployeeId);   // read aloud by screen readers
+                    list.Items.Add(item);
                 }
             }
             Fill();

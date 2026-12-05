@@ -115,6 +115,8 @@ namespace BBTech.Core.Records
         };
 
         internal TestDefinition Clone() => FromMap(ToMap());
+        /// <summary>An independent copy (used when an administrator restores an earlier version).</summary>
+        public TestDefinition Copy() => Clone();
     }
 
     /// <summary>

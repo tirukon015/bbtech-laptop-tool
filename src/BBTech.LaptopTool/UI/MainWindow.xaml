@@ -66,7 +66,7 @@
                         </StackPanel>
                     </Border>
 
-                    <Button x:Name="RunAdminButton" Style="{StaticResource BaseButton}" Background="{StaticResource WarnSoft}" BorderBrush="{StaticResource WarnBrush}"
+                    <Button x:Name="RunAdminButton" AutomationProperties.Name="Run as Administrator" Style="{StaticResource BaseButton}" Background="{StaticResource WarnSoft}" BorderBrush="{StaticResource WarnBrush}"
                             Foreground="{StaticResource WarnBrush}" Padding="10,4" MinHeight="28" Margin="0,0,10,0" Click="RunAdmin_Click"
                             ToolTip="Click to restart with Administrator privileges for full hardware and SSD SMART diagnostic access"
                             Visibility="Collapsed">
@@ -106,25 +106,25 @@
                     <!-- Authorized Navigation Links -->
                     <StackPanel x:Name="NavLinksPanel" Grid.Row="0">
                         <TextBlock x:Name="NavHeading" Text="GENERAL TESTING" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMuted}" Margin="10,0,0,10" />
-                        <Button x:Name="NavHardwareBtn" Style="{StaticResource SidebarNavButton}" Click="NavHardware_Click" Margin="0,2">
+                        <Button x:Name="NavHardwareBtn" AutomationProperties.Name="Hardware Inspection" Style="{StaticResource SidebarNavButton}" Click="NavHardware_Click" Margin="0,2">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE7F4;" FontSize="14" Width="20" VerticalAlignment="Center" Foreground="{StaticResource TextMuted}" />
                                 <TextBlock Text="Hardware Inspection" Margin="8,0,0,0" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
-                        <Button x:Name="NavQcBtn" Style="{StaticResource SidebarNavButton}" Click="NavQc_Click" Margin="0,2">
+                        <Button x:Name="NavQcBtn" AutomationProperties.Name="Software/QC Inspection" Style="{StaticResource SidebarNavButton}" Click="NavQc_Click" Margin="0,2">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE9D9;" FontSize="14" Width="20" VerticalAlignment="Center" Foreground="{StaticResource TextMuted}" />
                                 <TextBlock Text="Software/QC Inspection" Margin="8,0,0,0" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
-                        <Button x:Name="NavSoftwareBtn" Style="{StaticResource SidebarNavButton}" Click="NavSoftware_Click" Margin="0,2">
+                        <Button x:Name="NavSoftwareBtn" AutomationProperties.Name="Software installs" Style="{StaticResource SidebarNavButton}" Click="NavSoftware_Click" Margin="0,2">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE756;" FontSize="14" Width="20" VerticalAlignment="Center" Foreground="{StaticResource TextMuted}" />
                                 <TextBlock Text="Software installs" Margin="8,0,0,0" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
-                        <Button x:Name="NavEcommerceBtn" Style="{StaticResource SidebarNavButton}" Click="NavEcommerce_Click" Margin="0,2">
+                        <Button x:Name="NavEcommerceBtn" AutomationProperties.Name="E-Commerce" Style="{StaticResource SidebarNavButton}" Click="NavEcommerce_Click" Margin="0,2">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE721;" FontSize="14" Width="20" VerticalAlignment="Center" Foreground="{StaticResource TextMuted}" />
                                 <TextBlock Text="E-Commerce" Margin="8,0,0,0" VerticalAlignment="Center" />
@@ -135,13 +135,13 @@
                     <!-- Bottom Utilities -->
                     <StackPanel Grid.Row="2">
                         <Border Height="1" Background="{StaticResource CardBorder}" Margin="6,8,6,12" />
-                        <Button Style="{StaticResource SidebarNavButton}" Click="NavUsbSync_Click" Margin="0,2" ToolTip="Backup status, Sync now, formatting, recovery, updates and theme">
+                        <Button x:Name="NavUsbSyncBtn" AutomationProperties.Name="USB &amp; Sync" Style="{StaticResource SidebarNavButton}" Click="NavUsbSync_Click" Margin="0,2" ToolTip="Backup status, Sync now, formatting, recovery, updates and theme">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE895;" FontSize="14" Width="20" VerticalAlignment="Center" Foreground="{StaticResource TextMuted}" />
                                 <TextBlock Text="USB &amp; Sync" Margin="8,0,0,0" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
-                        <Button Style="{StaticResource SidebarNavButton}" Click="NavHome_Click" Margin="0,2">
+                        <Button x:Name="NavHomeBtn" AutomationProperties.Name="Start screen" Style="{StaticResource SidebarNavButton}" Click="NavHome_Click" Margin="0,2">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE72B;" FontSize="14" Width="20" VerticalAlignment="Center" Foreground="{StaticResource TextMuted}" />
                                 <TextBlock Text="Start screen" Margin="8,0,0,0" VerticalAlignment="Center" />

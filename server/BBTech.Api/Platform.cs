@@ -385,6 +385,24 @@ public static class InspectionStore
     /// Stores one sealed inspection. Idempotent: the same record again returns the original receipt.
     /// The receipt is issued only after the transaction that stores the record has committed.
     /// </summary>
+    /// <summary>
+    /// A refused upload is recorded as a USB event (UPLOAD_REJECTED, with the error code only: never the record), so the
+    /// Hub can show which USBs have uploads that keep failing. Recording never changes the reply.
+    /// </summary>
+    public static async Task RecordRefusedUploadAsync(Database db, WorkstationIdentity ws, ApiReply reply)
+    {
+        try
+        {
+            await using var conn = await db.OpenAsync();
+            var usb = await UsbRegistry.ForWorkstationAsync(conn, null, ws.Id);
+            if (usb == null) return;
+            string code = reply.Body.GetValueOrDefault("error") as string ?? ("HTTP_" + reply.Status);
+            await Sql.ExecAsync(conn, null, "INSERT INTO usb_events (registration_id, generation, type, actor, detail) VALUES (@r, @g, 'UPLOAD_REJECTED', 'hub', @d)",
+                ("r", usb.RegistrationId), ("g", usb.Generation), ("d", code.Length > 64 ? code.Substring(0, 64) : code));
+        }
+        catch (Exception) { /* the reply to the USB matters more than this note */ }
+    }
+
     public static async Task<ApiReply> IngestAsync(Database db, WorkstationIdentity ws, string envelopeJson)
     {
         SealedInspection s;

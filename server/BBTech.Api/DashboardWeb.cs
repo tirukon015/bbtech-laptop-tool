@@ -170,7 +170,7 @@ input,button{font:inherit;padding:6px 10px;border:1px solid var(--line);border-r
         ("/dashboard/departments", "Departments"), ("/dashboard/general-testing", "General Testing"), ("/dashboard/inspections", "Inspection history"),
         ("/dashboard/list?figure=unique_laptops", "Laptops"), ("/dashboard/analytics", "Analytics"), ("/dashboard/sync", "Sync &amp; backup"),
         ("/dashboard/backups", "Server backups"), ("/dashboard/recovery", "Storage &amp; recovery"), ("/dashboard/config", "Remote configuration"),
-        ("/dashboard/wifi", "Wi-Fi"), ("/dashboard/updates", "Updates"), ("/dashboard/itms", "ITMS"), ("/dashboard/audit", "Audit"), ("/dashboard/settings", "Settings"),
+        ("/dashboard/wifi", "Wi-Fi"), ("/dashboard/updates", "Updates"), ("/dashboard/itms", "ITMS"), ("/dashboard/audit", "Audit"), ("/dashboard/health", "System health"), ("/dashboard/settings", "Settings"),
     };
 
     /// <summary>Light, Dark or System, from the administrator's theme cookie (set by /dashboard/theme; no scripts).</summary>
@@ -241,7 +241,8 @@ input,button{font:inherit;padding:6px 10px;border:1px solid var(--line);border-r
         ("pending_itms", "pending ITMS"), ("department_mismatches", "department mismatches"), ("clock_suspect", "clock suspect"),
     };
 
-    public static string Overview(ReportPeriod p, Dictionary<string, object> summary, List<Dictionary<string, object>> usbs, List<Dictionary<string, object>> daily)
+    public static string Overview(ReportPeriod p, Dictionary<string, object> summary, List<Dictionary<string, object>> usbs, List<Dictionary<string, object>> daily,
+                                  List<Dictionary<string, object>> attention = null)
     {
         var f = (Dictionary<string, object>)summary["figures"];
         var sb = new StringBuilder();
@@ -251,6 +252,19 @@ input,button{font:inherit;padding:6px 10px;border:1px solid var(--line);border-r
           .Append(E(summary["pending_backup_reported"])).Append(" record(s) reported waiting for backup on the USBs. ")
           .Append("Times are the inspections' own completion times in ").Append(E(summary["timezone"])).Append(". ")
           .Append("Unique laptops are counted per period, so a month is not the sum of its days.</p>");
+        if (attention != null)
+        {
+            sb.Append("<h3>Needs attention</h3>");
+            if (attention.Count == 0) sb.Append("<p class=\"muted\">Nothing: no backups overdue, no refused uploads in 7 days, no identity holds, no low storage, no computers waiting.</p>");
+            else
+            {
+                sb.Append("<table><tr><th>USB</th><th>Label</th><th>Reason</th><th>Detail</th></tr>");
+                foreach (var a in attention)
+                    sb.Append("<tr><td><a href=\"/dashboard/usbs/").Append(U((string)a["registration_id"])).Append("\">").Append(E(a["registration_id"])).Append("</a></td><td>")
+                      .Append(E(a["label"])).Append("</td><td class=\"warn\">").Append(E(a["reason"])).Append("</td><td>").Append(E(a["detail"])).Append("</td></tr>");
+                sb.Append("</table>");
+            }
+        }
         sb.Append("<div class=\"grid\">");
         foreach (var (key, label) in FigureOrder)
         {

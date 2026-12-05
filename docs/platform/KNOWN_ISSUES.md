@@ -25,3 +25,5 @@ See `docs/IMPLEMENTATION_TRACKER.md`, section "Implemented but defective", for t
 | K19 | An installed copy of the EXE finds a BBTECH USB plugged in **before** it starts; plugging the USB in later needs a restart of the app. | 2026-12-06 | Known limit |
 | K20 | If the Hub's key directory is lost, stored Wi-Fi passwords cannot be decrypted: the Wi-Fi page shows "enter it again" and those networks are not delivered until re-entered. | 2026-12-06 | By design (D35) |
 | K21 | The legacy Home screen (`HomeView`) is still in the code but no longer reachable from the start flow. | 2026-12-06 | Cleanup candidate |
+| K22 | 1.8.0 and 2.0.0 could not activate a USB from the activation screen (thread error). Fixed in 2.1.0: use 2.1.0 for all new activations. | 2026-12-06 | Fixed in 2.1.0 |
+| K23 | Desktop tabs in USB & Sync use the standard Windows tab look (not restyled). | 2026-12-06 | Cosmetic |

@@ -2,6 +2,31 @@
 
 All notable changes to BBTech Laptop Tool. Dates are in YYYY-MM-DD format.
 
+## [2.1.0] — 2026-12-06 — Activation fix, Hub operations views, UI verification
+
+### Fixed
+- **Critical: activation from the desktop failed** with "The calling thread cannot access this object because a
+  different thread owns it" (since 1.8.0): the code and address were read from the text boxes on a worker thread, so
+  the Hub was never contacted. Found by activating the real EXE against a local test Hub; failures are now logged.
+- The hardware/software/QC lifecycle panel could be drawn twice (re-entrant refresh).
+- RAM: the screen no longer invents a "DDR" type or calls memory "Healthy" from capacity alone; rated and operating
+  speeds are shown separately with their source and time ("Unknown (not reported)" when Windows gives nothing).
+- Scrollbars follow the theme (they stayed light grey in Dark mode); a live theme switch is logged.
+- Accessibility: sidebar buttons, employee rows in *Who performed this inspection?* and checklist comment boxes have
+  names for screen readers; comment boxes show whether a comment is required, required on fail or optional.
+- USB & Sync shows the last backup in local time, and "Remote settings" / "Test configuration" versions clearly.
+
+### Added (Hub)
+- **Needs attention** on the Overview: backups waiting over a day, refused uploads (7 days), identity holds, low USB
+  storage, computers waiting for approval — all from stored records.
+- Refused uploads are recorded per USB (`UPLOAD_REJECTED`, error code only).
+- **System health** page: Hub version, uptime, database and migrations, last server backup and its checksum, key
+  directory, active USBs, refused uploads (24 h), ITMS relay state, HTTPS. No secret values.
+- **Restore an earlier checklist/test-configuration version** (published as a new version; history kept; audited).
+
+### Security
+- Technician-code redemption is limited to 5 wrong codes per USB per 15 minutes (HTTP 429 after that).
+
 ## [2.0.0] — 2026-12-06 — Website-centric administration, portable USBs, General Testing and Departmental Work
 
 ### Changed

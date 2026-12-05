@@ -306,7 +306,10 @@ v2.MapPost("/inspections", async (HttpContext ctx, Database db) =>
 {
     string body = await V2.ReadBodyAsync(ctx, InspectionStore.MaxEnvelopeBytes);
     if (body == null) return ApiReply.Error(413, "TOO_LARGE", "The record is larger than the server accepts.").ToResult();
-    return (await InspectionStore.IngestAsync(db, WorkstationAuth.Current(ctx), body)).ToResult();
+    var ws = WorkstationAuth.Current(ctx);
+    var reply = await InspectionStore.IngestAsync(db, ws, body);
+    if (reply.Status >= 400) await InspectionStore.RecordRefusedUploadAsync(db, ws, reply);
+    return reply.ToResult();
 });
 v2.MapPost("/inspections/status", async (HttpContext ctx, Database db) =>
 {
@@ -691,7 +694,7 @@ async Task<IResult> Signed(HttpContext ctx, Database db, Func<ServerUser, Npgsql
 }
 
 web.MapGet("", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
-    DashboardPages.Page("Overview", DashboardPages.Overview(p, await Dashboard.SummaryAsync(c, p, tz), await Dashboard.UsbTableAsync(c, p, tz), await Dashboard.DailyAsync(c, p, tz)), u)));
+    DashboardPages.Page("Overview", DashboardPages.Overview(p, await Dashboard.SummaryAsync(c, p, tz), await Dashboard.UsbTableAsync(c, p, tz), await Dashboard.DailyAsync(c, p, tz), await Dashboard.AttentionAsync(c)), u)));
 web.MapGet("/usbs", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
     DashboardPages.Page("USB devices", "<h2>USB devices</h2>" + HubPages.Notice(V2.Q(ctx, "msg"), V2.Q(ctx, "ok") != "0") +
         DashboardPages.UsbTable(await Dashboard.UsbTableAsync(c, p, tz)) + HubPages.RegisterUsbForm(DashboardAuth.Csrf(ctx)), u)));
@@ -884,7 +887,7 @@ web.MapGet("/departments/{code}/checklist", (HttpContext ctx, string code, Datab
 {
     var dept = (await StaffDirectoryStore.DepartmentsAsync(c)).FirstOrDefault(r => (string)r["code"] == code);
     if (dept == null) return Results.NotFound();
-    return DashboardPages.Page("Checklist", HubPages.DepartmentChecklistPage(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), dept, await TestDefinitionStore.CurrentAsync(c), V2.Q(ctx, "edit")), u);
+    return DashboardPages.Page("Checklist", HubPages.DepartmentChecklistPage(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), dept, await TestDefinitionStore.CurrentAsync(c), V2.Q(ctx, "edit"), await WorkConfig.VersionsAsync(c)), u);
 }));
 web.MapPost("/departments/{code}/checklist", (HttpContext ctx, string code, Database db) => Posted(ctx, db, async (u, c, f) =>
 {
@@ -896,6 +899,12 @@ web.MapPost("/departments/{code}/checklist", (HttpContext ctx, string code, Data
     };
     var r = await WorkConfig.SaveTaskAsync(c, form, u.UserId);
     return Back("/dashboard/departments/" + Uri.EscapeDataString(code) + "/checklist", r, "Published test configuration version " + r.Body.GetValueOrDefault("version") + ". USBs receive it at their next sync.");
+}));
+web.MapPost("/departments/{code}/checklist/restore", (HttpContext ctx, string code, Database db) => Posted(ctx, db, async (u, c, f) =>
+{
+    if (!int.TryParse(f["version"], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int version)) return Back("/dashboard/departments/" + Uri.EscapeDataString(code) + "/checklist", ApiReply.Error(400, "INVALID", "Choose a version."), "");
+    var r = await WorkConfig.RestoreVersionAsync(c, version, u.UserId);
+    return Back("/dashboard/departments/" + Uri.EscapeDataString(code) + "/checklist", r, "Restored version " + version + " as version " + r.Body.GetValueOrDefault("version") + ".");
 }));
 web.MapPost("/departments/{code}/checklist/remove", (HttpContext ctx, string code, Database db) => Posted(ctx, db, async (u, c, f) =>
 {
@@ -917,6 +926,32 @@ web.MapGet("/backups", (HttpContext ctx, Database db, IConfiguration cfg) => Sig
 {
     var (dir, files, problem) = HubHistory.Backups(cfg);
     return Task.FromResult(DashboardPages.Page("Server backups", HubPages.Backups(dir, files, problem), u));
+}));
+web.MapGet("/health", (HttpContext ctx, Database db, IConfiguration cfg, ItmsRelayOptions itms) => Signed(ctx, db, async (u, c, p, tz) =>
+{
+    var facts = new List<(string, string, string)>();   // (item, value, state: ok / warn / bad)
+    var asm = typeof(InspectionHub).Assembly;
+    string version = (asm.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false).FirstOrDefault() as System.Reflection.AssemblyInformationalVersionAttribute)?.InformationalVersion ?? asm.GetName().Version?.ToString();
+    facts.Add(("Hub version", (version ?? "unknown").Split('+')[0], "ok"));
+    var started = System.Diagnostics.Process.GetCurrentProcess().StartTime.ToUniversalTime();
+    facts.Add(("Running since", started.ToString("yyyy-MM-dd HH:mm") + " UTC", "ok"));
+    var db1 = (await Sql.RowsAsync(c, null, "SELECT version() AS v, pg_size_pretty(pg_database_size(current_database())) AS size, (SELECT count(*) FROM schema_migrations) AS migrations, (SELECT max(name) FROM schema_migrations) AS latest"))[0];
+    facts.Add(("Database", ((string)db1["v"]).Split(" on ")[0] + " · " + db1["size"], "ok"));
+    facts.Add(("Migrations applied", db1["migrations"] + " (latest " + db1["latest"] + ")", "ok"));
+    var (bdir, bfiles, bproblem) = HubHistory.Backups(cfg);
+    var last = bfiles.OrderByDescending(f => f.ModifiedUtc).FirstOrDefault();
+    facts.Add(("Last server backup", last == null ? (bproblem ?? "none found") : last.Name + " · " + last.ModifiedUtc.ToString("yyyy-MM-dd HH:mm") + " UTC" + (last.HasChecksum ? " · checksum present" : " · NO checksum"),
+        last == null || !last.HasChecksum || last.ModifiedUtc < DateTime.UtcNow.AddHours(-36) ? "bad" : "ok"));
+    string keyDir = cfg["Hub:KeyDirectory"];
+    bool keys = !string.IsNullOrEmpty(keyDir) && Directory.Exists(keyDir);
+    facts.Add(("Encryption key directory", keys ? "configured and present" : "not configured: Wi-Fi passwords cannot be kept after a restart", keys ? "ok" : "bad"));
+    var usb = (await Sql.RowsAsync(c, null, "SELECT count(*) FILTER (WHERE status = 'ACTIVE') AS active, max(last_sync_at) AS last FROM usb_devices"))[0];
+    facts.Add(("Active USBs", usb["active"] + " · last sync " + (usb["last"] is DateTime ls ? ls.ToUniversalTime().ToString("yyyy-MM-dd HH:mm") + " UTC" : "never"), "ok"));
+    long refused = Convert.ToInt64(await Sql.ScalarAsync(c, null, "SELECT count(*) FROM usb_events WHERE type = 'UPLOAD_REJECTED' AND occurred_at > now() - interval '24 hours'"));
+    facts.Add(("Refused uploads (24 h)", refused.ToString(), refused == 0 ? "ok" : "warn"));
+    facts.Add(("ITMS relay", string.IsNullOrWhiteSpace(itms.BaseUrl) ? "not configured (disabled until staging credentials are provided)" : "configured for " + (string.IsNullOrEmpty(itms.Environment) ? "unspecified environment" : itms.Environment), "ok"));
+    facts.Add(("HTTPS", ctx.Request.IsHttps || string.Equals(ctx.Request.Headers["X-Forwarded-Proto"], "https", StringComparison.OrdinalIgnoreCase) ? "this request arrived over HTTPS" : "this request did not arrive over HTTPS", ctx.Request.IsHttps || string.Equals(ctx.Request.Headers["X-Forwarded-Proto"], "https", StringComparison.OrdinalIgnoreCase) ? "ok" : "warn"));
+    return DashboardPages.Page("System health", HubPages.SystemHealth(facts), u);
 }));
 web.MapGet("/wifi", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
     DashboardPages.Page("Wi-Fi", HubPages.Wifi(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), await WifiStore.ListAsync(c)), u)));
