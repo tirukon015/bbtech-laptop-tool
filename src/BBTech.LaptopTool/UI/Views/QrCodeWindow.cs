@@ -25,7 +25,11 @@ namespace BBTech.LaptopTool.UI.Views
         private readonly TextBlock _statusText;
         private readonly TextBlock _formatHintText;
 
-        public QrCodeWindow(DetectionResult detection)
+        public QrCodeWindow(DetectionResult detection) : this(detection, null, null) { }
+
+        /// <param name="presetPayload">The QR text to show (from the sealed record); null builds the detection-only payload.</param>
+        /// <param name="notice">Shown above the code: what the QR contains and what it leaves out.</param>
+        public QrCodeWindow(DetectionResult detection, string presetPayload, string notice)
         {
             _detection = detection ?? throw new ArgumentNullException(nameof(detection));
             AppLog.Info($"[QR-Diag] Stage 1: QrCodeWindow initialized for device '{_detection.Brand} {_detection.Model}' (S/N: {_detection.System?.SerialNumber ?? "Unknown"})");
@@ -41,6 +45,13 @@ namespace BBTech.LaptopTool.UI.Views
             Foreground = (Brush)Application.Current.FindResource("TextPrimary");
 
             var mainPanel = new StackPanel { Margin = new Thickness(24) };
+
+            if (!string.IsNullOrEmpty(notice))
+                mainPanel.Children.Add(new TextBlock
+                {
+                    Text = notice, FontSize = 13, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12),
+                    Foreground = (Brush)Application.Current.FindResource(presetPayload == null ? "WarnBrush" : "TextMuted"),
+                });
 
             // 1. Header
             mainPanel.Children.Add(new TextBlock
@@ -233,6 +244,7 @@ namespace BBTech.LaptopTool.UI.Views
             // 7. Prepare payload and render mandatory UTF-8 JSON QR code
             try
             {
+                if (presetPayload != null) { _compactUtf8Payload = presetPayload; RenderCurrentQrCode(); return; }
                 string requestId = !string.IsNullOrEmpty(_detection.SubmissionId)
                     ? _detection.SubmissionId
                     : Guid.NewGuid().ToString("D");

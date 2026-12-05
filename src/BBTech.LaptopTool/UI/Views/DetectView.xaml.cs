@@ -1,4 +1,5 @@
 using System;
+using BBTech.Core.Records;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -458,13 +459,54 @@ namespace BBTech.LaptopTool.UI.Views
 
         private void Rescan_Click(object sender, RoutedEventArgs e) => StartDetection();
 
-        private void Json_Click(object sender, RoutedEventArgs e) => Save("json", DetectionExporter.ToJson(_result));
+        private void Json_Click(object sender, RoutedEventArgs e)
+        {
+            if (_result == null) return;
+            var sealedRecord = PlatformRecordService.LatestFor(_result);
+            if (sealedRecord == null) { Save("json", DetectionExporter.ToJson(_result)); return; }
+            // The complete sealed record (same inspection id as the server, QR and ITMS), not a summary.
+            var who = SettingsService.Store.CurrentOperator?.Name;
+            string path = SaveNamed("inspection-" + sealedRecord.Record.InspectionId + "-r" + sealedRecord.Record.Revision + ".json",
+                RecordHandover.ExportJson(sealedRecord, DateTime.UtcNow, who));
+            if (path != null) PlatformRecordService.RecordEvent(sealedRecord.Record.InspectionId, DeliveryEventType.JsonExported, who, System.IO.Path.GetFileName(path));
+        }
         private void Csv_Click(object sender, RoutedEventArgs e) => Save("csv", DetectionExporter.ToCsv(_result));
 
-        private void Itms_Click(object sender, RoutedEventArgs e)
+        /// <summary>
+        /// "Send to ITMS" asks the BBTech server to relay the saved inspection. Nothing is sent to ITMS from this
+        /// laptop, and no ITMS credential is used here.
+        /// </summary>
+        private async void Itms_Click(object sender, RoutedEventArgs e)
         {
             if (_result == null || _busy) return;
-            new ItmsSendWindow(_result) { Owner = Window.GetWindow(this) }.ShowDialog();
+            var sealedRecord = PlatformRecordService.LatestFor(_result);
+            if (sealedRecord == null)
+            {
+                MessageBox.Show("There is no saved inspection for this laptop yet. Complete an inspection first; it is then sent to ITMS through the BBTech server.",
+                    "Send to ITMS", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            var client = PlatformRecordService.CreateClient();
+            if (!client.IsConfigured)
+            {
+                MessageBox.Show("The BBTech server is not set up on this USB. The inspection is saved on the USB and will be sent when the server is configured.",
+                    "Send to ITMS", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            try
+            {
+                ItmsButton.IsEnabled = false;
+                await PlatformRecordService.SyncNowAsync();
+                var (queued, relay, message) = await client.RequestItmsAsync(sealedRecord.Record.InspectionId, SettingsService.Store.CurrentOperator?.Name);
+                MessageBox.Show(message, "Send to ITMS", MessageBoxButton.OK, queued || relay ? MessageBoxImage.Information : MessageBoxImage.Warning);
+            }
+            catch (Exception ex)
+            {
+                AppLog.Warn("Send to ITMS request failed: " + ex.Message);
+                MessageBox.Show("The BBTech server could not be reached. The inspection stays on the USB and is sent on the next sync.\n\n" + ex.Message,
+                    "Send to ITMS", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+            finally { ItmsButton.IsEnabled = true; }
         }
 
         private void QrCode_Click(object sender, RoutedEventArgs e)
@@ -478,7 +520,24 @@ namespace BBTech.LaptopTool.UI.Views
             AppLog.Info($"[QR-Diag] Stage 0: QR Code button clicked on DetectView for device '{_result.Brand} {_result.Model}'. Initializing QrCodeWindow...");
             try
             {
-                var win = new QrCodeWindow(_result) { Owner = Window.GetWindow(this) };
+                var sealedRecord = PlatformRecordService.LatestFor(_result);
+                QrCodeWindow win;
+                if (sealedRecord != null)
+                {
+                    var payload = RecordHandover.QrPayload(sealedRecord.Record);
+                    var encoded = RecordHandover.Encode(payload);
+                    string notice = "Inspection " + sealedRecord.Record.InspectionId + " (revision " + sealedRecord.Record.Revision + "), " +
+                        payload.Bytes + " bytes, QR version " + encoded.Version + " (" + encoded.Size + "x" + encoded.Size + " modules). " +
+                        "Not included: " + string.Join("; ", payload.Omitted) + ".";
+                    win = new QrCodeWindow(_result, payload.Json, notice) { Owner = Window.GetWindow(this) };
+                    PlatformRecordService.RecordEvent(sealedRecord.Record.InspectionId, DeliveryEventType.QrGenerated, SettingsService.Store.CurrentOperator?.Name);
+                }
+                else
+                {
+                    win = new QrCodeWindow(_result, null,
+                        "No saved inspection for this laptop yet. This code carries detection data only, under a temporary id. " +
+                        "If the inspection is saved and sent later, ITMS will receive it as a separate item.") { Owner = Window.GetWindow(this) };
+                }
                 win.ShowDialog();
             }
             catch (Exception ex)
@@ -504,6 +563,26 @@ namespace BBTech.LaptopTool.UI.Views
             {
                 AppLog.Error("Export failed", ex);
                 MessageBox.Show("The file could not be saved. Check that the USB drive is not full or write-protected.", "Export", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+
+        /// <summary>Writes an export under a given file name; returns the path, or null when it could not be saved.</summary>
+        private string SaveNamed(string name, string content)
+        {
+            try
+            {
+                string path = Path.Combine(AppPaths.Ensure(AppPaths.ExportsDir), name);
+                File.WriteAllText(path, content, new UTF8Encoding(false));
+                NoticeText.Text = "Saved: " + path;
+                Notice.Visibility = Visibility.Visible;
+                AppLog.Info("Inspection record exported: " + name);
+                return path;
+            }
+            catch (Exception ex)
+            {
+                AppLog.Error("Export failed", ex);
+                MessageBox.Show("The file could not be saved. Check that the USB drive is not full or write-protected.", "Export", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return null;
             }
         }
 

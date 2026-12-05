@@ -66,6 +66,29 @@ namespace BBTech.LaptopTool.Services
             }
         }
 
+        /// <summary>
+        /// The newest sealed inspection on this USB for the laptop described by <paramref name="detection"/>,
+        /// matched by verified identity only. Null when the laptop's identity is unverified or nothing is saved.
+        /// </summary>
+        public static StoredInspection LatestFor(DetectionResult detection)
+        {
+            try
+            {
+                var identity = InspectionSealer.LaptopFrom(detection).Identity;
+                if (identity == null || !identity.IsVerified) return null;
+                StoredInspection best = null; string bestAt = null;
+                foreach (var s in Store.All(out _))
+                {
+                    var doc = s.Record.Document;
+                    if (!identity.Equals(doc.Laptop.Identity)) continue;
+                    if (best == null || string.CompareOrdinal(doc.CompletedAt, bestAt) > 0 || (doc.CompletedAt == bestAt && s.Record.Revision > best.Record.Revision))
+                    { best = s; bestAt = doc.CompletedAt; }
+                }
+                return best;
+            }
+            catch (Exception ex) { AppLog.Warn("Saved inspections could not be read: " + ex.Message); return null; }
+        }
+
         /// <summary>Records that a QR code was shown or a JSON file was exported for an inspection.</summary>
         public static void RecordEvent(InspectionId id, string type, string actor, string reference = null)
         {
