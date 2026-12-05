@@ -1,5 +1,9 @@
 # Local testing: BBTECH Laptop Tools with the bbtech Inspection Hub
 
+> **Subsystem reference.** The current system is described in [ARCHITECTURE.md](../ARCHITECTURE.md) (version 2.1.1), which
+> wins where this document differs. Mentions of operator logins, an admin PIN, a Settings window or desktop-to-ITMS
+> sending refer to versions before 2.0.
+
 Everything here runs on one Windows PC with **test-only** data. Nothing touches production, ITMS or DNS.
 Every command and address below was run and checked on the development PC on 2026-12-05.
 

@@ -1,5 +1,9 @@
 # Reports
 
+> **Subsystem reference.** The current system is described in [ARCHITECTURE.md](ARCHITECTURE.md) (version 2.1.1), which
+> wins where this document differs. Mentions of operator logins, an admin PIN, a Settings window or desktop-to-ITMS
+> sending refer to versions before 2.0.
+
 Source: `src/BBTech.Core/Export/Exporters.cs`, `ReportNaming.cs`, `HistoryReport.cs`, `UI/Views/TestView.xaml.cs` (`ReportFiles`), `UI/Views/DetectView*.cs`.
 Tests: `ReportTests.cs`, `OtherParserTests.cs` (`ExportTests`), `TestPlanTests.cs`.
 

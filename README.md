@@ -8,7 +8,7 @@ BBTech's **laptop lifecycle, traceability and QC system**. A portable Windows to
 | **Lead Developer / System Architect** | Touhidul Islam Rukon ([@tirukon015](https://github.com/tirukon015)) |
 | **Platform** | Windows 10 / Windows 11, x64 |
 | **Version** | 2.1.0 (see [CHANGELOG](CHANGELOG.md)) |
-| **Status** | Implemented end to end and verified by 1098 client + 103 server automated tests, including an end-to-end acceptance scenario (one USB, two laptops, admin changes, revocation) against a real PostgreSQL database. Hands-on acceptance on real laptops and USB sticks is still to be done: see [KNOWN_ISSUES](docs/platform/KNOWN_ISSUES.md) |
+| **Status** | Version 2.1.1 (pre-release). Implemented end to end and verified by 1114 client + 112 server automated tests and by driving the real EXE against a local Hub (with a folder standing in for the USB). Hands-on acceptance with physical USB sticks on two real laptops is still to be done: see [KNOWN_ISSUES](docs/platform/KNOWN_ISSUES.md). **Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** · documentation index: [docs/README.md](docs/README.md) |
 
 ---
 
@@ -32,13 +32,13 @@ The tool is not ITMS: ITMS stays the business system and only receives laptops w
 | Area | What it does | Details |
 |---|---|---|
 | **Lifecycle** | One permanent record per laptop: Hardware (fail / repair / retest) → Software → QC → ready for E-Commerce → final delivery check; QC returns laptops to the right department; full timeline; stage order enforced on the tool and the server | [LIFECYCLE](docs/LIFECYCLE.md) |
-| **Technical evidence** | Identity, every RAM module, raw NVMe/SMART drive health, battery capacities, GPU, display, network, TPM, Windows/Office state, each with its source; UNKNOWN when not exposed; part replacements tracked; all sent to ITMS | [LIFECYCLE](docs/LIFECYCLE.md#technical-evidence) |
+| **Technical evidence** | Identity, every RAM module, raw NVMe/SMART drive health, battery capacities, GPU, display, network, TPM, Windows/Office state, each with its source; UNKNOWN when not exposed; part replacements tracked; all stored in the bbtech Inspection Hub | [LIFECYCLE](docs/LIFECYCLE.md#technical-evidence) |
 | **Activation and employees** | One-time enrollment code per USB; portable across computers (binding optional); employees and departments only in the Hub; General Testing for everyone, Departmental Work as context; performer chosen at Finish with a cross-department acknowledgement; Hub technician codes for protected local operations | [USB-ENROLLMENT](docs/platform/USB-ENROLLMENT.md) · [ADMIN-GUIDE](docs/ADMIN-GUIDE.md) · [Technician guide](docs/OPERATOR-GUIDE.md) |
 | **Hardware** | 16 cards (battery, SSD, RAM, display, keyboard, touchpad, mouse, sound, headphone, microphone, camera, USB, Wi-Fi, Bluetooth, physical, other); every run saved with operator, id, device, time; history kept | [TEST-QC](docs/TEST-QC.md) |
 | **Software** | Drivers (no Device Manager), display, keyboard, mouse, scroll, hotkeys, touchpad, audio, microphone, camera; approved installers only (checksum / Microsoft signature); Windows / Office activation status (Microsoft licensing) | [ADMIN-GUIDE](docs/ADMIN-GUIDE.md) |
 | **QC gate** | Latest Hardware + Software results (who, when, missing, failed, skipped); configurable required/optional tests; QC PASS only when everything required passed; decisions permanent | [TEST-QC](docs/TEST-QC.md) |
 | **bbtech Inspection Hub** | ASP.NET Core API + PostgreSQL: users, permissions, test definitions, approved software, laptop models, results, QC decisions, audit; server re-checks every record | [SERVER](docs/SERVER.md) |
-| **USB sync** | Offline queue; nothing leaves the USB before the server verifies it; idempotent, crash-safe | [USB-SYNC](docs/USB-SYNC.md) |
+| **USB sync** | Sealed records on the USB are the queue; a local copy is removed only after a matching server receipt; idempotent, retry backoff | [ARCHITECTURE §6](docs/ARCHITECTURE.md) |
 | **Audit** | Hash-chained, keyed local audit log uploaded to the server's append-only table | [SECURITY](docs/SECURITY.md) |
 | **Detect / identity** | Specs for listing, stable physical-device identity (serial, UUID, board serial) | [DETECT](docs/DETECT.md) · [DEVICE-IDENTITY](docs/DEVICE-IDENTITY.md) |
 | **ITMS** | Sends a laptop only when its latest QC decision is PASS (server-checked when online) | [ITMS-INTEGRATION](docs/ITMS-INTEGRATION.md) |

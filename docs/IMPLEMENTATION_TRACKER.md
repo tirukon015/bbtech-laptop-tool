@@ -1,5 +1,9 @@
 # BBTech Laptop Tools: implementation tracker
 
+> **Historical document.** It records an earlier design or review and is kept for the record. Operator logins, the admin
+> PIN, the Settings window, workstation API keys typed on the desktop and sending from the desktop to ITMS no longer
+> exist. The current system is described only in [ARCHITECTURE.md](ARCHITECTURE.md) (version 2.1.1).
+
 Updated: 2026-12-05. Branch `impl/platform-v2`, created from tag `v1.6.0` (`2e446ce`). Nothing pushed.
 
 Statuses: Not started, In progress, Implemented, Tested, Blocked, Awaiting approval.

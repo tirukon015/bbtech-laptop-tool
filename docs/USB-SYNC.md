@@ -1,5 +1,9 @@
 # USB Offline Queue and Server Synchronization
 
+> **Historical document.** It records an earlier design or review and is kept for the record. Operator logins, the admin
+> PIN, the Settings window, workstation API keys typed on the desktop and sending from the desktop to ITMS no longer
+> exist. The current system is described only in [ARCHITECTURE.md](ARCHITECTURE.md) (version 2.1.1).
+
 The USB is **temporary transport**, not the database. Every saved result is written to two places:
 
 1. the laptop's encrypted QC journal (`C:\ProgramData\BBTech\LaptopTool\`, the local source for QC on that laptop), and

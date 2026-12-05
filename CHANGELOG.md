@@ -2,12 +2,49 @@
 
 All notable changes to BBTech Laptop Tool. Dates are in YYYY-MM-DD format.
 
-## [Unreleased]
+## [2.1.1] — 2026-12-06 — Security and data-model review fixes, verified backups, one architecture document
+
+Supersedes 2.1.0. Desktop 1.8.0 and 2.0.0 remain unusable for activation; use 2.1.1.
+
+### Security (Hub)
+- A suspended, lost, retired or identity-held USB, or one on an unapproved computer, is now also refused on the
+  older `/v1` API (it could get around the `/v2` checks).
+- Wi-Fi passwords are sent only to registered USBs and admin keys.
+- Adding events to, or re-queuing ITMS for, an inspection requires being the USB that made it.
+- A value reported by the USB (app version) is HTML-encoded on the USB page.
+- HSTS is sent behind the Cloudflare Tunnel; the theme cookie is Secure there.
+- Administrator passwords: PBKDF2 600,000 iterations; older hashes upgrade at the next sign-in.
+- `restore.sh` validates the database name and refuses to overwrite while the Hub runs; real env files are ignored
+  by git. The repo's nginx site config allows only the local tunnel (not yet applied on the server).
 
 ### Fixed
+- Allowed skips were recorded as INCOMPLETE when a department's display name differed from its code (test settings
+  were looked up by name). Checklist results now carry the department code, and the configuration version sealed
+  is the one the employee saw.
+- One refused record (for example made on another USB) no longer blocks the whole USB from syncing.
+- Uploads back off after failures (1, 2, 4 … 30 minutes; daily for refusals) instead of being re-sent every pass.
+- A finished inspection that could not be written to the USB can be written again (same inspection id); the screen
+  said "save again" but that was impossible.
+- Departments disabled in the Hub leave the start screen after the next sync, and work cannot be finished under them.
+- Updates and undo are refused while an inspection screen is open.
 - Removed the legacy Home screen: *Start* on the activation screen could open it, a path around activation.
-- USB & Sync tabs follow the Light/Dark palette (brand-coloured underline on the selected tab), without
-  changing the weight or colour of the page content.
+- USB & Sync tabs follow the Light/Dark palette.
+
+### Added
+- Migration 013 (additive): inspections store the department code, test-definition SHA-256, mismatch reason and
+  configuration version as columns (backfilled from the sealed records).
+- Overview totals for departmental checklists, General Testing and Departmental Work.
+- Tests: activation failure modes and a source rule that keeps the 2.0 activation defect from returning; security
+  review regressions; upload backoff; refusal isolation; department-code lookup; new columns.
+
+### Operations
+- The nightly Hub backup had never run (root-owned log file, so cron could not write it); fixed on the server and
+  verified. A production backup was restored into a scratch database and matched the live database in all 43 tables.
+
+### Documentation
+- `docs/ARCHITECTURE.md` rewritten as the single authoritative description; `docs/README.md` index;
+  `REQUIREMENTS_MATRIX.md`, `DISASTER_RECOVERY.md`; SECURITY, INSTALLATION and TROUBLESHOOTING rewritten; older
+  documents marked historical or as subsystem references.
 
 ## [2.1.0] — 2026-12-06 — Activation fix, Hub operations views, UI verification
 

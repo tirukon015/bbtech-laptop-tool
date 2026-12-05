@@ -1,5 +1,9 @@
 # Single QR Code Generation, SSD Health Engine & UI Features
 
+> **Historical document.** It records an earlier design or review and is kept for the record. Operator logins, the admin
+> PIN, the Settings window, workstation API keys typed on the desktop and sending from the desktop to ITMS no longer
+> exist. The current system is described only in [ARCHITECTURE.md](ARCHITECTURE.md) (version 2.1.1).
+
 **Module:** BBTech Laptop Tool (Latest)  
 **Target:** .NET Framework 4.7.2 / WPF  
 **Status:** Implemented & Verified  

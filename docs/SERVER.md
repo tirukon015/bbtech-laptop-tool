@@ -1,5 +1,9 @@
 # bbtech Inspection Hub (server API, dashboard and PostgreSQL)
 
+> **Subsystem reference.** The current system is described in [ARCHITECTURE.md](ARCHITECTURE.md) (version 2.1.1), which
+> wins where this document differs. Mentions of operator logins, an admin PIN, a Settings window or desktop-to-ITMS
+> sending refer to versions before 2.0.
+
 ```text
 BBTech Laptop Tool (each USB / workstation)
         |  HTTPS, per-workstation API key (X-BBTech-Api-Key)

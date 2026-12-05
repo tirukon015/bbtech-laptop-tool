@@ -1,5 +1,9 @@
 # DETECT
 
+> **Subsystem reference.** The current system is described in [ARCHITECTURE.md](ARCHITECTURE.md) (version 2.1.1), which
+> wins where this document differs. Mentions of operator logins, an admin PIN, a Settings window or desktop-to-ITMS
+> sending refer to versions before 2.0.
+
 Primary users: E-commerce staff. Source: `src/BBTech.LaptopTool/Detect/HardwareDetector.cs`, `BatteryFallbacks.cs`, `src/BBTech.Core/Parsing/*`, `UI/Views/DetectView*.cs`.
 
 ## How DETECT starts

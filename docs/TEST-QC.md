@@ -1,5 +1,9 @@
 # TEST / QC
 
+> **Subsystem reference.** The current system is described in [ARCHITECTURE.md](ARCHITECTURE.md) (version 2.1.1), which
+> wins where this document differs. Mentions of operator logins, an admin PIN, a Settings window or desktop-to-ITMS
+> sending refer to versions before 2.0.
+
 Primary users: QC staff. Source: `UI/Views/TestView.xaml(.cs)`, `Services/InspectionManager.cs`, `Test/TestSession.cs`, `src/BBTech.Core/Testing/*`, `UI/Tests/*`.
 
 ## 1. Workflow

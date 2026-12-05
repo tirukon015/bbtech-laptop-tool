@@ -1,5 +1,9 @@
 # ITMS Traceability Report — final verification (version 1.6.0, 2026-11-25)
 
+> **Historical document.** It records an earlier design or review and is kept for the record. Operator logins, the admin
+> PIN, the Settings window, workstation API keys typed on the desktop and sending from the desktop to ITMS no longer
+> exist. The current system is described only in [ARCHITECTURE.md](ARCHITECTURE.md) (version 2.1.1).
+
 Data path: **NVMe/SATA drive & other hardware → `NativeStorageDiagnostics` / `InventoryCollector` → `TechnicalInventory`
 (Core model) → `DEVICE_SNAPSHOT` record in the encrypted local journal → USB queue (integrity tag covers the snapshot) →
 bbtech Inspection Hub (`device_snapshots` JSONB, history kept) → ITMS `bbtech_traceability` + `traceability_sha256` → ITMS

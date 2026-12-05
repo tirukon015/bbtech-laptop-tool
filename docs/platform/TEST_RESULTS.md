@@ -42,3 +42,26 @@
 | 2026-12-06 | 2.1.0 (pre-commit) | Server `BBTech.Api.Tests` on local PostgreSQL 17 | 105 passed, 0 failed (adds: refused uploads recorded and shown under Needs attention; 5 wrong technician codes then 429 even for a valid code; System health shows facts without secrets; restoring an earlier checklist version publishes a new version and keeps history) | Automated |
 | 2026-12-06 | 2.1.0 | **Real EXE against a local test Hub** (throwaway database, test-only employees/codes), driven by UI Automation on this development computer; screenshots taken from the app's own windows | Activation failed with a thread error (fixed, then passed); start screen with General Testing + Hub departments 4 per row; Packing checklist (mandatory blocks Finish, N/A allowed); *Who performed this inspection?*; exact mismatch text with Go Back / Proceed Anyway; saved, uploaded automatically, Hub row: DEPARTMENTAL / CHECKLIST / Packing / T-101 / performer Hardware / mismatch + override / receipt; returned to start; live switch to Dark; General Testing hardware screen in Dark (duplicate panel found and fixed). The USB was a folder on the fixed disk, not a physical stick. | Manual UI (simulated USB) |
 | 2026-12-06 | v2.1.0 (deployed) | Production update at https://inspection.neksdev.tech | Passed at the first switch; release assets downloaded and checked with `sha256sum -c` | Production |
+
+## 2.1.1 (2026-12-06)
+
+| Date | Commit | Suite / check | Result | Kind |
+|---|---|---|---|---|
+| 2026-12-06 | 2.1.1 | Client `BBTech.Core.Tests` | 1114 passed, 0 failed | Automated |
+| 2026-12-06 | 2.1.1 | Server `BBTech.Api.Tests` | 112 passed, 0 failed (local PostgreSQL 17) | Automated |
+| 2026-12-06 | 2.1.1 | Activation regression source rule run against the 2.0.0 `StartViews.cs` | fails as expected ("StartViews.cs line 126"); passes on 2.1.1 | Automated (mutation check) |
+| 2026-12-06 | 2.1.1 | Dependency scan `dotnet list package --vulnerable --include-transitive` (desktop, Hub) | no vulnerable packages | Automated |
+| 2026-12-06 | production | Backup **restoration**: newest production dump restored into scratch `bbtech_hub_restore_test` with `restore.sh`; row counts of every public table compared with the live database | 43 of 43 tables identical; checksum verified; a tampered checksum refused; scratch database dropped | Production, read-only for live data |
+| 2026-12-06 | production | Nightly backup | found never running (root-owned `backup.log`); fixed ownership; cron's exact command line run as the service account with a minimal environment wrote `hub-20261205T184542Z.dump` | Production |
+| 2026-12-06 | production | Port 80 exposure probe (`Host: inspection.neksdev.tech` over Tailscale) | HTTP 200: reachable without Cloudflare on LAN/Tailscale (K24) | Production, read-only |
+
+Row-count comparison used for the restore check (run against both databases and diffed):
+
+```sql
+SELECT string_agg(table_name || '=' || (xpath('/row/c/text()', query_to_xml('SELECT count(*) AS c FROM public.' || quote_ident(table_name), false, true, '')))[1]::text, ' ' ORDER BY table_name)
+FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE';
+```
+
+Not done (needs a person or hardware): physical USB activation, removal/reinsertion and restart; the same USB on two
+real laptops; diagnostics on varied real laptops; owner visual review of every screen in both themes and at small
+window sizes; ITMS staging. See [HUMAN_ASSISTANCE.md](HUMAN_ASSISTANCE.md).

@@ -1,5 +1,9 @@
 # ITMS & BBTech Laptop Tool: Master Architecture Blueprint & Kickstart Guide
 
+> **Historical document.** It records an earlier design or review and is kept for the record. Operator logins, the admin
+> PIN, the Settings window, workstation API keys typed on the desktop and sending from the desktop to ITMS no longer
+> exist. The current system is described only in [ARCHITECTURE.md](ARCHITECTURE.md) (version 2.1.1).
+
 **Document Version:** `2.0`  
 **Target Audience:** Software Engineers, QA Engineers, DevOps, ITMS Operators  
 **Last Updated:** October 30, 2026  

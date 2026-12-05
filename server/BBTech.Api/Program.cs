@@ -959,7 +959,8 @@ web.MapGet("/health", (HttpContext ctx, Database db, IConfiguration cfg, ItmsRel
     long refused = Convert.ToInt64(await Sql.ScalarAsync(c, null, "SELECT count(*) FROM usb_events WHERE type = 'UPLOAD_REJECTED' AND occurred_at > now() - interval '24 hours'"));
     facts.Add(("Refused uploads (24 h)", refused.ToString(), refused == 0 ? "ok" : "warn"));
     facts.Add(("ITMS relay", string.IsNullOrWhiteSpace(itms.BaseUrl) ? "not configured (disabled until staging credentials are provided)" : "configured for " + (string.IsNullOrEmpty(itms.Environment) ? "unspecified environment" : itms.Environment), "ok"));
-    facts.Add(("HTTPS", ctx.Request.IsHttps || string.Equals(ctx.Request.Headers["X-Forwarded-Proto"], "https", StringComparison.OrdinalIgnoreCase) ? "this request arrived over HTTPS" : "this request did not arrive over HTTPS", ctx.Request.IsHttps || string.Equals(ctx.Request.Headers["X-Forwarded-Proto"], "https", StringComparison.OrdinalIgnoreCase) ? "ok" : "warn"));
+    bool https = V2.ViaHttps(ctx);
+    facts.Add(("HTTPS", https ? "this request arrived over HTTPS" : "this request did not arrive over HTTPS", https ? "ok" : "warn"));
     return DashboardPages.Page("System health", HubPages.SystemHealth(facts), u);
 }));
 web.MapGet("/wifi", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>

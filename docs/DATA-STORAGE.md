@@ -1,5 +1,9 @@
 # Data Storage
 
+> **Subsystem reference.** The current system is described in [ARCHITECTURE.md](ARCHITECTURE.md) (version 2.1.1), which
+> wins where this document differs. Mentions of operator logins, an admin PIN, a Settings window or desktop-to-ITMS
+> sending refer to versions before 2.0.
+
 All statements on this page were verified against `src/BBTech.Core/Storage`, `src/BBTech.Core/Security` and `src/BBTech.LaptopTool/Services/QcStoreService.cs`.
 
 ## 1. Locations

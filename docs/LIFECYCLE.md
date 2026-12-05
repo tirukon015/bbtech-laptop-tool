@@ -1,5 +1,9 @@
 # Laptop Lifecycle and Traceability
 
+> **Subsystem reference.** The current system is described in [ARCHITECTURE.md](ARCHITECTURE.md) (version 2.1.1), which
+> wins where this document differs. Mentions of operator logins, an admin PIN, a Settings window or desktop-to-ITMS
+> sending refer to versions before 2.0.
+
 BBTech Laptop Tool is a **laptop lifecycle + traceability + QC system**. Hardware, Software and QC are stages
 operating on **one permanent record per physical laptop**. QC is the final control point.
 

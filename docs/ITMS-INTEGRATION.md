@@ -1,5 +1,9 @@
 # ITMS Integration
 
+> **Historical document.** It records an earlier design or review and is kept for the record. Operator logins, the admin
+> PIN, the Settings window, workstation API keys typed on the desktop and sending from the desktop to ITMS no longer
+> exist. The current system is described only in [ARCHITECTURE.md](ARCHITECTURE.md) (version 2.1.1).
+
 **Status: IMPLEMENTED (Direct Submission & Review Queue)**
 
 The application connects to the ITMS (Inventory Management System) API to submit hardware detections and inspection results directly to the ITMS review queue.
