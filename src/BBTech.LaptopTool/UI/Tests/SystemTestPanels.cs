@@ -224,6 +224,8 @@ namespace BBTech.LaptopTool.UI.Tests
 
         public override void Detach() => _timer.Stop();
 
+        public override string BlockedReason(TestState state) => MeasuredResultRules.BatteryBlocked(_battery, state);
+
         public override string Notes => _battery == null || !_battery.Present ? "Battery not detected"
             : "Health " + BatteryHealth.Format(_battery.HealthPercent) + (_battery.CycleCount != null ? ", " + _battery.CycleCount + " cycles" : "") +
               "; unplug " + (_sawUnplugged ? "OK" : "not done") + "; re-plug " + (_sawReplugged ? "OK" : "not done");
@@ -322,15 +324,17 @@ namespace BBTech.LaptopTool.UI.Tests
             {
                 Host?.SetSuggestion("Drive inspection complete. Review diagnostic metrics.", SuggestionKind.Info);
             }
+            if (MeasuredResultRules.SsdSuggested(_engineResult.Disks) == TestState.CouldNotCheck)
+                Host?.SetSuggestion("The system drive's health could not be measured. Record COULD NOT CHECK: this is not a pass and not a failure.", SuggestionKind.Info);
         }
 
-        // SSD health is measured, not chosen: PASS needs a completed measurement with no critical internal drive.
-        public override string PassBlockedReason =>
-            _engineResult == null || _engineResult.Disks == null || _engineResult.Disks.Count(d => !d.IsExternal) == 0
+        // SSD health is measured, not chosen: the system drive's measured status decides what may be recorded.
+        public override string PassBlockedReason => BlockedReason(TestState.Pass);
+
+        public override string BlockedReason(TestState state) =>
+            _engineResult == null && state != TestState.Fail && state != TestState.Skipped && state != TestState.CouldNotCheck
                 ? "The SSD health has not been measured yet. Wait for the scan to finish (or press Re-scan SSD Health)."
-            : _engineResult.AnyBadDrives
-                ? "The measured SSD health is Critical. This cannot be passed by hand: replace the drive (record the repair) and test again."
-            : null;
+                : MeasuredResultRules.SsdBlocked(_engineResult?.Disks, state);
 
         private UIElement CreateDriveCard(PhysicalSsdHealthResult disk)
         {

@@ -6,7 +6,11 @@ using System.Runtime.CompilerServices;
 
 namespace BBTech.Core.Testing
 {
-    public enum TestState { NotTested, Testing, Pass, Fail, Skipped }
+    /// <summary>
+    /// A test's result. Warning = works, with a condition to note. CouldNotCheck = the test was attempted but the
+    /// value could not be measured (never a pass, never a failure). Appended values keep stored names stable.
+    /// </summary>
+    public enum TestState { NotTested, Testing, Pass, Fail, Skipped, Warning, CouldNotCheck }
 
     public enum OverallResult { Incomplete, Pass, Fail }
 
@@ -34,6 +38,8 @@ namespace BBTech.Core.Testing
                 case TestState.Pass: return "PASS";
                 case TestState.Fail: return "FAIL";
                 case TestState.Skipped: return "SKIPPED";
+                case TestState.Warning: return "WARNING";
+                case TestState.CouldNotCheck: return "COULD NOT CHECK";
                 default: return "NOT TESTED";
             }
         }
@@ -162,7 +168,7 @@ namespace BBTech.Core.Testing
         /// <summary>
         /// Rules (tests selected for the inspection only; <see cref="TestItem.Required"/> = selected):
         ///   any FAIL                    -> FAIL
-        ///   all PASS                    -> PASS
+        ///   all PASS or WARNING         -> PASS (a warning is a working part with a noted condition)
         ///   otherwise (NOT TESTED, TESTING or SKIPPED remaining) -> INCOMPLETE
         /// A selected test that was skipped is not a pass. Tests that are not selected (see TestPlan)
         /// never affect the result.
@@ -171,7 +177,7 @@ namespace BBTech.Core.Testing
         {
             var required = (items ?? Enumerable.Empty<TestItem>()).Where(i => i.Required).ToList();
             if (required.Any(i => i.State == TestState.Fail)) return OverallResult.Fail;
-            if (required.Count > 0 && required.All(i => i.State == TestState.Pass)) return OverallResult.Pass;
+            if (required.Count > 0 && required.All(i => i.State == TestState.Pass || i.State == TestState.Warning)) return OverallResult.Pass;
             return OverallResult.Incomplete;
         }
     }

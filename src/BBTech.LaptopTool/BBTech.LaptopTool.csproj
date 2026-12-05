@@ -47,6 +47,8 @@
   <!-- Embedded third-party utilities (extracted to %TEMP% only when first used). -->
   <ItemGroup Condition="Exists('$(BundleDir)')">
     <EmbeddedResource Include="$(BundleDir)\*" LogicalName="bundle.%(Filename)%(Extension)" />
+    <!-- Source text of the theme, used to build the dark theme at start (see UI/ThemeManager.cs). -->
+    <EmbeddedResource Include="UI\Theme.xaml" LogicalName="theme.Theme.xaml" />
   </ItemGroup>
 </Project>
 

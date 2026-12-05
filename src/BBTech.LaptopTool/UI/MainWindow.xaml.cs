@@ -160,6 +160,8 @@ namespace BBTech.LaptopTool.UI
         private void NavEcommerce_Click(object sender, RoutedEventArgs e) => ShowEcommerceDashboard();
         private void NavHome_Click(object sender, RoutedEventArgs e) => ShowHome();
 
+        private void NavUsbSync_Click(object sender, RoutedEventArgs e) => UsbSyncWindow.ShowFor(this);
+
         private void NavSettings_Click(object sender, RoutedEventArgs e)
         {
             SettingsWindow.ShowAuthorized(this);

@@ -127,6 +127,12 @@
                     <!-- Bottom Utilities -->
                     <StackPanel Grid.Row="2">
                         <Border Height="1" Background="{StaticResource CardBorder}" Margin="6,8,6,12" />
+                        <Button Style="{StaticResource SidebarNavButton}" Click="NavUsbSync_Click" Margin="0,2" ToolTip="Backup status, Sync now, formatting, recovery, updates and theme">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE895;" FontSize="14" Width="20" VerticalAlignment="Center" Foreground="{StaticResource TextMuted}" />
+                                <TextBlock Text="USB &amp; Sync" Margin="8,0,0,0" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
                         <Button Style="{StaticResource SidebarNavButton}" Click="NavSettings_Click" Margin="0,2">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE713;" FontSize="14" Width="20" VerticalAlignment="Center" Foreground="{StaticResource TextMuted}" />

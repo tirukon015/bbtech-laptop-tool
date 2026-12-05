@@ -108,11 +108,11 @@ namespace BBTech.LaptopTool.UI.Views
             b.MouseEnter += (s, e) =>
             {
                 b.Background = (Brush)FindResource("NeutralSoft");
-                b.BorderBrush = new SolidColorBrush(Color.FromRgb(0xCB, 0xD5, 0xE1));
+                b.BorderBrush = (Brush)FindResource("Brand");
             };
             b.MouseLeave += (s, e) =>
             {
-                b.Background = Brushes.White;
+                b.Background = (Brush)FindResource("CardBackground");
                 b.BorderBrush = (Brush)FindResource("CardBorder");
             };
 

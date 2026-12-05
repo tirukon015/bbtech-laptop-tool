@@ -23,6 +23,8 @@ namespace BBTech.LaptopTool.UI.Views
         public string Title { get; set; }
         public string Glyph { get; set; }
         public string Description { get; set; }
+        /// <summary>Icon tile colour (the same in light and dark themes; the glyph is white).</summary>
+        public string Tone { get; set; } = "#64748B";
     }
 
     public partial class HardwareDashboardView : UserControl
@@ -33,26 +35,59 @@ namespace BBTech.LaptopTool.UI.Views
         private string _activeHistoryTestId;
 
         // The six default tests first (TestCatalog.RequiredTests), then Advanced Testing.
+        // The six default tests first (D5), then Advanced Testing: Camera, Microphone, Speaker, Network and Ports
+        // first, then the other existing diagnostics (kept; nothing removed).
         private static readonly List<HardwareCardDef> Cards = new List<HardwareCardDef>
         {
-            new HardwareCardDef { Kind = HardwareTest.Keyboard, Title = "Keyboard", Glyph = "\uE765", Description = "Key press detection & layout" },
-            new HardwareCardDef { Kind = HardwareTest.Touchpad, Title = "Touchpad", Glyph = "\uEFA5", Description = "Gestures, tracking & buttons" },
-            new HardwareCardDef { Kind = HardwareTest.Display, Title = "Display", Glyph = "\uE7F4", Description = "Dead pixels, lines & backlight" },
-            new HardwareCardDef { Kind = HardwareTest.ScreenColour, Title = "Screen Colour", Glyph = "\uE790", Description = "Colour purity, evenness & banding" },
-            new HardwareCardDef { Kind = HardwareTest.Battery, Title = "Battery Health", Glyph = "\uE83F", Description = "Health, wear & cycle count" },
-            new HardwareCardDef { Kind = HardwareTest.Storage, Title = "SSD Health", Glyph = "\uEDA2", Description = "Measured drive health & wear" },
-            new HardwareCardDef { Kind = HardwareTest.Ram, Title = "RAM", Glyph = "\uE950", Description = "Capacity, speed & slots" },
-            new HardwareCardDef { Kind = HardwareTest.Mouse, Title = "Mouse", Glyph = "\uE962", Description = "External mouse & buttons" },
-            new HardwareCardDef { Kind = HardwareTest.Speaker, Title = "Audio / Speaker", Glyph = "\uE767", Description = "Stereo output & audio tones" },
-            new HardwareCardDef { Kind = HardwareTest.Headphone, Title = "Headphone", Glyph = "\uE7F6", Description = "Headphone jack left & right" },
-            new HardwareCardDef { Kind = HardwareTest.Microphone, Title = "Microphone", Glyph = "\uE720", Description = "Voice input & audio recording" },
-            new HardwareCardDef { Kind = HardwareTest.Camera, Title = "Camera", Glyph = "\uE722", Description = "Webcam video feed" },
-            new HardwareCardDef { Kind = HardwareTest.Usb, Title = "Ports / USB", Glyph = "\uE88E", Description = "USB insertion & port count" },
-            new HardwareCardDef { Kind = HardwareTest.WiFi, Title = "Network (Wi-Fi)", Glyph = "\uE701", Description = "Nearby network scanning" },
-            new HardwareCardDef { Kind = HardwareTest.PhysicalInspection, Title = "Physical Inspection", Glyph = "\uE9D9", Description = "Chassis, hinges, ports & screws" },
-            new HardwareCardDef { Kind = HardwareTest.Bluetooth, Title = "Bluetooth", Glyph = "\uE702", Description = "Radio state & inquiry" },
-            new HardwareCardDef { Kind = HardwareTest.OtherInspection, Title = "Other Inspection", Glyph = "\uE71D", Description = "Additional hardware checks" },
+            new HardwareCardDef { Kind = HardwareTest.Keyboard, Title = "Keyboard", Glyph = "\uE765", Tone = "#2563EB", Description = "Key press detection & layout" },
+            new HardwareCardDef { Kind = HardwareTest.Touchpad, Title = "Touchpad", Glyph = "\uEFA5", Tone = "#7C3AED", Description = "Gestures, tracking & buttons" },
+            new HardwareCardDef { Kind = HardwareTest.Display, Title = "Display", Glyph = "\uE7F4", Tone = "#0891B2", Description = "Dead pixels, lines & backlight" },
+            new HardwareCardDef { Kind = HardwareTest.ScreenColour, Title = "Screen Colour", Glyph = "\uE790", Tone = "#DB2777", Description = "Colour purity, evenness & banding" },
+            new HardwareCardDef { Kind = HardwareTest.Battery, Title = "Battery Health", Glyph = "\uE83F", Tone = "#16A34A", Description = "Measured health, wear & cycles" },
+            new HardwareCardDef { Kind = HardwareTest.Storage, Title = "SSD Health", Glyph = "\uEDA2", Tone = "#D97706", Description = "System drive health & wear" },
+            new HardwareCardDef { Kind = HardwareTest.Camera, Title = "Camera", Glyph = "\uE722", Tone = "#0F766E", Description = "Webcam video feed" },
+            new HardwareCardDef { Kind = HardwareTest.Microphone, Title = "Microphone", Glyph = "\uE720", Tone = "#9333EA", Description = "Voice input & recording" },
+            new HardwareCardDef { Kind = HardwareTest.Speaker, Title = "Speaker", Glyph = "\uE767", Tone = "#EA580C", Description = "Stereo output & tones" },
+            new HardwareCardDef { Kind = HardwareTest.WiFi, Title = "Network", Glyph = "\uE701", Tone = "#0284C7", Description = "Wi-Fi adapter & nearby networks" },
+            new HardwareCardDef { Kind = HardwareTest.Usb, Title = "Ports", Glyph = "\uE88E", Tone = "#475569", Description = "USB insertion & port count" },
+            new HardwareCardDef { Kind = HardwareTest.Ram, Title = "RAM", Glyph = "\uE950", Tone = "#4F46E5", Description = "Capacity, speed & slots" },
+            new HardwareCardDef { Kind = HardwareTest.Headphone, Title = "Headphone", Glyph = "\uE7F6", Tone = "#C2410C", Description = "Headphone jack left & right" },
+            new HardwareCardDef { Kind = HardwareTest.Bluetooth, Title = "Bluetooth", Glyph = "\uE702", Tone = "#1D4ED8", Description = "Radio state & inquiry" },
+            new HardwareCardDef { Kind = HardwareTest.Mouse, Title = "Mouse", Glyph = "\uE962", Tone = "#64748B", Description = "External mouse & buttons" },
+            new HardwareCardDef { Kind = HardwareTest.PhysicalInspection, Title = "Physical Inspection", Glyph = "\uE9D9", Tone = "#78716C", Description = "Chassis, hinges, ports & screws" },
+            new HardwareCardDef { Kind = HardwareTest.OtherInspection, Title = "Other Inspection", Glyph = "\uE71D", Tone = "#6B7280", Description = "Additional hardware checks" },
         };
+
+        private Border _selected;
+
+        /// <summary>Four columns where the width allows, fewer on narrow windows (minimum card width about 230 px).</summary>
+        /// <summary>The configuration this USB received from the bbtech Inspection Hub (null = defaults).</summary>
+        private static Dictionary<string, object> RemoteConfig()
+        {
+            try { return PlatformRecordService.Store.ReadConfig()?.Settings; }
+            catch (Exception ex) { AppLog.Warn("Remote configuration unreadable; defaults apply", ex); return null; }
+        }
+
+        private void CardGrid_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            if (!(sender is System.Windows.Controls.Primitives.UniformGrid g)) return;
+            int cols = Math.Max(1, Math.Min(4, (int)(e.NewSize.Width / 236)));
+            if (g.Columns != cols) g.Columns = cols;
+        }
+
+        private void Select(Border b)
+        {
+            if (_selected != null && _selected != b)
+            {
+                _selected.BorderBrush = (Brush)FindResource("CardBorder");
+                _selected.BorderThickness = new Thickness(1);
+                _selected.Background = (Brush)FindResource("CardBackground");
+            }
+            _selected = b;
+            b.BorderBrush = (Brush)FindResource("Brand");
+            b.BorderThickness = new Thickness(2);
+            b.Background = (Brush)FindResource("BrandSoft");
+        }
 
         private static bool IsDefault(HardwareCardDef c) => TestCatalog.IsRequired(c.Kind);
 
@@ -65,6 +100,8 @@ namespace BBTech.LaptopTool.UI.Views
             LifecycleHost.Content = _life;
             _shell = shell;
             BuildCards();
+            AdvancedExpander.Visibility = BBTech.Core.Records.RemoteSettings.Bool(RemoteConfig(), BBTech.Core.Records.RemoteSettings.AdvancedTestsVisible)
+                ? Visibility.Visible : Visibility.Collapsed;
             Loaded += async (s, e) => await InitializeAsync();
         }
 
@@ -92,12 +129,14 @@ namespace BBTech.LaptopTool.UI.Views
 
             b.MouseEnter += (s, e) =>
             {
+                if (b == _selected) return;
                 b.Background = (Brush)FindResource("NeutralSoft");
-                b.BorderBrush = new SolidColorBrush(Color.FromRgb(0xCB, 0xD5, 0xE1));
+                b.BorderBrush = (Brush)FindResource("Brand");
             };
             b.MouseLeave += (s, e) =>
             {
-                b.Background = Brushes.White;
+                if (b == _selected) return;
+                b.Background = (Brush)FindResource("CardBackground");
                 b.BorderBrush = (Brush)FindResource("CardBorder");
             };
 
@@ -114,14 +153,14 @@ namespace BBTech.LaptopTool.UI.Views
 
             var iconBox = new Border
             {
-                Width = 36, Height = 36, CornerRadius = new CornerRadius(6),
-                Background = (Brush)FindResource("NeutralSoft"),
+                Width = 40, Height = 40, CornerRadius = new CornerRadius(10),
+                Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(def.Tone)),
                 Child = new TextBlock
                 {
                     Text = def.Glyph,
                     FontFamily = (FontFamily)FindResource("IconFont"),
-                    FontSize = 16,
-                    Foreground = (Brush)FindResource("TextPrimary"),
+                    FontSize = 18,
+                    Foreground = Brushes.White,
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center,
                 }
@@ -200,7 +239,7 @@ namespace BBTech.LaptopTool.UI.Views
                 FontSize = 12,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
             };
-            testBtn.Click += (s, e) => { e.Handled = true; RunTest(def); };
+            testBtn.Click += (s, e) => { e.Handled = true; Select(b); RunTest(def); };
             actionGrid.Children.Add(testBtn);
 
             var histBtn = new Button
@@ -225,6 +264,7 @@ namespace BBTech.LaptopTool.UI.Views
             {
                 if (e.OriginalSource is Button || (e.OriginalSource is DependencyObject d && FindParent<Button>(d) != null))
                     return;
+                Select(b);
                 RunTest(def);
             };
 
@@ -297,7 +337,7 @@ namespace BBTech.LaptopTool.UI.Views
                 if (latest != null && latest.Status != "NOT TESTED")
                 {
                     tested++;
-                    if (latest.Status == "PASS") passed++;
+                    if (latest.Status == "PASS" || latest.Status == "WARNING") passed++;
                     else if (latest.Status == "FAIL") failed++;
                 }
             }
@@ -346,6 +386,18 @@ namespace BBTech.LaptopTool.UI.Views
                     statusLabel.Text = "✕ Failed";
                     statusLabel.Foreground = (Brush)FindResource("FailBrush");
                 }
+                else if (status == "WARNING")
+                {
+                    badge.Background = (Brush)FindResource("WarnSoft");
+                    statusLabel.Text = "! Warning";
+                    statusLabel.Foreground = (Brush)FindResource("WarnBrush");
+                }
+                else if (status == "COULD NOT CHECK")
+                {
+                    badge.Background = (Brush)FindResource("NeutralSoft");
+                    statusLabel.Text = "? Could not check";
+                    statusLabel.Foreground = (Brush)FindResource("TextMuted");
+                }
                 else
                 {
                     badge.Background = (Brush)FindResource("WarnSoft");
@@ -389,8 +441,7 @@ namespace BBTech.LaptopTool.UI.Views
                 var outcome = host.Outcome;
                 if (outcome != null)
                 {
-                    string status = outcome.State.ToString().ToUpper();
-                    if (status == "NOTTESTED") status = "NOT TESTED";
+                    string status = TestText.Label(outcome.State);
 
                     // Save result immediately
                     DashboardGuard.TrySave(this, () => _mgr.RecordDepartmentTest(def.Kind.ToString(), def.Title, status, "Hardware", outcome.Notes));
@@ -431,6 +482,11 @@ namespace BBTech.LaptopTool.UI.Views
             if (missing.Count > 0)
             {
                 string names = string.Join(", ", missing.Select(id => Enum.TryParse(id, out HardwareTest k) ? TestText.Name(k) : id));
+                if (!BBTech.Core.Records.RemoteSettings.Bool(RemoteConfig(), BBTech.Core.Records.RemoteSettings.AllowIncompleteSave))
+                {
+                    Dialogs.Info(owner, "Save inspection", "Not run yet: " + names + ".\nThis USB's configuration requires every default test before saving.");
+                    return;
+                }
                 if (Dialogs.Choice(owner, "Save inspection", "Some default tests were not run",
                         "Not run: " + names + ".\nThe inspection will be saved as INCOMPLETE.", "Save as incomplete", "Cancel") != 0) return;
             }

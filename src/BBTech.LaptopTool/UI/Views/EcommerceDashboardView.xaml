@@ -9,7 +9,7 @@
         </Grid.RowDefinitions>
 
         <!-- E-Commerce Header Badge -->
-        <Border Grid.Row="0" Background="White" BorderBrush="{StaticResource CardBorder}" BorderThickness="0,0,0,1" Padding="20,12">
+        <Border Grid.Row="0" Background="{StaticResource CardBackground}" BorderBrush="{StaticResource CardBorder}" BorderThickness="0,0,0,1" Padding="20,12">
             <DockPanel>
                 <Border DockPanel.Dock="Left" Background="{StaticResource NeutralSoft}" CornerRadius="4" Padding="7,2" Margin="0,0,12,0" VerticalAlignment="Center">
                     <TextBlock Text="E-COMMERCE" Foreground="{StaticResource TextMuted}" FontSize="10" FontWeight="Bold" />

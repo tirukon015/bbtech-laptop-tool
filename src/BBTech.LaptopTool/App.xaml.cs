@@ -55,6 +55,11 @@ namespace BBTech.LaptopTool
                 AppLog.Info("Application running as standard user. Full hardware diagnostics can be elevated via header button.");
             }
 
+            // Theme before any window exists, so every view picks it up.
+            string theme = ThemeManager.System;
+            try { theme = SettingsService.Store.Settings.UiTheme ?? ThemeManager.System; } catch (Exception ex) { AppLog.Warn("Theme setting unreadable", ex); }
+            ThemeManager.Apply(this, theme);
+
             // Only the UI is loaded here: no scans, no hardware access, no tool extraction.
             new MainWindow().Show();
 
@@ -65,6 +70,14 @@ namespace BBTech.LaptopTool
                 AppLog.Info(await MasterDataService.RefreshAsync(null));
                 UsbSyncService.TriggerInBackground(null);
             });
+
+            // Keep backing up while the app runs, at the interval the Hub configured (default 15 minutes).
+            long minutes = 15;
+            try { minutes = BBTech.Core.Records.RemoteSettings.Int(PlatformRecordService.Store.ReadConfig()?.Settings, BBTech.Core.Records.RemoteSettings.SyncIntervalMinutes); }
+            catch (Exception ex) { AppLog.Warn("Sync interval unreadable; using 15 minutes", ex); }
+            var syncTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(Math.Max(5, minutes)) };
+            syncTimer.Tick += (s, a) => PlatformRecordService.TriggerSyncInBackground();
+            syncTimer.Start();
         }
 
         private void OnUiException(object sender, DispatcherUnhandledExceptionEventArgs e)

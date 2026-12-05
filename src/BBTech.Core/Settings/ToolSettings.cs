@@ -173,8 +173,11 @@ namespace BBTech.Core.Settings
         [DataMember] public string ItmsBaseUrl { get; set; }
         /// <summary>Obsolete: written by versions before 2.0; cleared on load. Never use.</summary>
         [DataMember] public string ItmsApiKey { get; set; }
-        /// <summary>Central BBTech API (sync, master data). Separate from ITMS. Empty = sync disabled.</summary>
+        /// <summary>bbtech Inspection Hub address (sync, backup, master data). Separate from ITMS. Empty = sync disabled.</summary>
         [DataMember] public string BbtechApiBaseUrl { get; set; }
+
+        /// <summary>Desktop theme: System (follow Windows), Light or Dark. Applied at the next start.</summary>
+        [DataMember] public string UiTheme { get; set; }
         [DataMember] public string BbtechApiKey { get; set; }
     }
 

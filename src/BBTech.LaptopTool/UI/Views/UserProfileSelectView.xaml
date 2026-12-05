@@ -6,7 +6,7 @@
             <Setter Property="FontSize" Value="14" />
             <Setter Property="MinHeight" Value="46" />
             <Setter Property="Padding" Value="12,10" />
-            <Setter Property="Background" Value="White" />
+            <Setter Property="Background" Value="{StaticResource CardBackground}" />
             <Setter Property="BorderBrush" Value="{StaticResource CardBorder}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="VerticalContentAlignment" Value="Center" />

@@ -24,6 +24,9 @@ namespace BBTech.LaptopTool.UI.Tests
         /// <summary>Why PASS is not allowed (a measured result the technician cannot override), or null.</summary>
         public virtual string PassBlockedReason => null;
 
+        /// <summary>Why <paramref name="state"/> may not be recorded (a measured test whose result is known), or null.</summary>
+        public virtual string BlockedReason(TestState state) => state == TestState.Pass ? PassBlockedReason : null;
+
         public virtual void Attach(TestHostWindow host) { Host = host; }
         public virtual void Detach() { }
 

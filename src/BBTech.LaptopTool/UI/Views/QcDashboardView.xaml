@@ -3,7 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <UserControl.Resources>
         <Style x:Key="QcCardBorder" TargetType="Border">
-            <Setter Property="Background" Value="White" />
+            <Setter Property="Background" Value="{StaticResource CardBackground}" />
             <Setter Property="BorderBrush" Value="{StaticResource CardBorder}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="CornerRadius" Value="8" />
@@ -55,7 +55,7 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <Border Width="34" Height="34" CornerRadius="6" Background="White" Margin="0,0,12,0" VerticalAlignment="Center" BorderBrush="{StaticResource CardBorder}" BorderThickness="1">
+                            <Border Width="34" Height="34" CornerRadius="6" Background="{StaticResource CardBackground}" Margin="0,0,12,0" VerticalAlignment="Center" BorderBrush="{StaticResource CardBorder}" BorderThickness="1">
                                 <TextBlock x:Name="HwHandoffIcon" FontFamily="{StaticResource IconFont}" Text="&#xE73E;" FontSize="16" Foreground="{StaticResource PassBrush}"
                                            HorizontalAlignment="Center" VerticalAlignment="Center" />
                             </Border>
@@ -68,7 +68,7 @@
                         </Grid>
 
                         <!-- Expandable Hardware Results Breakdown -->
-                        <Border x:Name="HwResultsPanel" Visibility="Collapsed" Background="White" CornerRadius="6" Padding="14,10" Margin="0,10,0,0" BorderBrush="{StaticResource CardBorder}" BorderThickness="1">
+                        <Border x:Name="HwResultsPanel" Visibility="Collapsed" Background="{StaticResource CardBackground}" CornerRadius="6" Padding="14,10" Margin="0,10,0,0" BorderBrush="{StaticResource CardBorder}" BorderThickness="1">
                             <StackPanel x:Name="HwResultsList" />
                         </Border>
                     </StackPanel>

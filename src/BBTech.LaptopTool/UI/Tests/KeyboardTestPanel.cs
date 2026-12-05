@@ -259,7 +259,7 @@ namespace BBTech.LaptopTool.UI.Tests
             var tb = (TextBlock)b.Child;
             if (_down.Contains(id)) { b.Background = Res("Brand"); b.BorderBrush = Res("BrandDark"); tb.Foreground = Brushes.White; }
             else if (_tested.Contains(id)) { b.Background = Res("PassBrush"); b.BorderBrush = Res("PassBrush"); tb.Foreground = Brushes.White; }
-            else { b.Background = Brushes.White; b.BorderBrush = Res("CardBorder"); tb.Foreground = Res("TextPrimary"); }
+            else { b.Background = Res("CardBackground"); b.BorderBrush = Res("CardBorder"); tb.Foreground = Res("TextPrimary"); }
         }
 
         private void UpdateCounter()

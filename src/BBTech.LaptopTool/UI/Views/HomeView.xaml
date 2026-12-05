@@ -47,7 +47,7 @@
             <Setter Property="Width" Value="182" />
             <Setter Property="Height" Value="46" />
             <Setter Property="Margin" Value="6,0" />
-            <Setter Property="Background" Value="White" />
+            <Setter Property="Background" Value="{StaticResource CardBackground}" />
             <Setter Property="BorderBrush" Value="{StaticResource CardBorder}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="Template">
@@ -112,7 +112,7 @@
         </Viewbox>
 
         <!-- Clean Footer -->
-        <Border Grid.Row="1" BorderBrush="{StaticResource CardBorder}" BorderThickness="0,1,0,0" Background="White" Padding="20,10">
+        <Border Grid.Row="1" BorderBrush="{StaticResource CardBorder}" BorderThickness="0,1,0,0" Background="{StaticResource CardBackground}" Padding="20,10">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />

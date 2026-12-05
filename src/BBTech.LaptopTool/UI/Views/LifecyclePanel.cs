@@ -156,7 +156,7 @@ namespace BBTech.LaptopTool.UI.Views
             var sp = new StackPanel { Orientation = Orientation.Horizontal };
             sp.Children.Add(new Border
             {
-                Width = 38, Height = 38, CornerRadius = new CornerRadius(8), Background = Brushes.White, BorderBrush = Res(tone + "Brush"), BorderThickness = new Thickness(1.5), Margin = new Thickness(0, 0, 10, 0),
+                Width = 38, Height = 38, CornerRadius = new CornerRadius(8), Background = Res("CardBackground"), BorderBrush = Res(tone + "Brush"), BorderThickness = new Thickness(1.5), Margin = new Thickness(0, 0, 10, 0),
                 Child = new TextBlock { Text = glyph, FontFamily = Icons, FontSize = 17, Foreground = Res(tone + "Brush"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
             });
             var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };

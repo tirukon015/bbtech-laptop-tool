@@ -16,7 +16,7 @@ namespace BBTech.LaptopTool.UI.Tests
 
     /// <summary>
     /// Common frame for every hardware test: title, instructions, the test panel, and the
-    /// PASS / FAIL / SKIP decision. The operator always makes the final decision; panels can
+    /// PASS / WARNING / FAIL / COULD NOT CHECK / SKIP decision. The operator always makes the final decision; panels can
     /// only show a suggestion based on what they measured.
     /// </summary>
     public partial class TestHostWindow : Window
@@ -77,8 +77,8 @@ namespace BBTech.LaptopTool.UI.Tests
 
         private void Finish(TestState state)
         {
-            string blocked = state == TestState.Pass ? _panel.PassBlockedReason : null;
-            if (blocked != null) { Dialogs.Info(this, "PASS not possible", blocked); return; }
+            string blocked = _panel.BlockedReason(state);
+            if (blocked != null) { Dialogs.Info(this, TestText.Label(state) + " not possible", blocked); return; }
             string notes = _panel.Notes ?? "";
             string comment = CommentBox.Text.Trim();
             if (comment.Length > 0) notes = notes.Length > 0 ? notes + "; " + comment : comment;
@@ -89,6 +89,8 @@ namespace BBTech.LaptopTool.UI.Tests
         private void Pass_Click(object sender, RoutedEventArgs e) => Finish(TestState.Pass);
         private void Fail_Click(object sender, RoutedEventArgs e) => Finish(TestState.Fail);
         private void Skip_Click(object sender, RoutedEventArgs e) => Finish(TestState.Skipped);
+        private void Warning_Click(object sender, RoutedEventArgs e) => Finish(TestState.Warning);
+        private void CouldNotCheck_Click(object sender, RoutedEventArgs e) => Finish(TestState.CouldNotCheck);
         private void Cancel_Click(object sender, RoutedEventArgs e) => Close();
     }
 }

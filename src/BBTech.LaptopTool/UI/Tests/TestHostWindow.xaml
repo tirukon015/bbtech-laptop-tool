@@ -12,7 +12,7 @@
         </Grid.RowDefinitions>
 
         <!-- Header -->
-        <Border Background="White" BorderBrush="{StaticResource CardBorder}" BorderThickness="0,0,0,1" Padding="24,14">
+        <Border Background="{StaticResource CardBackground}" BorderBrush="{StaticResource CardBorder}" BorderThickness="0,0,0,1" Padding="24,14">
             <StackPanel>
                 <TextBlock x:Name="TitleText" FontSize="20" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" />
                 <TextBlock x:Name="InstructionsText" Style="{StaticResource Muted}" FontSize="13" Margin="0,4,0,0" />
@@ -23,7 +23,7 @@
         <ContentControl x:Name="PanelHost" Grid.Row="1" Margin="20,14" Focusable="False" />
 
         <!-- Bottom Decision Strip -->
-        <Border Grid.Row="2" Background="White" BorderBrush="{StaticResource CardBorder}" BorderThickness="0,1,0,0" Padding="24,12">
+        <Border Grid.Row="2" Background="{StaticResource CardBackground}" BorderBrush="{StaticResource CardBorder}" BorderThickness="0,1,0,0" Padding="24,12">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
@@ -41,7 +41,11 @@
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button Style="{StaticResource LinkButton}" Content="Close" Click="Cancel_Click" Margin="0,0,12,0" AutomationProperties.Name="Close without result" FontSize="12" />
-                    <Button Style="{StaticResource BaseButton}" Content="SKIP" Click="Skip_Click" Margin="0,0,10,0" MinWidth="90" Height="42" FontSize="13" />
+                    <Button Style="{StaticResource BaseButton}" Content="SKIP" Click="Skip_Click" Margin="0,0,10,0" MinWidth="70" Height="42" FontSize="13" />
+                    <Button Style="{StaticResource BaseButton}" Content="COULD NOT CHECK" Click="CouldNotCheck_Click" Margin="0,0,10,0" MinWidth="120" Height="42" FontSize="12"
+                            ToolTip="The test was attempted but the value could not be measured. This is not a pass and not a failure." />
+                    <Button Style="{StaticResource BaseButton}" Content="WARNING" Click="Warning_Click" Margin="0,0,10,0" MinWidth="100" Height="42" FontSize="13" FontWeight="SemiBold"
+                            Foreground="{StaticResource WarnBrush}" ToolTip="Works, with a condition the next person should know about (say what in the comment)." />
                     <Button Style="{StaticResource FailButton}" Content="FAIL" Click="Fail_Click" Margin="0,0,10,0" MinWidth="130" Height="42" FontSize="14" FontWeight="Bold" />
                     <Button Style="{StaticResource PassButton}" Content="PASS" Click="Pass_Click" MinWidth="130" Height="42" FontSize="14" FontWeight="Bold" />
                 </StackPanel>
