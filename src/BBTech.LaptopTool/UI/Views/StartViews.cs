@@ -306,6 +306,12 @@ namespace BBTech.LaptopTool.UI.Views
             }
         }
 
+        /// <summary>What the Finish dialog says when no name is listed.</summary>
+        public static string FinishEmptyText(int employeesInDirectory, string search) =>
+            employeesInDirectory == 0
+                ? "No employees have been received from the bbtech Inspection Hub yet. An administrator registers employees on the Hub's Employees page; they appear here after the next automatic sync."
+                : "Nobody matches \"" + search + "\". Check the spelling, or clear the search to see all " + employeesInDirectory + " employee(s). Employees are registered in the bbtech Inspection Hub, not here.";
+
         private static DirectoryEmployee Pick(Window owner, StaffDirectory dir, DirectoryDepartment dept)
         {
             var w = new Window
@@ -330,12 +336,21 @@ namespace BBTech.LaptopTool.UI.Views
             DockPanel.SetDock(buttons, Dock.Bottom);
             root.Children.Add(buttons);
             var list = new ListBox { FontSize = 15 };
-            root.Children.Add(list);
+            // Shown instead of an empty list: says why nobody is listed and what to do.
+            var empty = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(14), FontSize = 14, Foreground = Ui.Res("TextMuted"), Visibility = Visibility.Collapsed };
+            var listArea = new Grid();
+            listArea.Children.Add(list);
+            listArea.Children.Add(empty);
+            root.Children.Add(listArea);
+            var everyone = dir.ForFinish(dept.Code).ToList();
             void Fill()
             {
                 list.Items.Clear();
                 string q = search.Text.Trim();
-                foreach (var e in dir.ForFinish(dept.Code).Where(e => q.Length == 0 || e.Name.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0 || e.EmployeeId.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0))
+                var shown = everyone.Where(e => q.Length == 0 || e.Name.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0 || e.EmployeeId.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
+                empty.Text = FinishEmptyText(everyone.Count, q);
+                empty.Visibility = shown.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+                foreach (var e in shown)
                 {
                     var row = new StackPanel { Margin = new Thickness(4, 6, 4, 6) };
                     row.Children.Add(new TextBlock { Text = e.Name, FontWeight = FontWeights.SemiBold });

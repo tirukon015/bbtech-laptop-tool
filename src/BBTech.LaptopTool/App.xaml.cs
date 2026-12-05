@@ -83,31 +83,16 @@ namespace BBTech.LaptopTool
             };
             System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += (s, a) => PlatformRecordService.TriggerSyncInBackground();
 
-            // Whether the Hub offers a newer version (shown as an indicator; installing stays an administrator action).
-            var updateTimer = new DispatcherTimer { Interval = TimeSpan.FromHours(1) };
-            EventHandler checkUpdate = (s, a) => System.Threading.Tasks.Task.Run(async () =>
-            {
-                try
-                {
-                    var c = PlatformRecordService.CreateClient();
-                    if (!c.IsConfigured || PlatformRecordService.Activation?.MayWork != true) return;
-                    PlatformRecordService.SetUpdateAvailable(await c.CheckForUpdateAsync(AppPaths.Version) != null);
-                }
-                catch (Exception ex) { AppLog.Warn("Update check failed: " + ex.Message); }
-            });
-            updateTimer.Tick += checkUpdate;
-            updateTimer.Start();
-            var firstUpdateCheck = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
-            firstUpdateCheck.Tick += (s, a) => { firstUpdateCheck.Stop(); checkUpdate(s, a); };
-            firstUpdateCheck.Start();
-
-            // Keep backing up while the app runs, at the interval the Hub configured (default 15 minutes).
-            long minutes = 15;
+            // Automatic synchronisation (no Sync page needed): at start-up (the activation check above runs the first full pass),
+            // after every saved inspection, when the network returns, and every 15 minutes (or the Hub's interval). Each pass also
+            // checks the update metadata; installing stays a separate, verified step and is refused during an inspection.
+            long? minutes = null;
             try { minutes = BBTech.Core.Records.RemoteSettings.Int(PlatformRecordService.Store.ReadConfig()?.Settings, BBTech.Core.Records.RemoteSettings.SyncIntervalMinutes); }
             catch (Exception ex) { AppLog.Warn("Sync interval unreadable; using 15 minutes", ex); }
-            var syncTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(Math.Max(5, minutes)) };
+            var syncTimer = new DispatcherTimer { Interval = BBTech.Core.Records.AutoSync.Interval(minutes) };
             syncTimer.Tick += (s, a) => PlatformRecordService.TriggerSyncInBackground();
             syncTimer.Start();
+            AppLog.Info("Automatic sync every " + syncTimer.Interval.TotalMinutes + " minutes, after each saved inspection and when the network returns.");
         }
 
         private void OnUiException(object sender, DispatcherUnhandledExceptionEventArgs e)

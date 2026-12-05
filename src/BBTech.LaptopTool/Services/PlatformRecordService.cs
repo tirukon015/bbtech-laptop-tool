@@ -126,7 +126,8 @@ namespace BBTech.LaptopTool.Services
                     BackedUp = all.Count(x => x.Status.Backup == BackupState.Verified),
                     UsbProblem = Activation != null && (Activation.State == ActivationState.UsbBlocked || Activation.State == ActivationState.UsbHeld),
                     LastSyncUtc = r?.Heartbeat != null ? DateTime.UtcNow : Status.LastSyncUtc,
-                    UpdateAvailable = Status.UpdateAvailable,
+                    UpdateAvailable = r?.UpdateChecked == true ? r.UpdateOffered != null : Status.UpdateAvailable,
+                    UpdateVersion = r?.UpdateChecked == true ? r.UpdateOffered?.Version ?? "" : Status.UpdateVersion,
                     Message = Activation?.Message ?? "",
                     Uploading = false,
                 };
@@ -144,6 +145,9 @@ namespace BBTech.LaptopTool.Services
             Status = st;
             try { StatusChanged?.Invoke(st); } catch { }
         }
+
+        /// <summary>The newer version the Hub offered at the last check (null when none). Installing it stays a separate, verified step.</summary>
+        public static BBTech.Core.Records.ReleaseInfo UpdateOffer { get; private set; }
 
         /// <summary>Remembers that the Hub offers a newer version (from the Updates check).</summary>
         public static void SetUpdateAvailable(bool available)
@@ -259,7 +263,8 @@ namespace BBTech.LaptopTool.Services
             {
                 var client = CreateClient();
                 PublishUploading();
-                var result = await client.SyncAsync(Store, AppPaths.Version, runCleanup: OnUsb, ct: ct).ConfigureAwait(false);
+                var result = await client.SyncAsync(Store, AppPaths.Version, runCleanup: OnUsb, ct: ct, checkUpdates: true).ConfigureAwait(false);
+                if (result.UpdateChecked) { UpdateOffer = result.UpdateOffered; if (result.UpdateOffered != null) AppLog.Info("The Hub offers version " + result.UpdateOffered.Version + " (install from USB & Sync → Updates; never during an inspection)."); }
                 ApplyActivation(result);
                 // Test definitions are fetched, verified and stored by the sync pass itself (UsbRecordStore).
                 if (result.TestDefinitionsApplied != null) AppLog.Info("Test configuration updated to version " + result.TestDefinitionsApplied.Version + ".");

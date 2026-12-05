@@ -16,6 +16,7 @@ namespace BBTech.LaptopTool.Services
         public int BackupPending { get; set; }
         public int BackedUp { get; set; }
         public bool UpdateAvailable { get; set; }
+        public string UpdateVersion { get; set; } = "";
         public bool UsbProblem { get; set; }
         public DateTime? LastSyncUtc { get; set; }
         public string Message { get; set; } = "";

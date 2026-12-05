@@ -38,6 +38,10 @@ namespace BBTech.Core.Records
         public string RefusalCode { get; set; }
         public bool ComputerNotActivated => RefusalCode == "COMPUTER_NOT_ACTIVATED" || RefusalCode == "COMPUTER_REVOKED" || RefusalCode == "COMPUTER_ID_REQUIRED";
         public bool Success => Reachable && Failed == 0 && !UsbBlocked && Errors.Count == 0;
+        /// <summary>The update metadata was checked in this pass (only when the pass reached the Hub and the caller asked).</summary>
+        public bool UpdateChecked { get; set; }
+        /// <summary>The newer approved version the Hub offers (or a rollback), or null. Never installed by the sync pass.</summary>
+        public ReleaseInfo UpdateOffered { get; set; }
     }
 
     public sealed class EnrollmentResult
@@ -463,7 +467,13 @@ namespace BBTech.Core.Records
         /// report local events, refresh ITMS progress, then apply the retention policy the server sent.
         /// Safe to repeat at any time; an interrupted pass loses nothing.
         /// </summary>
-        public async Task<SyncPassResult> SyncAsync(UsbRecordStore store, string appVersion, bool runCleanup = true, CancellationToken ct = default(CancellationToken))
+        /// <summary>
+        /// One complete synchronisation pass, in order: authorization (heartbeat), configuration, employees and departments,
+        /// General Testing and checklists (test definitions), Wi-Fi, upload of every record due (each confirmed only by a
+        /// matching receipt), events, ITMS status, retention cleanup and, when <paramref name="checkUpdates"/> is set, the
+        /// update metadata. Offline, it stops at the first step: cached data and queued records stay as they are.
+        /// </summary>
+        public async Task<SyncPassResult> SyncAsync(UsbRecordStore store, string appVersion, bool runCleanup = true, CancellationToken ct = default(CancellationToken), bool checkUpdates = false)
         {
             var result = new SyncPassResult();
             if (!IsConfigured) { result.Errors.Add("The bbtech Inspection Hub is not configured on this USB."); return result; }
@@ -548,6 +558,12 @@ namespace BBTech.Core.Records
                 {
                     int n = await ReportEventsAsync(store, cleaned, ct).ConfigureAwait(false);
                     if (n > 0) result.EventsReported += n;
+                }
+                if (checkUpdates)
+                {
+                    // Not fatal: a failed check leaves everything else in this pass valid.
+                    try { result.UpdateOffered = await CheckForUpdateAsync(appVersion, "stable", ct).ConfigureAwait(false); result.UpdateChecked = true; }
+                    catch (Exception ex) when (ex is SyncRefusedException || ex is HttpRequestException || ex is TaskCanceledException) { }
                 }
             }
             catch (SyncRefusedException ex)

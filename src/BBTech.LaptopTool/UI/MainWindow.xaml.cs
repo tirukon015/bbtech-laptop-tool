@@ -151,13 +151,15 @@ namespace BBTech.LaptopTool.UI
             Chip(st.UsbRecognized ? "USB " + st.RegistrationId : "USB not recognized", st.UsbRecognized ? "PassBrush" : "WarnBrush",
                 st.UsbRecognized ? "This BBTECH USB is registered." : "The app is not running from a registered BBTECH USB.");
             Chip(st.Internet ? "Internet" : "No internet", st.Internet ? "PassBrush" : "WarnBrush", st.Internet ? "A network is available." : "No network connection.");
-            Chip(st.HubConnected ? "Hub connected" : "Hub not connected", st.HubConnected ? "PassBrush" : "WarnBrush",
-                st.LastSyncUtc.HasValue ? "Last confirmed " + st.LastSyncUtc.Value.ToLocalTime().ToString("HH:mm") : "Not reached yet in this session.");
+            Chip(BBTech.Core.Records.AutoSync.Describe(st.HubConnected, st.Internet, st.LastSyncUtc, 0, DateTime.UtcNow), st.HubConnected ? "PassBrush" : "WarnBrush",
+                st.HubConnected ? "Synchronised automatically with the bbtech Inspection Hub (at start, after each saved inspection, when the network returns and every 15 minutes)."
+                                : "Inspections stay saved on the USB and are backed up automatically when the Hub can be reached.");
             if (st.HubConnected) Chip(st.ConfigUpToDate ? "Config up to date" : "Config updating", st.ConfigUpToDate ? "PassBrush" : "WarnBrush", "Configuration and employee list from the Hub.");
             if (st.Uploading) Chip("Backing up…", "WarnBrush", "Uploading inspections to the bbtech Inspection Hub.");
             else if (st.BackupPending > 0) Chip("Backup pending: " + st.BackupPending, "WarnBrush", st.BackupPending + " inspection(s) are saved on the USB and not yet confirmed by the Hub.");
             else if (st.BackedUp > 0) Chip("Backup completed", "PassBrush", "Every inspection on this USB has a verified receipt from the Hub.");
-            if (st.UpdateAvailable) Chip("Update available", "WarnBrush", "Open USB & Sync → Updates.");
+            if (st.UpdateAvailable) Chip(string.IsNullOrEmpty(st.UpdateVersion) ? "Update available" : "Update " + st.UpdateVersion + " available", "WarnBrush",
+                "A newer approved version is on the Hub. Install it from USB & Sync → Updates when no inspection is open (checked by SHA-256).");
         }
 
         public void StartTestingWorkflow()
