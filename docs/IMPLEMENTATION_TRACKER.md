@@ -102,6 +102,7 @@ Software/QC tests with versions; department mismatch record; light theme.
 | 8 | Formatting and recovery | Implemented and tested (end-to-end test with two USBs): pre-format check listing local-only records, recovery by enrollment code with hash-checked restore, events on the Hub. Not tested with a physical USB (H7). |
 | 9 | Remote management and updates | Implemented and tested: versioned configuration (all / department / USB), hash-checked on the USB; releases with Hub-computed SHA-256, withdraw/rollback, verified download, install with undo. |
 | 10 | Security, testing, deployment | Done: tests, secrets scan, deployed to https://inspection.neksdev.tech on 2026-12-05 with backups. |
+| 11 | Hub-only registration, activation, department start, attribution at Finish (platform 1.8) | Implemented and tested: migration 011, computer activation and approval, USB identity hold, staff directory, Departments/Employees/Activations pages, PIN reset codes; desktop activation screen, department-only start, Finish Inspection picker with mismatch override, status indicators, automatic sync on network change, upload states, PIN lockout persistence. Not tested with physical sticks (H7) or by a person on screen (K13). |
 
 ## Migration and data-loss risks
 
@@ -131,7 +132,9 @@ Software/QC tests with versions; department mismatch record; light theme.
 | 2026-12-05 | ce3b22b | Deployment package prepared for `inspection.neksdev.tech` (not applied): systemd unit, Nginx site, tunnel snippet, env example, publish script. |
 | 2026-12-05 | 2a7a7db | Hub operations: remote configuration, releases and updates, USB events, analytics and admin pages (migration 010). |
 | 2026-12-05 | c5e72ad, 1f00994 | Desktop card grid and themes, WARNING / COULD NOT CHECK, USB & Sync screen (status, format check, recovery, updates), 18-step end-to-end test. |
-| 2026-12-05 | (this commit) | Local test setup, backup/restore/health-check scripts, contract and platform docs. |
+| 2026-12-05 | bd89e0a | Local test setup, backup/restore/health-check scripts, contract and platform docs. |
+| 2026-12-05 | 2bd1731 | Hub: departments, employee directory, computer activation, USB identity hold, PIN reset codes (migration 011). |
+| 2026-12-05 | 46d1ccc | Desktop: activation gate, department-only start, performer chosen at Finish Inspection, status indicators, PIN hardening. |
 
 ### Remaining work, in order
 
@@ -150,3 +153,4 @@ Software/QC tests with versions; department mismatch record; light theme.
 | 008 | `require_handover_order = false`; Screen Colour test definition | Adds settings rows; changes the default to independent modes |
 | 009 | USB enrollment codes (hash only) and failure log | Additive |
 | 010 | Hub operations: USB sync log, remote configurations (versioned), app releases | Additive |
+| 011 | Departments (workflow, active), installations, USB hardware evidence and hold, PIN reset codes, performer department and override, activation settings | Additive; Delivery department made inactive |

@@ -16,3 +16,7 @@ See `docs/IMPLEMENTATION_TRACKER.md`, section "Implemented but defective", for t
 | K10 | The Hub's foreign-Host refusal applies in the Production configuration only; a Development run accepts any Host (`healthcheck.sh` reports this check as failed locally). | 2026-12-05 | By design |
 | K11 | Windows PowerShell 5.1 adds a byte-order mark when piping text to a program; the CLI now ignores it when reading a dashboard password. | 2026-12-05 | Fixed |
 | K12 | The dark and light themes were checked by starting the app and reading its log; the screens have not been reviewed visually by a person. | 2026-12-05 | Open: owner review |
+| K13 | The activation screen, department start, Finish Inspection picker and status bar were checked by unit/integration tests and by starting the EXE and reading its log; a person has not yet clicked through them on screen. | 2026-12-05 | Open: owner review |
+| K14 | Existing USBs updated to 1.8 register the computer they run on at their first connection; with approval required (default) each needs one approval in Hub → Activations. | 2026-12-05 | By design (D25); switch approval off for the changeover if preferred |
+| K15 | Some USB bridges report no hardware serial or the same serial for different sticks; then only the volume serial distinguishes sticks, and a false hold is released by an administrator. | 2026-12-05 | Known limit (D26) |
+| K16 | Revocation reaches an offline USB only at its next connection; until then it works for the remaining offline allowance. | 2026-12-05 | By design (D27) |

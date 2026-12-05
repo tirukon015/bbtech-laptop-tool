@@ -1,34 +1,45 @@
-# Operator Management
+# Employees and departments
 
-Source: `BBTech.Core/Settings/ToolSettings.cs` (`OperatorRecord`, `OperatorSession`, `SettingsStore`),
-`BBTech.Core/Security/ResultAuthorization.cs`, `UI/Views/UserProfileSelectView.xaml.cs`, server `users*` tables.
+Since platform 1.8 every employee, department and department assignment is registered **only by an administrator
+in the bbtech Inspection Hub**. The desktop app never creates, edits or asks employees to register.
 
-## Model
+Source: Hub `HubActivation.cs` (`StaffDirectoryStore`), pages **Departments** and **Employees**; Core
+`Records/StaffDirectory.cs` (`StaffDirectory`, `FinishAttribution`); desktop `UI/Views/StartViews.cs`.
+
+## Departments (Hub → Departments)
 
 | Field | Notes |
 |---|---|
-| OperatorId | Stable id (same on the USB and the server) |
-| Name | Unique among active operators |
-| Role | Technician, QC Inspector, E-Commerce Specialist, Admin, Admin / Co-Founder, Super Admin |
-| Departments[] | Hardware, Software, QC, E-Commerce (several allowed; separate from the role) |
-| Permissions[] | `hardware.test`, `software.test`, `software.install`, `software.activation.check`, `software.activation.execute`, `qc.inspect`, `qc.approve`, `records.delete`, `users.manage`, ... (`ALL` for admins) |
-| Active | Inactive operators cannot be selected; their history stays |
+| Code | Fixed once created (records refer to it) |
+| Name | Shown on "Choose your department" |
+| Workflow | HARDWARE, SOFTWARE, QC or ECOMMERCE: the screens the department opens |
+| Order, Active | Inactive departments are not offered; history keeps them |
 
-With a bbtech Inspection Hub, the server's list is authoritative and replaces the USB list at every configuration refresh
-(`ApplyServerOperators`). Without a server, admins manage the list in Settings → Team Profiles.
+"Delivery" from older versions was a lifecycle stage, not a department; migration 011 makes it inactive.
 
-## Session (1 hour)
+## Employees (Hub → Employees)
 
-- Selecting a name creates a session valid for **1 hour** (`OperatorSession`, capped at 1 hour, expires if the clock
-  moves back). It is kept in the encrypted settings on the USB and in a **signed** workstation file; a forged or
-  edited file is ignored.
-- Selecting another name replaces the session immediately. Deactivating an operator ends their session.
-- Normal technicians: no PIN, no repeated login, no repeated department choice. Admin profiles: admin PIN.
-- Every selection is audited (`OPERATOR_SELECTED`, `SESSION_STARTED`).
+Employee id (fixed), name, role, status and one or more departments (checkboxes). **Disable** removes the employee
+from new inspections at the USB's next sync; inspections already made keep the sealed name. Every change is audited.
 
-## Authorization (fail-closed)
+## Delivery to the USB
 
-Every result write goes through `ResultAuthorization` in the service layer (and again on the server):
-no operator, an inactive operator or a department the operator may not use is refused; the final QC decision needs
-`qc.approve`; deleting needs `records.delete` and never applies to a final QC decision. Results store the operator's
-id and a name snapshot, so renaming never rewrites history.
+The Hub publishes active departments and active employees as one document (`bbtech-staff-directory/1`) with its
+SHA-256. Each heartbeat returns the hash; the USB downloads `/v2/directory` only when it changed and accepts it only
+if the hash matches. A copy that does not match is refused (`DIRECTORY_REJECTED` reported to the Hub) and the
+previous list stays in use.
+
+## Session and attribution
+
+- Start: the app asks only for the department. The session stands for the department (id `dept:<code>`) with its
+  workflow's permissions and no administrator rights; it lasts at most 12 hours and ends after each saved inspection.
+- Finish Inspection: "Who performed this inspection?" from the directory. If the employee is not registered in the
+  inspection department: **Go Back** / **Proceed Anyway**; proceeding is the acknowledged override.
+- The sealed record's `operator` section stores separately: `department` + `department_code` (the inspection
+  department), `employee_id` + `name` (the performer), `expected_department` (the performer's registered
+  departments), `department_mismatch`, `mismatch_override`, `mismatch_reason`, `attributed_at`, and
+  `identity_assurance = selected_at_finish` (attribution, not authentication). Older records keep `self_selected`
+  and are unchanged.
+- The Hub stores `department` (inspection department, used for department analytics), `operator_name` /
+  `operator_employee_id` (performer, used for operator analytics), `performer_department`, `department_mismatch`
+  and `department_override`. Neither overwrites the other.

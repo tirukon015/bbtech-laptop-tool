@@ -8,7 +8,8 @@ All statements on this page were verified against `src/BBTech.Core/Storage`, `sr
 |---|---|---|
 | QC history (devices, inspections, results, sync bookkeeping, Wi-Fi provisioning state) | `C:\ProgramData\BBTech\LaptopTool\qc.journal` | TEST (first use); Wi-Fi provisioning |
 | Wrapped data key | `C:\ProgramData\BBTech\LaptopTool\qc.key` (+ `qc.key.bak`) | Same |
-| Operators, current operator, admin PIN hash, managed Wi-Fi networks | USB: `BBTech Data\config\settings.dat` (+ `.bak`) | Settings / operator selection |
+| Department session, last Hub confirmation (computer id hash, volume serial, time, offline days), admin PIN hash and lockout, managed Wi-Fi networks | USB: `BBTech Data\config\settings.dat` (+ `.bak`) | Start screen / Settings |
+| Departments and employees from the Hub (hash-checked) | USB: `BBTech Data\platform\staff-directory.json` | Received at sync |
 | Exported reports | USB: `BBTech Data\reports\`, `BBTech Data\exports\` | Only when Export is clicked |
 | Log | USB: `BBTech Data\logs\app.log` (rotated at 2 MB to `app.1.log`) | Always |
 

@@ -1,41 +1,51 @@
 # Admin Guide
 
-## Access
+## Activation (every new USB)
 
-- **Settings** (Home or sidebar) always asks for the **admin PIN** (4–12 digits; 5 wrong tries lock it for 60 s).
-  The PIN is created the first time Settings is opened on a fresh USB, so prepare every new USB yourself.
-- Picking an **admin profile** (Super Admin / Admin) on the name screen also asks for the PIN.
-- Technicians never need a PIN.
+1. Hub → **USB devices** → *Register a USB* (label, department) → open it → **Create enrollment code** (shown once,
+   15 minutes).
+2. On the computer that will use it: start the app → **Activate this USB** → Hub address + code → **Activate**.
+   The code is your authorization: this computer is activated with it.
+3. Create the USB's **admin PIN** when asked (only possible now, or later with a PIN reset code).
 
-## With the bbtech Inspection Hub (recommended)
+Using the USB on another computer shows **Waiting for administrator approval** with a computer reference
+(e.g. `CDC1-0B34`). Approve the computer with the same reference in Hub → **Activations**; **Revoke** (with a reason)
+stops a computer at its next connection.
 
-The server is the authority for users, permissions, test rules and approved software ([SERVER.md](SERVER.md)).
+Policies (Hub → Settings): `activation.require_computer_approval` (default true), `activation.max_computers_per_usb`
+(0 = no limit), `activation.offline_days` (default 7; 0 = must reach the Hub at every start),
+`updates.minimum_version`.
 
-1. Issue one key per USB: `POST /v1/admin/workstations` (or `create-workstation` on the server).
-   **Register who uses each USB** (`assign-operators <workstationId> <userId>...`). This is required for QC USBs:
-   QC decisions, returns and delivery decisions are refused from a USB on which the QC approver is not registered.
-2. On each USB: Settings → **bbtech Inspection Hub** → address (`https://…`) + key → **Save** → **Test connection** →
-   **Refresh configuration**.
-3. Manage users, departments, permissions, packages, laptop models and test definitions through the admin API.
-   Every change is audited and bumps the configuration version; USBs pick it up at the next start or refresh.
-4. Users the server does not know are deactivated on the USB (history keeps their names). Removing or deactivating a
-   user on the server ends their session on every USB at the next refresh.
+If the app's folder is copied to another stick, the Hub **holds** that USB (`USB_IDENTITY_CHANGED`) and refuses
+every call from it. The USB's page shows what changed; **Accept the stick now in use** only if the change is
+expected, otherwise mark the USB lost and enroll the real stick again.
 
-## Without a server (offline USB)
+## Departments and employees
 
-Settings → **Team Profiles** manages operators locally (name, role, departments, permissions). Data stays on the USB
-until a server is configured; nothing is lost.
+Only in the Hub (Departments, Employees). See [OPERATOR-MANAGEMENT.md](OPERATOR-MANAGEMENT.md). The desktop shows the
+received list read-only in Settings → *Departments & employees*.
+
+## Admin PIN (per USB)
+
+- Protects Settings, USB management, formatting preparation, recovery actions and update install/undo.
+- Stored only as a salted PBKDF2 hash in the USB's encrypted settings; never in plain text, never built into the EXE.
+- Wrong PINs lock it for 1 minute, then 5, 30 minutes, then 2 hours; the lockout survives a restart. Every failure,
+  lockout, change and reset is reported to the Hub (USB events).
+- Forgotten PIN: Hub → the USB's page → **Create PIN reset code** (30 minutes, once, for that USB only) → in the app
+  choose *Use a reset code* at the PIN prompt. The app needs internet to check it.
+- The PIN protects the app's admin functions on that USB. It does not protect against someone with full control of
+  Windows; the Hub login is a separate boundary.
 
 ## Approved software
 
 Only packages in the master configuration can be installed. A package needs a SHA-256 checksum **or** a trusted
 publisher (Authenticode, exact `O=`/`CN=` match), a plain `.exe`/`.msi` name, safe arguments and HTTPS downloads.
-The built-in default is Microsoft's online `OfficeSetup.exe` verified by publisher `Microsoft Corporation`.
-Put installers in `BBTech Data\installers\` on the USB (offline packages: the folder set in the package).
+Put installers in `BBTech Data\installers\` on the USB.
 
 ## Records
 
 - Admins (`records.delete`) can delete a wrong Hardware/Software/QC checklist record; it becomes a tombstone and
   the deletion is audited. **Final QC decisions can never be deleted.**
-- Settings → **Audit Logs** shows the local audit trail (hash-chained; edits and removals are detectable).
-- Settings → **bbtech Inspection Hub** shows records still waiting on the USB and any server rejection reasons.
+- Settings → **Audit Logs** shows the local audit trail (hash-chained).
+- USB & Sync shows each inspection's backup state: Pending, Uploading, Backup confirmed, Retry required, Integrity
+  failure, Server rejected. Only a verified Hub receipt counts as a backup.

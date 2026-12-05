@@ -50,30 +50,27 @@ powershell -ExecutionPolicy Bypass -File server\run-local.ps1 -Database bbtech_l
 * Check (Git Bash): `deploy/inspection-hub/healthcheck.sh http://localhost:5080` (the Host-filter line fails in
   Development by design, K10)
 
-## 4. Register a test USB
+## 4. Departments, employees and a test USB
 
-1. Dashboard → **USBs** → *Register a USB* (label, department). The Hub creates the next id, e.g. `BBT-USB-0001`.
-   No key is shown.
-2. On that USB's page → **Create enrollment code**. The 12-character code is shown once and expires in 15 minutes.
-3. Copy `BBTech Laptop Tool.exe` to the USB stick (or, for a simulation, any empty folder) and start it there.
-4. Choose an employee and department, then sidebar → **USB & Sync** → **Recovery** tab: address
-   `http://localhost:5080`, the code → **Enroll and restore**. (Plain `http://` is accepted only for this PC itself;
-   every other address must be `https://`.)
-5. The USB's page in the Hub now shows generation 2 and its first sync. A second code for the same USB gives it a
-   new credential and stops the old one.
+1. Dashboard → **Departments**: keep or add departments (e.g. `Laptop Service`, workflow HARDWARE).
+2. Dashboard → **Employees**: register test employees and tick their departments.
+3. Dashboard → **USB devices** → *Register a USB* (label, department) → its page → **Create enrollment code**
+   (shown once, 15 minutes).
+4. Copy `BBTech Laptop Tool.exe` to the USB stick (or, for a simulation, any empty folder) and start it. It opens
+   **Activate this USB**: address `http://localhost:5080` (plain `http://` only for this PC), the code → **Activate**,
+   then create the admin PIN. (For an existing enrolled folder: Dashboard → Activations → approve its computer.)
+5. The app shows **Choose your department** (from the Hub after the first sync).
 
-Use two folders (two USB ids) to see per-USB figures.
+## 5. Inspect, finish, sync
 
-## 5. Inspect, sync and see the results
-
-1. **Hardware** (sidebar): the six default cards, four per row; Advanced Testing below. Run tests, then
-   **Save inspection**. Results: Passed, Warning, Failed, Could not check, Not tested; missing tests → Incomplete.
-2. **QC Inspection / Software** is independent: no Hardware handover needed.
-3. **USB & Sync → Status & sync**: records, backed up (receipt verified), waiting, last backup → **Sync now**.
-4. Dashboard: **Overview** (total inspections and unique laptops separately, Kuala Lumpur calendar, Monday weeks),
-   **Analytics**, **Sync**, **USBs → the USB**, **ITMS** (relay is off: queued only, nothing sent).
-5. **USB & Sync → Before formatting** shows what would be lost; after "formatting" (empty the folder), enroll with
-   a new code to restore the history from the Hub.
+1. Choose a department, run tests, **Save inspection** (Hardware) or **QC PASS / FAIL**.
+2. **Who performed this inspection?** → choose an employee. Choose one from another department to see the
+   **Department mismatch** warning (Go Back / Proceed Anyway).
+3. The app returns to the department choice. The status bar shows the backup state; the Hub's Overview, Analytics
+   (department vs operator) and the USB's page show the inspection with its receipt.
+4. Activations: revoke the computer → the app shows "This computer was revoked" at its next sync; approve again to
+   continue. Copying the folder to another stick holds the USB (accept it on the USB's page).
+5. USB's page → **Create PIN reset code** → in the app, Settings → wrong PIN / *Use a reset code*.
 
 ## 6. What this does not test
 

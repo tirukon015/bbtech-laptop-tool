@@ -2,6 +2,39 @@
 
 All notable changes to BBTech Laptop Tool. Dates are in YYYY-MM-DD format.
 
+## [1.8.0] — 2026-12-05 — Hub-only registration, activation, attribution at Finish
+
+### Changed
+- **Start asks only for the department** ("Choose your department"). No employee name, ID, PIN, password or
+  registration at start; the session is the department with its workflow's permissions only.
+- **Finish Inspection asks "Who performed this inspection?"** from the employee list the administrator registered
+  in the bbtech Inspection Hub. A department mismatch offers Go Back / Proceed Anyway; proceeding is stored as an
+  acknowledged override. After saving, the app returns to department selection.
+- Records store the inspection department (id and name), the performer (id and name), the performer's registered
+  departments, the mismatch flag, the override and the attribution time (`identity_assurance = selected_at_finish`);
+  older records are unchanged. The Hub keeps department and operator analytics separate.
+- Employees and departments can no longer be created on the desktop; Settings shows the Hub's list read-only.
+  The operator selection screen and the unused test view were removed.
+
+### Added
+- Administrator-controlled activation: activation screen with a one-time code; every Hub call requires a computer
+  activated for that USB (approval in Hub → Activations, revocation, optional computer limit); offline allowance
+  per administrator policy for the confirmed computer and stick only; minimum app version.
+- Layered identity: hashed computer id (SMBIOS UUID, board serial, MachineGuid); USB evidence (manufacturer,
+  product, hardware and volume serials); a credential used from a different stick is held until an administrator
+  accepts it, so copying the app to another stick does not carry its authorization.
+- Hub: Departments page (workflow per department), Employees edit / disable / department checkboxes, Activations
+  page, per-USB computers, hardware evidence, identity hold and admin PIN reset codes; migration 011.
+- Status bar: Activated, USB recognized, Internet, Hub connected, Config up to date, Backup pending / completed,
+  Update available, USB authorization problem.
+- Automatic sync when the network returns; employee list delivered with a hash and refused if it does not match.
+- Backup states: Pending, Uploading, Backup confirmed, Retry required, Integrity failure, Server rejected.
+- Admin PIN: lockout escalates (1 min, 5 min, 30 min, 2 h) and survives restarts; first PIN only during activation;
+  reset with a one-time Hub code; PIN events reported to the Hub; formatting preparation needs the PIN.
+
+### Tests
+- Server: `ActivationAndDirectoryTests` (8). Client: `DepartmentWorkflowAndActivationTests` (15).
+
 ## [1.6.0] — 2026-11-25 — ITMS traceability gap audit
 
 ### Fixed
