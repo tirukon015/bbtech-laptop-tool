@@ -169,3 +169,17 @@ Backup `hub-20261205T172909Z.dump` (112 KB, with SHA-256) taken first, as the se
 switched with the health guard: healthy at the first switch. No migrations. External checks: `/health` 200, sign-in 200,
 `/dashboard/health` and Overview require sign-in, `/v2/wifi-networks` 401 without a key, an unknown Host header 403,
 HTTP → HTTPS 301. Rollback: switch `current` to `releases/v2.0.0` and restart. ITMS, nginx, tunnel and DNS untouched.
+
+## v2.1.1 update (2026-12-06)
+
+1. Pre-deploy backup `hub-20261205T185859Z.dump` (checksummed). The nightly backup had never run (root-owned
+   `backup.log`); ownership fixed before this update and verified with cron's own command line (KNOWN_ISSUES K28).
+2. Backup restoration verified the same night: newest dump restored into scratch `bbtech_hub_restore_test`, all 43
+   tables row-identical to live, scratch dropped.
+3. `bbtech-inspection-hub-v2.1.1-linux-x64.tar.gz` (SHA-256 `84d31dee…85cc6a`) checked, extracted to
+   `releases/v2.1.1`, switched with the health guard: healthy after 2 s.
+4. Migration `013_inspection_codes.sql` applied (additive: four columns, one index; 13 migrations in total).
+5. Checks: `/health` 200, `/dashboard` 302, USB APIs without a key 401 (`/v1` and `/v2`), wrong Host 400,
+   HTTP → HTTPS 301, **HSTS now sent**, no errors in the service journal.
+6. Rollback: switch `current` to `releases/v2.1.0` and restart (migration 013 is additive, 2.1.0 runs on it).
+7. Untouched: ITMS, nginx (the restricted site config in the repo is **not** applied; K24), Cloudflare Tunnel, DNS.

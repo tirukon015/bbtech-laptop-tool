@@ -95,8 +95,8 @@ physical testing. Open items refer to [KNOWN_ISSUES.md](KNOWN_ISSUES.md) (K-numb
 
 | Requirement | Status | Evidence |
 |---|---|---|
-| v2.1.1 pre-release with EXE, Hub package, SHA256SUMS, verified by re-download | see [TEST_RESULTS.md](TEST_RESULTS.md) | |
-| Superseded notes on 1.8.0, 2.0.0, 2.1.0 | see TEST_RESULTS.md | |
+| v2.1.1 pre-release with EXE, Hub package, SHA256SUMS, verified by re-download | Verified | TEST_RESULTS.md (2.1.1 release) |
+| Superseded notes on 1.8.0, 2.0.0, 2.1.0 (and 1.7.0, 1.6.0) | Verified | GitHub release pages |
 | ITMS boundary: relay off, no credentials, ITMS untouched | Verified | `itms.relay.enabled=false`; no ITMS system changed |
 | ITMS staging validation | Blocked | needs ITMS staging access and authorization |
 | One authoritative architecture document; outdated docs marked historical | Verified | [ARCHITECTURE.md](../ARCHITECTURE.md), [docs index](../README.md) |

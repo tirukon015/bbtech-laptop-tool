@@ -65,3 +65,13 @@ FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'B
 Not done (needs a person or hardware): physical USB activation, removal/reinsertion and restart; the same USB on two
 real laptops; diagnostics on varied real laptops; owner visual review of every screen in both themes and at small
 window sizes; ITMS staging. See [HUMAN_ASSISTANCE.md](HUMAN_ASSISTANCE.md).
+
+### 2.1.1 release and deployment
+
+| Date | Item | Result | Kind |
+|---|---|---|---|
+| 2026-12-06 | EXE `BBTech-Laptop-Tool-2.1.1.exe` | FileVersion 2.1.1.0, ProductVersion 2.1.1+18cba99 (tagged commit); SHA-256 `b1c9d2f5…b69f0dd8` | Build |
+| 2026-12-06 | Secret scan of EXE and Hub package | no keys, env files, private keys or the local database password; packaged connection string empty | Automated |
+| 2026-12-06 | GitHub pre-release v2.1.1 downloaded into an empty folder | `sha256sum -c SHA256SUMS.txt`: both files OK; downloaded EXE reports 2.1.1 | Release verification |
+| 2026-12-06 | Hub 2.1.1 deployed | healthy after 2 s; migration 013 applied; endpoint checks as in INSPECTION_HUB_DEPLOYMENT.md | Production |
+| 2026-12-06 | Release notes | v2.1.0 superseded by 2.1.1; v2.0.0 and v1.8.0 superseded because of the activation defect; v1.7.0 and v1.6.0 marked pre-Hub (v1.6.0 still carries GitHub's automatic "Latest" label, see HUMAN_ASSISTANCE) | Release |
