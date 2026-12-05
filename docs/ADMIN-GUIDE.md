@@ -7,14 +7,14 @@
 - Picking an **admin profile** (Super Admin / Admin) on the name screen also asks for the PIN.
 - Technicians never need a PIN.
 
-## With the BBTech server (recommended)
+## With the bbtech Inspection Hub (recommended)
 
 The server is the authority for users, permissions, test rules and approved software ([SERVER.md](SERVER.md)).
 
 1. Issue one key per USB: `POST /v1/admin/workstations` (or `create-workstation` on the server).
    **Register who uses each USB** (`assign-operators <workstationId> <userId>...`). This is required for QC USBs:
    QC decisions, returns and delivery decisions are refused from a USB on which the QC approver is not registered.
-2. On each USB: Settings → **BBTech Server** → address (`https://…`) + key → **Save** → **Test connection** →
+2. On each USB: Settings → **bbtech Inspection Hub** → address (`https://…`) + key → **Save** → **Test connection** →
    **Refresh configuration**.
 3. Manage users, departments, permissions, packages, laptop models and test definitions through the admin API.
    Every change is audited and bumps the configuration version; USBs pick it up at the next start or refresh.
@@ -38,4 +38,4 @@ Put installers in `BBTech Data\installers\` on the USB (offline packages: the fo
 - Admins (`records.delete`) can delete a wrong Hardware/Software/QC checklist record; it becomes a tombstone and
   the deletion is audited. **Final QC decisions can never be deleted.**
 - Settings → **Audit Logs** shows the local audit trail (hash-chained; edits and removals are detectable).
-- Settings → **BBTech Server** shows records still waiting on the USB and any server rejection reasons.
+- Settings → **bbtech Inspection Hub** shows records still waiting on the USB and any server rejection reasons.

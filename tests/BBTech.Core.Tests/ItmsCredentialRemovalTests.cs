@@ -28,7 +28,7 @@ namespace BBTech.Core.Tests
             var after = SettingsStore.Load(File);
             Assert.Null(after.Settings.ItmsApiKey);
             Assert.Null(after.Settings.ItmsBaseUrl);
-            Assert.Equal("https://inspection.example.test", after.Settings.BbtechApiBaseUrl); // the BBTech server setting is kept
+            Assert.Equal("https://inspection.example.test", after.Settings.BbtechApiBaseUrl); // the bbtech Inspection Hub address is kept
         }
     }
 }

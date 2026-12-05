@@ -710,7 +710,7 @@ namespace BBTech.Core.Settings
             return changed;
         }
 
-        // ---------------- Central BBTech API ----------------
+        // ---------------- bbtech Inspection Hub (central server) ----------------
 
         /// <summary>The product name of the central server (owner decision D15): always exactly this.</summary>
         public const string InspectionHubName = "bbtech Inspection Hub";

@@ -14,7 +14,7 @@ Source: `BBTech.Core/Settings/ToolSettings.cs` (`OperatorRecord`, `OperatorSessi
 | Permissions[] | `hardware.test`, `software.test`, `software.install`, `software.activation.check`, `software.activation.execute`, `qc.inspect`, `qc.approve`, `records.delete`, `users.manage`, ... (`ALL` for admins) |
 | Active | Inactive operators cannot be selected; their history stays |
 
-With a BBTech server, the server's list is authoritative and replaces the USB list at every configuration refresh
+With a bbtech Inspection Hub, the server's list is authoritative and replaces the USB list at every configuration refresh
 (`ApplyServerOperators`). Without a server, admins manage the list in Settings → Team Profiles.
 
 ## Session (1 hour)

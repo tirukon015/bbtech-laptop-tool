@@ -1,0 +1,35 @@
+# bbtech Inspection Hub: systemd unit. PREPARED, NOT INSTALLED. Install only after the owner approves (see
+# docs/platform/INSPECTION_HUB_DEPLOYMENT.md). Runs as its own account, never as an ITMS account.
+[Unit]
+Description=bbtech Inspection Hub (inspection USBs, laptop inspection records, backups, analytics; separate from ITMS)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=bbtech-inspection-hub
+Group=bbtech-inspection-hub
+WorkingDirectory=/srv/apps/bbtech-inspection-hub/current
+ExecStart=/srv/apps/bbtech-inspection-hub/current/BBTech.Api --urls http://127.0.0.1:5080
+Environment=ASPNETCORE_ENVIRONMENT=Production
+Environment=DOTNET_CLI_TELEMETRY_OPTOUT=1
+# Connection string, ITMS relay key (staging until approved) and the public address. Mode 0600, owner root.
+EnvironmentFile=/etc/bbtech-inspection-hub/hub.env
+Restart=on-failure
+RestartSec=5
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/srv/data/bbtech-inspection-hub
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

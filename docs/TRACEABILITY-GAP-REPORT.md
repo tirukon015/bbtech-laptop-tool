@@ -2,14 +2,14 @@
 
 Data path: **NVMe/SATA drive & other hardware → `NativeStorageDiagnostics` / `InventoryCollector` → `TechnicalInventory`
 (Core model) → `DEVICE_SNAPSHOT` record in the encrypted local journal → USB queue (integrity tag covers the snapshot) →
-BBTech server (`device_snapshots` JSONB, history kept) → ITMS `bbtech_traceability` + `traceability_sha256` → ITMS
+bbtech Inspection Hub (`device_snapshots` JSONB, history kept) → ITMS `bbtech_traceability` + `traceability_sha256` → ITMS
 receipt hash checked by the tool.**
 
 ## How it was verified
 
 | Label | Meaning |
 |---|---|
-| **REAL HARDWARE VERIFIED** | Captured by the tool's own code on the real laptop below, then carried through the real local store, the real BBTech server (PostgreSQL) and the real HTTP connector into an independent ITMS reference (Node.js, contract 1.1 §3.4) that stored the record and returned its own SHA-256. Result: **VERIFIED**, 141 KB request, ITMS hash = laptop hash. |
+| **REAL HARDWARE VERIFIED** | Captured by the tool's own code on the real laptop below, then carried through the real local store, the real bbtech Inspection Hub (PostgreSQL) and the real HTTP connector into an independent ITMS reference (Node.js, contract 1.1 §3.4) that stored the record and returned its own SHA-256. Result: **VERIFIED**, 141 KB request, ITMS hash = laptop hash. |
 | **UNIT TEST VERIFIED** | Proven by automated tests only (829 client + 28 server tests pass), not observed on a real machine. |
 
 Real laptop: **Lenovo ThinkPad T14 Gen 2i** (i5-1145G7, 2×16 GB DDR4-3200, Micron MTFDKBA512TFK NVMe, Windows 11 Pro

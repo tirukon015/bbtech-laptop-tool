@@ -1,6 +1,6 @@
 # BBTech Laptop Tool
 
-BBTech's **laptop lifecycle, traceability and QC system**. A portable Windows tool (one EXE on a USB drive, no installation) plus a central BBTech server (API + PostgreSQL).
+BBTech's **laptop lifecycle, traceability and QC system**. A portable Windows tool (one EXE on a USB drive, no installation) plus a bbtech Inspection Hub (API + PostgreSQL).
 
 | | |
 |---|---|
@@ -32,7 +32,7 @@ The tool is not ITMS: ITMS stays the business system and only receives laptops w
 | **Hardware** | 16 cards (battery, SSD, RAM, display, keyboard, touchpad, mouse, sound, headphone, microphone, camera, USB, Wi-Fi, Bluetooth, physical, other); every run saved with operator, id, device, time; history kept | [TEST-QC](docs/TEST-QC.md) |
 | **Software** | Drivers (no Device Manager), display, keyboard, mouse, scroll, hotkeys, touchpad, audio, microphone, camera; approved installers only (checksum / Microsoft signature); Windows / Office activation status (Microsoft licensing) | [ADMIN-GUIDE](docs/ADMIN-GUIDE.md) |
 | **QC gate** | Latest Hardware + Software results (who, when, missing, failed, skipped); configurable required/optional tests; QC PASS only when everything required passed; decisions permanent | [TEST-QC](docs/TEST-QC.md) |
-| **BBTech server** | ASP.NET Core API + PostgreSQL: users, permissions, test definitions, approved software, laptop models, results, QC decisions, audit; server re-checks every record | [SERVER](docs/SERVER.md) |
+| **bbtech Inspection Hub** | ASP.NET Core API + PostgreSQL: users, permissions, test definitions, approved software, laptop models, results, QC decisions, audit; server re-checks every record | [SERVER](docs/SERVER.md) |
 | **USB sync** | Offline queue; nothing leaves the USB before the server verifies it; idempotent, crash-safe | [USB-SYNC](docs/USB-SYNC.md) |
 | **Audit** | Hash-chained, keyed local audit log uploaded to the server's append-only table | [SECURITY](docs/SECURITY.md) |
 | **Detect / identity** | Specs for listing, stable physical-device identity (serial, UUID, board serial) | [DETECT](docs/DETECT.md) · [DEVICE-IDENTITY](docs/DEVICE-IDENTITY.md) |
@@ -47,7 +47,7 @@ The tool is not ITMS: ITMS stays the business system and only receives laptops w
 ## Portable usage
 
 1. Copy `dist\release\BBTech Laptop Tool.exe` to the USB drive (keep the USB's existing `BBTech Data\`). See [docs/INSTALLATION.md](docs/INSTALLATION.md).
-2. An admin sets the BBTech server address and the USB's key once (Settings → BBTech Server). Without a server the USB works offline.
+2. An admin sets the bbtech Inspection Hub address and the USB's key once (Settings → bbtech Inspection Hub). Without a server the USB works offline.
 3. Technicians: **Start Testing** → pick your name → test → PASS / FAIL. QC records the final decision. See [docs/OPERATOR-GUIDE.md](docs/OPERATOR-GUIDE.md).
 
 ## Documentation

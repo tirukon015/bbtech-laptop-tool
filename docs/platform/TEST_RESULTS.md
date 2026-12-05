@@ -14,3 +14,9 @@
 | 2026-12-05 | 04aa310 | Server `BBTech.Api.Tests` | 73 passed, 0 failed | Automated |
 | 2026-12-05 | 04aa310 | Desktop build (Release) | 0 errors | Build |
 | 2026-12-05 | 04aa310 | Storage changes on real hardware (HDD, SSHD, multi-disk, HD Sentinel XML with serials) | Not tested: no device available | Needs H6 |
+| 2026-12-05 | 28c4c47 | Client `BBTech.Core.Tests` | 1059 passed, 0 failed (independent modes, six-test default, sealing sessions, ITMS key removal) | Automated |
+| 2026-12-05 | 0d726e7 | Server `BBTech.Api.Tests` | 81 passed, 0 failed (enrollment, independent modes, Inspection Hub branding and address checks) | Automated |
+| 2026-12-05 | 6d9738d | Client `BBTech.Core.Tests` | 1059 passed, 0 failed | Automated |
+| 2026-12-05 | 6d9738d | Desktop build (Release) | 0 errors | Build |
+| 2026-12-05 | 6d9738d | Inspection Hub in Production mode on the development PC (scratch database) | Passed: health names the service, branded sign-in and 404, foreign Host refused with 400 | Local, simulated proxy |
+| 2026-12-05 | 6d9738d | Tunnel, Nginx and Cloudflare path for `inspection.neksdev.tech` | Not tested: not installed (needs H3) | Blocked |

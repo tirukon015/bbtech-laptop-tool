@@ -75,7 +75,7 @@ receive a laptop whose preparation QC passed and still counts (client gate + ser
 
 A clean Windows install wipes the laptop's local store. The tool therefore (1) gives each laptop a **stable device
 id** derived from its hardware identity, (2) keeps an encrypted copy of each laptop's history on the USB
-(`BBTech Data\carry\`), and (3) restores missing history from that copy or from the BBTech server
+(`BBTech Data\carry\`), and (3) restores missing history from that copy or from the bbtech Inspection Hub
 (`/v1/devices/{id}/history`) when it meets the laptop again. The copy is matched by the full hardware fingerprint.
 
 ## Management view (server)

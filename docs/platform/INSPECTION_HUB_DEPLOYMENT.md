@@ -1,0 +1,98 @@
+# bbtech Inspection Hub: deployment plan for inspection.neksdev.tech
+
+**Status: prepared, not applied.** Nothing on the server, in Cloudflare or in DNS has been changed. Each step marked
+**[approval]** needs the owner's explicit approval before it is run.
+
+## Three separate systems
+
+| System | What it is | Address |
+|---|---|---|
+| BBTECH Laptop Tools | Windows desktop app that inspects laptops from registered USBs | runs from the USB |
+| bbtech Inspection Hub | This server: inspection USBs, inspection records, sync, backups, analytics, ITMS delivery status | `https://inspection.neksdev.tech` (planned) |
+| ITMS | The organisation's laptop inventory and reporting system | `itms.neksdev.tech` (not changed by this plan) |
+
+The Hub does not depend on ITMS for its own work. It only relays finished inspections to ITMS, and that relay is off
+until an administrator turns it on.
+
+## What was found on the host (read-only check, 2026-12-05)
+
+| Item | Finding |
+|---|---|
+| DNS for `inspection.neksdev.tech` | **Does not exist** (NXDOMAIN). The `neksdev.tech` zone is on Cloudflare. |
+| Host | `bb-spec`, Ubuntu 26.04.1 LTS |
+| Traffic path used by every site | Cloudflare Tunnel (`cloudflared`, active) → Nginx on `127.0.0.1:80` → the application on a loopback port |
+| Nginx sites | ITMS (production and staging), their databases, erthone, the BBTech Hub demo, tracker. No site for `inspection.neksdev.tech`. |
+| Tunnel ingress | 7 hostnames, none for `inspection.neksdev.tech`; last rule returns 404 |
+| Port 5080 | Free |
+| PostgreSQL | Active on `127.0.0.1:5432` (system cluster). The Hub needs its own database and role there. |
+| .NET runtime | Not installed. The Hub is shipped self-contained, so none is needed. |
+| Account `bbtech-inspection-hub` | Does not exist yet |
+
+**Naming note:** `/srv/apps/bbtech-hub-mvp` and `bbtech-hub-mvp.service` are a different product (the commerce
+platform demo at `mvp-bbtech.neksdev.tech`, with `bbtech.neksdev.tech` reserved for it). The Inspection Hub must not
+reuse its folders, service name, port (3010) or hostnames. All names below start with `bbtech-inspection-hub`.
+
+## Prepared files (`deploy/inspection-hub/`)
+
+| File | Goes to | Purpose |
+|---|---|---|
+| `publish.sh` | run on a build machine | Self-contained linux-x64 build, tarball and SHA-256 |
+| `bbtech-inspection-hub.service` | `/etc/systemd/system/` | Runs as its own account on `127.0.0.1:5080`, hardened |
+| `hub.env.example` | `/etc/bbtech-inspection-hub/hub.env` (0600 root) | Connection string, public address, ITMS staging relay key |
+| `inspection.neksdev.tech.conf` | `/etc/nginx/sites-available/` | Nginx → `127.0.0.1:5080`, real client address from Cloudflare |
+| `cloudflared-ingress.snippet.yml` | added to `/etc/cloudflared/config.yml` | Tunnel ingress rule and the DNS route command |
+
+## Configuration: one setting for the address
+
+| Where | Setting |
+|---|---|
+| Server | `Hub:PublicBaseUrl` (`appsettings.Production.json`: `https://inspection.neksdev.tech`; Development: `http://localhost:5080`). Override with the environment variable `Hub__PublicBaseUrl` for staging. A public address that is not HTTPS stops the server at startup. |
+| Server host filter | `AllowedHosts` in Production is `inspection.neksdev.tech;localhost;127.0.0.1`; any other Host header gets 400. |
+| Desktop app | `SettingsStore.InspectionHubSuggestedUrl` is the only place the address appears. It is offered in Settings when a USB has no address; it is used only after an administrator saves it or enrolls the USB. `BBTECH_API_URL` overrides an empty setting for development and staging. |
+
+## HTTPS
+
+TLS ends at Cloudflare; the tunnel carries the traffic to the host, so no certificate is needed on the host for this
+hostname (the same as the other tunnel sites). Requirements that must hold:
+
+* The Cloudflare zone SSL mode and "Always Use HTTPS" make `http://inspection.neksdev.tech` redirect to HTTPS (check
+  in the Cloudflare dashboard; not changed by this plan).
+* The dashboard cookie is `Secure` when the request arrived over HTTPS. Nginx sends `X-Forwarded-Proto: https`; the Hub
+  trusts forwarded headers only from the local machine.
+* The desktop app refuses a server address that does not start with `https://`.
+
+## Steps
+
+1. Build: `deploy/inspection-hub/publish.sh` → tarball + SHA-256. *(No approval needed; local.)*
+2. **[approval]** Create the account and folders:
+   `useradd --system --home /srv/data/bbtech-inspection-hub --shell /usr/sbin/nologin bbtech-inspection-hub`,
+   `/srv/apps/bbtech-inspection-hub/releases/<version>`, symlink `current`, `/srv/data/bbtech-inspection-hub`.
+3. **[approval]** Database: `CREATE ROLE bbtech_inspection_hub LOGIN PASSWORD …; CREATE DATABASE bbtech_inspection_hub OWNER bbtech_inspection_hub;`
+   The password is created on the server and written only into `hub.env`. The Hub creates its tables itself on start
+   (migrations 001–009). No ITMS database or role is touched.
+4. **[approval]** Install `hub.env` (0600 root) and the systemd unit; `systemctl enable --now bbtech-inspection-hub`;
+   check `curl -s http://127.0.0.1:5080/health -H 'Host: inspection.neksdev.tech'`.
+5. **[approval]** Create the first administrator and dashboard password with the CLI commands in `docs/SERVER.md`
+   (password typed on the server, read from standard input).
+6. **[approval, Nginx]** Install the site, `nginx -t`, `systemctl reload nginx`.
+7. **[approval, Cloudflare and DNS]** Add the ingress rule, `cloudflared tunnel route dns … inspection.neksdev.tech`,
+   restart `cloudflared`.
+8. Verify from outside: `/health`, the sign-in page, HTTPS redirect, a wrong Host header is refused.
+9. Backups: nightly `pg_dump` of `bbtech_inspection_hub` to `/srv/data/bbtech-inspection-hub/backups`, kept 14 days,
+   and one restore test into a scratch database before go-live.
+
+## Rollback
+
+* Before step 7: stop and disable the service; nothing public changed.
+* After step 7: remove the ingress rule and restart `cloudflared` (the hostname then answers 404), remove the Nginx
+  site and reload. The database is kept until the owner decides otherwise; nothing in ITMS is affected at any step.
+* A new release: point `current` back at the previous release folder and restart. Migrations only add; a release
+  never removes a column a previous release needs.
+
+## Local verification done
+
+The server was run on the development PC with `ASPNETCORE_ENVIRONMENT=Production` against a scratch database and
+probed as Nginx would forward requests: `/health` answered `{"status":"ok","service":"bbtech Inspection Hub"}`, the
+sign-in page carried the branding and security headers, a request with a foreign Host header got 400, and an
+unknown dashboard page got the branded 404. The scratch database was dropped afterwards. **Not tested:** the tunnel,
+Nginx and Cloudflare path (nothing installed), and the self-contained Linux build on the host.

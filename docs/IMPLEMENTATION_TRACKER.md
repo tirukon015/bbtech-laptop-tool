@@ -123,12 +123,28 @@ Software/QC tests with versions; department mismatch record; light theme.
 | 2026-12-05 | 019e99d, c2597b5 | Dashboard: counting queries, admin API, sign-in, pages; 14 counting tests + 5 page tests. |
 | 2026-12-05 | 77227bd | Desktop QR, JSON export and Send to ITMS from the sealed record. |
 | 2026-12-05 | 04aa310 | Merged storage accuracy fixes; system-disk evidence carried into sealed records. |
+| 2026-12-05 | dd2522b | Independent Hardware and Software/QC modes (no handover gate by default; migration 008). |
+| 2026-12-05 | 224ebce | Six-test default checklist with Advanced Testing, Screen Colour test, "Save inspection" seals a Hardware record. |
+| 2026-12-05 | 6a7c074 | USB enrollment with one-time codes (migration 009); desktop "Enroll this USB". |
+| 2026-12-05 | 28c4c47 | Shared ITMS key removed from USBs; ITMS only through the server relay. |
+| 2026-12-05 | 0d726e7, 6d9738d | Server and desktop branded **bbtech Inspection Hub**; public address from configuration (`Hub:PublicBaseUrl`, one desktop constant). |
+| 2026-12-05 | (this commit) | Deployment package prepared for `inspection.neksdev.tech` (not applied): systemd unit, Nginx site, tunnel snippet, env example, publish script. |
 
 ### Remaining work, in order
 
-1. Desktop: independent Hardware and Software/QC modes; six-test default checklist with Advanced Testing; Screen Colour test.
-2. Desktop: USB registration screen and sync status screen.
-3. Desktop visual redesign (card grid, light and dark) after the owner approves the design direction (H8).
-4. Formatting preparation and recovery screens; remote configuration; update manifest and rollback.
-5. Security review; deployment package design (no deployment).
+1. Desktop: sync status screen; enrollment codes created from the Inspection Hub pages (today: admin API only).
+2. Desktop visual redesign (card grid, light and dark) after the owner approves the design direction (H8).
+3. Formatting preparation and recovery screens; remote configuration; update manifest and rollback.
+4. Security review.
+5. Deploy the Inspection Hub to `inspection.neksdev.tech` once approved (H3; plan in `platform/INSPECTION_HUB_DEPLOYMENT.md`).
 6. Staging ITMS test once H1 is provided; reviewer status polling once H4 exists.
+
+## Migration history (server, `server/BBTech.Api/Migrations`)
+
+| No. | What | Data effect |
+|---|---|---|
+| 001–005 | v1 schema: workstations, operators, results, lifecycle, master data | Additive |
+| 006 | v2: sealed inspections, receipts, USB registry, test definitions, ITMS outbox | Additive |
+| 007 | Dashboard credentials and sessions | Additive |
+| 008 | `require_handover_order = false`; Screen Colour test definition | Adds settings rows; changes the default to independent modes |
+| 009 | USB enrollment codes (hash only) and failure log | Additive |

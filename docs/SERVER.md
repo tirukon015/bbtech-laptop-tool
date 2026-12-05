@@ -1,4 +1,4 @@
-# BBTech Server (API + PostgreSQL)
+# bbtech Inspection Hub (server API, dashboard and PostgreSQL)
 
 ```text
 BBTech Laptop Tool (each USB / workstation)

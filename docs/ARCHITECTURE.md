@@ -15,7 +15,7 @@ flowchart LR
     subgraph LAPTOP["Laptop being prepared"]
         STORE["C:\ProgramData\BBTech\LaptopTool\<br/>encrypted journal: device, results history, QC decisions"]
     end
-    subgraph SERVER["BBTech server"]
+    subgraph SERVER["bbtech Inspection Hub"]
         API["BBTech.Api (ASP.NET Core 8)"]
         PG[("PostgreSQL")]
     end
@@ -109,9 +109,9 @@ sequenceDiagram
 
 | Setting | Where | Notes |
 |---|---|---|
-| Operators, 1-hour session, admin PIN hash, Wi-Fi, ITMS + BBTech server address/keys | `BBTech Data\config\settings.dat` (USB) | Encrypted and authenticated; Settings needs the admin PIN |
+| Operators, 1-hour session, admin PIN hash, Wi-Fi, ITMS + bbtech Inspection Hub address/keys | `BBTech Data\config\settings.dat` (USB) | Encrypted and authenticated; Settings needs the admin PIN |
 | Master configuration (operators, test definitions, approved packages, laptop models) | Server → cached in `BBTech Data\config\master.dat` | Server is authoritative online; the cache is used offline; older versions never replace newer ones |
-| Server address | Settings → BBTech Server, or `BBTECH_API_URL` / `BBTECH_API_KEY` | HTTPS only (HTTP allowed for localhost) |
+| Server address | Settings → bbtech Inspection Hub, or `BBTECH_API_URL` / `BBTECH_API_KEY` | HTTPS only (HTTP allowed for localhost) |
 | Approved installers | `BBTech Data\installers\` (USB) or the package's offline folder | Only packages from the master configuration |
 | Data / log folders | Next to the EXE (`BBTech Data\`) | Falls back to `%LOCALAPPDATA%\BBTech Laptop Tool\` if the USB is write-protected |
 
