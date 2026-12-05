@@ -86,6 +86,8 @@ public static class MasterData
 
         await using (var cmd = new NpgsqlCommand("SELECT value FROM system_configurations WHERE key = 'allow_out_of_order_work'", conn))
             cfg.Requirements.AllowOutOfOrderWork = string.Equals((string)await cmd.ExecuteScalarAsync(), "true", StringComparison.OrdinalIgnoreCase);
+        await using (var cmd = new NpgsqlCommand("SELECT value FROM system_configurations WHERE key = 'require_handover_order'", conn))
+            cfg.Requirements.RequireHandoverOrder = string.Equals((string)await cmd.ExecuteScalarAsync(), "true", StringComparison.OrdinalIgnoreCase);
 
         var models = new Dictionary<int, LaptopModelDto>();
         await using (var cmd = new NpgsqlCommand("SELECT laptop_model_id, manufacturer, model, notes FROM laptop_models WHERE deleted_at IS NULL ORDER BY manufacturer, model", conn))

@@ -178,7 +178,7 @@ namespace BBTech.Core.Tests
             Assert.Equal(d.DeviceId, again.DeviceId);
             Assert.Equal(count, fresh.ImportHistory(again.DeviceId, carried.Records));
             Assert.Equal(0, fresh.ImportHistory(again.DeviceId, carried.Records));   // idempotent
-            var state = LaptopLifecycle.Evaluate(fresh.GetDeviceHistory(again.DeviceId));
+            var state = LaptopLifecycle.Evaluate(fresh.GetDeviceHistory(again.DeviceId), LifecycleTests.Ordered());
             Assert.Equal(LifecycleStatus.ReadyForSoftware, state.Status);           // Hardware's work is still there
             Assert.Equal("kamal", fresh.GetLatestTestResult(again.DeviceId, "Battery", Departments.Hardware).OperatorId);
         }

@@ -58,6 +58,8 @@ public sealed class QcRequirementsDto
     public int Version { get; set; }
     public List<TestRequirementDto> Tests { get; set; } = new();
     public bool AllowOutOfOrderWork { get; set; }
+    /// <summary>False (default): Hardware and Software/QC are independent modes with no handover gate.</summary>
+    public bool RequireHandoverOrder { get; set; }
 }
 
 public sealed class LaptopModelDto

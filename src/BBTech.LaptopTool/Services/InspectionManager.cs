@@ -440,8 +440,25 @@ namespace BBTech.LaptopTool.Services
                 report.QcChecklist.Summary);
             var saved = RecordDepartmentTest(QcGate.QcDecisionTestId, "Final QC Decision", outcome, Departments.Qc, notes, snapshot);
             SnapshotInBackground("QC_DECISION");   // what hardware the laptop had when QC decided
+            SealSoftwareQc(saved);
             return saved;
         }
+        /// <summary>
+        /// The QC decision ends a Software/QC inspection: seal it onto the USB (mode SOFTWARE_QC) so it is backed up,
+        /// counted on the dashboard and can be sent to ITMS on request. A failure here never undoes the decision.
+        /// </summary>
+        private void SealSoftwareQc(TestResultRecord decision)
+        {
+            try
+            {
+                var session = BBTech.Core.Records.InspectionSealer.SoftwareQcSession(History(), decision, AppPaths.Version);
+                if (session == null) { AppLog.Warn("Software/QC inspection not sealed: the decision has no usable id."); return; }
+                LastSealed = PlatformRecordService.SealAndSave(session.Value.Inspection, session.Value.Results, Detection, LatestInventory(),
+                    SettingsService.Store.CurrentOperator, BBTech.Core.Records.InspectionMode.SoftwareQc, Departments.Qc);
+            }
+            catch (Exception ex) { AppLog.Error("Software/QC inspection could not be sealed; the decision is saved", ex); }
+        }
+
         public TestResultRecord GetLatestTestResult(string testId, string department = null)
         {
             if (Repo == null || Device == null) return null;

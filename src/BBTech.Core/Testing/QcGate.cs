@@ -39,11 +39,15 @@ namespace BBTech.Core.Testing
     {
         [DataMember] public int Version { get; set; }
         [DataMember] public List<TestRequirement> Tests { get; set; } = new List<TestRequirement>();
-        /// <summary>
-        /// Normal lifecycle is Hardware → Software → QC: Software work needs the Hardware handover and QC work
-        /// needs both. Set true only if BBTech decides departments may work out of order.
-        /// </summary>
+        /// <summary>Superseded by <see cref="RequireHandoverOrder"/>; kept so older configuration files still load. Ignored.</summary>
         [DataMember] public bool AllowOutOfOrderWork { get; set; }
+
+        /// <summary>
+        /// False (the default, and the value when absent): Hardware and Software/QC are independent modes. Neither
+        /// waits for a handover from the other, and QC PASS is refused only by a required Hardware test that FAILED,
+        /// not by one that was never run. True restores the old Hardware → Software → QC handover order.
+        /// </summary>
+        [DataMember] public bool RequireHandoverOrder { get; set; }
 
         public IReadOnlyList<string> Required(string department) =>
             Tests.Where(t => t.Required && string.Equals(t.Department, department, StringComparison.OrdinalIgnoreCase)).Select(t => t.TestId).ToList();
@@ -196,7 +200,7 @@ namespace BBTech.Core.Testing
             return st;
         }
 
-        public static QcGateReport Evaluate(IEnumerable<TestResultRecord> hardware, IEnumerable<TestResultRecord> software, IEnumerable<TestResultRecord> qcChecklist, QcRequirements requirements = null)
+        public static QcGateReport Evaluate(IEnumerable<TestResultRecord> hardware, IEnumerable<TestResultRecord> software, IEnumerable<TestResultRecord> qcChecklist, QcRequirements requirements = null, bool hardwareFailuresOnly = false)
         {
             var req = requirements != null && requirements.IsValid ? requirements : QcRequirements.Default();
             DepartmentStatus Dept(string d, IEnumerable<TestResultRecord> rs) => Evaluate(d, rs, req.Required(d), id => req.SkipAllowed(d, id));
@@ -206,17 +210,18 @@ namespace BBTech.Core.Testing
                 Software = Dept(Departments.Software, software),
                 QcChecklist = Dept(Departments.Qc, (qcChecklist ?? Enumerable.Empty<TestResultRecord>()).Where(r => r.TestId != QcDecisionTestId)),
             };
-            Explain(report.Hardware, report.BlockingReasons);
+            Explain(report.Hardware, report.BlockingReasons, hardwareFailuresOnly);
             Explain(report.Software, report.BlockingReasons);
             Explain(report.QcChecklist, report.BlockingReasons);
             return report;
         }
 
-        private static void Explain(DepartmentStatus d, List<string> reasons)
+        private static void Explain(DepartmentStatus d, List<string> reasons, bool failuresOnly = false)
         {
             string name = d.Department == Departments.Qc ? "QC checklist" : d.Department;
             var requiredFailed = d.Failed.Where(f => d.Required.Contains(f.TestId)).ToList();
             if (requiredFailed.Count > 0) reasons.Add(name + ": " + requiredFailed.Count + " failed (" + string.Join(", ", requiredFailed.Select(f => f.TestName ?? f.TestId)) + ")");
+            if (failuresOnly) return;
             var plainMissing = d.Missing.Except(d.SkippedNotAllowed).ToList();
             if (plainMissing.Count > 0) reasons.Add(name + ": " + plainMissing.Count + " not done (" + string.Join(", ", plainMissing.Select(Label)) + ")");
             if (d.SkippedNotAllowed.Count > 0) reasons.Add(name + ": skipped but required (" + string.Join(", ", d.SkippedNotAllowed.Select(Label)) + ")");

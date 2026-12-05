@@ -20,6 +20,8 @@ public static class ServerLifecycle
                 req.Tests.Add(new TestRequirement { Department = r.GetString(0), TestId = r.GetString(1), Label = r.GetString(2), Required = r.GetBoolean(3), SkipAllowed = r.GetBoolean(4) });
         await using (var cmd = new NpgsqlCommand("SELECT value FROM system_configurations WHERE key = 'allow_out_of_order_work'", conn, tx))
             req.AllowOutOfOrderWork = string.Equals((string)await cmd.ExecuteScalarAsync(), "true", StringComparison.OrdinalIgnoreCase);
+        await using (var cmd = new NpgsqlCommand("SELECT value FROM system_configurations WHERE key = 'require_handover_order'", conn, tx))
+            req.RequireHandoverOrder = string.Equals((string)await cmd.ExecuteScalarAsync(), "true", StringComparison.OrdinalIgnoreCase);
         return req;
     }
 

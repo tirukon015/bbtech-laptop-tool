@@ -150,7 +150,9 @@ namespace BBTech.Core.Testing
         /// <summary>The single question QC needs answered.</summary>
         public bool ReadyForItms => Status == LifecycleStatus.ReadyForEcommerce || Status == LifecycleStatus.FinalCheck ||
                                     Status == LifecycleStatus.DeliveryHold || Status == LifecycleStatus.ReadyForDelivery;
-        public bool AtQcStage => HardwareReady && SoftwareReady;
+        /// <summary>True when Hardware and Software/QC work independently (no handovers required).</summary>
+        public bool IndependentModes { get; set; }
+        public bool AtQcStage => IndependentModes || (HardwareReady && SoftwareReady);
     }
 
     /// <summary>
@@ -177,7 +179,9 @@ namespace BBTech.Core.Testing
                 all.LastOrDefault(r => r.TestId == id && (filter == null || filter(r)));
 
             var hw = Tests(Departments.Hardware); var sw = Tests(Departments.Software); var qc = Tests(Departments.Qc);
-            state.Gate = QcGate.Evaluate(hw, sw, qc, req);
+            bool independent = !req.RequireHandoverOrder;
+            state.IndependentModes = independent;
+            state.Gate = QcGate.Evaluate(hw, sw, qc, req, hardwareFailuresOnly: independent);
             state.PreviousIssues = Reworked(all);
 
             var returns = all.Where(r => r.TestId == LifecycleEvents.QcReturn).ToList();
@@ -192,6 +196,13 @@ namespace BBTech.Core.Testing
             bool swGateOk = !Blocks(state.Gate.Software);
             bool hwHandoverCurrent = state.HardwareHandover != null && (lastReturnHw == null || T(state.HardwareHandover) > T(lastReturnHw));
             bool swHandoverCurrent = state.SoftwareHandover != null && (lastReturnSw == null || T(state.SoftwareHandover) > T(lastReturnSw));
+            if (independent)
+            {
+                // Independent modes: "ready" only describes whether that mode's required tests are complete.
+                state.HardwareReady = hwGateOk;
+                state.SoftwareReady = swGateOk;
+                return EvaluateQc(state, all, hw, sw, qc, req, lastReturn, DateTime.MinValue, DateTime.MinValue);
+            }
             state.HardwareReady = hwHandoverCurrent && hwGateOk;
             state.SoftwareReady = state.HardwareReady && swHandoverCurrent && swGateOk;
 
@@ -215,10 +226,18 @@ namespace BBTech.Core.Testing
                 return state;
             }
 
+            return EvaluateQc(state, all, hw, sw, qc, req, lastReturn, T(state.HardwareHandover), T(state.SoftwareHandover));
+        }
+
+        private static LifecycleState EvaluateQc(LifecycleState state, List<TestResultRecord> all, List<TestResultRecord> hw, List<TestResultRecord> sw,
+            List<TestResultRecord> qc, QcRequirements req, TestResultRecord lastReturn, DateTime hardwareHandoverAt, DateTime softwareHandoverAt)
+        {
+            TestResultRecord Last(string id, Func<TestResultRecord, bool> filter = null) =>
+                all.LastOrDefault(r => r.TestId == id && (filter == null || filter(r)));
             // At QC. A decision counts only if it was made after the latest handover and the latest return.
             // A decision counts only if it came after the latest handover, the latest return AND the latest hardware
             // change (a part swapped after QC PASS means QC has not seen this hardware).
-            DateTime anchorNoChange = new[] { T(state.HardwareHandover), T(state.SoftwareHandover), lastReturn == null ? DateTime.MinValue : T(lastReturn) }.Max();
+            DateTime anchorNoChange = new[] { hardwareHandoverAt, softwareHandoverAt, lastReturn == null ? DateTime.MinValue : T(lastReturn) }.Max();
             var lastChange = Last(LifecycleEvents.HardwareChanged);
             var passBeforeChange = Last(LifecycleEvents.QcDecision, r => T(r) > anchorNoChange);
             if (lastChange != null && passBeforeChange != null && passBeforeChange.Status == "PASS" && T(lastChange) > T(passBeforeChange))
@@ -231,7 +250,10 @@ namespace BBTech.Core.Testing
             state.QcDecision = decision;
             if (decision == null)
             {
-                state.Status = qc.Any(r => T(r) > anchor) ? LifecycleStatus.QcInProgress : LifecycleStatus.ReadyForQc;
+                state.Status = qc.Any(r => T(r) > anchor) ? LifecycleStatus.QcInProgress
+                             : !state.IndependentModes ? LifecycleStatus.ReadyForQc
+                             : sw.Count > 0 ? LifecycleStatus.SoftwareInProgress
+                             : hw.Count > 0 ? LifecycleStatus.HardwareInProgress : LifecycleStatus.Received;
                 return state;
             }
             if (decision.Status != "PASS") { state.Status = LifecycleStatus.QcRework; return state; }
@@ -260,14 +282,14 @@ namespace BBTech.Core.Testing
             var req = requirements != null && requirements.IsValid ? requirements : QcRequirements.Default();
             if (LifecycleEvents.IsEvidence(testId)) return null;                          // evidence can be captured at any stage
             if (state == null) return "The laptop's history could not be read.";
-            bool ordered = !req.AllowOutOfOrderWork;
+            bool ordered = req.RequireHandoverOrder;
 
             switch (testId)
             {
                 case LifecycleEvents.HardwareHandover:
                     return Blocks(state.Gate.Hardware) ? "Hardware is not finished: " + Describe(state.Gate.Hardware) : null;
                 case LifecycleEvents.SoftwareHandover:
-                    if (!state.HardwareReady) return "Hardware has not handed this laptop over yet.";
+                    if (ordered && !state.HardwareReady) return "Hardware has not handed this laptop over yet.";
                     return Blocks(state.Gate.Software) ? "Software is not finished: " + Describe(state.Gate.Software) : null;
                 case LifecycleEvents.QcReturn:
                     return state.AtQcStage ? null : "The laptop is not at QC.";

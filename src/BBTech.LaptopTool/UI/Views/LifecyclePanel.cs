@@ -78,7 +78,9 @@ namespace BBTech.LaptopTool.UI.Views
             evidenceBtn.Click += (o, e) => new EvidenceWindow(_mgr) { Owner = Window.GetWindow(this) }.ShowDialog();
             actions.Children.Add(evidenceBtn);
 
-            if (_department == Departments.Hardware || _department == Departments.Software)
+            // Handovers exist only when BBTech switches the old Hardware → Software → QC order back on;
+            // by default the two modes are independent and nothing is "sent" between them.
+            if (!s.IndependentModes && (_department == Departments.Hardware || _department == Departments.Software))
             {
                 bool hw = _department == Departments.Hardware;
                 string handoverId = hw ? LifecycleEvents.HardwareHandover : LifecycleEvents.SoftwareHandover;

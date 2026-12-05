@@ -136,5 +136,48 @@ namespace BBTech.Core.Tests
             var drives = (List<object>)ItmsPayloadBuilder.Build(SealedInspection.Seal(doc))["storage_devices"];
             Assert.Equal(true, ((Dictionary<string, object>)drives[0])["is_system_drive"]);
         }
+
+        private static TestResultRecord Rec(string dept, string id, string status, int minute) => new TestResultRecord
+        {
+            TestResultId = Guid.NewGuid().ToString("N"), TestId = id, TestName = id, Status = status, Department = dept, DeviceId = "dev",
+            CompletedAt = Start.AddMinutes(minute), Required = true,
+        };
+
+        [Fact]
+        public void SoftwareQcSession_CoversTheWorkSinceThePreviousDecision_AndNoHardware()
+        {
+            var firstDecision = Rec(Departments.Qc, QcGate.QcDecisionTestId, "FAIL", 10);
+            var decision = Rec(Departments.Qc, QcGate.QcDecisionTestId, "PASS", 30);
+            var history = new List<TestResultRecord>
+            {
+                Rec(Departments.Software, "SoftwareDrivers", "FAIL", 1), firstDecision,
+                Rec(Departments.Hardware, "Battery", "PASS", 15), Rec(Departments.Software, LifecycleEvents.SoftwareHandover, "PASS", 16),
+                Rec(Departments.Software, "SoftwareDrivers", "PASS", 20), Rec(Departments.Qc, "QcCosmetic", "PASS", 25), decision,
+                Rec(Departments.Software, "SoftwareOffice", "PASS", 40),
+            };
+            var session = InspectionSealer.SoftwareQcSession(history, decision, "2.0.0").Value;
+            Assert.Equal(decision.TestResultId, session.Inspection.InspectionId);
+            Assert.Equal(Start.AddMinutes(20), session.Inspection.StartedAt);
+            Assert.Equal(new[] { "SoftwareDrivers", "QcCosmetic", QcGate.QcDecisionTestId }, session.Results.Select(r => r.TestId).ToArray());
+            Assert.Equal("PASS", session.Results.Single(r => r.TestId == "SoftwareDrivers").Status);
+
+            var doc = InspectionSealer.Build(session.Inspection, session.Results, Detection(), null,
+                InspectionSealer.Attribution(new SealerOperator { EmployeeId = "nadia", Name = "Nadia", ListedDepartments = new[] { "QC" } }, Departments.Qc),
+                null, null, InspectionMode.SoftwareQc, "2.0.0", 480);
+            Assert.Equal(InspectionMode.SoftwareQc, doc.Mode);
+            Assert.Equal(InspectionOutcome.Passed, SealedInspection.Seal(doc).Document.Outcome);
+            // The same decision always gives the same inspection id.
+            Assert.Equal(session.Inspection.InspectionId, InspectionSealer.SoftwareQcSession(history, decision, "2.0.0").Value.Inspection.InspectionId);
+        }
+
+        [Fact]
+        public void SoftwareQcSession_AQcFail_MakesTheInspectionFailed_AndOtherRecordsAreRefused()
+        {
+            var decision = Rec(Departments.Qc, QcGate.QcDecisionTestId, "FAIL", 5);
+            var session = InspectionSealer.SoftwareQcSession(new[] { Rec(Departments.Qc, "QcCosmetic", "PASS", 1), decision }, decision, "2.0.0").Value;
+            var doc = InspectionSealer.Build(session.Inspection, session.Results, Detection(), null, Op(), null, null, InspectionMode.SoftwareQc, "2.0.0", 480);
+            Assert.Equal(InspectionOutcome.Failed, SealedInspection.Seal(doc).Document.Outcome);
+            Assert.Null(InspectionSealer.SoftwareQcSession(new[] { decision }, Rec(Departments.Qc, "QcCosmetic", "PASS", 1), "2.0.0"));
+        }
 }
 }

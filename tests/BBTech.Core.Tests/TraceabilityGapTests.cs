@@ -294,7 +294,7 @@ namespace BBTech.Core.Tests
             var oldPart = after.Where(r => r.Department == Departments.Hardware).Select(r => r.TestResultId + "|" + r.TestId + "|" + r.Status + "|" + r.OperatorId + "|" + r.Details).OrderBy(x => x).ToList();
             Assert.Equal(before, oldPart);                                                         // old history byte-for-byte the same
             Assert.Equal(before.Count + sw.Count + 2, after.Count);
-            Assert.Equal(LifecycleStatus.ReadyForQc, LaptopLifecycle.Evaluate(after).Status);
+            Assert.Equal(LifecycleStatus.ReadyForQc, LaptopLifecycle.Evaluate(after, LifecycleTests.Ordered()).Status);
             Assert.Single(ItmsTraceability.Snapshots(after));                                      // hardware evidence survived
         }
 

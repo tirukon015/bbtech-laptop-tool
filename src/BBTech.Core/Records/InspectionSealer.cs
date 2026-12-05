@@ -88,6 +88,35 @@ namespace BBTech.Core.Records
             }
         }
 
+        /// <summary>
+        /// The Software/QC inspection ended by a QC decision: the Software and QC test results recorded after the
+        /// previous decision, up to and including this one. Its inspection id is the decision record's id, so the same
+        /// decision always produces the same inspection (sealing twice is a duplicate, not a second inspection).
+        /// Returns null when <paramref name="decision"/> is not a QC decision with a usable id.
+        /// </summary>
+        public static (InspectionRecord Inspection, List<TestResultRecord> Results)? SoftwareQcSession(
+            IEnumerable<TestResultRecord> history, TestResultRecord decision, string appVersion)
+        {
+            if (decision == null || decision.TestId != QcGate.QcDecisionTestId || !InspectionId.TryParse(decision.TestResultId, out _)) return null;
+            DateTime At(TestResultRecord r) => r.CompletedAt ?? r.StartedAt ?? DateTime.MinValue;
+            var all = (history ?? Enumerable.Empty<TestResultRecord>()).Where(r => r != null && !r.Deleted).OrderBy(At).ToList();
+            DateTime end = At(decision);
+            DateTime after = all.Where(r => r.TestId == QcGate.QcDecisionTestId && r.TestResultId != decision.TestResultId && At(r) < end)
+                                .Select(At).DefaultIfEmpty(DateTime.MinValue).Max();
+            bool SoftwareOrQc(TestResultRecord r) =>
+                string.Equals(r.Department, Departments.Software, StringComparison.OrdinalIgnoreCase) || string.Equals(r.Department, Departments.Qc, StringComparison.OrdinalIgnoreCase);
+            var results = all.Where(r => SoftwareOrQc(r) && LifecycleEvents.IsPlainTest(r.TestId) && r.TestId != QcGate.QcDecisionTestId && At(r) > after && At(r) <= end).ToList();
+            results.Add(decision); // the decision itself is a result of this inspection: QC FAIL makes it FAILED
+            DateTime started = results.Select(At).Where(t => t != DateTime.MinValue).DefaultIfEmpty(end).Min();
+            var inspection = new InspectionRecord
+            {
+                InspectionId = decision.TestResultId, DeviceId = decision.DeviceId, AppVersion = appVersion,
+                StartedAt = started, CompletedAt = end, TestMode = InspectionMode.SoftwareQc,
+                OverallStatus = decision.Status,
+            };
+            return (inspection, results);
+        }
+
         public static InspectionDocument Build(
             InspectionRecord inspection, IEnumerable<TestResultRecord> results, DetectionResult detection, TechnicalInventory inventory,
             OperatorAttribution op, UsbSource usb, TestDefinitionSet definitions, string mode, string toolVersion, int utcOffsetMinutes)

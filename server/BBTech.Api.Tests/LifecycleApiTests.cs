@@ -53,8 +53,28 @@ public sealed class LifecycleApiTests : IClassFixture<ApiFixture>, IDisposable
             .Where(t => t.Required && t.Department == dept)
             .Select(t => Rec(dev, op, dept, t.TestId, result?.Invoke(t.TestId) ?? "PASS")).ToArray();
 
+    private Task SetHandoverOrder(bool on) => _f.ScalarAsync<int>(
+        "UPDATE system_configurations SET value = @v WHERE key = 'require_handover_order' RETURNING 1", ("v", on ? "true" : "false"));
+
+    [Fact]
+    public async Task ByDefault_SoftwareWorkIsAccepted_WithoutAHardwareHandover()
+    {
+        string dev = "DEV-IM-" + Guid.NewGuid().ToString("N").Substring(0, 8);
+        Assert.Equal("false", await _f.ScalarAsync<string>("SELECT value FROM system_configurations WHERE key = 'require_handover_order'"));
+        var refused = await Upload(Rec(dev, "shadir", "Software", "SoftwareDrivers", "PASS"));
+        Assert.Empty(refused);                                   // accepted records leave the queue
+    }
+
+    /// <summary>The old Hardware → Software → QC order, still available when switched on.</summary>
     [Fact]
     public async Task Acceptance_LifecycleWithRework_ThroughTheServer()
+    {
+        await SetHandoverOrder(true);
+        try { await LifecycleWithRework(); }
+        finally { await SetHandoverOrder(false); }
+    }
+
+    private async Task LifecycleWithRework()
     {
         string dev = "DEV-LC-" + Guid.NewGuid().ToString("N").Substring(0, 8);
 

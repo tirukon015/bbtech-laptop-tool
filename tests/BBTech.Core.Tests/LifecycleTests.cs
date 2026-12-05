@@ -20,7 +20,10 @@ namespace BBTech.Core.Tests
         private readonly string _dir = Path.Combine(Path.GetTempPath(), "bbtech-lifecycle-" + Guid.NewGuid().ToString("N"));
         private readonly QcRepository _repo;
         private readonly DeviceRecord _device;
-        private readonly QcRequirements _req = QcRequirements.Default();
+        // These tests cover the old handover order, which is still available behind RequireHandoverOrder.
+        // The default (independent modes) is covered in IndependentModesTests.
+        private readonly QcRequirements _req = Ordered();
+        internal static QcRequirements Ordered() { var r = QcRequirements.Default(); r.RequireHandoverOrder = true; return r; }
         private DateTime _now = new DateTime(2026, 11, 25, 9, 0, 0);
 
         public LifecycleTests()
@@ -203,12 +206,14 @@ namespace BBTech.Core.Tests
         }
 
         [Fact]
-        public void OutOfOrderWork_IsOnlyPossible_WhenConfigured()
+        public void OutOfOrderWork_IsBlocked_OnlyWhenHandoverOrderIsRequired()
         {
             Assert.NotNull(Try(Departments.Software, "SoftwareDrivers", "PASS", "Shadir"));
-            _req.AllowOutOfOrderWork = true;
+            _req.AllowOutOfOrderWork = true;                                  // the old flag is ignored
+            Assert.NotNull(Try(Departments.Software, "SoftwareDrivers", "PASS", "Shadir"));
+            _req.RequireHandoverOrder = false;
             Assert.Null(Try(Departments.Software, "SoftwareDrivers", "PASS", "Shadir"));
-            Assert.NotNull(Try(Departments.Software, LifecycleEvents.SoftwareHandover, "PASS", "Shadir")); // handovers still need the real state
+            Assert.NotNull(Try(Departments.Software, LifecycleEvents.SoftwareHandover, "PASS", "Shadir")); // a handover still needs Software's own tests done
         }
 
         [Fact]
