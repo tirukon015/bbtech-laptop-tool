@@ -231,7 +231,9 @@ namespace BBTech.Core.Tests
             // Decompress roundtrip and verify SSD health fields preserved
             string decompressed = QrPayloadCompressor.Decompress(compressed);
             Assert.Contains("Samsung SSD 980 500GB", decompressed);
-            Assert.Contains("OPTIMAL", decompressed);
+            // A legacy stored label ("OPTIMAL") is sent to ITMS as one of the six statuses ("Healthy").
+            Assert.Contains("\"health_assessment\":\"Healthy\"", decompressed);
+            Assert.DoesNotContain("OPTIMAL", decompressed);
             Assert.Contains("HD Sentinel Pro (v6.30)", decompressed);
             Assert.Contains("PERFECT", decompressed);
             Assert.Contains("c1b560d6-329b-4546-acd6-f6a1d3ba1756", decompressed);

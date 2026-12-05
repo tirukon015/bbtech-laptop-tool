@@ -122,6 +122,12 @@ namespace BBTech.Core.Models
         public string PartitionsSummary { get; set; } = "";
         public string WindowsHealth { get; set; } = "";
         public bool IsExternal { get; set; }
+        /// <summary>
+        /// True when Windows reported that this disk hosts the partition Windows runs from (MSFT_Disk.IsBoot /
+        /// the disk behind the Windows drive letter); false when Windows reported another disk; null when it
+        /// could not be determined. Evidence only: never inferred from position or size.
+        /// </summary>
+        public bool? IsSystemDisk { get; set; }
 
         /// <summary>Windows storage device id (MSFT_PhysicalDisk.DeviceId), to join reliability counters.</summary>
         public string DeviceId { get; set; } = "";
@@ -135,7 +141,10 @@ namespace BBTech.Core.Models
         public int? PerformancePercent { get; set; }
         public string PowerOnTime { get; set; } = "";
         public string Temperature { get; set; } = "";
-        /// <summary>Assessment: OPTIMAL, GOOD, WARNING, CRITICAL, UNKNOWN.</summary>
+        /// <summary>
+        /// Assessment: Healthy, Warning, Critical, Unknown, Not Supported or Read Error (see SsdHealthStatusText).
+        /// Older stored data may hold OPTIMAL / GOOD / FAILED; read it with SsdHealthStatusText.Parse.
+        /// </summary>
         public string HealthAssessment { get; set; } = "";
         /// <summary>Detailed diagnostic or SMART description from the SSD health engine.</summary>
         public string DiagnosticDetails { get; set; } = "";

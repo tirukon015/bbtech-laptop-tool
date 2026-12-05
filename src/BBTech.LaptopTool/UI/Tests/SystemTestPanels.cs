@@ -315,7 +315,7 @@ namespace BBTech.LaptopTool.UI.Tests
             }
             else if (_engineResult.AllHealthy)
             {
-                Host?.SetSuggestion(string.Format("All {0} drive(s) healthy. Optimal SSD performance and SMART health verified.",
+                Host?.SetSuggestion(string.Format("All {0} internal drive(s) report Healthy.",
                     _engineResult.Disks.Count(d => !d.IsExternal)), SuggestionKind.Good);
             }
             else
@@ -329,7 +329,7 @@ namespace BBTech.LaptopTool.UI.Tests
             _engineResult == null || _engineResult.Disks == null || _engineResult.Disks.Count(d => !d.IsExternal) == 0
                 ? "The SSD health has not been measured yet. Wait for the scan to finish (or press Re-scan SSD Health)."
             : _engineResult.AnyBadDrives
-                ? "The measured SSD health is CRITICAL / FAILED. This cannot be passed by hand: replace the drive (record the repair) and test again."
+                ? "The measured SSD health is Critical. This cannot be passed by hand: replace the drive (record the repair) and test again."
             : null;
 
         private UIElement CreateDriveCard(PhysicalSsdHealthResult disk)
@@ -349,8 +349,7 @@ namespace BBTech.LaptopTool.UI.Tests
             string statusBgKey = "NeutralSoft";
             switch (disk.Status)
             {
-                case SsdHealthStatus.Optimal:
-                case SsdHealthStatus.Good:
+                case SsdHealthStatus.Healthy:
                     statusBrushKey = "PassBrush";
                     statusBgKey = "PassSoft";
                     break;
@@ -359,7 +358,6 @@ namespace BBTech.LaptopTool.UI.Tests
                     statusBgKey = "WarnSoft";
                     break;
                 case SsdHealthStatus.Critical:
-                case SsdHealthStatus.Failed:
                     statusBrushKey = "FailBrush";
                     statusBgKey = "FailSoft";
                     break;
@@ -431,6 +429,9 @@ namespace BBTech.LaptopTool.UI.Tests
             card.Children.Add(KeyValue(new[]
             {
                 KV("Serial Number", disk.SerialNumber),
+                KV("Drive Type", !string.IsNullOrEmpty(disk.MediaType) ? disk.MediaType : "Unknown"),
+                KV("Windows System Disk", disk.IsSystemDisk == true ? "Yes" : disk.IsSystemDisk == false ? "No" : "Not determined"),
+                KV("Status Reason", disk.StatusReason),
                 KV("Interface / Bus", disk.BusType),
                 KV("Capacity", disk.CapacityLabel),
                 KV("Temperature", !string.IsNullOrEmpty(disk.Temperature) ? disk.Temperature : (disk.TemperatureC != null ? disk.TemperatureC + " °C" : "")),

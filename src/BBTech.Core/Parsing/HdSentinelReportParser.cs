@@ -10,6 +10,8 @@ namespace BBTech.Core.Parsing
     {
         public int? DiskNumber { get; set; }
         public string Model { get; set; } = "";
+        /// <summary>Drive serial number from the report; the ONLY key used to attach this entry to a detected drive.</summary>
+        public string SerialNumber { get; set; } = "";
         public string Interface { get; set; } = "";
         public string TotalSize { get; set; } = "";
         public int? HealthPercent { get; set; }
@@ -56,6 +58,7 @@ namespace BBTech.Core.Parsing
                 var disk = new HdSentinelDisk
                 {
                     Model = Val("Hard_Disk_Model_ID", "Model_ID", "Hard_Disk_Model"),
+                    SerialNumber = Val("Hard_Disk_Serial_Number", "Serial_Number"),
                     Interface = Val("Interface"),
                     TotalSize = Val("Total_Size"),
                     Temperature = Val("Current_Temperature"),

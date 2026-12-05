@@ -11,6 +11,7 @@ using BBTech.Core.Export;
 using BBTech.Core.Identity;
 using BBTech.Core.Models;
 using BBTech.Core.Parsing;
+using BBTech.Core.Storage;
 using BBTech.Core.Testing;
 
 namespace BBTech.Core.Integration
@@ -291,15 +292,11 @@ namespace BBTech.Core.Integration
             if (!string.IsNullOrWhiteSpace(d.BatteryHealth))
                 dev.Add("battery_health", d.BatteryHealth);
 
-            // Extract SSD Health string for quick lookup in ITMS
-            var primeDisk = d.StorageDevices?.Count > 0 ? d.StorageDevices[0] : null;
-            string ssdHealthText = !string.IsNullOrWhiteSpace(d.SsdHealth)
-                ? d.SsdHealth
-                : (primeDisk != null && primeDisk.HealthPercent.HasValue
-                    ? $"{primeDisk.HealthPercent}% ({primeDisk.HealthAssessment ?? "OPTIMAL"})"
-                    : (primeDisk?.WearPercentUsed.HasValue == true
-                        ? $"{Math.Max(0, 100 - primeDisk.WearPercentUsed.Value)}% ({primeDisk.HealthAssessment ?? "OPTIMAL"})"
-                        : (!string.IsNullOrWhiteSpace(primeDisk?.HealthAssessment) ? $"100% ({primeDisk.HealthAssessment})" : null)));
+            // SSD health for quick lookup in ITMS: the health of the Windows system disk (evidence-based, see
+            // StorageOrdering), never the "first" drive by position. Only measured values are sent; a missing
+            // assessment is "Unknown", never a default percentage or a default "healthy" word.
+            var primeDisk = StorageOrdering.Primary(d.StorageDevices);
+            string ssdHealthText = SsdHealthTextFor(d.SsdHealth, primeDisk);
 
             if (!string.IsNullOrWhiteSpace(ssdHealthText))
             {
@@ -326,17 +323,47 @@ namespace BBTech.Core.Integration
             {
                 var diskObj = new JsonObject
                 {
-                    { "model", primeDisk.Model ?? primeDisk.DisplayValue ?? "Internal SSD" },
+                    // The drive's own model text; never an invented "Internal SSD" (the type may be unknown).
+                    { "model", !string.IsNullOrWhiteSpace(primeDisk.Model) ? primeDisk.Model : DetectionResult.Unknown },
                     { "capacity_label", primeDisk.CapacityLabel ?? d.Storage ?? "" },
                 };
+                if (primeDisk.IsSystemDisk.HasValue) diskObj.Add("is_system_disk", primeDisk.IsSystemDisk.Value);
                 int? hp = primeDisk.HealthPercent ?? (primeDisk.WearPercentUsed.HasValue ? Math.Max(0, 100 - primeDisk.WearPercentUsed.Value) : (int?)null);
                 if (hp.HasValue) diskObj.Add("health_percent", hp.Value);
-                if (!string.IsNullOrWhiteSpace(primeDisk.HealthAssessment)) diskObj.Add("health_assessment", primeDisk.HealthAssessment);
+                diskObj.Add("health_assessment", SsdHealthStatusText.Normalize(primeDisk.HealthAssessment));
 
                 root.Add("storage_devices", new List<object> { diskObj });
             }
 
             return JsonWriter.Serialize(root, indent: false);
+        }
+
+        /// <summary>
+        /// The "ssd_health" text sent to ITMS: "&lt;percent&gt;% (&lt;status&gt;)" when a health percentage was measured
+        /// (or derived from measured wear), otherwise the status alone. The status is always one of
+        /// Healthy / Warning / Critical / Unknown / Not Supported / Read Error; labels stored by older versions
+        /// ("OPTIMAL", "GOOD", "FAILED") are rewritten, and placeholders such as "Operational" become "Unknown".
+        /// No percentage is ever invented.
+        /// </summary>
+        /// <param name="detectionSsdHealth">DetectionResult.SsdHealth (already describes the system disk when set by the SSD health engine).</param>
+        /// <param name="primeDisk">The system disk (StorageOrdering.Primary), used when the detection has no SSD health text.</param>
+        public static string SsdHealthTextFor(string detectionSsdHealth, StorageDevice primeDisk)
+        {
+            string text = (detectionSsdHealth ?? "").Trim();
+            if (text.Length > 0 && !text.Equals(DetectionResult.Unknown, StringComparison.OrdinalIgnoreCase))
+            {
+                var withLabel = System.Text.RegularExpressions.Regex.Match(text, @"^(\d{1,3})\s*%\s*\((.*)\)$");
+                if (withLabel.Success) return withLabel.Groups[1].Value + "% (" + SsdHealthStatusText.Normalize(withLabel.Groups[2].Value) + ")";
+                var percentOnly = System.Text.RegularExpressions.Regex.Match(text, @"^(\d{1,3})\s*%$");
+                if (percentOnly.Success) return percentOnly.Groups[1].Value + "%";
+                return SsdHealthStatusText.Normalize(text);
+            }
+
+            if (primeDisk == null) return SsdHealthStatusText.Unknown;
+            string label = SsdHealthStatusText.Normalize(primeDisk.HealthAssessment);
+            int? hp = primeDisk.HealthPercent
+                ?? (primeDisk.WearPercentUsed.HasValue ? Math.Max(0, Math.Min(100, 100 - primeDisk.WearPercentUsed.Value)) : (int?)null);
+            return hp.HasValue ? hp.Value + "% (" + label + ")" : label;
         }
 
         /// <summary>Builds the full inspection payload complying with ITMS contract version 1.0.</summary>
@@ -443,10 +470,11 @@ namespace BBTech.Core.Integration
             }
             root.Add("memory_details", memObj);
 
-            // 4. Storage Devices
+            // 4. Storage Devices: the Windows system disk first (by evidence: IsSystemDisk, see StorageOrdering),
+            //    every other drive in detection order. The health assessment is one of the six status words.
             if (d.StorageDevices != null)
             {
-                root.Add("storage_devices", d.StorageDevices.Select(s =>
+                root.Add("storage_devices", StorageOrdering.SystemDiskFirst(d.StorageDevices).Select(s =>
                 {
                     string diag = s.DiagnosticDetails;
                     if (!indent && diag != null && diag.Length > 140)
@@ -465,13 +493,14 @@ namespace BBTech.Core.Integration
                         { "partitions_summary", s.PartitionsSummary },
                         { "windows_health", s.WindowsHealth },
                         { "is_external", s.IsExternal },
+                        { "is_system_disk", (object)s.IsSystemDisk },
                         { "device_id", s.DeviceId },
                         { "wear_percent", (object)s.WearPercentUsed },
                         { "power_on_hours", (object)s.PowerOnHours },
                         { "temperature_c", (object)s.TemperatureC },
                         { "health_percent", (object)s.HealthPercent },
                         { "performance_percent", (object)s.PerformancePercent },
-                        { "health_assessment", s.HealthAssessment },
+                        { "health_assessment", SsdHealthStatusText.Normalize(s.HealthAssessment) },
                         { "diagnostic_details", diag },
                         { "health_source", s.HealthSource },
                     };

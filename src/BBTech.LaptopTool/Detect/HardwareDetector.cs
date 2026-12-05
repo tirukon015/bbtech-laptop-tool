@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using BBTech.Core.Models;
 using BBTech.Core.Parsing;
+using BBTech.Core.Storage;
 using BBTech.LaptopTool.Logging;
 using BBTech.LaptopTool.Services;
 
@@ -484,11 +485,48 @@ namespace BBTech.LaptopTool.Detect
 
             if (r.StorageDevices.Count == 0) FillFromDiskDrive(r);
 
-            // Order: internal first, then by size.
-            r.StorageDevices = r.StorageDevices.OrderBy(d => d.IsExternal).ThenByDescending(d => d.CapacityBytes).ToList();
+            // Which disk Windows runs from (evidence from Windows itself, never "the first / largest drive").
+            var systemDisks = WindowsSystemDiskNumbers();
+            StorageOrdering.MarkSystemDisk(r.StorageDevices, systemDisks);
+            if (systemDisks.Count == 0) AppLog.Warn("Storage: Windows did not report which disk hosts the Windows partition; system disk not determined.");
+
+            // Order: the Windows system disk first, then other internal drives by size, then external drives.
+            r.StorageDevices = StorageOrdering.ForDisplay(r.StorageDevices);
             r.Storage = CapacityFormatter.StorageSummary(r.StorageDevices);
             if (r.Storage == DetectionResult.Unknown) r.AddWarning("No internal storage drive was detected.");
-            foreach (var d in r.StorageDevices) AppLog.Info("Drive: " + d.DisplayValue + " bus=" + d.BusType + " external=" + d.IsExternal + " health=" + d.WindowsHealth);
+            foreach (var d in r.StorageDevices) AppLog.Info("Drive: " + d.DisplayValue + " bus=" + d.BusType + " external=" + d.IsExternal + " system=" + (d.IsSystemDisk.HasValue ? d.IsSystemDisk.Value.ToString() : "not determined") + " health=" + d.WindowsHealth);
+        }
+
+        /// <summary>
+        /// Disk numbers Windows reports as hosting the Windows partition: MSFT_Disk.IsBoot (the disk with the
+        /// boot volume, i.e. the Windows directory), falling back to the disk behind the Windows drive letter
+        /// (Win32_LogicalDisk -> Win32_DiskPartition.DiskIndex). Empty when neither answers.
+        /// </summary>
+        private static HashSet<int> WindowsSystemDiskNumbers()
+        {
+            var numbers = new HashSet<int>();
+            foreach (var disk in Wmi.Query("SELECT Number, IsBoot FROM MSFT_Disk", StorageNs))
+            {
+                var isBoot = Wmi.Raw(disk, "IsBoot");
+                if (isBoot is bool b && b) numbers.Add(Wmi.Int(disk, "Number"));
+            }
+            if (numbers.Count > 0) return numbers;
+
+            try
+            {
+                string root = System.IO.Path.GetPathRoot(Environment.GetFolderPath(Environment.SpecialFolder.Windows)) ?? "";
+                string letter = root.TrimEnd('\\');
+                if (letter.Length == 2 && letter[1] == ':')
+                {
+                    string wql = "ASSOCIATORS OF {Win32_LogicalDisk.DeviceID='" + letter + "'} WHERE AssocClass=Win32_LogicalDiskToPartition";
+                    foreach (var part in Wmi.Query(wql))
+                    {
+                        if (Wmi.Raw(part, "DiskIndex") != null) numbers.Add(Wmi.Int(part, "DiskIndex"));
+                    }
+                }
+            }
+            catch (Exception ex) { AppLog.Warn("Storage: Windows drive to disk lookup failed", ex); }
+            return numbers;
         }
 
         private static void FillFromDiskDrive(DetectionResult r)
@@ -511,7 +549,8 @@ namespace BBTech.LaptopTool.Detect
                     CapacityBytes = size,
                     CapacityLabel = CapacityFormatter.FormatDrive(size),
                     BusType = usb ? "USB" : nvme ? "NVMe" : iface,
-                    MediaType = nvme || model.IndexOf("SSD", StringComparison.OrdinalIgnoreCase) >= 0 ? "SSD" : "",
+                    // Win32_DiskDrive has no media-type evidence besides the NVMe bus and the model name.
+                    MediaType = DriveMediaType.Classify(0, nvme ? 17 : 0, 0, model),
                     IsExternal = usb || Wmi.Str(d, "MediaType").IndexOf("External", StringComparison.OrdinalIgnoreCase) >= 0,
                     DeviceId = devId,
                 });
@@ -540,18 +579,13 @@ namespace BBTech.LaptopTool.Detect
             return true;
         }
 
-        public static string MediaTypeName(int mediaType, int bus, long spindle, string model)
-        {
-            if (mediaType == 4) return "SSD";
-            if (mediaType == 3) return "HDD";
-            if (mediaType == 5) return "SSD"; // storage-class memory
-            if (bus == 17) return "SSD";      // NVMe is always solid state
-            string m = model ?? "";
-            if (m.IndexOf("SSD", StringComparison.OrdinalIgnoreCase) >= 0 || m.IndexOf("NVMe", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                m.IndexOf("Solid State", StringComparison.OrdinalIgnoreCase) >= 0) return "SSD";
-            if (spindle > 0 && spindle < uint.MaxValue) return "HDD";
-            return ""; // not reliably known
-        }
+        /// <summary>
+        /// Evidence-based drive type; "" when not reliably known (never defaults to SSD). The decision lives in
+        /// BBTech.Core (DriveMediaType.Classify) so it is unit-tested; notably a reported spindle speed (HDD)
+        /// now wins over a model name that mentions SSD.
+        /// </summary>
+        public static string MediaTypeName(int mediaType, int bus, long spindle, string model) =>
+            DriveMediaType.Classify(mediaType, bus, spindle, model);
 
         private static string BusName(int bus)
         {

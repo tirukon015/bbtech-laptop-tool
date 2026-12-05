@@ -23,17 +23,26 @@ namespace BBTech.LaptopTool.Services
     {
         private static readonly object Sync = new object();
         private static SsdHealthEngineResult _lastCachedResult;
+        private static DetectionResult _lastDetection;
         private static DateTime _lastInspectTime = DateTime.MinValue;
+
+        /// <summary>An existing HD Sentinel XML report younger than this may be used by an automatic scan.</summary>
+        private static readonly TimeSpan ExistingReportMaxAge = TimeSpan.FromMinutes(15);
 
         /// <summary>
         /// Inspects all installed physical drives and produces a unified SSD health assessment.
+        /// <paramref name="forceRefresh"/> = a user-requested rescan: nothing cached is reused (no cached
+        /// result, no HD Sentinel report already on disk, no health value left from the previous scan);
+        /// every value shown afterwards was read by this scan.
         /// </summary>
         public static async Task<SsdHealthEngineResult> InspectAsync(DetectionResult detection, bool forceRefresh = false)
         {
             if (detection == null) detection = new DetectionResult();
 
-            // Return cached result if fresh within 30 seconds and not forced
-            if (!forceRefresh && _lastCachedResult != null && (DateTime.Now - _lastInspectTime).TotalSeconds < 30)
+            // An automatic scan may reuse a very recent result of the SAME detection; a rescan never does.
+            // (The cache was previously shared across detections, so a new DETECT run within 30 s
+            //  silently got the previous run's result and its own drives were never read.)
+            if (SsdScanPolicy.CanReuseCachedResult(forceRefresh, _lastCachedResult != null, ReferenceEquals(_lastDetection, detection), _lastInspectTime, DateTime.Now))
             {
                 return _lastCachedResult;
             }
@@ -44,12 +53,25 @@ namespace BBTech.LaptopTool.Services
                 {
                     try
                     {
-                        AppLog.Info("SSD Health Engine inspection started");
+                        AppLog.Info("SSD Health Engine inspection started" + (forceRefresh ? " (user-requested rescan: re-reading every drive)" : ""));
 
-                        // 1. Ensure physical storage devices are discovered
-                        if (detection.StorageDevices == null || detection.StorageDevices.Count == 0)
+                        // 1. Ensure physical storage devices are discovered (a rescan re-discovers them, so a
+                        //    swapped / removed drive is not reported from the previous scan).
+                        if (forceRefresh || detection.StorageDevices == null || detection.StorageDevices.Count == 0)
                         {
-                            StorageProvider.Fill(detection);
+                            var fresh = new DetectionResult();
+                            StorageProvider.Fill(fresh);
+                            if (fresh.StorageDevices.Count > 0 || detection.StorageDevices == null)
+                            {
+                                detection.StorageDevices = fresh.StorageDevices;
+                                detection.Storage = fresh.Storage;
+                            }
+                        }
+
+                        // A rescan shows only what it reads now: forget health values from the previous scan.
+                        if (forceRefresh)
+                        {
+                            foreach (var dev in detection.StorageDevices) SsdScanPolicy.ClearMeasuredHealth(dev);
                         }
 
                         // 2. Direct native kernel NVMe Log Page 0x02 and ATA SMART diagnostics (< 5ms)
@@ -103,7 +125,7 @@ namespace BBTech.LaptopTool.Services
                         {
                             try
                             {
-                                var hdsOutcome = ExecuteHdSentinelReport();
+                                var hdsOutcome = ExecuteHdSentinelReport(forceRefresh);
                                 if (hdsOutcome.Success && hdsOutcome.Disks != null && hdsOutcome.Disks.Count > 0)
                                 {
                                     hdsDisks = hdsOutcome.Disks;
@@ -125,7 +147,9 @@ namespace BBTech.LaptopTool.Services
                         var engineResult = SsdHealthMatcher.Correlate(detection.StorageDevices, hdsDisks, providerName, detection);
 
                         _lastCachedResult = engineResult;
+                        _lastDetection = detection;
                         _lastInspectTime = DateTime.Now;
+                        engineResult.ScannedAt = _lastInspectTime;
 
                         AppLog.Info(string.Format("SSD Health Engine inspection complete: {0} drive(s), overall status={1}",
                             engineResult.Disks.Count, engineResult.OverallStatus));
@@ -154,7 +178,7 @@ namespace BBTech.LaptopTool.Services
             public string ErrorMessage { get; set; }
         }
 
-        private static HdSentinelRunOutcome ExecuteHdSentinelReport()
+        private static HdSentinelRunOutcome ExecuteHdSentinelReport(bool userRequestedRescan)
         {
             string exePath = FindHdSentinelExecutable();
             if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath))
@@ -168,12 +192,13 @@ namespace BBTech.LaptopTool.Services
 
             string folder = Path.GetDirectoryName(exePath);
 
-            // Check if an existing fresh XML report is already available in the tool folder
-            string existingReport = FindAlternativeReport(folder);
+            // An automatic scan may use a recent XML report already in the tool folder; a user-requested rescan
+            // never does (it runs HD Sentinel again). Entries are attached to drives by serial number only.
+            string existingReport = userRequestedRescan ? null : FindAlternativeReport(folder, DateTime.MinValue);
             if (!string.IsNullOrEmpty(existingReport) && File.Exists(existingReport))
             {
                 var fi = new FileInfo(existingReport);
-                if (fi.Length > 100 && (DateTime.Now - fi.LastWriteTime).TotalMinutes < 15)
+                if (fi.Length > 100 && SsdScanPolicy.CanUseExistingReport(userRequestedRescan, fi.LastWriteTime, DateTime.Now, ExistingReportMaxAge))
                 {
                     try
                     {
@@ -202,6 +227,8 @@ namespace BBTech.LaptopTool.Services
                 }
 
                 string args = string.Format("/SILENT /XMLREPORT \"{0}\" /QUIT", reportXml);
+                // Only a report written by THIS run counts (small allowance for file-time resolution).
+                DateTime launchedAt = DateTime.Now.AddSeconds(-2);
 
                 var psi = new ProcessStartInfo(exePath, args)
                 {
@@ -229,7 +256,7 @@ namespace BBTech.LaptopTool.Services
                             break;
                         }
 
-                        string alt = FindAlternativeReport(folder);
+                        string alt = FindAlternativeReport(folder, launchedAt);
                         if (!string.IsNullOrEmpty(alt) && File.Exists(alt) && new FileInfo(alt).Length > 100)
                         {
                             reportXml = alt;
@@ -251,7 +278,7 @@ namespace BBTech.LaptopTool.Services
                 string resolvedReport = reportXml;
                 if (!File.Exists(resolvedReport) || new FileInfo(resolvedReport).Length < 100)
                 {
-                    resolvedReport = FindAlternativeReport(Path.GetDirectoryName(exePath));
+                    resolvedReport = FindAlternativeReport(Path.GetDirectoryName(exePath), launchedAt);
                 }
 
                 if (string.IsNullOrEmpty(resolvedReport) || !File.Exists(resolvedReport) || new FileInfo(resolvedReport).Length < 100)
@@ -336,7 +363,12 @@ namespace BBTech.LaptopTool.Services
             return null;
         }
 
-        private static string FindAlternativeReport(string folder)
+        /// <summary>
+        /// A report file HD Sentinel may have written under its default name. Only files written at or after
+        /// <paramref name="notBefore"/> are returned, so an old report left in the folder is not read as this
+        /// run's result.
+        /// </summary>
+        private static string FindAlternativeReport(string folder, DateTime notBefore)
         {
             if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder)) return null;
             try
@@ -349,11 +381,12 @@ namespace BBTech.LaptopTool.Services
                 };
                 foreach (var c in candidates)
                 {
-                    if (File.Exists(c) && new FileInfo(c).Length > 100) return c;
+                    if (File.Exists(c) && new FileInfo(c).Length > 100 && new FileInfo(c).LastWriteTime >= notBefore) return c;
                 }
 
-                // Check newest report file created in last 60 seconds
+                // Check newest report file created in last 60 seconds (and not before notBefore)
                 var cutoff = DateTime.Now.AddSeconds(-60);
+                if (notBefore > cutoff) cutoff = notBefore;
                 var newest = Directory.GetFiles(folder, "*.xml", SearchOption.AllDirectories)
                     .Select(f => new FileInfo(f))
                     .Where(fi => fi.Length > 100 && fi.LastWriteTime >= cutoff)

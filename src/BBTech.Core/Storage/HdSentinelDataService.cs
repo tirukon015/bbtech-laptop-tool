@@ -151,45 +151,16 @@ namespace BBTech.Core.Storage
             }
         }
 
+        /// <summary>
+        /// The HD Sentinel data file (.hdd) of this drive, matched by drive SERIAL number only
+        /// (<see cref="DriveSerial.AppearsIn"/>). The files are persistent history and may have been written on
+        /// another laptop (e.g. the HDSData folder on the USB tool stick), so a model-name match is not
+        /// accepted: two laptops with the same SSD model would share health data. No serial: no file.
+        /// </summary>
         public static string FindBestMatchFile(string[] files, StorageDevice drive)
         {
-            if (files == null || files.Length == 0) return null;
-
-            string cleanModel = CleanString(drive.Model);
-            string cleanSerial = CleanString(drive.SerialNumber);
-
-            // 1. Exact or partial serial match (e.g. 3CC4631F)
-            if (!string.IsNullOrEmpty(cleanSerial) && cleanSerial.Length >= 4)
-            {
-                string serialTail = cleanSerial.Length > 8 ? cleanSerial.Substring(cleanSerial.Length - 8) : cleanSerial;
-                var serialMatch = files.FirstOrDefault(f => CleanString(Path.GetFileName(f)).Contains(serialTail));
-                if (serialMatch != null) return serialMatch;
-            }
-
-            // 2. Specific Model / Substring Match (e.g. "MTFDKBA512TFK" or "870EVO")
-            var words = (drive.Model ?? "").Split(new[] { '_', ' ', '-' }, StringSplitOptions.RemoveEmptyEntries)
-                .Select(CleanString)
-                .Where(w => w.Length >= 4 &&
-                            !w.Equals("SATA", StringComparison.OrdinalIgnoreCase) &&
-                            !w.Equals("NVME", StringComparison.OrdinalIgnoreCase) &&
-                            !w.Equals("SSD", StringComparison.OrdinalIgnoreCase) &&
-                            !w.Equals("DISK", StringComparison.OrdinalIgnoreCase))
-                .ToList();
-
-            foreach (var word in words)
-            {
-                var match = files.FirstOrDefault(f => CleanString(Path.GetFileName(f)).Contains(word));
-                if (match != null) return match;
-            }
-
-            // 3. Fallback: Check if filename contains cleanModel
-            if (!string.IsNullOrEmpty(cleanModel) && cleanModel.Length >= 6)
-            {
-                var mainMatch = files.FirstOrDefault(f => CleanString(Path.GetFileName(f)).Contains(cleanModel));
-                if (mainMatch != null) return mainMatch;
-            }
-
-            return null;
+            if (files == null || files.Length == 0 || drive == null) return null;
+            return files.FirstOrDefault(f => DriveSerial.AppearsIn(drive.SerialNumber, Path.GetFileName(f)));
         }
 
         public static bool ParseHddFile(string filePath, StorageDevice drive)
@@ -317,7 +288,9 @@ namespace BBTech.Core.Storage
 
             if (!percentageUsed.HasValue && !tempC.HasValue && powerOnHours == 0) return false;
 
-            int healthPct = percentageUsed.HasValue ? Math.Max(0, Math.Min(100, 100 - percentageUsed.Value)) : 100;
+            // Health is derived from the reported wear only. Without "percentage used" the health is not
+            // known: it is left empty, never assumed to be 100 %.
+            int? healthPct = percentageUsed.HasValue ? Math.Max(0, Math.Min(100, 100 - percentageUsed.Value)) : (int?)null;
 
             drive.HealthPercent = healthPct;
             if (percentageUsed.HasValue) drive.WearPercentUsed = percentageUsed.Value;
@@ -342,12 +315,15 @@ namespace BBTech.Core.Storage
                                          string.Format(CultureInfo.InvariantCulture, "{0:F0} GB written", tb * 1000);
             }
 
-            drive.HealthAssessment = EvaluateAssessment(healthPct, criticalWarning, mediaErrors);
+            drive.HealthAssessment = SsdHealthStatusText.Label(SsdHealthStatusText.FromSmart(healthPct, criticalWarning, mediaErrors));
             drive.HealthSource = "HD Sentinel Pro SMART Telemetry";
-            drive.DiagnosticDetails = string.Format(
-                CultureInfo.InvariantCulture,
-                "HD Sentinel NVMe: {0}% health ({1}% endurance used). Temp: {2}. Power-on: {3}. {4}",
-                healthPct, percentageUsed ?? 0, drive.Temperature, drive.PowerOnTime, writesStr).Trim();
+            drive.DiagnosticDetails = (healthPct.HasValue
+                ? string.Format(CultureInfo.InvariantCulture,
+                    "HD Sentinel NVMe: {0}% health ({1}% endurance used). Temp: {2}. Power-on: {3}. {4}",
+                    healthPct.Value, percentageUsed.Value, drive.Temperature, drive.PowerOnTime, writesStr)
+                : string.Format(CultureInfo.InvariantCulture,
+                    "HD Sentinel NVMe: health not reported (no percentage-used value). Temp: {0}. Power-on: {1}. {2}",
+                    drive.Temperature, drive.PowerOnTime, writesStr)).Trim();
 
             return true;
         }
@@ -369,32 +345,15 @@ namespace BBTech.Core.Storage
         {
             if (lines == null || lines.Length == 0 || drive == null) return false;
 
-            string cleanModel = CleanString(drive.Model);
-            string cleanSerial = CleanString(drive.SerialNumber);
-            string serialTail = (!string.IsNullOrEmpty(cleanSerial) && cleanSerial.Length >= 4)
-                ? (cleanSerial.Length > 8 ? cleanSerial.Substring(cleanSerial.Length - 8) : cleanSerial)
-                : null;
-
-            // Find section like [Sta_Micron MTFDKBA512TFK (488382 MB)_22453CC4631F]
+            // Find section like [Sta_Micron MTFDKBA512TFK (488382 MB)_22453CC4631F]. The section is matched by
+            // the drive SERIAL number only (DriveSerial.AppearsIn): a model-name match could attach another
+            // laptop's history (same SSD model) to this drive. No serial on the drive: nothing is attached.
             for (int i = 0; i < lines.Length; i++)
             {
                 string l = lines[i];
                 if (!l.StartsWith("[Sta_", StringComparison.OrdinalIgnoreCase)) continue;
 
-                string headerClean = CleanString(l);
-                bool match = false;
-
-                if (!string.IsNullOrEmpty(serialTail) && headerClean.Contains(serialTail))
-                {
-                    match = true;
-                }
-                else if (!string.IsNullOrEmpty(cleanModel) && (headerClean.Contains(cleanModel) ||
-                         (cleanModel.Length >= 8 && headerClean.Contains(cleanModel.Substring(0, 8)))))
-                {
-                    match = true;
-                }
-
-                if (match)
+                if (DriveSerial.AppearsIn(drive.SerialNumber, l))
                 {
                     int? latestHealth = null;
                     int? latestTemp = null;
@@ -439,7 +398,7 @@ namespace BBTech.Core.Storage
                             drive.Temperature = latestTemp.Value + " °C";
                         }
 
-                        drive.HealthAssessment = EvaluateAssessment(latestHealth.Value, 0, 0);
+                        drive.HealthAssessment = SsdHealthStatusText.Label(SsdHealthStatusText.FromSmart(latestHealth.Value, 0, 0));
                         drive.HealthSource = "HD Sentinel Pro Historical Analysis";
                         drive.DiagnosticDetails = string.Format(
                             CultureInfo.InvariantCulture,
@@ -453,14 +412,6 @@ namespace BBTech.Core.Storage
             }
 
             return false;
-        }
-
-        private static string EvaluateAssessment(int healthPercent, byte criticalWarning, ulong mediaErrors)
-        {
-            if (criticalWarning != 0 || mediaErrors > 50 || healthPercent < 20) return "CRITICAL";
-            if (healthPercent < 80 || mediaErrors > 0) return "WARNING";
-            if (healthPercent >= 90) return "OPTIMAL";
-            return "GOOD";
         }
 
         public static string CleanString(string input)
