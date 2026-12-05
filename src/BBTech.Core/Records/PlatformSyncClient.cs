@@ -24,6 +24,8 @@ namespace BBTech.Core.Records
         /// <summary>The server refused this USB (suspended, lost, retired, or the key is no longer valid).</summary>
         public bool UsbBlocked { get; set; }
         public HeartbeatInfo Heartbeat { get; set; }
+        /// <summary>A new configuration was received and saved on the USB in this pass.</summary>
+        public EffectiveConfig ConfigApplied { get; set; }
         public bool Success => Reachable && Failed == 0 && !UsbBlocked && Errors.Count == 0;
     }
 
@@ -47,6 +49,9 @@ namespace BBTech.Core.Records
         public string TestDefinitionsSha256 { get; set; }
         public RetentionPolicy Retention { get; set; }
         public bool ItmsRelayEnabled { get; set; }
+        /// <summary>The configuration the Hub wants this USB to run with (0 = defaults).</summary>
+        public long ConfigVersion { get; set; }
+        public string ConfigSha256 { get; set; }
     }
 
     /// <summary>
@@ -146,6 +151,8 @@ namespace BBTech.Core.Records
                 ["local_records"] = (long)all.Count(s => !s.Status.LocalCopyCleaned),
                 ["pending_records"] = (long)all.Count(s => s.Status.Backup != BackupState.Verified),
             };
+            var cfg = store.ReadConfig();
+            if (cfg != null) body["config_version"] = cfg.Version;
             if (space.HasValue) { body["storage_total_bytes"] = space.Value.Total; body["storage_free_bytes"] = space.Value.Free; }
             var r = await SendAsync(HttpMethod.Post, "/v2/usb/heartbeat", CanonicalJson.Write(body), ct).ConfigureAwait(false);
             if (!r.Ok || r.Body == null) throw new SyncRefusedException((int)r.Status, r.Error);
@@ -164,6 +171,8 @@ namespace BBTech.Core.Records
                     RequireItmsAccepted = b.TryGetValue("retention_require_itms", out object ri) && ri is bool rb && rb,
                 },
                 ItmsRelayEnabled = b.TryGetValue("itms_relay_enabled", out object ie) && ie is bool ib && ib,
+                ConfigVersion = b.TryGetValue("config_version", out object cv) && cv is long cvl ? cvl : 0,
+                ConfigSha256 = b.TryGetValue("config_sha256", out object cs) ? cs as string : null,
             };
         }
 
@@ -264,6 +273,55 @@ namespace BBTech.Core.Records
             catch (Exception ex) when (ex is FormatException || ex is ArgumentException) { return null; }
         }
 
+        /// <summary>
+        /// Downloads this USB's configuration. Used only when its settings hash to <paramref name="expectedSha256"/>
+        /// (from the heartbeat) and every value passes the same checks the Hub applies.
+        /// </summary>
+        public async Task<EffectiveConfig> FetchConfigAsync(string expectedSha256, CancellationToken ct = default(CancellationToken))
+        {
+            var r = await SendAsync(HttpMethod.Get, "/v2/config", null, ct).ConfigureAwait(false);
+            if (!r.Ok) return null;
+            var cfg = EffectiveConfig.FromJson(r.Text);
+            return cfg != null && string.Equals(cfg.Sha256, expectedSha256, StringComparison.Ordinal) ? cfg : null;
+        }
+
+        /// <summary>Tells the Hub about something that happened to this USB (formatting, recovery, update...).</summary>
+        public async Task<bool> ReportUsbEventAsync(string type, string detail, CancellationToken ct = default(CancellationToken))
+        {
+            var r = await SendAsync(HttpMethod.Post, "/v2/usb/events", CanonicalJson.Write(new Dictionary<string, object>(StringComparer.Ordinal) { ["type"] = type ?? "", ["detail"] = detail ?? "" }), ct).ConfigureAwait(false);
+            return r.Ok;
+        }
+
+        /// <summary>The release the Hub offers this USB, or null when nothing is offered (or the Hub has no releases).</summary>
+        public async Task<ReleaseInfo> CheckForUpdateAsync(string currentVersion, string channel = "stable", CancellationToken ct = default(CancellationToken))
+        {
+            var r = await SendAsync(HttpMethod.Get, "/v2/updates/latest?channel=" + Uri.EscapeDataString(channel ?? "stable") + "&current=" + Uri.EscapeDataString(currentVersion ?? ""), null, ct).ConfigureAwait(false);
+            if (!r.Ok || r.Body == null) throw new SyncRefusedException((int)r.Status, r.Error);
+            string action = r.Body.TryGetValue("action", out object a) ? a as string : "NONE";
+            if (action != "UPDATE" && action != "ROLLBACK" || !(r.Body.TryGetValue("release", out object rel) && rel is Dictionary<string, object> m)) return null;
+            return new ReleaseInfo
+            {
+                Version = CanonicalJson.Str(m, "version"), Channel = channel, Sha256 = CanonicalJson.Str(m, "sha256"),
+                SizeBytes = CanonicalJson.Int(m, "size_bytes") ?? 0, Notes = CanonicalJson.Str(m, "notes"), PublishedAt = CanonicalJson.Str(m, "published_at"),
+                CurrentWithdrawn = action == "ROLLBACK",
+            };
+        }
+
+        /// <summary>Downloads a release into the updater's staging folder; the updater verifies it.</summary>
+        public async Task<string> DownloadUpdateAsync(ReleaseInfo release, AppUpdater updater, CancellationToken ct = default(CancellationToken))
+        {
+            using (var req = new HttpRequestMessage(HttpMethod.Get, _baseUrl + "/v2/updates/" + Uri.EscapeDataString(release.Version) + "/file"))
+            {
+                req.Headers.Add(ApiKeyHeader, _apiKey);
+                using (var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
+                {
+                    if (!resp.IsSuccessStatusCode) throw new SyncRefusedException((int)resp.StatusCode, "The update could not be downloaded (HTTP " + (int)resp.StatusCode + ").");
+                    using (var stream = await resp.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                        return updater.Stage(stream, release);
+                }
+            }
+        }
+
         /// <summary>Asks the server to send one inspection to ITMS through its relay. Nothing is sent from this laptop.</summary>
         public async Task<(bool Queued, bool RelayEnabled, string Message)> RequestItmsAsync(InspectionId id, string requestedBy, CancellationToken ct = default(CancellationToken))
         {
@@ -314,6 +372,18 @@ namespace BBTech.Core.Records
                 result.Heartbeat = await HeartbeatAsync(store, appVersion, ct).ConfigureAwait(false);
                 result.Reachable = true;
                 if (result.Heartbeat.Status != "ACTIVE") { result.UsbBlocked = true; result.Errors.Add("This USB is " + result.Heartbeat.Status + " on the server."); return result; }
+
+                if (!string.IsNullOrEmpty(result.Heartbeat.ConfigSha256) && result.Heartbeat.ConfigSha256 != store.ReadConfig()?.Sha256)
+                {
+                    var cfg = await FetchConfigAsync(result.Heartbeat.ConfigSha256, ct).ConfigureAwait(false);
+                    if (cfg != null)
+                    {
+                        store.WriteConfig(cfg);
+                        result.ConfigApplied = cfg;
+                        await ReportUsbEventAsync("CONFIG_APPLIED", "configuration version " + cfg.Version, ct).ConfigureAwait(false);
+                    }
+                    else result.Errors.Add("The configuration from the bbtech Inspection Hub could not be verified; the previous one stays in use.");
+                }
 
                 var all = store.All(out var damaged);
                 foreach (var d in damaged) result.Errors.Add("Damaged file moved to quarantine: " + d.Path + " (" + d.Problem + ")");

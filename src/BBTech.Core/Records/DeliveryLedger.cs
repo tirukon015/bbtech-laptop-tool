@@ -100,7 +100,7 @@ namespace BBTech.Core.Records
         };
     }
 
-    /// <summary>What the BBTech server returns after it has durably stored a record.</summary>
+    /// <summary>What the bbtech Inspection Hub returns after it has durably stored a record.</summary>
     public sealed class BackupReceipt
     {
         public string ReceiptId { get; set; }

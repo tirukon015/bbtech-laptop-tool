@@ -86,6 +86,21 @@ public static class PlatformSettings
         return rows.ToDictionary(r => (string)r["key"], r => (string)r["value"], StringComparer.Ordinal);
     }
 
+    /// <summary>Non-secret switches an administrator may change. Secrets live in the server's environment, never here.</summary>
+    public static readonly string[] Editable = { RelayEnabled, RelayAuto, RelayAutoModes, RetentionDays, RetentionRequireItms };
+
+    /// <summary>Null when the value may be stored; otherwise why not.</summary>
+    public static string EditProblem(string key, string value)
+    {
+        if (!Editable.Contains(key)) return "This setting cannot be changed here.";
+        if (value == null || value.Length > 200) return "Send {\"value\": \"...\"}.";
+        if ((key.EndsWith(".enabled") || key.EndsWith(".auto") || key.EndsWith("require_itms")) && value is not ("true" or "false")) return "Use true or false.";
+        if (key == RetentionDays && !(int.TryParse(value, out int days) && days >= 1 && days <= 3650)) return "Retention must be 1 to 3650 days.";
+        if (key == RelayAutoModes && value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Any(m => m is not ("HARDWARE" or "SOFTWARE_QC")))
+            return "Modes are HARDWARE and/or SOFTWARE_QC, separated by commas.";
+        return null;
+    }
+
     public static bool IsTrue(Dictionary<string, string> s, string key) => s.TryGetValue(key, out string v) && string.Equals(v, "true", StringComparison.OrdinalIgnoreCase);
 
     public static async Task SetAsync(NpgsqlConnection conn, string key, string value, string by) =>
@@ -218,15 +233,24 @@ public static class UsbRegistry
               WHERE registration_id = @r",
             ("v", version), ("c", L("config_version")), ("t", L("storage_total_bytes")), ("f", L("storage_free_bytes")),
             ("lr", (object)(int?)L("local_records")), ("pr", (object)(int?)L("pending_records")), ("r", usb.RegistrationId));
+        await Sql.ExecAsync(conn, null,
+            @"INSERT INTO usb_sync_log (registration_id, generation, app_version, config_version, local_records, pending_records, storage_free_bytes, storage_total_bytes)
+              VALUES (@r, @g, @v, @c, @lr, @pr, @f, @t)",
+            ("r", usb.RegistrationId), ("g", usb.Generation), ("v", version), ("c", L("config_version")), ("lr", (object)(int?)L("local_records")),
+            ("pr", (object)(int?)L("pending_records")), ("f", L("storage_free_bytes")), ("t", L("storage_total_bytes")));
         var settings = await PlatformSettings.AllAsync(conn);
         var defs = await TestDefinitionStore.CurrentAsync(conn);
+        var config = await RemoteConfigStore.EffectiveAsync(conn, usb.RegistrationId, usb.Department);
         return ApiReply.Ok(new Dictionary<string, object>
         {
+            ["config_version"] = config.Version, ["config_sha256"] = config.Sha256,
             ["registration_id"] = usb.RegistrationId, ["generation"] = (long)usb.Generation, ["status"] = usb.Status,
             ["label"] = usb.Label, ["department"] = usb.Department, ["server_time"] = RecordTime.Utc(DateTime.UtcNow),
             ["test_definitions_version"] = (long)defs.Version, ["test_definitions_sha256"] = defs.Sha256,
-            ["retention_days"] = long.TryParse(settings.GetValueOrDefault(PlatformSettings.RetentionDays), out long d) ? d : 30L,
-            ["retention_require_itms"] = PlatformSettings.IsTrue(settings, PlatformSettings.RetentionRequireItms),
+            ["retention_days"] = config.ExplicitKeys.Contains(RemoteSettings.RetentionKeepDays) ? RemoteSettings.Int(config.Settings, RemoteSettings.RetentionKeepDays)
+                : long.TryParse(settings.GetValueOrDefault(PlatformSettings.RetentionDays), out long d) ? d : 30L,
+            ["retention_require_itms"] = config.ExplicitKeys.Contains(RemoteSettings.RetentionRequireItms) ? RemoteSettings.Bool(config.Settings, RemoteSettings.RetentionRequireItms)
+                : PlatformSettings.IsTrue(settings, PlatformSettings.RetentionRequireItms),
             ["itms_relay_enabled"] = PlatformSettings.IsTrue(settings, PlatformSettings.RelayEnabled),
         });
     }

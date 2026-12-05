@@ -108,6 +108,48 @@ namespace BBTech.Core.Records
             SafeFile.WriteAllBytesAtomic(Path.Combine(Root, RegistrationFile), Utf8(info.ToJson()));
         }
 
+        // ------------------------------------------------------------------ remote configuration
+
+        public const string ConfigFile = "remote-config.json";
+
+        /// <summary>The configuration last received from the bbtech Inspection Hub, or null (defaults apply).</summary>
+        public EffectiveConfig ReadConfig()
+        {
+            string p = Path.Combine(Root, ConfigFile);
+            try { return File.Exists(p) ? EffectiveConfig.FromJson(File.ReadAllText(p, Encoding.UTF8)) : null; }
+            catch (IOException) { return null; }
+        }
+
+        public void WriteConfig(EffectiveConfig config)
+        {
+            Directory.CreateDirectory(Root);
+            SafeFile.WriteAllBytesAtomic(Path.Combine(Root, ConfigFile), Utf8(config.ToJson()));
+        }
+
+        // ------------------------------------------------------------------ before formatting
+
+        /// <summary>
+        /// What would be lost if this USB were erased now. Only a record with a verified server receipt is
+        /// recoverable; everything else exists only here.
+        /// </summary>
+        public FormatReadiness FormatReadiness()
+        {
+            var all = All(out var damaged);
+            var unbacked = all.Where(x => x.Status.Backup != BackupState.Verified).ToList();
+            var backedAt = all.SelectMany(x => x.Ledger.Events).Where(e => e.Type == DeliveryEventType.BackupVerified && !string.IsNullOrEmpty(e.At)).Select(e => e.At).ToList();
+            return new FormatReadiness
+            {
+                Registration = ReadRegistration(),
+                TotalRecords = all.Count,
+                OnUsb = all.Count(x => !x.Status.LocalCopyCleaned),
+                BackedUp = all.Count - unbacked.Count,
+                NotBackedUp = unbacked.Count,
+                Damaged = damaged.Count,
+                LastBackupAt = backedAt.Count == 0 ? null : backedAt.OrderBy(x => x, StringComparer.Ordinal).Last(),
+                LocalOnly = unbacked.Select(x => x.Record.InspectionId + " r" + x.Record.Revision + " (" + x.Record.Document.CompletedAt + ")").ToList(),
+            };
+        }
+
         // ------------------------------------------------------------------ paths
 
         private static byte[] Utf8(string s) => new UTF8Encoding(false).GetBytes(s);
@@ -369,6 +411,22 @@ namespace BBTech.Core.Records
                 return stored;
             }
         }
+    }
+
+    /// <summary>The figures shown before a USB is formatted.</summary>
+    public sealed class FormatReadiness
+    {
+        public UsbRegistrationInfo Registration { get; set; }
+        public int TotalRecords { get; set; }
+        public int OnUsb { get; set; }
+        public int BackedUp { get; set; }
+        public int NotBackedUp { get; set; }
+        public int Damaged { get; set; }
+        public string LastBackupAt { get; set; }
+        public List<string> LocalOnly { get; set; } = new List<string>();
+        /// <summary>Records can be brought back from the server only for a registered USB.</summary>
+        public bool RecoveryAvailable => Registration != null && !Registration.RegistrationId.IsEmpty;
+        public bool SafeToFormat => NotBackedUp == 0 && Damaged == 0;
     }
 
     public sealed class RetentionPolicy

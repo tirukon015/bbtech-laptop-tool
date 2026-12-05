@@ -91,6 +91,17 @@ public static class DashboardAuth
         return user;
     }
 
+    /// <summary>Anti-forgery token for forms: derived from the session cookie, so it changes with every sign-in.</summary>
+    public static string Csrf(HttpContext ctx) =>
+        ctx.Request.Cookies[Cookie] is { Length: > 0 } t ? Database.Sha256Hex("bbtech-csrf/1:" + t) : "";
+
+    public static bool CsrfOk(HttpContext ctx, string submitted)
+    {
+        string expected = Csrf(ctx);
+        return expected.Length > 0 && submitted != null &&
+               System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(System.Text.Encoding.ASCII.GetBytes(expected), System.Text.Encoding.ASCII.GetBytes(submitted));
+    }
+
     public static async Task SignOutAsync(HttpContext ctx, Database db)
     {
         string token = ctx.Request.Cookies[Cookie];
@@ -122,7 +133,12 @@ public static class DashboardPages
 @media (prefers-color-scheme:dark){:root{--bg:#111418;--card:#1a1e24;--text:#e8eaed;--muted:#9aa3ad;--line:#2b3138;--accent:#6ea0ff;--bad:#ff8a80;--good:#6fdc9c;--warn:#ffc163}}
 *{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}
 header{display:flex;gap:16px;align-items:center;padding:12px 24px;border-bottom:1px solid var(--line);background:var(--card)}
-header b{font-size:15px}header nav a{margin-right:14px}header form{margin-left:auto}.brand{letter-spacing:.2px}footer{padding:16px 24px;border-top:1px solid var(--line);font-size:12px}
+header{flex-wrap:wrap}header b{font-size:15px}header nav a{margin-right:12px;white-space:nowrap}
+form.inline{display:inline-flex;flex-wrap:wrap;gap:6px;align-items:center;margin:4px 8px 4px 0}form.block{display:block}form.row{display:flex;gap:8px;align-items:center;margin:4px 0}
+.actions{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start}.danger button{border-color:var(--bad);color:var(--bad)}textarea{width:100%;font:12px ui-monospace,Consolas,monospace;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:8px}
+select{font:inherit;padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--text)}
+.code{border:2px solid var(--accent);border-radius:10px;padding:12px 16px;background:var(--card);margin:12px 0}.big{font:600 28px ui-monospace,Consolas,monospace;letter-spacing:3px}
+h3{margin-top:26px}code{font-size:12px;word-break:break-all}.notice{font-weight:600}header form{margin-left:auto}.brand{letter-spacing:.2px}footer{padding:16px 24px;border-top:1px solid var(--line);font-size:12px}
 a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}main{padding:20px 24px;max-width:1400px}
 .periods a{display:inline-block;padding:4px 10px;border:1px solid var(--line);border-radius:6px;margin:0 6px 6px 0;background:var(--card)}
 .periods a.on{border-color:var(--accent);font-weight:600}
@@ -142,6 +158,14 @@ input,button{font:inherit;padding:6px 10px;border:1px solid var(--line);border-r
 
     private static string Version => typeof(DashboardPages).Assembly.GetName().Version?.ToString(3) ?? "";
 
+    private static readonly (string Href, string Label)[] Nav =
+    {
+        ("/dashboard", "Overview"), ("/dashboard/usbs", "USB devices"), ("/dashboard/list?figure=total_inspections", "Inspections"),
+        ("/dashboard/list?figure=unique_laptops", "Laptops"), ("/dashboard/analytics", "Analytics"), ("/dashboard/sync", "Sync &amp; backup"),
+        ("/dashboard/itms", "ITMS"), ("/dashboard/recovery", "Formatting &amp; recovery"), ("/dashboard/config", "Configuration"),
+        ("/dashboard/updates", "Updates"), ("/dashboard/employees", "Employees"), ("/dashboard/audit", "Audit"), ("/dashboard/settings", "Settings"),
+    };
+
     public static IResult Page(string title, string body, ServerUser user = null, int status = 200)
     {
         string name = InspectionHub.Name;
@@ -153,8 +177,7 @@ input,button{font:inherit;padding:6px 10px;border:1px solid var(--line);border-r
         sb.Append("<title>").Append(E(title)).Append(" · ").Append(E(name)).Append("</title><style>").Append(Css).Append("</style></head><body>");
         sb.Append("<header><b class=\"brand\">").Append(E(name)).Append("</b>");
         if (user != null)
-            sb.Append("<nav><a href=\"/dashboard\">Overview</a><a href=\"/dashboard/usbs\">USB devices</a>")
-              .Append("<a href=\"/dashboard/list?figure=unique_laptops\">Laptops</a><a href=\"/dashboard/list?figure=total_inspections\">Inspections</a></nav>")
+            sb.Append("<nav>").Append(string.Concat(Nav.Select(n => "<a href=\"" + n.Href + "\">" + n.Label + "</a>"))).Append("</nav>")
               .Append("<form method=\"post\" action=\"/dashboard/logout\"><span class=\"muted\">").Append(E(user.Name)).Append("</span> <button>Sign out</button></form>");
         sb.Append("</header><main>").Append(body).Append("</main>");
         sb.Append("<footer class=\"muted\">").Append(E(name)).Append(" ").Append(E(Version))
@@ -236,7 +259,7 @@ input,button{font:inherit;padding:6px 10px;border:1px solid var(--line);border-r
             string status = (string)u["status"];
             string cls = status == "ACTIVE" ? (u["not_synced_today"] is true ? "warn" : "") : "bad";
             string free = u["storage_free_bytes"] is long fb && u["storage_total_bytes"] is long tb && tb > 0 ? (fb / 1073741824.0).ToString("0.0", CultureInfo.InvariantCulture) + " GB of " + (tb / 1073741824.0).ToString("0", CultureInfo.InvariantCulture) : "unknown";
-            sb.Append("<tr><td><a href=\"/dashboard/list?figure=total_inspections&period=year&usb=").Append(U((string)u["registration_id"])).Append("\">").Append(E(u["registration_id"])).Append("</a></td><td>").Append(E(u["label"]))
+            sb.Append("<tr><td><a href=\"/dashboard/usbs/").Append(U((string)u["registration_id"])).Append("\">").Append(E(u["registration_id"])).Append("</a></td><td>").Append(E(u["label"]))
               .Append("</td><td class=\"").Append(cls).Append("\">").Append(E(status)).Append(u["not_synced_today"] is true && status == "ACTIVE" ? " · not synced today" : "")
               .Append("</td><td>").Append(E(u["generation"])).Append("</td><td>").Append(E(u["last_sync_at"] ?? "never")).Append("</td><td>").Append(E(u["inspections"]))
               .Append("</td><td>").Append(E(u["unique_laptops"])).Append("</td><td>").Append(E(u["pending_records"] ?? "unknown")).Append("</td><td>").Append(E(u["pending_itms"]))
