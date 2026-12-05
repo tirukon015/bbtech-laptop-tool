@@ -34,7 +34,7 @@ public static partial class HubPages
         {
             sb.Append("<h3>").Append(E(dept == "QC" ? "Software/QC: QC checks" : dept == "Software" ? "Software/QC: Software checks" : "Hardware Inspection")).Append("</h3>");
             var rows = defs.Definitions.Where(d => d.IsActive && d.IsBuiltIn).OrderBy(d => d.AssignmentFor(dept)?.Order ?? 9999).ThenBy(d => d.Name).ToList();
-            sb.Append("<table><tr><th>Test</th><th>Offered</th><th>Mandatory</th><th>Advanced only</th><th>Skip allowed</th><th>Order</th><th></th></tr>");
+            sb.Append("<div class=\"tablewrap\"><table><tr><th>Test</th><th>Offered</th><th>Mandatory</th><th>Advanced only</th><th>Skip allowed</th><th>Order</th><th></th></tr>");
             foreach (var d in rows)
             {
                 var a = d.AssignmentFor(dept);
@@ -47,7 +47,7 @@ public static partial class HubPages
                   .Append("<label>order <input name=\"order\" type=\"number\" min=\"0\" max=\"10000\" style=\"width:80px\" value=\"").Append(a?.Order ?? 100).Append("\"></label>")
                   .Append("<button>Publish</button></form></td></tr>");
             }
-            sb.Append("</table>");
+            sb.Append("</table></div>");
         }
         return sb.ToString();
     }
@@ -69,7 +69,7 @@ public static partial class HubPages
         if (items.Count == 0) sb.Append("<p class=\"warn\">No tasks yet.</p>");
         else
         {
-            sb.Append("<table><tr><th>#</th><th>Task</th><th>Instructions</th><th>Expected result</th><th>Rules</th><th></th></tr>");
+            sb.Append("<div class=\"tablewrap\"><table><tr><th>#</th><th>Task</th><th>Instructions</th><th>Expected result</th><th>Rules</th><th></th></tr>");
             foreach (var i in items)
                 sb.Append("<tr><td>").Append(i.Assignment.Order).Append("</td><td><b>").Append(E(i.Definition.Name)).Append("</b><br><span class=\"muted\">v")
                   .Append(i.Definition.Version).Append("</span></td><td>").Append(E(i.Definition.Instructions)).Append("</td><td>").Append(E(i.Definition.ExpectedResult))
@@ -78,7 +78,7 @@ public static partial class HubPages
                   .Append("</td><td><a href=\"/dashboard/departments/").Append(U(code)).Append("/checklist?edit=").Append(U(i.Id)).Append("\">Edit</a> ")
                   .Append(Form("/dashboard/departments/" + U(code) + "/checklist/remove", csrf, "<input type=\"hidden\" name=\"id\" value=\"" + E(i.Id) + "\">", "Remove", "danger"))
                   .Append("</td></tr>");
-            sb.Append("</table>");
+            sb.Append("</table></div>");
         }
         var editing = string.IsNullOrEmpty(editId) ? null : items.FirstOrDefault(i => i.Id == editId);
         sb.Append("<h3>").Append(editing == null ? "Add a task" : "Edit " + E(editing.Definition.Name)).Append("</h3>");
@@ -95,7 +95,7 @@ public static partial class HubPages
         {
             sb.Append("<h3>Configuration versions</h3><p class=\"muted\">Every save is a new version; inspections name the version they ran under. ")
               .Append("Restoring publishes an earlier version's content as a new version for every department (tests added later are taken out of the checklists).</p>")
-              .Append("<table><tr><th>Version</th><th>Published</th><th>By</th><th>SHA-256</th><th></th></tr>");
+              .Append("<div class=\"tablewrap\"><table><tr><th>Version</th><th>Published</th><th>By</th><th>SHA-256</th><th></th></tr>");
             foreach (var v in versions)
             {
                 long ver = Convert.ToInt64(v["version"], CultureInfo.InvariantCulture);
@@ -104,7 +104,7 @@ public static partial class HubPages
                   .Append(ver == defs.Version ? "" : Form("/dashboard/departments/" + U(code) + "/checklist/restore", csrf, "<input type=\"hidden\" name=\"version\" value=\"" + ver + "\">", "Restore", "inline"))
                   .Append("</td></tr>");
             }
-            sb.Append("</table>");
+            sb.Append("</table></div>");
         }
         return sb.ToString();
     }
@@ -166,10 +166,10 @@ public static partial class HubPages
 
     public static string SystemHealth(List<(string Item, string Value, string State)> facts)
     {
-        var sb = new StringBuilder("<h2>System health</h2><p class=\"muted\">Read from the running Hub, its database and its backup folder when this page opened. No secret values are shown.</p><table><tr><th>Item</th><th>State</th></tr>");
+        var sb = new StringBuilder("<h2>System health</h2><p class=\"muted\">Read from the running Hub, its database and its backup folder when this page opened. No secret values are shown.</p><div class=\"tablewrap\"><table><tr><th>Item</th><th>State</th></tr>");
         foreach (var (item, value, state) in facts)
             sb.Append("<tr><td>").Append(E(item)).Append("</td><td class=\"").Append(state == "ok" ? "" : state).Append("\">").Append(E(value)).Append("</td></tr>");
-        return sb.Append("</table>").ToString();
+        return sb.Append("</table></div>").ToString();
     }
 
     public static string Backups(string dir, List<HubHistory.BackupFile> files, string problem)
@@ -188,12 +188,12 @@ public static partial class HubPages
                 sb.Append("<p class=\"").Append(hours > 30 ? "bad" : "good").Append(" notice\">Latest database backup: ").Append(E(last.ModifiedUtc))
                   .Append(hours > 30 ? " (older than 30 hours: check the nightly job)" : "").Append("</p>");
             }
-            sb.Append("<table><tr><th>File</th><th>Written</th><th>Size</th><th>Checksum file</th></tr>");
+            sb.Append("<div class=\"tablewrap\"><table><tr><th>File</th><th>Written</th><th>Size</th><th>Checksum file</th></tr>");
             foreach (var f in files)
                 sb.Append("<tr><td><code>").Append(E(f.Name)).Append("</code></td><td>").Append(E(f.ModifiedUtc)).Append("</td><td>")
                   .Append(E((f.Bytes / 1024.0).ToString("#,0", CultureInfo.InvariantCulture))).Append(" KB</td><td>")
                   .Append(f.Name.EndsWith(".dump", StringComparison.Ordinal) ? (f.HasChecksum ? "<span class=\"good\">present</span>" : "<span class=\"bad\">missing</span>") : "").Append("</td></tr>");
-            sb.Append("</table>");
+            sb.Append("</table></div>");
         }
         sb.Append("<p class=\"muted\">Inspection records on USBs are backed up separately: see Sync &amp; backup and Inspection history (a record counts as backed up only with a Hub receipt).</p>");
         return sb.ToString();

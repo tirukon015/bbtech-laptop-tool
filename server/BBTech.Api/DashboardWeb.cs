@@ -136,34 +136,69 @@ public static class DashboardPages
     private static string U(string v) => Uri.EscapeDataString(v ?? "");
 
     private const string Css = @"
-/* BBTECH palette, shared with the desktop app: navy brand, blue accents. Light = white, dark = black. */
-:root{--navy:#0b1f44;--navy2:#13306a;--bg:#ffffff;--card:#ffffff;--surface:#f5f7fa;--text:#0f172a;--muted:#5b6475;--line:#e3e7ee;--accent:#1d4ed8;--bad:#b42318;--good:#067647;--warn:#b54708;--onnavy:#ffffff;color-scheme:light}
-html[data-theme=dark]{--bg:#000000;--card:#0d0f12;--surface:#14171c;--text:#f3f4f6;--muted:#9ca3af;--line:#262a31;--accent:#5b8cff;--bad:#ff8a80;--good:#6fdc9c;--warn:#ffc163;color-scheme:dark}
-@media (prefers-color-scheme:dark){html[data-theme=system]{--bg:#000000;--card:#0d0f12;--surface:#14171c;--text:#f3f4f6;--muted:#9ca3af;--line:#262a31;--accent:#5b8cff;--bad:#ff8a80;--good:#6fdc9c;--warn:#ffc163;color-scheme:dark}}
-*{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}
-header{display:flex;gap:16px;align-items:center;padding:12px 24px;border-bottom:3px solid var(--accent);background:var(--navy);color:var(--onnavy)}
-header{flex-wrap:wrap}header b{font-size:15px}header nav a{margin-right:12px;white-space:nowrap;color:#dbe6ff}header nav a:hover{color:#fff}
-header .muted{color:#c7d2ea}header button{background:var(--navy2);color:#fff;border-color:#2b4a8a}.theme a{color:#dbe6ff;margin-left:6px;font-size:12px}.theme a.on{font-weight:700;color:#fff}
-main h2{margin-top:4px}.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin:10px 0}
+/* BBTECH palette, shared with the desktop app: navy brand, blue accents. Light = white, dark = black. No scripts (CSP). */
+:root{--navy:#0b1f44;--navy2:#13306a;--bg:#ffffff;--card:#ffffff;--surface:#f5f7fa;--text:#0f172a;--muted:#5b6475;--line:#d9dee7;--accent:#1d4ed8;--accent-text:#ffffff;--bad:#b42318;--good:#067647;--warn:#b54708;--badbg:#fef3f2;--goodbg:#ecfdf3;--warnbg:#fffaeb;--onnavy:#ffffff;--navlink:#dbe6ff;color-scheme:light}
+html[data-theme=dark]{--bg:#000000;--card:#0d0f12;--surface:#14171c;--text:#f3f4f6;--muted:#a3abb8;--line:#2b3038;--accent:#5b8cff;--accent-text:#000000;--bad:#ff8a80;--good:#6fdc9c;--warn:#ffc163;--badbg:#2a1413;--goodbg:#0f2419;--warnbg:#2a2110;color-scheme:dark}
+@media (prefers-color-scheme:dark){html[data-theme=system]{--bg:#000000;--card:#0d0f12;--surface:#14171c;--text:#f3f4f6;--muted:#a3abb8;--line:#2b3038;--accent:#5b8cff;--accent-text:#000000;--bad:#ff8a80;--good:#6fdc9c;--warn:#ffc163;--badbg:#2a1413;--goodbg:#0f2419;--warnbg:#2a2110;color-scheme:dark}}
+*{box-sizing:border-box}html,body{max-width:100%;overflow-x:hidden}body{margin:0;font:14px/1.5 system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}
+a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+/* header: brand + account row, then grouped navigation that wraps (never scrolls sideways) */
+header{background:var(--navy);color:var(--onnavy);border-bottom:3px solid var(--accent)}
+.top{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:10px 24px}.brand{font-size:16px;letter-spacing:.2px;margin-right:auto}
+.top form{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0}.top .who{color:#c7d2ea}
+header form button[type=submit]{background:var(--navy2);color:#fff;border:1px solid #2b4a8a;font-weight:500}header form button[type=submit]:hover{background:#1d3f86}
+.theme a{color:var(--navlink);margin-left:8px;font-size:12px}.theme a.on{font-weight:700;color:#fff;text-decoration:underline}
+nav.main{display:flex;flex-wrap:wrap;gap:6px 28px;padding:4px 24px 12px}
+nav.main .group{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 4px}
+nav.main .gl{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#93a8d6;margin-right:6px}
+nav.main a{color:var(--navlink);padding:3px 8px;border-radius:6px;white-space:nowrap}nav.main a:hover{background:var(--navy2);color:#fff;text-decoration:none}
+nav.main a.on{background:#fff;color:var(--navy);font-weight:600}
+#menu,.menubtn{display:none}
+@media (max-width:860px){.menubtn{display:inline-block;border:1px solid #2b4a8a;border-radius:6px;padding:5px 12px;color:#fff;cursor:pointer;background:var(--navy2)}
+  nav.main{display:none;flex-direction:column;gap:10px}#menu:checked~nav.main{display:flex}.top{padding:10px 16px}nav.main{padding:4px 16px 12px}main{padding:16px}}
+/* page */
+main{padding:20px 24px;max-width:1400px}main h2{margin:4px 0 6px;font-size:22px}.crumb{font-size:12px;color:var(--muted);margin-bottom:2px}
+.lead{color:var(--muted);margin:0 0 16px;max-width:900px}h3{margin:28px 0 8px;font-size:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin:10px 0}
+.notice{font-weight:600;padding:10px 14px;border-radius:8px;border:1px solid}.notice.good{background:var(--goodbg);border-color:var(--good)}.notice.bad{background:var(--badbg);border-color:var(--bad)}
+.empty{padding:18px;border:1px dashed var(--line);border-radius:8px;color:var(--muted);background:var(--surface)}
+.muted{color:var(--muted)}.bad{color:var(--bad)}.good{color:var(--good)}.warn{color:var(--warn)}
 .tag{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;border:1px solid var(--line);background:var(--surface)}
+.pill{display:inline-block;padding:1px 9px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid var(--line);background:var(--surface);color:var(--text);white-space:nowrap}
+.pill.ok{background:var(--goodbg);color:var(--good);border-color:var(--good)}.pill.bad{background:var(--badbg);color:var(--bad);border-color:var(--bad)}.pill.warn{background:var(--warnbg);color:var(--warn);border-color:var(--warn)}
+/* tables scroll inside their own box on narrow screens */
+.tablewrap{max-width:100%;overflow-x:auto;border:1px solid var(--line);border-radius:8px;margin:8px 0 12px;background:var(--card)}
+table{border-collapse:collapse;width:100%;background:var(--card)}.tablewrap table{border:0}
+th,td{padding:8px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}tr:last-child td{border-bottom:0}
+th{color:var(--muted);font-weight:600;background:var(--surface);white-space:nowrap}td{vertical-align:middle}td form.inline{margin:0 0 0 6px}
+td form button[type=submit]{background:var(--card);color:var(--accent);border-color:var(--line);font-weight:500;padding:4px 10px}td form button[type=submit]:hover{border-color:var(--accent)}td.num,th.num{text-align:right}
+/* forms */
+form.inline{display:inline-flex;flex-wrap:wrap;gap:8px 10px;align-items:flex-end;margin:4px 8px 4px 0}form.block{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:flex-end;max-width:1000px}
+form.block fieldset{flex-basis:100%}form.row{display:flex;gap:8px;align-items:center;margin:4px 0}
+label{display:inline-flex;flex-direction:column;gap:3px;font-size:13px;color:var(--muted)}label>input,label>select{color:var(--text)}
+fieldset label,label.check{flex-direction:row;align-items:center;gap:6px;color:var(--text);margin-right:14px}
+.req{color:var(--bad)}.opt{font-weight:400;font-size:12px}.formnote{font-size:12px;color:var(--muted);flex-basis:100%;margin:0}
+fieldset{border:1px solid var(--line);border-radius:8px;padding:8px 12px}legend{color:var(--muted);font-size:13px;padding:0 4px}
+input,button,select{font:inherit;padding:6px 10px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--text)}
+input[type=checkbox]{padding:0;width:16px;height:16px;accent-color:var(--accent)}
+input:focus,select:focus,textarea:focus,button:focus{outline:2px solid var(--accent);outline-offset:1px}
+input:user-invalid,select:user-invalid{border-color:var(--bad);background:var(--badbg)}
+input[readonly]{background:var(--surface);color:var(--muted)}
+button{cursor:pointer}form button[type=submit]{background:var(--accent);color:var(--accent-text);border-color:var(--accent);font-weight:600}
+form button[type=submit]:hover{filter:brightness(1.08)}.danger button[type=submit],button.danger{background:var(--card);border-color:var(--bad);color:var(--bad)}
 textarea.text{font:inherit;min-height:60px}.wide{width:100%}
-form.inline{display:inline-flex;flex-wrap:wrap;gap:6px;align-items:center;margin:4px 8px 4px 0}form.block{display:block}form.row{display:flex;gap:8px;align-items:center;margin:4px 0}
-.actions{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start}.danger button{border-color:var(--bad);color:var(--bad)}textarea{width:100%;font:12px ui-monospace,Consolas,monospace;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:8px}
-select{font:inherit;padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--text)}
-.code{border:2px solid var(--accent);border-radius:10px;padding:12px 16px;background:var(--card);margin:12px 0}.big{font:600 28px ui-monospace,Consolas,monospace;letter-spacing:3px}
-h3{margin-top:26px}code{font-size:12px;word-break:break-all}.notice{font-weight:600}header form{margin-left:auto}.brand{letter-spacing:.2px}footer{padding:16px 24px;border-top:1px solid var(--line);font-size:12px}
-a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}main{padding:20px 24px;max-width:1400px}
+.actions{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start}
+textarea{width:100%;font:12px ui-monospace,Consolas,monospace;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:8px}
+.code{border:2px solid var(--accent);border-radius:10px;padding:12px 16px;background:var(--card);margin:12px 0}.big{font:600 28px ui-monospace,Consolas,monospace;letter-spacing:3px;word-break:break-all}
+code{font-size:12px;word-break:break-all}footer{padding:16px 24px;border-top:1px solid var(--line);font-size:12px}
 .periods a{display:inline-block;padding:4px 10px;border:1px solid var(--line);border-radius:6px;margin:0 6px 6px 0;background:var(--card)}
 .periods a.on{border-color:var(--accent);font-weight:600}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px;margin:12px 0 20px}
 .fig{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;display:block;color:var(--text)}
 .fig .n{font-size:26px;font-weight:650}.fig .l{color:var(--muted)}.fig:hover{border-color:var(--accent);text-decoration:none}
-table{border-collapse:collapse;width:100%;background:var(--card);border:1px solid var(--line);border-radius:8px}
-th,td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{color:var(--muted);font-weight:600}
-.muted{color:var(--muted)}.bad{color:var(--bad)}.good{color:var(--good)}.warn{color:var(--warn)}
 pre{background:var(--card);border:1px solid var(--line);padding:12px;overflow:auto;max-height:520px}
-input,button{font:inherit;padding:6px 10px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--text)}button{cursor:pointer}
-.login{max-width:360px;margin:80px auto;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:24px}.login input{width:100%;margin:6px 0 12px}
+.login{max-width:380px;margin:80px auto;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:24px}.login label{display:flex;margin:6px 0 12px}.login input{width:100%}
+.login button{width:100%;background:var(--accent);color:var(--accent-text);border-color:var(--accent);font-weight:600}
 ";
 
     /// <summary>The configured public address (Hub:PublicBaseUrl), shown in the footer. Set once at startup.</summary>
@@ -171,14 +206,63 @@ input,button{font:inherit;padding:6px 10px;border:1px solid var(--line);border-r
 
     private static string Version => typeof(DashboardPages).Assembly.GetName().Version?.ToString(3) ?? "";
 
-    private static readonly (string Href, string Label)[] Nav =
+    /// <summary>Navigation, grouped by what an administrator is doing. Every route is unchanged.</summary>
+    private static readonly (string Group, (string Href, string Label, string Lead)[] Pages)[] Nav =
     {
-        ("/dashboard", "Overview"), ("/dashboard/activations", "Activations"), ("/dashboard/usbs", "USB devices"), ("/dashboard/employees", "Employees"),
-        ("/dashboard/departments", "Departments"), ("/dashboard/general-testing", "General Testing"), ("/dashboard/inspections", "Inspection history"),
-        ("/dashboard/list?figure=unique_laptops", "Laptops"), ("/dashboard/analytics", "Analytics"), ("/dashboard/sync", "Sync &amp; backup"),
-        ("/dashboard/backups", "Server backups"), ("/dashboard/recovery", "Storage &amp; recovery"), ("/dashboard/config", "Remote configuration"),
-        ("/dashboard/wifi", "Wi-Fi"), ("/dashboard/updates", "Updates"), ("/dashboard/itms", "ITMS"), ("/dashboard/audit", "Audit"), ("/dashboard/health", "System health"), ("/dashboard/settings", "Settings"),
+        ("Monitor", new[] {
+            ("/dashboard", "Overview", "Today's inspections, USBs and anything that needs attention."),
+            ("/dashboard/inspections", "Inspection history", "Every inspection the Hub has received, with who performed it and the result."),
+            ("/dashboard/list?figure=unique_laptops", "Laptops", "Laptops inspected in the chosen period."),
+            ("/dashboard/analytics", "Analytics", "Inspection figures by period, department and employee."),
+        }),
+        ("People & devices", new[] {
+            ("/dashboard/employees", "Employees", ""),
+            ("/dashboard/departments", "Departments", ""),
+            ("/dashboard/usbs", "USB devices", "BBTECH USBs are shared operational devices: any active employee may use any active USB. Each inspection records who performed it."),
+            ("/dashboard/activations", "Activations", "Computers on which a USB has been used, and their approval."),
+        }),
+        ("Configuration", new[] {
+            ("/dashboard/general-testing", "General Testing", "The tests offered under General Testing on every USB."),
+            ("/dashboard/config", "Remote configuration", "Settings sent to USBs at their next sync."),
+            ("/dashboard/wifi", "Wi-Fi", "BBTECH Wi-Fi networks sent to registered USBs (passwords stored encrypted)."),
+            ("/dashboard/updates", "Updates", "Desktop versions USBs may update to, each checked by SHA-256."),
+            ("/dashboard/settings", "Settings", "Hub-wide policies: offline allowance, computer approval, retention, reporting time zone."),
+        }),
+        ("Data & system", new[] {
+            ("/dashboard/sync", "Sync & backup", "When each USB last synchronised and whether its inspections are backed up."),
+            ("/dashboard/backups", "Server backups", "Nightly backups of the Hub database on the server."),
+            ("/dashboard/recovery", "Storage & recovery", "Free space on each USB, records kept on the stick, and recoveries."),
+            ("/dashboard/itms", "ITMS", "Delivery to ITMS. The relay is switched off until ITMS staging validation is authorised."),
+            ("/dashboard/audit", "Audit", "Every administrative change and refused request."),
+            ("/dashboard/health", "System health", ""),
+        }),
     };
+
+    private static bool IsCurrent(string href)
+    {
+        string path = CurrentPath.Split('?')[0];
+        return href.Contains('?') ? CurrentPath.StartsWith(href, StringComparison.Ordinal) : path == href || (href != "/dashboard" && path.StartsWith(href + "/", StringComparison.Ordinal));
+    }
+
+    private static string NavHtml() =>
+        "<input type=\"checkbox\" id=\"menu\"><nav class=\"main\" aria-label=\"Hub pages\">" + string.Concat(Nav.Select(g =>
+            "<div class=\"group\"><span class=\"gl\">" + E(g.Group) + "</span>" + string.Concat(g.Pages.Select(n =>
+                "<a href=\"" + E(n.Href) + "\"" + (IsCurrent(n.Href) ? " class=\"on\" aria-current=\"page\"" : "") + ">" + E(n.Label) + "</a>")) + "</div>")) + "</nav>";
+
+    /// <summary>Breadcrumb and short description for the page being shown (inserted under its heading when it has none).</summary>
+    private static string Decorate(string body)
+    {
+        var page = Nav.SelectMany(g => g.Pages.Select(p => (g.Group, p.Href, p.Label, p.Lead))).FirstOrDefault(x => IsCurrent(x.Href));
+        if (page.Href == null) return body;
+        string crumb = "<div class=\"crumb\">" + E(page.Group) + " › " + E(page.Label) + "</div>";
+        int h = body.IndexOf("</h2>", StringComparison.Ordinal);
+        if (h < 0) return crumb + body;
+        h += 5;
+        string after = body.Substring(h, Math.Min(500, body.Length - h));
+        bool hasIntro = after.Contains("class=\"muted\"") || after.Contains("class=\"lead\"");
+        string lead = hasIntro || string.IsNullOrEmpty(page.Lead) ? "" : "<p class=\"lead\">" + E(page.Lead) + "</p>";
+        return crumb + body.Substring(0, h) + lead + body.Substring(h);
+    }
 
     /// <summary>Light, Dark or System, from the administrator's theme cookie (set by /dashboard/theme; no scripts).</summary>
     private static readonly AsyncLocal<string> ThemeLocal = new();
@@ -200,11 +284,13 @@ input,button{font:inherit;padding:6px 10px;border:1px solid var(--line);border-r
         sb.Append("<meta name=\"description\" content=\"").Append(E(InspectionHub.Description)).Append("\">");
         sb.Append("<meta name=\"robots\" content=\"noindex, nofollow\">");
         sb.Append("<title>").Append(E(title)).Append(" · ").Append(E(name)).Append("</title><style>").Append(Css).Append("</style></head><body>");
-        sb.Append("<header><b class=\"brand\">").Append(E(name)).Append("</b>");
+        sb.Append("<header><div class=\"top\"><b class=\"brand\">").Append(E(name)).Append("</b>");
         if (user != null)
-            sb.Append("<nav>").Append(string.Concat(Nav.Select(n => "<a href=\"" + n.Href + "\">" + n.Label + "</a>"))).Append("</nav>")
-              .Append("<form method=\"post\" action=\"/dashboard/logout\"><span class=\"muted\">").Append(E(user.Name)).Append("</span> <button>Sign out</button>").Append(ThemeLinks()).Append("</form>");
-        sb.Append("</header><main>").Append(body).Append("</main>");
+            sb.Append("<label class=\"menubtn\" for=\"menu\">Menu</label>")
+              .Append("<form method=\"post\" action=\"/dashboard/logout\"><span class=\"who\">").Append(E(user.Name)).Append("</span> <button type=\"submit\">Sign out</button>").Append(ThemeLinks()).Append("</form>");
+        sb.Append("</div>");
+        if (user != null) sb.Append(NavHtml());
+        sb.Append("</header><main>").Append(user != null ? Decorate(body) : body).Append("</main>");
         sb.Append("<footer class=\"muted\">").Append(E(name)).Append(" ").Append(E(Version))
           .Append(string.IsNullOrEmpty(PublicBaseUrl) ? "" : " · " + E(PublicBaseUrl))
           .Append(" · separate from ITMS · times in the reporting time zone</footer></body></html>");
@@ -266,11 +352,11 @@ input,button{font:inherit;padding:6px 10px;border:1px solid var(--line);border-r
             if (attention.Count == 0) sb.Append("<p class=\"muted\">Nothing: no backups overdue, no refused uploads in 7 days, no identity holds, no low storage, no computers waiting.</p>");
             else
             {
-                sb.Append("<table><tr><th>USB</th><th>Label</th><th>Reason</th><th>Detail</th></tr>");
+                sb.Append("<div class=\"tablewrap\"><table><tr><th>USB</th><th>Label</th><th>Reason</th><th>Detail</th></tr>");
                 foreach (var a in attention)
                     sb.Append("<tr><td><a href=\"/dashboard/usbs/").Append(U((string)a["registration_id"])).Append("\">").Append(E(a["registration_id"])).Append("</a></td><td>")
                       .Append(E(a["label"])).Append("</td><td class=\"warn\">").Append(E(a["reason"])).Append("</td><td>").Append(E(a["detail"])).Append("</td></tr>");
-                sb.Append("</table>");
+                sb.Append("</table></div>");
             }
         }
         sb.Append("<div class=\"grid\">");
@@ -283,9 +369,9 @@ input,button{font:inherit;padding:6px 10px;border:1px solid var(--line);border-r
         sb.Append("</div>");
         if (daily.Count > 1)
         {
-            sb.Append("<h3>Per day</h3><table><tr><th>Day</th><th>Inspections</th><th>Unique laptops</th><th>Identity unverified</th></tr>");
+            sb.Append("<h3>Per day</h3><div class=\"tablewrap\"><table><tr><th>Day</th><th>Inspections</th><th>Unique laptops</th><th>Identity unverified</th></tr>");
             foreach (var d in daily) sb.Append("<tr><td>").Append(E(d["day"])).Append("</td><td>").Append(E(d["total_inspections"])).Append("</td><td>").Append(E(d["unique_laptops"])).Append("</td><td>").Append(E(d["identity_unverified"])).Append("</td></tr>");
-            sb.Append("</table>");
+            sb.Append("</table></div>");
         }
         sb.Append("<h3>USB devices</h3>").Append(UsbTable(usbs));
         return sb.ToString();
@@ -293,7 +379,7 @@ input,button{font:inherit;padding:6px 10px;border:1px solid var(--line);border-r
 
     public static string UsbTable(List<Dictionary<string, object>> usbs)
     {
-        var sb = new StringBuilder("<table><tr><th>USB</th><th>Label</th><th>Status</th><th>Gen.</th><th>Last sync</th><th>Inspections</th><th>Unique laptops</th><th>Pending upload</th><th>Pending ITMS</th><th>App</th><th>Free</th></tr>");
+        var sb = new StringBuilder("<div class=\"tablewrap\"><table><tr><th>USB</th><th>Label</th><th>Status</th><th>Gen.</th><th>Last sync</th><th>Inspections</th><th>Unique laptops</th><th>Pending upload</th><th>Pending ITMS</th><th>App</th><th>Free</th></tr>");
         foreach (var u in usbs)
         {
             string status = (string)u["status"];
@@ -305,7 +391,7 @@ input,button{font:inherit;padding:6px 10px;border:1px solid var(--line);border-r
               .Append("</td><td>").Append(E(u["unique_laptops"])).Append("</td><td>").Append(E(u["pending_records"] ?? "unknown")).Append("</td><td>").Append(E(u["pending_itms"]))
               .Append("</td><td>").Append(E(u["app_version"])).Append("</td><td>").Append(E(free)).Append("</td></tr>");
         }
-        return sb.Append("</table>").ToString();
+        return sb.Append("</table></div>").ToString();
     }
 
     public static string List(ReportPeriod p, string figure, List<Dictionary<string, object>> rows, string extraQuery)
@@ -316,14 +402,14 @@ input,button{font:inherit;padding:6px 10px;border:1px solid var(--line);border-r
           .Append(PeriodBar(p, "/dashboard/list?figure=" + U(figure) + extraQuery));
         if (Dashboard.LaptopFigures.ContainsKey(figure))
         {
-            sb.Append("<table><tr><th>Laptop</th><th>Identity</th><th>Inspections in period</th><th>Last inspected</th></tr>");
+            sb.Append("<div class=\"tablewrap\"><table><tr><th>Laptop</th><th>Identity</th><th>Inspections in period</th><th>Last inspected</th></tr>");
             foreach (var r in rows)
                 sb.Append("<tr><td><a href=\"/dashboard/laptops/").Append(E(r["laptop_id"])).Append("\">").Append(E(r["manufacturer"] + " " + r["model"])).Append("</a><div class=\"muted\">").Append(E(r["serial_number"]))
                   .Append("</div></td><td>").Append(E(r["identity_method"])).Append("</td><td>").Append(E(r["inspections"])).Append("</td><td>").Append(E(r["last_inspected"])).Append("</td></tr>");
         }
         else
         {
-            sb.Append("<table><tr><th>Completed (local day)</th><th>Mode</th><th>Outcome</th><th>Laptop</th><th>USB</th><th>Operator</th><th>ITMS</th></tr>");
+            sb.Append("<div class=\"tablewrap\"><table><tr><th>Completed (local day)</th><th>Mode</th><th>Outcome</th><th>Laptop</th><th>USB</th><th>Operator</th><th>ITMS</th></tr>");
             foreach (var r in rows)
             {
                 string outcome = (string)r["outcome"];
@@ -336,7 +422,7 @@ input,button{font:inherit;padding:6px 10px;border:1px solid var(--line);border-r
                   .Append(r["department_mismatch"] is true ? " <span class=\"warn\">mismatch</span>" : "").Append("</td><td>").Append(E(r["itms_state"])).Append("</td></tr>");
             }
         }
-        return sb.Append("</table>").ToString();
+        return sb.Append("</table></div>").ToString();
     }
 
     public static string Laptop(Dictionary<string, object> l)
@@ -344,11 +430,11 @@ input,button{font:inherit;padding:6px 10px;border:1px solid var(--line);border-r
         var sb = new StringBuilder();
         sb.Append("<h2>").Append(E(l["manufacturer"] + " " + l["model"])).Append("</h2><p>Serial ").Append(E(l["serial_number"])).Append(" · identity ").Append(E(l["identity_key"]))
           .Append(" (").Append(E(l["identity_method"])).Append(") · first seen ").Append(E(l["first_seen_at"])).Append(" · last seen ").Append(E(l["last_seen_at"])).Append("</p>");
-        sb.Append("<table><tr><th>Local day</th><th>Mode</th><th>Outcome</th><th>USB</th><th>Operator</th><th>ITMS</th></tr>");
+        sb.Append("<div class=\"tablewrap\"><table><tr><th>Local day</th><th>Mode</th><th>Outcome</th><th>USB</th><th>Operator</th><th>ITMS</th></tr>");
         foreach (var r in ((List<object>)l["inspections"]).Cast<Dictionary<string, object>>())
             sb.Append("<tr><td><a href=\"/dashboard/inspections/").Append(E(r["inspection_id"])).Append("\">").Append(E(r["local_date"])).Append("</a></td><td>").Append(E(r["mode"])).Append("</td><td>")
               .Append(E(r["outcome"])).Append("</td><td>").Append(E(r["usb_registration_id"])).Append("</td><td>").Append(E(r["operator_name"])).Append("</td><td>").Append(E(r["itms_state"])).Append("</td></tr>");
-        return sb.Append("</table>").ToString();
+        return sb.Append("</table></div>").ToString();
     }
 
     public static string Inspection(Dictionary<string, object> insp)
@@ -360,7 +446,7 @@ input,button{font:inherit;padding:6px 10px;border:1px solid var(--line);border-r
             var d = (Dictionary<string, object>)r["delivery"];
             var itms = (Dictionary<string, object>)d["itms"];
             sb.Append("<h3>Revision ").Append(E(r["revision"])).Append(r["is_latest"] is true ? " (current)" : " (superseded)").Append("</h3>");
-            sb.Append("<table><tr><th>Laptop</th><td>").Append(E(r["manufacturer"] + " " + r["model"] + " · " + r["serial_number"])).Append(r["laptop_id"] == null ? " · <span class=\"warn\">identity unverified</span>" : "").Append("</td></tr>")
+            sb.Append("<div class=\"tablewrap\"><table><tr><th>Laptop</th><td>").Append(E(r["manufacturer"] + " " + r["model"] + " · " + r["serial_number"])).Append(r["laptop_id"] == null ? " · <span class=\"warn\">identity unverified</span>" : "").Append("</td></tr>")
               .Append("<tr><th>Mode · outcome</th><td>").Append(E(r["mode"] + " · " + r["outcome"])).Append("</td></tr>")
               .Append("<tr><th>Work</th><td>").Append(E((r.GetValueOrDefault("work_category") as string) switch { "GENERAL" => "General Testing", "DEPARTMENTAL" => "Departmental Work · " + r["department"], _ => r["department"] })).Append("</td></tr>")
               .Append("<tr><th>Performed by</th><td>").Append(E(r["operator_name"] + " (" + r.GetValueOrDefault("operator_employee_id") + ")"))
@@ -375,11 +461,11 @@ input,button{font:inherit;padding:6px 10px;border:1px solid var(--line);border-r
               .Append("<tr><th>4 Accepted by ITMS system</th><td>").Append(itms["system_accepted"] is true ? E("yes · request " + itms["request_no"] + " · item " + itms["item_id"] + " · via " + itms["path"]) : "<span class=\"muted\">not proved</span>").Append("</td></tr>")
               .Append("<tr><th>5 Approved by ITMS reviewer</th><td>").Append(itms["reviewer_decided"] is true ? E(itms["state"]) : "<span class=\"muted\">awaiting review</span>").Append("</td></tr>")
               .Append("<tr><th>QR · JSON</th><td>").Append(E(d["qr_generated"] + " QR · " + d["json_exported"] + " JSON export(s)")).Append("</td></tr>")
-              .Append("<tr><th>SHA-256</th><td><code>").Append(E(r["sha256"])).Append("</code></td></tr></table>");
-            sb.Append("<h4>Tests</h4><table><tr><th>Test</th><th>Status</th><th>Mandatory</th></tr>");
+              .Append("<tr><th>SHA-256</th><td><code>").Append(E(r["sha256"])).Append("</code></td></tr></table></div>");
+            sb.Append("<h4>Tests</h4><div class=\"tablewrap\"><table><tr><th>Test</th><th>Status</th><th>Mandatory</th></tr>");
             foreach (var t in ((List<object>)r["tests"]).Cast<Dictionary<string, object>>())
                 sb.Append("<tr><td>").Append(E(t["name"])).Append("</td><td>").Append(E(t["status"])).Append("</td><td>").Append(E(t["mandatory"])).Append("</td></tr>");
-            sb.Append("</table><h4>Sealed record</h4><pre>").Append(E(PrettyJson((string)r["record_json"]))).Append("</pre>");
+            sb.Append("</table></div><h4>Sealed record</h4><pre>").Append(E(PrettyJson((string)r["record_json"]))).Append("</pre>");
         }
         return sb.ToString();
     }
