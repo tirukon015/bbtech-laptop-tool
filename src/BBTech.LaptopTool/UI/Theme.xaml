@@ -353,5 +353,51 @@
             </Trigger>
         </Style.Triggers>
     </Style>
+
+    <!-- Tabs (USB & Sync) follow the palette: underline in the brand colour for the selected tab. -->
+    <Style TargetType="TabControl">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Padding" Value="0,8,0,0" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="TabControl">
+                    <DockPanel>
+                        <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource CardBorder}" BorderThickness="0,0,0,1">
+                            <TabPanel IsItemsHost="True" />
+                        </Border>
+                        <ContentPresenter ContentSource="SelectedContent" Margin="{TemplateBinding Padding}" />
+                    </DockPanel>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style TargetType="TabItem">
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <!-- Colour and weight are set on the header only: TabItem properties would be inherited by the page. -->
+                <ControlTemplate TargetType="TabItem">
+                    <Border x:Name="B" Background="Transparent" BorderBrush="Transparent" BorderThickness="0,0,0,3" Padding="14,8" Margin="0,0,4,-1"
+                            TextElement.Foreground="{DynamicResource TextMuted}" TextElement.FontSize="14">
+                        <ContentPresenter ContentSource="Header" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="B" Property="TextElement.Foreground" Value="{DynamicResource TextPrimary}" />
+                        </Trigger>
+                        <Trigger Property="IsSelected" Value="True">
+                            <Setter TargetName="B" Property="BorderBrush" Value="{DynamicResource Brand}" />
+                            <Setter TargetName="B" Property="TextElement.Foreground" Value="{DynamicResource TextPrimary}" />
+                            <Setter TargetName="B" Property="TextElement.FontWeight" Value="SemiBold" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                            <Setter TargetName="B" Property="Background" Value="{DynamicResource BrandSoft}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
 </ResourceDictionary>
 

@@ -2,6 +2,13 @@
 
 All notable changes to BBTech Laptop Tool. Dates are in YYYY-MM-DD format.
 
+## [Unreleased]
+
+### Fixed
+- Removed the legacy Home screen: *Start* on the activation screen could open it, a path around activation.
+- USB & Sync tabs follow the Light/Dark palette (brand-coloured underline on the selected tab), without
+  changing the weight or colour of the page content.
+
 ## [2.1.0] — 2026-12-06 — Activation fix, Hub operations views, UI verification
 
 ### Fixed

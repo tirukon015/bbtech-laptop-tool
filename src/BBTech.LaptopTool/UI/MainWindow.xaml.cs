@@ -215,7 +215,7 @@ namespace BBTech.LaptopTool.UI
         public void UpdateSidebar()
         {
             // The menu is hidden unless the user opens it (≡ in the header); never on the start or activation screens.
-            bool workScreen = !(Host.Content is HomeView || Host.Content is StartView || Host.Content is ActivationView) && Host.Content is UserControl;
+            bool workScreen = !(Host.Content is StartView || Host.Content is ActivationView) && Host.Content is UserControl;
             MenuButton.Visibility = workScreen ? Visibility.Visible : Visibility.Collapsed;
             if (!workScreen || !_sidebarOpen)
             {
@@ -421,15 +421,6 @@ namespace BBTech.LaptopTool.UI
             }
         }
 
-        public void ShowHome()
-        {
-            Host.Content = new HomeView(this);
-            BackButton.Visibility = Visibility.Collapsed;
-            SectionTitle.Text = "";
-            UpdateUserDeptChip();
-            UpdateSidebar();
-        }
-
         /// <summary>DETECT is independent of TEST; it only runs when chosen.</summary>
         public void ShowDetect()
         {
@@ -458,37 +449,9 @@ namespace BBTech.LaptopTool.UI
         private void Back_Click(object sender, RoutedEventArgs e)
         {
             // "Start" leaves the current work and returns to the start screen (nothing unsaved is sealed).
-            if (!(Host.Content is ActivationView)) { ShowDepartmentSelect(); return; }
-
-            var store = SettingsService.Store;
-            var op = store.CurrentOperator;
-            if (op == null)
-            {
-                ShowHome();
-                return;
-            }
-
-            string dept = store.CurrentDepartment;
-            if (string.Equals(dept, "QC", StringComparison.OrdinalIgnoreCase) && !(Host.Content is QcDashboardView))
-            {
-                ShowQcDashboard();
-            }
-            else if (string.Equals(dept, "E-Commerce", StringComparison.OrdinalIgnoreCase) && !(Host.Content is EcommerceDashboardView))
-            {
-                ShowEcommerceDashboard();
-            }
-            else if (string.Equals(dept, "Software", StringComparison.OrdinalIgnoreCase) && !(Host.Content is SoftwareDashboardView))
-            {
-                ShowSoftwareDashboard();
-            }
-            else if (string.Equals(dept, "Hardware", StringComparison.OrdinalIgnoreCase) && !(Host.Content is HardwareDashboardView))
-            {
-                ShowHardwareDashboard();
-            }
-            else
-            {
-                ShowHome();
-            }
+            // On the activation screen there is nothing to go back to: the app works only once activated.
+            if (Host.Content is ActivationView) return;
+            ShowDepartmentSelect();
         }
     }
 }

@@ -24,6 +24,6 @@ See `docs/IMPLEMENTATION_TRACKER.md`, section "Implemented but defective", for t
 | K18 | The 2.0 start screen, checklist runner and technician-code prompt were verified by automated tests, by starting the EXE in both themes and by window captures of the activation screen; the start screen after activation has not been clicked through by a person on real hardware. | 2026-12-06 | Open: owner review |
 | K19 | An installed copy of the EXE finds a BBTECH USB plugged in **before** it starts; plugging the USB in later needs a restart of the app. | 2026-12-06 | Known limit |
 | K20 | If the Hub's key directory is lost, stored Wi-Fi passwords cannot be decrypted: the Wi-Fi page shows "enter it again" and those networks are not delivered until re-entered. | 2026-12-06 | By design (D35) |
-| K21 | The legacy Home screen (`HomeView`) is still in the code but no longer reachable from the start flow. | 2026-12-06 | Cleanup candidate |
+| K21 | The legacy Home screen (`HomeView`) is was still in the code but no longer reachable from the start flow. | 2026-12-06 | Fixed after 2.1.0: removed (Back on the activation screen no longer opens it) |
 | K22 | 1.8.0 and 2.0.0 could not activate a USB from the activation screen (thread error). Fixed in 2.1.0: use 2.1.0 for all new activations. | 2026-12-06 | Fixed in 2.1.0 |
-| K23 | Desktop tabs in USB & Sync use the standard Windows tab look (not restyled). | 2026-12-06 | Cosmetic |
+| K23 | Desktop tabs in USB & Sync used the standard Windows tab look. | 2026-12-06 | Fixed after 2.1.0: themed tabs |
