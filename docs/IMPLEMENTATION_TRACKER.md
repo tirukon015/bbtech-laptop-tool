@@ -82,7 +82,6 @@ Software/QC tests with versions; department mismatch record; light theme.
 
 | Item | Needed |
 |---|---|
-| Server tests locally | Approval to run a throwaway PostgreSQL container on this PC |
 | ITMS staging verification | A Laptop Tool API key for staging |
 | ITMS service-role key check (production) | Permission for a present-or-absent check |
 | Server deployment, hostname, Nginx, Cloudflare | Separate approval before any action |
@@ -93,11 +92,11 @@ Software/QC tests with versions; department mismatch record; light theme.
 | Phase | Scope | Status |
 |---|---|---|
 | 0 | Source audit and protection | Tested |
-| 1 | Core data model: inspection, laptop and USB identity; versioned schema; provenance; immutable records | In progress |
+| 1 | Core data model: inspection, laptop and USB identity; versioned schema; provenance; immutable records | Tested (`BBTech.Core.Records`, 129 unit tests) |
 | 2 | Desktop: workflow, independent modes, hardware accuracy, SSD evidence, JSON, QR, ITMS payload | Not started |
-| 3 | USB local storage and registration | Not started |
-| 4 | Server foundation | Not started |
-| 5 | USB synchronisation | Not started |
+| 3 | USB local storage and registration | Core implemented and tested (`UsbRecordStore`); not yet used by the desktop UI |
+| 4 | Server foundation | Implemented and tested: migration 006, `/v2` API (inspections, USB registry, test definitions). Not deployed. |
+| 5 | USB synchronisation | Core implemented and tested end to end against the in-process server (`PlatformSyncClient`); not yet wired into the desktop UI |
 | 6 | Dashboard | Not started |
 | 7 | ITMS integration: relay, send workflow, staging contract, extension | Not started |
 | 8 | Formatting and recovery | Not started |
@@ -111,3 +110,21 @@ Software/QC tests with versions; department mismatch record; light theme.
 - USB files are keyed from an app constant. The new store must read them once for import and never rewrite them in place.
 - ITMS ignores a changed body under a known request ID. Changing how IDs are assigned must not re-send old records under new IDs.
 - Laptops that showed "Healthy" from invented values will show Unknown after the SSD fixes.
+
+## Progress log
+
+| Date | Commit | What |
+|---|---|---|
+| 2026-12-05 | 6d1b1cc | Phase 1 data model: canonical JSON, identities, provenance, test definitions, sealed inspection, delivery ledger. |
+| 2026-12-05 | ce78cb2 | Server v2: migration 006, sealed-inspection ingest with receipts, USB registry and reissue, versioned test definitions, ITMS outbox (queue only). |
+| 2026-12-05 | (this) | USB record store, circular cleanup, recovery, sync client; end-to-end save/sync/cleanup/format/recover test. |
+
+### Remaining work, in order
+
+1. Desktop: save every inspection through `UsbRecordStore` (sealed record) alongside the existing journal; sync through `PlatformSyncClient`; USB registration screen.
+2. Desktop: independent Hardware and Software/QC modes; six-test default checklist with Advanced Testing; Screen Colour test; card grid per the reference screenshots (light and dark).
+3. Hardware accuracy: remove fabricated SSD values, evidence-based drive type, system drive first, rescan bypasses cache.
+4. JSON export of the full sealed record; QR with the stable inspection id, measured size, event recorded.
+5. Server ITMS relay worker (staging only, needs H1), reviewer status polling (needs H4 for a key-authenticated status route).
+6. Dashboard (server-rendered pages + API) with the 14 counting tests.
+7. Formatting preparation and recovery screens; remote configuration; update manifest; security review; deployment package.

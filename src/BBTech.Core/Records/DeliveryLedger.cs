@@ -82,7 +82,7 @@ namespace BBTech.Core.Records
         /// <summary>Failure reason or other detail. Never a credential.</summary>
         public string Detail { get; set; }
 
-        internal Dictionary<string, object> ToMap()
+        public Dictionary<string, object> ToMap()
         {
             var m = new Dictionary<string, object>(StringComparer.Ordinal) { ["type"] = Type, ["at"] = At, ["actor"] = Actor ?? "" };
             if (Reference != null) m["reference"] = Reference;
@@ -92,7 +92,7 @@ namespace BBTech.Core.Records
             return m;
         }
 
-        internal static DeliveryEvent FromMap(Dictionary<string, object> m) => new DeliveryEvent
+        public static DeliveryEvent FromMap(Dictionary<string, object> m) => new DeliveryEvent
         {
             Type = CanonicalJson.Str(m, "type"), At = CanonicalJson.Str(m, "at"), Actor = CanonicalJson.Str(m, "actor") ?? "",
             Reference = CanonicalJson.Str(m, "reference"), ItemId = CanonicalJson.Str(m, "item_id"),
@@ -185,6 +185,35 @@ namespace BBTech.Core.Records
 
         private readonly List<DeliveryEvent> _events = new List<DeliveryEvent>();
         public IReadOnlyList<DeliveryEvent> Events => _events.AsReadOnly();
+
+        /// <summary>How many of <see cref="Events"/> (from the start) have already been reported to the server.</summary>
+        public int ReportedEventCount { get; set; }
+
+        /// <summary>Events that happened on the USB and have not been reported to the server yet.</summary>
+        public List<DeliveryEvent> UnreportedClientEvents() =>
+            _events.Skip(Math.Min(ReportedEventCount, _events.Count)).Where(e => ClientReportable.Contains(e.Type)).ToList();
+
+        /// <summary>The event types a USB may report. Backup and ITMS facts come only from the server.</summary>
+        public static readonly string[] ClientReportable =
+            { DeliveryEventType.SavedOnUsb, DeliveryEventType.QrGenerated, DeliveryEventType.JsonExported, DeliveryEventType.LocalCopyCleaned };
+
+        /// <summary>
+        /// Adds ITMS events that the server recorded (from its relay) and this USB has not seen yet.
+        /// Only ITMS event types are taken; everything else the server says about the record is already
+        /// proved locally or is not the USB's business. Returns how many were added.
+        /// </summary>
+        public int MergeServerItmsEvents(IEnumerable<DeliveryEvent> serverEvents)
+        {
+            int added = 0;
+            foreach (var e in serverEvents ?? Enumerable.Empty<DeliveryEvent>())
+            {
+                if (e == null || !(e.Type ?? "").StartsWith("ITMS_", StringComparison.Ordinal) || !DeliveryEventType.All.Contains(e.Type) || !RecordTime.IsValid(e.At)) continue;
+                if (_events.Any(x => x.Type == e.Type && x.At == e.At && x.Reference == e.Reference && x.ItemId == e.ItemId)) continue;
+                _events.Add(new DeliveryEvent { Type = e.Type, At = e.At, Actor = e.Actor ?? "server", Reference = e.Reference, ItemId = e.ItemId, Path = e.Path, Detail = e.Detail });
+                added++;
+            }
+            return added;
+        }
 
         public DeliveryLedger(SealedInspection sealedInspection)
             : this((sealedInspection ?? throw new ArgumentNullException(nameof(sealedInspection))).InspectionId, sealedInspection.Revision,
@@ -335,6 +364,7 @@ namespace BBTech.Core.Records
             ["schema"] = Schema, ["inspection_id"] = InspectionId.ToString(), ["revision"] = (long)Revision,
             ["record_sha256"] = RecordSha256, ["itms_request_id"] = ItmsRequestId,
             ["events"] = _events.Select(e => (object)e.ToMap()).ToList(),
+            ["reported_event_count"] = (long)ReportedEventCount,
         };
 
         public string ToJson() => CanonicalJson.Write(ToMap());
@@ -346,6 +376,7 @@ namespace BBTech.Core.Records
             string sha = CanonicalJson.Str(m, "record_sha256");
             if (!InspectionDocument.IsSha256(sha)) throw new FormatException("Delivery ledger: the record hash is missing.");
             var ledger = new DeliveryLedger(Records.InspectionId.Parse(CanonicalJson.Str(m, "inspection_id")), (int)(CanonicalJson.Int(m, "revision") ?? 0), sha, CanonicalJson.Str(m, "itms_request_id"));
+            ledger.ReportedEventCount = (int)Math.Max(0, Math.Min(int.MaxValue, CanonicalJson.Int(m, "reported_event_count") ?? 0));
             foreach (var o in CanonicalJson.Arr(m, "events") ?? new List<object>())
             {
                 var e = DeliveryEvent.FromMap(o as Dictionary<string, object> ?? throw new FormatException("Delivery ledger: an event must be an object."));
