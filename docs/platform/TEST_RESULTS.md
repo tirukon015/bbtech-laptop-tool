@@ -75,3 +75,11 @@ window sizes; ITMS staging. See [HUMAN_ASSISTANCE.md](HUMAN_ASSISTANCE.md).
 | 2026-12-06 | GitHub pre-release v2.1.1 downloaded into an empty folder | `sha256sum -c SHA256SUMS.txt`: both files OK; downloaded EXE reports 2.1.1 | Release verification |
 | 2026-12-06 | Hub 2.1.1 deployed | healthy after 2 s; migration 013 applied; endpoint checks as in INSPECTION_HUB_DEPLOYMENT.md | Production |
 | 2026-12-06 | Release notes | v2.1.0 superseded by 2.1.1; v2.0.0 and v1.8.0 superseded because of the activation defect; v1.7.0 and v1.6.0 marked pre-Hub (v1.6.0 still carries GitHub's automatic "Latest" label, see HUMAN_ASSISTANCE) | Release |
+
+### Backup verification (2026-12-06, after the 2.1.1 deployment)
+
+| Item | Result | Kind |
+|---|---|---|
+| Nightly backup **through the cron daemon** (one-shot `/etc/cron.d` entry with the nightly command, 03:18; removed after) | cron ran it as `bbtech-inspection-hub`; `hub-20261205T191801Z.dump` + releases archive written; `sha256sum -c` OK | Production |
+| Off-server copy with `offsite-pull.sh` to a separate PC over Tailscale | set `20261205T191801Z` copied, all checksums verified; a second run skips it | Production → separate machine |
+| Restore of the off-server copy on that PC (PostgreSQL 17, scratch database) | 43 of 43 tables row-identical to the live database; scratch dropped | Separate machine |

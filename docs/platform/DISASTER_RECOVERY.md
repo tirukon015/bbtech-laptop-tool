@@ -14,9 +14,17 @@ procedures on an ITMS database: `backup.sh` and `restore.sh` refuse database nam
 | Configuration secrets | `/etc/bbtech-inspection-hub/hub.env`, service account `.pgpass` | **not backed up by the Hub**: kept by the server owner in their password manager |
 | USB records | on each USB until a verified backup | the Hub is the backup |
 
-Off-host copies: the nightly backups stay on the server. Copying them off the host (the ITMS backups already have an
-off-site job) is an owner decision; until then a disk loss on this server loses the Hub's backups too
-(KNOWN_ISSUES K25).
+Off-host copies: `deploy/inspection-hub/offsite-pull.sh` runs on a **different** machine with SSH access to the Hub
+server and pulls the newest backup set, verifies every SHA-256, optionally encrypts to a GPG public key
+(`GPG_RECIPIENT`), keeps 30 sets and exits non-zero on failure (log: `DEST/offsite.log`, status: `DEST/LAST_RESULT`).
+
+```bash
+HUB_SSH=bb@100.73.68.80 DEST=/path/to/offsite GPG_RECIPIENT=backup@example ./offsite-pull.sh
+```
+
+Verified 2026-12-06: a copy pulled to a separate PC restored into a scratch database there with all 43 tables
+identical to live. Not yet scheduled; the permanent destination and the encryption key are the owner's choice
+(KNOWN_ISSUES K25). Never point it at ITMS backup storage.
 
 ## Check that backups are running
 

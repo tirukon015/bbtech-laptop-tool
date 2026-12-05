@@ -76,10 +76,10 @@ physical testing. Open items refer to [KNOWN_ISSUES.md](KNOWN_ISSUES.md) (K-numb
 
 | Requirement | Status | Evidence |
 |---|---|---|
-| Nightly backup with checksums | Verified 2026-12-06 | was silently failing (K28), fixed and run with cron's environment |
+| Nightly backup with checksums | Verified 2026-12-06 | was silently failing (K28); fixed and verified through the cron daemon (03:18 one-shot entry), checksums OK |
 | **Restoration verified** | Verified 2026-12-06 | production backup restored into a scratch database; 43 of 43 tables row-identical to live; tampered checksum refused; scratch dropped |
 | Disaster recovery documented | Verified | [DISASTER_RECOVERY.md](DISASTER_RECOVERY.md) |
-| Off-host backup copy | Not implemented | owner decision (K25) |
+| Off-host backup copy | Partial | `offsite-pull.sh`: checksum-verified copy to a separate machine, restored there with 43/43 tables identical; schedule, permanent destination and encryption key pending (K25, H12) |
 
 ## Hub, security, updates
 
