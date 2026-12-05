@@ -11,7 +11,7 @@ using Npgsql;
 //   BBTech.Api create-workstation "<name>" [--admin]             (prints the API key ONCE)
 // Without arguments the API runs.
 // ---------------------------------------------------------------------------------------------
-if (args.Length > 0 && args[0] is "migrate" or "create-user" or "create-workstation" or "assign-operators")
+if (args.Length > 0 && args[0] is "migrate" or "create-user" or "create-workstation" or "assign-operators" or "set-dashboard-password")
 {
     var config = new ConfigurationBuilder().AddJsonFile("appsettings.json", optional: true).AddEnvironmentVariables().Build();
     var db = new Database(config.GetConnectionString("Postgres"));
@@ -35,6 +35,15 @@ if (args.Length > 0 && args[0] is "migrate" or "create-user" or "create-workstat
             await cmd.ExecuteNonQueryAsync();
         }
         Console.WriteLine("Assigned " + (args.Length - 2) + " operator(s) to workstation " + wsId + ".");
+    }
+    else if (args[0] == "set-dashboard-password" && args.Length >= 2)
+    {
+        // set-dashboard-password <userId>: reads the password from standard input (one line). Never printed or logged.
+        Console.Error.Write("Password for " + args[1] + " (at least 12 characters): ");
+        string password = Console.ReadLine() ?? "";
+        await using var conn = await db.OpenAsync();
+        try { await DashboardAuth.SetPasswordAsync(conn, args[1], password, "cli"); Console.WriteLine("Dashboard password set for " + args[1] + "."); }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { Console.Error.WriteLine(ex.Message); return 1; }
     }
     else if (args[0] == "create-workstation" && args.Length >= 2)
     {
@@ -418,6 +427,66 @@ admin2.MapPut("/test-definitions", async (HttpContext ctx, Database db) =>
     await using var conn = await db.OpenAsync();
     return (await TestDefinitionStore.PublishAsync(conn, body, AdminAuth.Actor(ctx).UserId)).ToResult();
 });
+
+// ---- dashboard pages (administrator sign-in, read-only, no scripts)
+var web = app.MapGroup("/dashboard").AddEndpointFilter(async (ctx, next) =>
+{
+    var h = ctx.HttpContext.Response.Headers;
+    h["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+    h["X-Content-Type-Options"] = "nosniff";
+    h["Referrer-Policy"] = "no-referrer";
+    h["Cache-Control"] = "no-store";
+    return await next(ctx);
+});
+web.MapGet("/login", () => DashboardPages.Login(null));
+web.MapPost("/login", async (HttpContext ctx, Database db) =>
+{
+    if (!ctx.Request.HasFormContentType) return Results.BadRequest();
+    var form = await ctx.Request.ReadFormAsync();
+    await using var conn = await db.OpenAsync();
+    var (token, problem) = await DashboardAuth.SignInAsync(conn, form["user"].ToString(), form["password"].ToString());
+    if (token == null) { ctx.Response.StatusCode = 401; return DashboardPages.Login(problem); }
+    ctx.Response.Cookies.Append(DashboardAuth.Cookie, token, DashboardAuth.CookieOptions(ctx));
+    return Results.Redirect("/dashboard");
+});
+web.MapPost("/logout", async (HttpContext ctx, Database db) => { await DashboardAuth.SignOutAsync(ctx, db); return Results.Redirect("/dashboard/login"); });
+
+async Task<IResult> Signed(HttpContext ctx, Database db, Func<ServerUser, Npgsql.NpgsqlConnection, ReportPeriod, string, Task<IResult>> page)
+{
+    var user = await DashboardAuth.CurrentAsync(ctx, db);
+    if (user == null) return Results.Redirect("/dashboard/login");
+    await using var c = await db.OpenAsync();
+    string tz = await Dashboard.TimeZoneAsync(c);
+    ReportPeriod p;
+    try { p = ReportPeriod.Parse(V2.Q(ctx, "period"), V2.Q(ctx, "from"), V2.Q(ctx, "to"), await Dashboard.TodayAsync(c, tz)); }
+    catch (ArgumentException ex) { return DashboardPages.Page("Error", "<p class=\"bad\">" + System.Net.WebUtility.HtmlEncode(ex.Message) + "</p>", user); }
+    return await page(user, c, p, tz);
+}
+
+web.MapGet("", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+    DashboardPages.Page("Overview", DashboardPages.Overview(p, await Dashboard.SummaryAsync(c, p, tz), await Dashboard.UsbTableAsync(c, p, tz), await Dashboard.DailyAsync(c, p, tz)), u)));
+web.MapGet("/usbs", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+    DashboardPages.Page("USB devices", "<h2>USB devices</h2>" + DashboardPages.UsbTable(await Dashboard.UsbTableAsync(c, p, tz)), u)));
+web.MapGet("/list", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+{
+    string figure = V2.Q(ctx, "figure") ?? "total_inspections";
+    string usb = V2.Q(ctx, "usb"), serial = V2.Q(ctx, "serial"), op = V2.Q(ctx, "operator");
+    if (!Dashboard.Figures.ContainsKey(figure) && !Dashboard.LaptopFigures.ContainsKey(figure))
+        return DashboardPages.Page("Error", "<p class=\"bad\">Unknown figure.</p>", u);
+    var rows = Dashboard.LaptopFigures.ContainsKey(figure) ? await Dashboard.LaptopListAsync(c, p, tz, figure) : await Dashboard.InspectionListAsync(c, p, tz, figure, usb, serial, op);
+    string extra = (usb == null ? "" : "&usb=" + Uri.EscapeDataString(usb)) + (serial == null ? "" : "&serial=" + Uri.EscapeDataString(serial)) + (op == null ? "" : "&operator=" + Uri.EscapeDataString(op));
+    return DashboardPages.Page("List", DashboardPages.List(p, figure, rows, extra), u);
+}));
+web.MapGet("/laptops/{id:guid}", (HttpContext ctx, Guid id, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+{
+    var l = await Dashboard.LaptopAsync(c, id, tz);
+    return l == null ? Results.NotFound() : DashboardPages.Page("Laptop", DashboardPages.Laptop(l), u);
+}));
+web.MapGet("/inspections/{id:guid}", (HttpContext ctx, Guid id, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+{
+    var i = await Dashboard.InspectionAsync(c, id);
+    return i == null ? Results.NotFound() : DashboardPages.Page("Inspection", DashboardPages.Inspection(i), u);
+}));
 
 app.Run();
 return 0;
