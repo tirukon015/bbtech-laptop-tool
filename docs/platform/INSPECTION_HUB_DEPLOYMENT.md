@@ -128,3 +128,21 @@ erthone answered as before.
 **Rollback:** remove the `inspection.neksdev.tech` rule from `/etc/cloudflared/config.yml` (or restore the backup above)
 and restart cloudflared; delete the DNS record in Cloudflare; remove the Nginx site and reload;
 `systemctl disable --now bbtech-inspection-hub`. The database stays until the owner decides.
+
+## Update to v1.8.0 (2026-12-05)
+
+Package `bbtech-inspection-hub-v1.8.0-linux-x64.tar.gz`, SHA-256 `f59f083b…b8aecde9…60338` (full value in the release's
+`SHA256SUMS.txt`), checked on the host after upload.
+
+| Step | Result |
+|---|---|
+| State before | 0 USBs, 0 inspections: no existing stick needed a computer approval for the changeover |
+| Backup | `hub-20261205T154936Z.dump` + checksums, run as the service account like the nightly job |
+| Release | `/srv/apps/bbtech-inspection-hub/releases/v1.8.0` (root-owned); previous release kept |
+| First switch | Failed: the package built on Windows carries no executable bit, systemd refused `BBTech.Api`; the guard switched `current` back to `v1.6.0-27-g6b6b730` within seconds |
+| Second switch | `chmod 755 BBTech.Api`, `current` → `v1.8.0`, restart, health OK; migration 011 applied (installations, PIN reset codes, department workflows, Delivery inactive, activation settings) |
+| Outside checks | `/health` 200, sign-in 200, Activations/Departments require sign-in, `/v2/directory` without a key 401, HTTP → HTTPS 301. Nginx, tunnel, DNS and ITMS untouched |
+
+**When deploying a package built on Windows, run `chmod 755 BBTech.Api` in the release directory before switching.**
+Rollback: `ln -sfn …/releases/v1.6.0-27-g6b6b730 current.new && mv -T current.new current && systemctl restart
+bbtech-inspection-hub` (migration 011 is additive; the older release ignores the new columns and tables).

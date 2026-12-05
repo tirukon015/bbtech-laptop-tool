@@ -33,3 +33,4 @@
 | 2026-12-05 | 46d1ccc | Desktop build (Release) and start from an empty folder | 0 errors; starts, computer reference read from uuid+board+windows, activation screen (no Hub configured), no errors in the log | Local |
 | 2026-12-05 | 46d1ccc | Hub locally on `bbtech_localtest` (migration 011 on existing data) | Passed: Departments, Employees, Activations pages 200; department added; employee with two departments; disable; edit form shows both checkboxes; audit entries | Local, test-only admin |
 | 2026-12-05 | 46d1ccc | Desktop screens clicked through by a person; physical sticks | Not tested | K13, H7 |
+| 2026-12-05 | v1.8.0 (deployed) | Production update at https://inspection.neksdev.tech | Passed after one automatic rollback (missing executable bit, fixed): health, sign-in, new pages require sign-in, directory API refuses without a key, HTTP→HTTPS; migration 011 applied | Production |
