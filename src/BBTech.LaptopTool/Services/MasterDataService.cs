@@ -84,7 +84,7 @@ namespace BBTech.LaptopTool.Services
             try
             {
                 var api = UsbSyncService.CreateClient();
-                if (!api.IsConfigured) return "BBTech server not configured; using " + SourceDescription + ".";
+                if (!api.IsConfigured) return "bbtech Inspection Hub not configured; using " + SourceDescription + ".";
                 var cfg = await api.FetchMasterConfigAsync().ConfigureAwait(false);
                 if (cfg == null) return "Server unavailable; using " + SourceDescription + ".";
 

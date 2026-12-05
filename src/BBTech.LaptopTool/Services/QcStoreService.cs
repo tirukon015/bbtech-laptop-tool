@@ -120,7 +120,7 @@ namespace BBTech.LaptopTool.Services
                             try
                             {
                                 if (_store.RemoveStoredItmsCredential())
-                                    AppLog.Info("An ITMS address and key stored on this USB by an older version were removed. ITMS is reached through the BBTech server.");
+                                    AppLog.Info("An ITMS address and key stored on this USB by an older version were removed. ITMS is reached through the bbtech Inspection Hub.");
                             }
                             catch (Exception ex) { AppLog.Warn("The old ITMS key could not be removed from the USB settings: " + ex.Message); }
                         }

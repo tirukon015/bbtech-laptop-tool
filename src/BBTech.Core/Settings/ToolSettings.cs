@@ -712,6 +712,16 @@ namespace BBTech.Core.Settings
 
         // ---------------- Central BBTech API ----------------
 
+        /// <summary>The product name of the central server (owner decision D15): always exactly this.</summary>
+        public const string InspectionHubName = "bbtech Inspection Hub";
+
+        /// <summary>
+        /// The production address of the bbtech Inspection Hub, offered as the suggested address in Settings when none is
+        /// configured. This is the only place the desktop names it; a USB uses whatever address is saved on it, and the
+        /// BBTECH_API_URL environment variable overrides an empty setting (development, staging).
+        /// </summary>
+        public const string InspectionHubSuggestedUrl = "https://inspection.neksdev.tech";
+
         public string EffectiveBbtechApiUrl =>
             !string.IsNullOrWhiteSpace(Settings.BbtechApiBaseUrl)
                 ? Settings.BbtechApiBaseUrl.Trim().TrimEnd('/')
@@ -726,7 +736,7 @@ namespace BBTech.Core.Settings
         {
             url = (url ?? "").Trim().TrimEnd('/');
             if (url.Length > 0 && !Sync.BBTechApiClient.IsUsableUrl(url))
-                throw new ArgumentException("The BBTech server address must start with https://");
+                throw new ArgumentException("The bbtech Inspection Hub address must start with https://");
             Settings.BbtechApiBaseUrl = url;
             Settings.BbtechApiKey = (apiKey ?? "").Trim();
             Save();

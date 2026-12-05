@@ -59,7 +59,7 @@ namespace BBTech.Core.Sync
 
                 if (!_api.IsConfigured)
                 {
-                    outcome.Message = "BBTech server not configured; records stay on the USB.";
+                    outcome.Message = "bbtech Inspection Hub not configured; records stay on the USB.";
                     return outcome;
                 }
 
@@ -74,7 +74,7 @@ namespace BBTech.Core.Sync
 
                 if (!await _api.CheckConnectivityAsync().ConfigureAwait(false))
                 {
-                    outcome.Message = "BBTech server not reachable; records stay on the USB.";
+                    outcome.Message = "bbtech Inspection Hub not reachable; records stay on the USB.";
                     return outcome;
                 }
 

@@ -446,7 +446,7 @@ namespace BBTech.LaptopTool.UI.Views
             var doc = sealedRecord.Record.Document;
             Dialogs.Info(owner, "Inspection saved",
                 "Saved on the USB as " + doc.Outcome + ".\nInspection " + sealedRecord.Record.InspectionId + ".\n" +
-                "It is backed up to the BBTech server at the next sync; the delivery status shows when that has been confirmed.");
+                "It is backed up to the bbtech Inspection Hub at the next sync; the delivery status shows when that has been confirmed.");
         }
 
         private void AllHistory_Click(object sender, RoutedEventArgs e)

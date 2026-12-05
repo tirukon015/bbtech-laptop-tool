@@ -490,14 +490,14 @@ namespace BBTech.LaptopTool.UI.Views
             var sealedRecord = PlatformRecordService.LatestFor(_result);
             if (sealedRecord == null)
             {
-                MessageBox.Show("There is no saved inspection for this laptop yet. Complete an inspection first; it is then sent to ITMS through the BBTech server.",
+                MessageBox.Show("There is no saved inspection for this laptop yet. Complete an inspection first; it is then sent to ITMS through the bbtech Inspection Hub.",
                     "Send to ITMS", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
             var client = PlatformRecordService.CreateClient();
             if (!client.IsConfigured)
             {
-                MessageBox.Show("The BBTech server is not set up on this USB. The inspection is saved on the USB and will be sent when the server is configured.",
+                MessageBox.Show("The bbtech Inspection Hub is not set up on this USB. The inspection is saved on the USB and will be sent when the server is configured.",
                     "Send to ITMS", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
@@ -511,7 +511,7 @@ namespace BBTech.LaptopTool.UI.Views
             catch (Exception ex)
             {
                 AppLog.Warn("Send to ITMS request failed: " + ex.Message);
-                MessageBox.Show("The BBTech server could not be reached. The inspection stays on the USB and is sent on the next sync.\n\n" + ex.Message,
+                MessageBox.Show("The bbtech Inspection Hub could not be reached. The inspection stays on the USB and is sent on the next sync.\n\n" + ex.Message,
                     "Send to ITMS", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
             finally { ItmsButton.IsEnabled = true; }

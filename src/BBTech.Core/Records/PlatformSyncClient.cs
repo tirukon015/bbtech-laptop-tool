@@ -108,7 +108,7 @@ namespace BBTech.Core.Records
         {
             baseUrl = (baseUrl ?? "").Trim().TrimEnd('/');
             if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var u) || !(u.Scheme == Uri.UriSchemeHttps || (u.Scheme == Uri.UriSchemeHttp && u.IsLoopback)))
-                throw new ArgumentException("The BBTech server address must start with https://");
+                throw new ArgumentException("The bbtech Inspection Hub address must start with https://");
             var client = new PlatformSyncClient(baseUrl, "", http);
             var body = CanonicalJson.Write(new Dictionary<string, object>(StringComparer.Ordinal) { ["code"] = code ?? "", ["app_version"] = appVersion ?? "" });
             using (var req = new HttpRequestMessage(HttpMethod.Post, baseUrl + "/v2/usb/enroll"))
@@ -273,7 +273,7 @@ namespace BBTech.Core.Records
             bool relay = r.Body.TryGetValue("relay_enabled", out object re) && re is bool rb && rb;
             string prev = r.Body.TryGetValue("previous_state", out object p) ? p as string : "";
             string msg = queued
-                ? (relay ? "Queued for ITMS on the BBTech server. Awaiting ITMS confirmation." : "Queued on the BBTech server. The ITMS relay is switched off, so nothing has been sent yet.")
+                ? (relay ? "Queued for ITMS on the bbtech Inspection Hub. Awaiting ITMS confirmation." : "Queued on the bbtech Inspection Hub. The ITMS relay is switched off, so nothing has been sent yet.")
                 : "Already with ITMS (" + prev + ").";
             return (queued, relay, msg);
         }
@@ -308,7 +308,7 @@ namespace BBTech.Core.Records
         public async Task<SyncPassResult> SyncAsync(UsbRecordStore store, string appVersion, bool runCleanup = true, CancellationToken ct = default(CancellationToken))
         {
             var result = new SyncPassResult();
-            if (!IsConfigured) { result.Errors.Add("The BBTech server is not configured on this USB."); return result; }
+            if (!IsConfigured) { result.Errors.Add("The bbtech Inspection Hub is not configured on this USB."); return result; }
             try
             {
                 result.Heartbeat = await HeartbeatAsync(store, appVersion, ct).ConfigureAwait(false);

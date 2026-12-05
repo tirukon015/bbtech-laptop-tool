@@ -33,7 +33,7 @@ namespace BBTech.Core.Records
             foreach (string level in levels)
             {
                 var p = ItmsPayloadBuilder.Build(s, includeRecord: false);
-                var omitted = new List<string> { "complete sealed record (available from the BBTech server and the JSON export)" };
+                var omitted = new List<string> { "complete sealed record (available from the bbtech Inspection Hub and the JSON export)" };
                 p.Remove("bbtech_record");
                 if (level != "full")
                 {

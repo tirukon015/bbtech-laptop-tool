@@ -147,7 +147,7 @@ namespace BBTech.LaptopTool.UI.Views
                 "QC history of this laptop: stored encrypted on this laptop (" + QcStoreService.Folder + ").",
                 Btn("Change admin PIN", ChangePin, "BaseButton"), new Border()) });
             tabs.Items.Add(new TabItem { Header = "ITMS", Content = ItmsPage() });
-            tabs.Items.Add(new TabItem { Header = "BBTech Server", Content = ServerPage() });
+            tabs.Items.Add(new TabItem { Header = "bbtech Inspection Hub", Content = ServerPage() });
             Content = tabs;
             Refresh();
         }
@@ -396,10 +396,10 @@ namespace BBTech.LaptopTool.UI.Views
             var sp = new StackPanel { Margin = new Thickness(16) };
             sp.Children.Add(new TextBlock
             {
-                Text = "Inspections are sent to ITMS by the BBTech server, never directly from this laptop. " +
+                Text = "Inspections are sent to ITMS by the bbtech Inspection Hub, never directly from this laptop. " +
                        "No ITMS address or key is stored on this USB. \"Send to ITMS\" asks the server to send a saved inspection; " +
                        "each inspection shows whether ITMS has confirmed it.\n\n" +
-                       "The ITMS connection is configured by an administrator on the BBTech server.",
+                       "The ITMS connection is configured by an administrator on the bbtech Inspection Hub.",
                 TextWrapping = TextWrapping.Wrap, Foreground = Res("TextMuted"),
             });
             return new ScrollViewer { Content = sp, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
@@ -411,12 +411,13 @@ namespace BBTech.LaptopTool.UI.Views
             var sp = new StackPanel { Margin = new Thickness(16) };
             sp.Children.Add(new TextBlock
             {
-                Text = "The BBTech server stores results centrally, provides operators, approved software and test requirements, " +
+                Text = "The bbtech Inspection Hub stores results centrally, provides operators, approved software and test requirements, " +
                        "and confirms each uploaded record so the USB copy can be removed. The key is this workstation's own API key " +
                        "(issued on the server). Without a server the tool works offline and keeps everything on the USB.",
                 TextWrapping = TextWrapping.Wrap, Foreground = Res("TextMuted"), Margin = new Thickness(0, 0, 0, 16),
             });
-            var urlBox = new TextBox { Text = S.Settings.BbtechApiBaseUrl ?? "", Margin = new Thickness(0, 0, 0, 12), Padding = new Thickness(6, 4, 6, 4), FontSize = 13 };
+            string savedUrl = S.Settings.BbtechApiBaseUrl ?? "";
+            var urlBox = new TextBox { Text = savedUrl.Length > 0 ? savedUrl : SettingsStore.InspectionHubSuggestedUrl, Margin = new Thickness(0, 0, 0, 12), Padding = new Thickness(6, 4, 6, 4), FontSize = 13 };
             var keyBox = new PasswordBox { Password = S.Settings.BbtechApiKey ?? "", Margin = new Thickness(0, 0, 0, 16), Padding = new Thickness(6, 4, 6, 4), FontSize = 13 };
             var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 16) };
 
@@ -455,24 +456,24 @@ namespace BBTech.LaptopTool.UI.Views
                 }
                 catch (BBTech.Core.Records.SyncRefusedException ex) { Dialogs.Info(this, "USB not enrolled", ex.Message); }
                 catch (ArgumentException ex) { Dialogs.Info(this, "USB not enrolled", ex.Message); }
-                catch (System.Net.Http.HttpRequestException) { Dialogs.Info(this, "USB not enrolled", "The BBTech server could not be reached. Check the address and the network."); }
-                catch (System.Threading.Tasks.TaskCanceledException) { Dialogs.Info(this, "USB not enrolled", "The BBTech server did not answer in time."); }
+                catch (System.Net.Http.HttpRequestException) { Dialogs.Info(this, "USB not enrolled", "The bbtech Inspection Hub could not be reached. Check the address and the network."); }
+                catch (System.Threading.Tasks.TaskCanceledException) { Dialogs.Info(this, "USB not enrolled", "The bbtech Inspection Hub did not answer in time."); }
             }, "PrimaryButton");
 
             var buttons = new WrapPanel();
             buttons.Children.Add(Btn("Save", () =>
             {
-                try { S.SetBbtechApiConfig(urlBox.Text, keyBox.Password); Audit(AuditActions.ConfigChanged, "BBTech server address changed"); Refresh(); }
-                catch (ArgumentException ex) { Dialogs.Info(this, "BBTech server", ex.Message); }
+                try { S.SetBbtechApiConfig(urlBox.Text, keyBox.Password); Audit(AuditActions.ConfigChanged, "bbtech Inspection Hub address changed"); Refresh(); }
+                catch (ArgumentException ex) { Dialogs.Info(this, "bbtech Inspection Hub", ex.Message); }
             }, "PrimaryButton"));
             buttons.Children.Add(Btn("Test connection", async () =>
             {
                 bool ok = await UsbSyncService.CreateClient().CheckConnectivityAsync();
-                Dialogs.Info(this, "BBTech server", ok ? "Connected." : "Server unavailable. Check the address and the network.");
+                Dialogs.Info(this, "bbtech Inspection Hub", ok ? "Connected." : "Server unavailable. Check the address and the network.");
             }, "BaseButton"));
             buttons.Children.Add(Btn("Refresh configuration", async () =>
             {
-                Dialogs.Info(this, "BBTech server", await MasterDataService.RefreshAsync(AdminGate.PinPrincipal));
+                Dialogs.Info(this, "bbtech Inspection Hub", await MasterDataService.RefreshAsync(AdminGate.PinPrincipal));
                 Refresh();
             }, "BaseButton"));
             buttons.Children.Add(Btn("Sync now", async () =>
@@ -482,7 +483,7 @@ namespace BBTech.LaptopTool.UI.Views
                 Refresh();
             }, "BaseButton"));
 
-            sp.Children.Add(new TextBlock { Text = "Server address (https://...)", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4) });
+            sp.Children.Add(new TextBlock { Text = SettingsStore.InspectionHubName + " address (https://...)" + (savedUrl.Length > 0 ? "" : ": suggested, not saved yet"), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4) });
             sp.Children.Add(urlBox);
             sp.Children.Add(new TextBlock { Text = "Workstation API key", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4) });
             sp.Children.Add(keyBox);

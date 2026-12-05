@@ -63,7 +63,7 @@ namespace BBTech.Core.Sync
 
         public async Task<SyncUploadResult> UploadRecordsAsync(SyncUploadBatch batch)
         {
-            if (!IsConfigured) return SyncUploadResult.Fail("The BBTech server is not configured.");
+            if (!IsConfigured) return SyncUploadResult.Fail("The bbtech Inspection Hub is not configured.");
             if (batch == null || (batch.Records.Count == 0 && batch.AuditRecords.Count == 0))
                 return SyncUploadResult.Fail("Nothing to upload.");
 
