@@ -161,3 +161,11 @@ bbtech-inspection-hub` (migration 011 is additive; the older release ignores the
    `/v2/usb/admin-authorization` refuse without a USB key (401), HTTP → HTTPS 301. Nginx, tunnel, DNS and ITMS untouched.
 6. Rollback: `releases/v1.8.0` is kept; switch `current` back and restart (migration 012 only adds columns and a table,
    so v1.8.0 runs on the migrated database).
+
+## v2.1.0 update (2026-12-06)
+
+Backup `hub-20261205T172909Z.dump` (112 KB, with SHA-256) taken first, as the service account. Package
+`bbtech-inspection-hub-v2.1.0-linux-x64.tar.gz` (SHA-256 `ee116941…c18340`) checked, extracted to `releases/v2.1.0`,
+switched with the health guard: healthy at the first switch. No migrations. External checks: `/health` 200, sign-in 200,
+`/dashboard/health` and Overview require sign-in, `/v2/wifi-networks` 401 without a key, an unknown Host header 403,
+HTTP → HTTPS 301. Rollback: switch `current` to `releases/v2.0.0` and restart. ITMS, nginx, tunnel and DNS untouched.
