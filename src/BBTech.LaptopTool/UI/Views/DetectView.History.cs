@@ -109,7 +109,7 @@ namespace BBTech.LaptopTool.UI.Views
                     var i = h.Inspection;
                     var row = new Border
                     {
-                        Background = Brushes.White, BorderBrush = B("CardBorder"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8),
+                        Background = B("CardBackground"), BorderBrush = B("CardBorder"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8),
                         Margin = new Thickness(0, 0, 0, 6), Padding = new Thickness(12, 8, 12, 8), Cursor = System.Windows.Input.Cursors.Hand,
                     };
                     row.MouseEnter += (s, e) => row.BorderBrush = B("Brand");
@@ -182,7 +182,7 @@ namespace BBTech.LaptopTool.UI.Views
         private void ReviewConflict(QcRepository repo, MatchResult match)
         {
             var owner = Window.GetWindow(this);
-            if (!AdminGate.Unlock(owner)) return;
+            if (!TechnicianGate.Unlock(owner)) return;
             var text = string.Join("\n\n", match.Candidates.Select(d =>
                 "Record: " + d.DisplayName + "  ·  Serial " + (d.SerialNumber ?? "-") + "\nCreated " + DisplayFormat.Date(d.CreatedAt) +
                 (string.IsNullOrEmpty(d.IdentityNote) ? "" : "\nNote: " + d.IdentityNote) + "\n" +

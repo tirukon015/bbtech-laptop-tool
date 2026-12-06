@@ -1,41 +1,53 @@
-# Operator Management
+# Employees and departments
 
-Source: `src/BBTech.Core/Settings/ToolSettings.cs` (`SettingsStore`), `UI/Views/SettingsWindow.cs`, `UI/Views/TestView.xaml.cs`.
-Tests: `OperatorTests` in `tests/BBTech.Core.Tests/SettingsAndWifiTests.cs`.
+> **Version 2.0:** every employee may do General Testing and any department's work (the department is context,
+> not permission); since 2.2.0 the Hub generates the employee ID (BBE-0001, …) and it is not edited; history follows a permanent reference; departments
+> can run a Hub-published CHECKLIST. See [ADMIN-GUIDE.md](ADMIN-GUIDE.md) and DECISIONS D33–D34.
 
-## Where operators live
+Since platform 1.8 every employee, department and department assignment is registered **only by an administrator
+in the bbtech Inspection Hub**. The desktop app never creates, edits or asks employees to register.
 
-Operators are staff configuration, not laptop data. They are stored on the USB in the encrypted, tamper-evident `BBTech Data\config\settings.dat`, together with the currently selected operator. To share them, copy `BBTech Data\config\` to other BBTech USBs.
+Source: Hub `HubActivation.cs` (`StaffDirectoryStore`), pages **Departments** and **Employees**; Core
+`Records/StaffDirectory.cs` (`StaffDirectory`, `FinishAttribution`); desktop `UI/Views/StartViews.cs`.
 
-## Operator record
+## Departments (Hub → Departments)
 
 | Field | Notes |
 |---|---|
-| OperatorId | Random identifier |
-| Name | Required and trimmed; two active operators can never share a name (case-insensitive) |
-| Role | e.g. QC (default), Senior QC, E-commerce, Technician (free text) |
-| Active | Deactivated operators are hidden for new inspections |
-| CreatedAt / UpdatedAt | Timestamps |
+| Code | Fixed once created (records refer to it) |
+| Name | Shown on "Choose your department" |
+| Workflow | HARDWARE, SOFTWARE, QC or ECOMMERCE: the screens the department opens |
+| Order, Active | Inactive departments are not offered; history keeps them |
 
-## Managing operators (admin)
+"Delivery" from older versions was a lifecycle stage, not a department; migration 011 makes it inactive.
 
-Home → **Settings** → admin PIN → **QC operators**:
+## Employees (Hub → Employees)
 
-- **Add operator:** name and role. Takes effect immediately, without rebuilding.
-- **Edit:** rename or change the role. Leaving the role empty keeps the current role. Renaming an active operator to the name of another active operator is rejected.
-- **Deactivate / Reactivate.** Reactivation is rejected while another active operator uses the same name. This happens, for example, when a new staff member with the same name was added in the meantime; rename one of them first.
+Register with **name, role, status and departments** (optional checkboxes). The Hub generates the **employee ID**
+(`BBE-0001`, `BBE-0002`, … from a database sequence, so two administrators registering at the same moment never get
+the same ID; an ID already used by hand is skipped) and shows it in the confirmation. The ID is shown read-only when
+editing; the internal reference (`user_id`) never changes, so history always follows the employee. Employees
+registered before 2.2.0 keep their IDs. **Disable** removes the employee
+from new inspections at the USB's next sync; inspections already made keep the sealed name. Every change is audited.
 
-The admin PIN is created on first use (4–12 digits). 5 wrong attempts lock Settings for 60 seconds. See [SECURITY.md](SECURITY.md).
+## Delivery to the USB
 
-## Selecting the operator (QC)
+The Hub publishes active departments and active employees as one document (`bbtech-staff-directory/1`) with its
+SHA-256. Each heartbeat returns the hash; the USB downloads `/v2/directory` only when it changed and accepts it only
+if the hash matches. A copy that does not match is refused (`DIRECTORY_REJECTED` reported to the Hub) and the
+previous list stays in use.
 
-- **TESTED BY** in TEST lists the active operators. The choice is saved on the USB and stays selected for the following laptops and after restarts, until someone picks another name.
-- **Switching operators:** another person picks their own name, and new inspections belong to them.
+## Session and attribution
 
-## Historical snapshots
-
-Each inspection stores **OperatorNameSnapshot** and **OperatorRoleSnapshot** at the moment it starts. Renaming, changing the role of or deactivating an operator later **does not change** past inspections, so history always shows who actually performed the test. An inspection in progress keeps its original operator, even if the selection changes.
-
-## Example data
-
-Names such as *Jimmy* and *Rahim* in tests and screenshots are **example data** used during development. They are not real BBTech staff records.
+- Start: the app asks only for the department. The session stands for the department (id `dept:<code>`) with its
+  workflow's permissions and no administrator rights; it lasts at most 12 hours and ends after each saved inspection.
+- Finish Inspection: "Who performed this inspection?" from the directory. If the employee is not registered in the
+  inspection department: **Go Back** / **Proceed Anyway**; proceeding is the acknowledged override.
+- The sealed record's `operator` section stores separately: `department` + `department_code` (the inspection
+  department), `employee_id` + `name` (the performer), `expected_department` (the performer's registered
+  departments), `department_mismatch`, `mismatch_override`, `mismatch_reason`, `attributed_at`, and
+  `identity_assurance = selected_at_finish` (attribution, not authentication). Older records keep `self_selected`
+  and are unchanged.
+- The Hub stores `department` (inspection department, used for department analytics), `operator_name` /
+  `operator_employee_id` (performer, used for operator analytics), `performer_department`, `department_mismatch`
+  and `department_override`. Neither overwrites the other.

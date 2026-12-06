@@ -1,5 +1,9 @@
 # Project Ownership and Development Evidence
 
+> **Subsystem reference.** The current system is described in [ARCHITECTURE.md](ARCHITECTURE.md) (version 2.1.1), which
+> wins where this document differs. Mentions of operator logins, an admin PIN, a Settings window or desktop-to-ITMS
+> sending refer to versions before 2.0.
+
 > This document records development evidence. It is **not** a legal ownership or copyright determination. Questions of legal ownership (for example, employer vs. developer rights) are governed by agreements between BBTech and the developer, which are not part of this repository.
 
 ## Project

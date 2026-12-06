@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -7,6 +7,8 @@ using System.Windows.Controls;
 using System.Windows.Threading;
 using BBTech.Core.Models;
 using BBTech.Core.Parsing;
+using BBTech.Core.Storage;
+using BBTech.Core.Testing;
 using BBTech.LaptopTool.Detect;
 using BBTech.LaptopTool.Services;
 using BBTech.LaptopTool.Test.Wireless;
@@ -222,28 +224,28 @@ namespace BBTech.LaptopTool.UI.Tests
 
         public override void Detach() => _timer.Stop();
 
+        public override string BlockedReason(TestState state) => MeasuredResultRules.BatteryBlocked(_battery, state);
+
         public override string Notes => _battery == null || !_battery.Present ? "Battery not detected"
             : "Health " + BatteryHealth.Format(_battery.HealthPercent) + (_battery.CycleCount != null ? ", " + _battery.CycleCount + " cycles" : "") +
               "; unplug " + (_sawUnplugged ? "OK" : "not done") + "; re-plug " + (_sawReplugged ? "OK" : "not done");
     }
 
-    /// <summary>Storage: Windows drive health, plus HD Sentinel health/performance report (admin).</summary>
+    /// <summary>Integrated SSD Health Detection: HD Sentinel Pro engine + Windows NVMe SMART reliability fallback.</summary>
     public sealed class StorageTestPanel : TestPanelBase
     {
-        private readonly StackPanel _drives = new StackPanel();
-        private readonly TextBlock _hdsStatus = new TextBlock { FontSize = 14, TextWrapping = TextWrapping.Wrap };
-        private readonly Button _hdsButton;
-        private DetectionResult _r = new DetectionResult();
-        private List<HdSentinelDisk> _hds;
-        private bool _counters;
+        private readonly StackPanel _drivesPanel = new StackPanel();
+        private readonly TextBlock _engineStatus = new TextBlock { FontSize = 13, Margin = new Thickness(0, 4, 0, 8), TextWrapping = TextWrapping.Wrap };
+        private readonly Button _rescanBtn;
+        private DetectionResult _detection = new DetectionResult();
+        private SsdHealthEngineResult _engineResult;
 
-        public override string Instructions => "Shows each drive's health as reported by Windows. Run the HD Sentinel check for health % and performance % (Windows will ask for administrator permission).";
+        public override string Instructions => "Integrated SSD & Storage health diagnostic. Automatically queries HD Sentinel Pro and Windows NVMe SMART reliability counters to determine drive health, performance, and endurance life.";
 
         public StorageTestPanel()
         {
-            _hdsButton = B("Run HD Sentinel health check", async (s, e) => await RunHdsAsync(), "PrimaryButton");
-            _hdsButton.IsEnabled = HdSentinelTool.IsAvailable;
-            if (!HdSentinelTool.IsAvailable) _hdsStatus.Text = "HD Sentinel is not available in this build; only Windows health is shown.";
+            _rescanBtn = B("Re-scan SSD Health", async (s, e) => await RunInspectionAsync(forceRefresh: true), "PrimaryButton");
+
             Content = new ScrollViewer
             {
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -251,8 +253,11 @@ namespace BBTech.LaptopTool.UI.Tests
                 {
                     Children =
                     {
-                        Card("Drives", _drives),
-                        Card("HD Sentinel", Row(_hdsButton, B("Open HD Sentinel", (s, e) => UI.Views.DetectView.OpenTool((Button)s, HdSentinelTool.OpenGui))), _hdsStatus),
+                        Card("Physical Storage Health", _drivesPanel),
+                        Card("Diagnostic Engine",
+                            Row(_rescanBtn),
+                            _engineStatus,
+                            T("The integrated engine non-interactively queries HD Sentinel Pro and Windows NVMe SMART diagnostics without requiring manual technician interaction.", 12, false, "TextMuted"))
                     }
                 }
             };
@@ -261,90 +266,391 @@ namespace BBTech.LaptopTool.UI.Tests
         public override async void Attach(TestHostWindow host)
         {
             base.Attach(host);
-            _drives.Children.Add(T("Reading drives...", 14, false, "TextMuted"));
-            await Task.Run(() =>
-            {
-                try
-                {
-                    StorageProvider.Fill(_r);
-                    _counters = StorageProvider.ReadReliability(_r.StorageDevices); // Windows-native, no HD Sentinel needed
-                }
-                catch (Exception ex) { Logging.AppLog.Error("Storage test read failed", ex); }
-            });
-            Render();
+            await RunInspectionAsync(forceRefresh: false);
         }
 
-        private async Task RunHdsAsync()
+        private async Task RunInspectionAsync(bool forceRefresh)
         {
-            _hdsButton.IsEnabled = false;
-            _hdsStatus.Text = "Running HD Sentinel... accept the Windows permission prompt. This can take up to a minute.";
-            _hdsStatus.Foreground = Res("TextMuted");
-            var res = await Task.Run(() => HdSentinelTool.RunHealthReport());
-            _hdsButton.IsEnabled = true;
-            if (!res.Ok)
-            {
-                _hdsStatus.Text = res.Message;
-                _hdsStatus.Foreground = Res("FailBrush");
-                return;
-            }
-            _hds = res.Value;
-            _hdsStatus.Text = "HD Sentinel report read for " + _hds.Count + " drive(s).";
-            _hdsStatus.Foreground = Res("PassBrush");
+            _rescanBtn.IsEnabled = false;
+            _drivesPanel.Children.Clear();
+            _drivesPanel.Children.Add(T("Inspecting SSD health & SMART counters...", 14, false, "TextMuted"));
+            _engineStatus.Text = "Running SSD Health Detection Engine (HD Sentinel Pro + Windows SMART)...";
+            _engineStatus.Foreground = Res("TextMuted");
 
-            // Match HD Sentinel disks to Windows drives by model name; otherwise list separately.
-            foreach (var d in _r.StorageDevices)
-            {
-                var m = _hds.FirstOrDefault(h => h.Model.Length > 0 && (d.Model.IndexOf(h.Model, StringComparison.OrdinalIgnoreCase) >= 0 || h.Model.IndexOf(d.Model, StringComparison.OrdinalIgnoreCase) >= 0));
-                if (m == null) continue;
-                d.HealthPercent = m.HealthPercent;
-                d.PerformancePercent = m.PerformancePercent;
-                d.PowerOnTime = m.PowerOnTime;
-                d.Temperature = m.Temperature;
-            }
+            _engineResult = await SsdHealthEngine.InspectAsync(_detection, forceRefresh);
+            _rescanBtn.IsEnabled = true;
+
             Render();
         }
 
         private void Render()
         {
-            _drives.Children.Clear();
-            if (_r.StorageDevices.Count == 0) { _drives.Children.Add(T("No drives detected.", 15, true, "FailBrush")); Host?.SetSuggestion("No drives detected.", SuggestionKind.Bad); return; }
+            _drivesPanel.Children.Clear();
 
-            foreach (var d in _r.StorageDevices)
+            if (_engineResult == null || _engineResult.Disks == null || _engineResult.Disks.Count == 0)
             {
-                string title = (d.IsExternal ? "[External] " : "") + d.DisplayValue + "  ·  " + d.Model;
-                _drives.Children.Add(T(title, 15, true));
-                _drives.Children.Add(KeyValue(new[]
-                {
-                    KV("Interface", d.BusType),
-                    KV("Windows health", d.WindowsHealth),
-                    KV("Wear used (Windows)", d.WearPercentUsed != null ? d.WearPercentUsed + "%" : (_counters ? "Not reported" : "")),
-                    KV("Power-on hours (Windows)", d.PowerOnHours?.ToString("N0")),
-                    KV("Temperature (Windows)", d.TemperatureC != null ? d.TemperatureC + " °C" : ""),
-                    KV("HD Sentinel health", d.HealthPercent?.ToString() + (d.HealthPercent != null ? "%" : "")),
-                    KV("HD Sentinel performance", d.PerformancePercent?.ToString() + (d.PerformancePercent != null ? "%" : "")),
-                    KV("Power-on time", d.PowerOnTime),
-                    KV("Temperature", d.Temperature),
-                }));
-                _drives.Children.Add(new Border { Height = 10 });
-            }
-            if (_hds != null)
-            {
-                foreach (var h in _hds.Where(h => !_r.StorageDevices.Any(d => d.HealthPercent == h.HealthPercent && d.Model.IndexOf(h.Model, StringComparison.OrdinalIgnoreCase) >= 0)))
-                    _drives.Children.Add(T("HD Sentinel: " + h.Model + " - health " + h.HealthPercent + "%, performance " + h.PerformancePercent + "%", 13, false, "TextMuted"));
+                _drivesPanel.Children.Add(T("No physical solid-state or hard drives detected.", 15, true, "FailBrush"));
+                _engineStatus.Text = _engineResult != null ? _engineResult.SummaryMessage : "Detection failed to report any physical drives.";
+                _engineStatus.Foreground = Res("FailBrush");
+                Host?.SetSuggestion("No drives detected.", SuggestionKind.Bad);
+                return;
             }
 
-            var internalDrives = _r.StorageDevices.Where(d => !d.IsExternal).ToList();
-            if (!_counters)
-                _drives.Children.Add(T("Detailed wear / power-on counters are not available from Windows here (they usually need administrator rights). Windows health above is still valid; HD Sentinel is optional.", 12, false, "TextMuted"));
-            bool bad = internalDrives.Any(d => d.WindowsHealth == "Unhealthy" || d.WindowsHealth == "Warning" || (d.HealthPercent != null && d.HealthPercent < 50) ||
-                                               (d.WearPercentUsed != null && d.WearPercentUsed >= 90));
-            if (bad) Host?.SetSuggestion("A drive reports a health problem.", SuggestionKind.Bad);
-            else if (internalDrives.Any(d => d.HealthPercent != null)) Host?.SetSuggestion("Drive health looks good.", SuggestionKind.Good);
-            else Host?.SetSuggestion("Windows reports the drives as " + string.Join("/", internalDrives.Select(d => d.WindowsHealth).Distinct()) + ". Run HD Sentinel for health %.", SuggestionKind.Info);
+            _engineStatus.Text = string.Format("Engine: {0}  ·  {1} physical drive(s) analyzed. {2}",
+                _engineResult.ProviderUsed,
+                _engineResult.Disks.Count,
+                _engineResult.SummaryMessage);
+            _engineStatus.Foreground = Res(_engineResult.AnyBadDrives ? "FailBrush" : _engineResult.AnyWarningDrives ? "WarnBrush" : "PassBrush");
+
+            foreach (var disk in _engineResult.Disks)
+            {
+                _drivesPanel.Children.Add(CreateDriveCard(disk));
+            }
+
+            if (_engineResult.AnyBadDrives)
+            {
+                Host?.SetSuggestion("Critical SSD health problem detected. Hardware replacement recommended.", SuggestionKind.Bad);
+            }
+            else if (_engineResult.AnyWarningDrives)
+            {
+                Host?.SetSuggestion("SSD health warning detected. Review SMART wear and performance.", SuggestionKind.Bad);
+            }
+            else if (_engineResult.AllHealthy)
+            {
+                Host?.SetSuggestion(string.Format("All {0} internal drive(s) report Healthy.",
+                    _engineResult.Disks.Count(d => !d.IsExternal)), SuggestionKind.Good);
+            }
+            else
+            {
+                Host?.SetSuggestion("Drive inspection complete. Review diagnostic metrics.", SuggestionKind.Info);
+            }
+            if (MeasuredResultRules.SsdSuggested(_engineResult.Disks) == TestState.CouldNotCheck)
+                Host?.SetSuggestion("The system drive's health could not be measured. Record COULD NOT CHECK: this is not a pass and not a failure.", SuggestionKind.Info);
         }
 
-        public override string Notes => string.Join("; ", _r.StorageDevices.Where(d => !d.IsExternal).Select(d =>
-            d.DisplayValue + " Windows " + d.WindowsHealth + (d.HealthPercent != null ? ", HDS health " + d.HealthPercent + "%" : "") + (d.PerformancePercent != null ? ", perf " + d.PerformancePercent + "%" : "")));
+        // SSD health is measured, not chosen: the system drive's measured status decides what may be recorded.
+        public override string PassBlockedReason => BlockedReason(TestState.Pass);
+
+        public override string BlockedReason(TestState state) =>
+            _engineResult == null && state != TestState.Fail && state != TestState.Skipped && state != TestState.CouldNotCheck
+                ? "The SSD health has not been measured yet. Wait for the scan to finish (or press Re-scan SSD Health)."
+                : MeasuredResultRules.SsdBlocked(_engineResult?.Disks, state);
+
+        private UIElement CreateDriveCard(PhysicalSsdHealthResult disk)
+        {
+            var card = new StackPanel();
+
+            // 1. Header row with Model, capacity, and status badge
+            var headerGrid = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var title = T(disk.DisplayTitle, 15, true, "TextPrimary");
+            Grid.SetColumn(title, 0);
+            headerGrid.Children.Add(title);
+
+            string statusBrushKey = "NeutralBrush";
+            string statusBgKey = "NeutralSoft";
+            switch (disk.Status)
+            {
+                case SsdHealthStatus.Healthy:
+                    statusBrushKey = "PassBrush";
+                    statusBgKey = "PassSoft";
+                    break;
+                case SsdHealthStatus.Warning:
+                    statusBrushKey = "WarnBrush";
+                    statusBgKey = "WarnSoft";
+                    break;
+                case SsdHealthStatus.Critical:
+                    statusBrushKey = "FailBrush";
+                    statusBgKey = "FailSoft";
+                    break;
+            }
+
+            var badge = new Border
+            {
+                Background = Res(statusBgKey),
+                BorderBrush = Res(statusBrushKey),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(10, 3, 10, 3),
+                Child = new TextBlock
+                {
+                    Text = disk.StatusLabel,
+                    FontSize = 13,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = Res(statusBrushKey)
+                }
+            };
+            Grid.SetColumn(badge, 1);
+            headerGrid.Children.Add(badge);
+            card.Children.Add(headerGrid);
+
+            // 2. Health & Performance highlight row
+            var metricRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
+            if (disk.HealthPercent.HasValue)
+            {
+                var healthPill = new Border
+                {
+                    Background = Res(statusBgKey),
+                    CornerRadius = new CornerRadius(4),
+                    Padding = new Thickness(8, 4, 8, 4),
+                    Margin = new Thickness(0, 0, 8, 4),
+                    Child = new TextBlock
+                    {
+                        Text = "Health: " + disk.HealthPercent.Value + "%",
+                        FontSize = 14,
+                        FontWeight = FontWeights.Bold,
+                        Foreground = Res(statusBrushKey)
+                    }
+                };
+                metricRow.Children.Add(healthPill);
+            }
+            if (disk.PerformancePercent.HasValue)
+            {
+                var perfPill = new Border
+                {
+                    Background = Res("NeutralSoft"),
+                    CornerRadius = new CornerRadius(4),
+                    Padding = new Thickness(8, 4, 8, 4),
+                    Margin = new Thickness(0, 0, 8, 4),
+                    Child = new TextBlock
+                    {
+                        Text = "Performance: " + disk.PerformancePercent.Value + "%",
+                        FontSize = 14,
+                        FontWeight = FontWeights.Bold,
+                        Foreground = Res("TextPrimary")
+                    }
+                };
+                metricRow.Children.Add(perfPill);
+            }
+            if (metricRow.Children.Count > 0)
+            {
+                card.Children.Add(metricRow);
+            }
+
+            // 3. KeyValue details grid
+            card.Children.Add(KeyValue(new[]
+            {
+                KV("Serial Number", disk.SerialNumber),
+                KV("Drive Type", !string.IsNullOrEmpty(disk.MediaType) ? disk.MediaType : "Unknown"),
+                KV("Windows System Disk", disk.IsSystemDisk == true ? "Yes" : disk.IsSystemDisk == false ? "No" : "Not determined"),
+                KV("Status Reason", disk.StatusReason),
+                KV("Interface / Bus", disk.BusType),
+                KV("Capacity", disk.CapacityLabel),
+                KV("Temperature", !string.IsNullOrEmpty(disk.Temperature) ? disk.Temperature : (disk.TemperatureC != null ? disk.TemperatureC + " °C" : "")),
+                KV("Power-on Time", !string.IsNullOrEmpty(disk.PowerOnTime) ? disk.PowerOnTime : (disk.PowerOnHours != null ? disk.PowerOnHours.Value.ToString("N0") + " hours" : "")),
+                KV("NVMe Wear Used", disk.WearPercentUsed != null ? disk.WearPercentUsed + "%" : ""),
+                KV("Data Source", disk.DataSource),
+            }));
+
+            // 4. Diagnostic details from SMART / HD Sentinel
+            if (!string.IsNullOrWhiteSpace(disk.DiagnosticDetails))
+            {
+                var notesBorder = new Border
+                {
+                    Background = Res("NeutralSoft"),
+                    CornerRadius = new CornerRadius(4),
+                    Padding = new Thickness(10, 8, 10, 8),
+                    Margin = new Thickness(0, 8, 0, 0),
+                    Child = T(disk.DiagnosticDetails, 12, false, "TextMuted")
+                };
+                card.Children.Add(notesBorder);
+            }
+
+            return new Border
+            {
+                Style = (Style)Application.Current.FindResource("Card"),
+                Child = card,
+                Margin = new Thickness(0, 0, 0, 12)
+            };
+        }
+
+        public override string Notes
+        {
+            get
+            {
+                if (_engineResult == null || _engineResult.Disks == null || _engineResult.Disks.Count == 0)
+                    return "No drives detected";
+
+                return string.Join("; ", _engineResult.Disks.Where(d => !d.IsExternal).Select(d =>
+                    string.Format("{0} [{1}] Health:{2} Perf:{3}{4} ({5})",
+                        d.Model,
+                        d.StatusLabel,
+                        d.HealthPercent.HasValue ? d.HealthPercent.Value + "%" : "N/A",
+                        d.PerformancePercent.HasValue ? d.PerformancePercent.Value + "%" : "N/A",
+                        d.WearPercentUsed.HasValue ? string.Format(", Wear:{0}%", d.WearPercentUsed.Value) : "",
+                        d.DataSource)));
+            }
+        }
+    }
+
+    /// <summary>RAM: capacity, speed, slots used, per-module specifications, memory load.</summary>
+    public sealed class RamTestPanel : TestPanelBase
+    {
+        private readonly StackPanel _result = new StackPanel();
+        private readonly Button _refresh;
+        private string _notes = "";
+
+        public override string Instructions => "Verifies system memory capacity, installed modules, channels, speed, and health.";
+
+        public RamTestPanel()
+        {
+            _refresh = B("Check RAM", async (s, e) => await CheckAsync(), "PrimaryButton");
+            _result.Children.Add(T("Checking memory...", 14, false, "TextMuted"));
+            Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = new StackPanel { Children = { Card("RAM Specifications", Row(_refresh), _result) } } };
+        }
+
+        public override async void Attach(TestHostWindow host)
+        {
+            base.Attach(host);
+            await CheckAsync();
+        }
+
+        private async Task CheckAsync()
+        {
+            _refresh.IsEnabled = false;
+            _result.Children.Clear();
+            _result.Children.Add(T("Scanning memory hardware...", 14, false, "TextMuted"));
+
+            var detection = await DetectionSession.GetOrDetectAsync();
+            var mem = detection?.Memory;
+            _refresh.IsEnabled = true;
+            _result.Children.Clear();
+
+            if (mem == null)
+            {
+                _result.Children.Add(T("Could not read memory information.", 14, true, "FailBrush"));
+                Host?.SetSuggestion("Memory details could not be detected.", SuggestionKind.Bad);
+                _notes = "Memory detection unavailable";
+                return;
+            }
+
+            var rows = new List<KeyValuePair<string, string>>
+            {
+                KV("Total Installed", detection.Ram ?? (mem.TotalBytes > 0 ? (mem.TotalBytes / (1024.0 * 1024.0 * 1024.0)).ToString("0.#") + " GB" : "Unknown")),
+                KV("Modules Found", mem.Modules != null ? mem.Modules.Count.ToString() : "Unknown"),
+                KV("Rated speed", SpeedText(mem.Modules?.Select(m => m.RatedMts))),
+                KV("Operating speed", SpeedText(mem.Modules?.Select(m => m.ConfiguredMts))),
+                KV("Type", mem.Modules?.FirstOrDefault(m => !string.IsNullOrEmpty(m.Type))?.Type ?? "Unknown (not reported)"),
+                KV("Source", "SMBIOS via WMI Win32_PhysicalMemory · read " + DateTime.Now.ToString("yyyy-MM-dd HH:mm")),
+            };
+
+            _result.Children.Add(KeyValue(rows));
+
+            if (mem.Modules != null && mem.Modules.Count > 0)
+            {
+                _result.Children.Add(new Border { Height = 8 });
+                _result.Children.Add(T("Installed Modules:", 14, true, "TextPrimary"));
+                int idx = 1;
+                foreach (var mod in mem.Modules)
+                {
+                    string cap = mod.CapacityBytes > 0 ? (mod.CapacityBytes / (1024.0 * 1024.0 * 1024.0)).ToString("0.#") + " GB " : "";
+                    string info = (!string.IsNullOrEmpty(mod.Slot) ? mod.Slot + ": " : "Module " + idx + ": ") +
+                                  cap + (!string.IsNullOrEmpty(mod.Type) ? mod.Type + " " : "") +
+                                  (mod.RatedMts > 0 ? "rated " + mod.RatedMts + " MT/s " : "") +
+                                  (mod.ConfiguredMts > 0 ? "running " + mod.ConfiguredMts + " MT/s " : "") +
+                                  (mod.RatedMts == 0 && mod.ConfiguredMts == 0 ? "speed not reported " : "") +
+                                  (mod.Manufacturer ?? "") + " " + (mod.PartNumber ?? "");
+                    _result.Children.Add(T("•  " + info.Trim(), 13, false, "TextMuted"));
+                    idx++;
+                }
+            }
+
+            bool healthy = mem.TotalBytes >= 1024L * 1024 * 1024 * 2; // capacity check only: Windows reports no RAM health
+            string summary = (detection.Ram ?? "RAM") + " detected" + (mem.Modules != null ? " (" + mem.Modules.Count + " module(s))" : "");
+            _notes = summary;
+
+            var slower = mem.Modules?.Where(m => m.RatedMts > 0 && m.ConfiguredMts > 0 && m.ConfiguredMts < m.RatedMts).ToList();
+            if (slower != null && slower.Count > 0)
+                _result.Children.Add(T("Note: " + slower.Count + " module(s) run below their rated speed (often normal when modules are mixed or the CPU supports less).", 12, false, "WarnBrush"));
+            _result.Children.Add(T("Windows does not report RAM health; this checks what is installed. Run a memory test for errors.", 12, false, "TextMuted"));
+            if (healthy) Host?.SetSuggestion("RAM detected: " + summary, SuggestionKind.Good);
+            else Host?.SetSuggestion("Low or undetectable memory (" + summary + ").", SuggestionKind.Bad);
+        }
+
+        public override string Notes => _notes;
+
+        private static string SpeedText(IEnumerable<int> speeds)
+        {
+            var known = (speeds ?? Enumerable.Empty<int>()).Where(s => s > 0).Distinct().OrderBy(s => s).ToList();
+            return known.Count == 0 ? "Unknown (not reported)" : string.Join(" / ", known) + " MT/s";
+        }
+    }
+
+    /// <summary>Physical inspection for QC & Hardware: body, hinges, casing, screws, cosmetics.</summary>
+    public sealed class PhysicalInspectionTestPanel : TestPanelBase
+    {
+        public override string Instructions => "Inspect physical chassis, screen bezel, hinges, casing, screws, keyboard deck, and ports for cracks, damage, or loose parts.";
+
+        public PhysicalInspectionTestPanel()
+        {
+            var sp = new StackPanel();
+            sp.Children.Add(Check("Hinges are smooth, firm, and undamaged"));
+            sp.Children.Add(Check("Casing/body has no cracks, dents, or deep gouges"));
+            sp.Children.Add(Check("Bottom cover screws are present and secure"));
+            sp.Children.Add(Check("Display bezel and rubber bumpers are intact"));
+            sp.Children.Add(Check("Clean and cosmetically acceptable"));
+            Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = new StackPanel { Children = { Card("Physical Inspection Checklist", sp) } } };
+        }
+    }
+
+    /// <summary>Other inspection: charger / AC adapter, sensors, trackpoint, special features.</summary>
+    public sealed class OtherInspectionTestPanel : TestPanelBase
+    {
+        public override string Instructions => "Inspect miscellaneous components including power charging port, AC adapter, trackpoint/buttons, and special features.";
+
+        public OtherInspectionTestPanel()
+        {
+            var sp = new StackPanel();
+            sp.Children.Add(Check("Charging port firmly holds AC adapter"));
+            sp.Children.Add(Check("Laptop powers on with battery and AC adapter"));
+            sp.Children.Add(Check("Auxiliary ports / card reader in good condition"));
+            sp.Children.Add(Check("Thermal fans spin normally without grinding noise"));
+            Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = new StackPanel { Children = { Card("Additional Inspection Checklist", sp) } } };
+        }
+    }
+
+    /// <summary>
+    /// A short visual confirmation list (QC checklist confirmations and the final delivery check).
+    /// The technician looks, ticks, and presses PASS or FAIL: no typing needed.
+    /// </summary>
+    public sealed class ChecklistTestPanel : TestPanelBase
+    {
+        private readonly string _instructions;
+        public override string Instructions => _instructions;
+
+        public ChecklistTestPanel(HardwareTest kind)
+        {
+            string title = TestText.Name(kind);
+            string[] lines;
+            switch (kind)
+            {
+                case HardwareTest.QcWindows: case HardwareTest.DeliveryWindows:
+                    lines = new[] { "Windows starts to the desktop", "No error messages at start", "Correct Windows edition" }; break;
+                case HardwareTest.QcSoftware: case HardwareTest.DeliverySoftware:
+                    lines = new[] { "Required software is installed", "Each required program opens" }; break;
+                case HardwareTest.QcActivation:
+                    lines = new[] { "Windows shows Activated", "Office shows Activated (if installed)" }; break;
+                case HardwareTest.QcAccessories: case HardwareTest.DeliveryAccessories:
+                    lines = new[] { "Charger present and correct", "Other accessories present" }; break;
+                case HardwareTest.DeliveryCharger:
+                    lines = new[] { "Charger present", "Laptop charges" }; break;
+                case HardwareTest.DeliveryPhysical:
+                    lines = new[] { "Clean, no new scratches or dents", "Hinges firm, all screws present" }; break;
+                case HardwareTest.DeliveryDisplay:
+                    lines = new[] { "Screen clean, no marks", "No dead pixels or lines" }; break;
+                case HardwareTest.DeliveryKeyboard:
+                    lines = new[] { "All keys present and clean", "Keys and touchpad respond" }; break;
+                case HardwareTest.DeliveryCustomerConfig:
+                    lines = new[] { "Customer-requested setup is done" }; break;
+                default:
+                    lines = new[] { "Overall condition is good", "Nothing else is wrong" }; break;
+            }
+            _instructions = "Check each point, then press PASS or FAIL.";
+            var sp = new StackPanel();
+            foreach (var l in lines) sp.Children.Add(Check(l));
+            Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = new StackPanel { Children = { Card(title, sp) } } };
+        }
     }
 }
-

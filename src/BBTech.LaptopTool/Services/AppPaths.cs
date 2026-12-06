@@ -20,6 +20,10 @@ namespace BBTech.LaptopTool.Services
         public static string LogsDir { get; private set; }
         public static string ExportsDir => Path.Combine(DataDir, "exports");
         public static string ReportsDir => Path.Combine(DataDir, "reports");
+        public static string SyncQueuePath => Path.Combine(DataDir, "sync", "sync_queue.dat");
+        public static string AuditLogPath => Path.Combine(DataDir, "audit", "audit_log.dat");
+        /// <summary>Encrypted per-laptop history copies that survive a Windows reinstall of the laptop.</summary>
+        public static string CarryDir => Path.Combine(DataDir, "carry");
         public static string TempDir => Path.Combine(Path.GetTempPath(), "BBTechLaptopTool", "work");
         public static bool UsingFallbackStorage { get; private set; }
 
@@ -37,6 +41,13 @@ namespace BBTech.LaptopTool.Services
             BaseDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
 
             string data = Path.Combine(BaseDir, "BBTech Data");
+            // Run from a copy on the computer (not from the stick): use an enrolled BBTECH USB that is plugged in, so
+            // the same USB identity and records follow the stick to any computer.
+            if (!IsRunningFromRemovableDrive && !File.Exists(Path.Combine(data, "platform", "usb.json")))
+            {
+                string usb = FindEnrolledUsbData();
+                if (usb != null) { data = usb; DataOnOtherDrive = true; }
+            }
             string logs = Path.Combine(data, "logs");
             if (!IsWritable(data) || !IsWritable(logs))
             {
@@ -47,6 +58,30 @@ namespace BBTech.LaptopTool.Services
             }
             DataDir = data;
             LogsDir = logs;
+        }
+
+        /// <summary>True when the records are on a BBTECH USB found on another drive than the program's.</summary>
+        public static bool DataOnOtherDrive { get; private set; }
+
+        /// <summary>The "BBTech Data" folder of an enrolled BBTECH USB that is plugged in (the first one), or null.</summary>
+        public static string FindEnrolledUsbData()
+        {
+            try
+            {
+                foreach (var d in DriveInfo.GetDrives())
+                {
+                    try
+                    {
+                        if (d.DriveType != DriveType.Removable || !d.IsReady) continue;
+                        string candidate = Path.Combine(d.RootDirectory.FullName, "BBTech Data");
+                        if (File.Exists(Path.Combine(candidate, "platform", "usb.json"))) return candidate;
+                    }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
+            }
+            catch (IOException) { }
+            return null;
         }
 
         public static bool IsRunningFromRemovableDrive

@@ -1,0 +1,7 @@
+# Add to the ingress list in /etc/cloudflared/config.yml, ABOVE the final "- service: http_status:404".
+# PREPARED, NOT APPLIED. Applying it (and the DNS route below) needs the owner's approval.
+  - hostname: inspection.neksdev.tech
+    service: http://127.0.0.1:80
+
+# DNS (creates a proxied CNAME inspection.neksdev.tech -> <tunnel-id>.cfargotunnel.com in the neksdev.tech zone):
+#   cloudflared tunnel route dns <tunnel-name-or-id> inspection.neksdev.tech

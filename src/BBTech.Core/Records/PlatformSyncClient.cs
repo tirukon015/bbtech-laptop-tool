@@ -1,0 +1,592 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace BBTech.Core.Records
+{
+    /// <summary>The outcome of one sync pass. Every count is of things the server confirmed.</summary>
+    public sealed class SyncPassResult
+    {
+        public bool Reachable { get; set; }
+        public int Uploaded { get; set; }
+        public int AlreadyOnServer { get; set; }
+        public int Failed { get; set; }
+        /// <summary>Records not sent in this pass because their retry backoff has not elapsed.</summary>
+        public int Deferred { get; set; }
+        public int EventsReported { get; set; }
+        public int ItmsUpdates { get; set; }
+        public CleanupReport Cleanup { get; set; }
+        public List<string> Errors { get; } = new List<string>();
+        /// <summary>The server refused this USB (suspended, lost, retired, or the key is no longer valid).</summary>
+        public bool UsbBlocked { get; set; }
+        public HeartbeatInfo Heartbeat { get; set; }
+        /// <summary>A new configuration was received and saved on the USB in this pass.</summary>
+        public EffectiveConfig ConfigApplied { get; set; }
+        /// <summary>A new list of departments and employees was received and saved in this pass.</summary>
+        public StaffDirectory DirectoryApplied { get; set; }
+        /// <summary>New test definitions (General Testing and Departmental Work checklists) received and saved in this pass.</summary>
+        public TestDefinitionSet TestDefinitionsApplied { get; set; }
+        /// <summary>New BBTECH Wi-Fi networks from the Hub (the caller keeps them in the encrypted settings).</summary>
+        public WorkplaceWifi WifiReceived { get; set; }
+        /// <summary>The Hub refused this computer (not activated yet, or revoked) or this stick (identity changed).</summary>
+        public string RefusalCode { get; set; }
+        public bool ComputerNotActivated => RefusalCode == "COMPUTER_NOT_ACTIVATED" || RefusalCode == "COMPUTER_REVOKED" || RefusalCode == "COMPUTER_ID_REQUIRED";
+        public bool Success => Reachable && Failed == 0 && !UsbBlocked && Errors.Count == 0;
+        /// <summary>The update metadata was checked in this pass (only when the pass reached the Hub and the caller asked).</summary>
+        public bool UpdateChecked { get; set; }
+        /// <summary>The newer approved version the Hub offers (or a rollback), or null. Never installed by the sync pass.</summary>
+        public ReleaseInfo UpdateOffered { get; set; }
+    }
+
+    public sealed class EnrollmentResult
+    {
+        public UsbRegistrationId RegistrationId { get; set; }
+        public int Generation { get; set; }
+        /// <summary>The USB's own credential. Store it encrypted; never log or display it.</summary>
+        public string ApiKey { get; set; }
+        public string Label { get; set; }
+        public string Department { get; set; }
+    }
+
+    public sealed class HeartbeatInfo
+    {
+        public string RegistrationId { get; set; }
+        public int Generation { get; set; }
+        public string Status { get; set; }
+        public string ServerTime { get; set; }
+        public int TestDefinitionsVersion { get; set; }
+        public string TestDefinitionsSha256 { get; set; }
+        public RetentionPolicy Retention { get; set; }
+        public bool ItmsRelayEnabled { get; set; }
+        /// <summary>The configuration the Hub wants this USB to run with (0 = defaults).</summary>
+        public long ConfigVersion { get; set; }
+        public string ConfigSha256 { get; set; }
+        /// <summary>The SHA-256 of the Hub's current departments and employees.</summary>
+        public string DirectorySha256 { get; set; }
+        /// <summary>Days the app may keep working without reaching the Hub (0 = must check every start).</summary>
+        public int OfflineDays { get; set; } = 7;
+        /// <summary>The lowest app version the administrator allows ("" = no minimum).</summary>
+        public string MinimumVersion { get; set; } = "";
+        /// <summary>The administrator binds USBs to approved computers (otherwise a USB works on any computer).</summary>
+        public bool ComputerApprovalRequired { get; set; }
+        /// <summary>The SHA-256 of the Hub's BBTECH Wi-Fi network list ("" = none).</summary>
+        public string WifiSha256 { get; set; }
+    }
+
+    /// <summary>
+    /// Talks to the BBTech server's v2 API for one registered USB. The credential is this USB's own key,
+    /// never an ITMS key. ITMS is reached only through the server's relay.
+    /// </summary>
+    public sealed class PlatformSyncClient
+    {
+        public const string ApiKeyHeader = "X-BBTech-Api-Key";
+        public const string ComputerHeader = "X-BBTech-Computer";
+        public const string ComputerNameHeader = "X-BBTech-Computer-Name";
+        public const string ComputerModelHeader = "X-BBTech-Computer-Model";
+
+        /// <summary>The computer this app runs on; set once at start-up by the app (tests set a labelled test identity).</summary>
+        public static ComputerIdentity DefaultComputer { get; set; }
+        /// <summary>The computer sent with every request (defaults to <see cref="DefaultComputer"/>).</summary>
+        public ComputerIdentity Computer { get; set; }
+        /// <summary>USB hardware evidence sent with the heartbeat (keys: manufacturer, product, hardware_serial, volume_serial, ...).</summary>
+        public Dictionary<string, object> UsbIdentity { get; set; }
+        private readonly HttpClient _http;
+        private readonly string _baseUrl;
+        private readonly string _apiKey;
+        private readonly Func<DateTime> _clock;
+
+        public PlatformSyncClient(string baseUrl, string apiKey, HttpClient http = null, Func<DateTime> clock = null)
+        {
+            _baseUrl = (baseUrl ?? "").Trim().TrimEnd('/');
+            _apiKey = apiKey ?? "";
+            _http = http ?? new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+            _clock = clock ?? (() => DateTime.UtcNow);
+            Computer = DefaultComputer;
+        }
+
+        private static void AddComputer(HttpRequestMessage req, ComputerIdentity c)
+        {
+            if (c == null) return;
+            req.Headers.Add(ComputerHeader, c.Id);
+            // Header values must be ASCII; names with other characters are sent without them.
+            string Ascii(string v) => new string((v ?? "").Where(ch => ch >= 32 && ch < 127).ToArray());
+            if (c.Name.Length > 0) req.Headers.TryAddWithoutValidation(ComputerNameHeader, Ascii(c.Name));
+            if (c.Model.Length > 0) req.Headers.TryAddWithoutValidation(ComputerModelHeader, Ascii(c.Model));
+        }
+
+        /// <summary>HTTPS, or plain HTTP to this machine only (development).</summary>
+        public bool IsConfigured =>
+            !string.IsNullOrEmpty(_apiKey) && Uri.TryCreate(_baseUrl, UriKind.Absolute, out var u) &&
+            (u.Scheme == Uri.UriSchemeHttps || (u.Scheme == Uri.UriSchemeHttp && u.IsLoopback));
+
+        private sealed class Reply
+        {
+            public HttpStatusCode Status;
+            public string Text;
+            public Dictionary<string, object> Body;
+            public bool Ok => (int)Status >= 200 && (int)Status <= 299;
+            public string Error => Body != null && Body.TryGetValue("message", out object m) && m is string s ? s : "HTTP " + (int)Status;
+        }
+
+        private async Task<Reply> SendAsync(HttpMethod method, string path, string json, CancellationToken ct)
+        {
+            using (var req = new HttpRequestMessage(method, _baseUrl + path))
+            {
+                req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+                req.Headers.Add(ApiKeyHeader, _apiKey);
+                AddComputer(req, Computer);
+                if (json != null) req.Content = new StringContent(json, new UTF8Encoding(false), "application/json");
+                using (var resp = await _http.SendAsync(req, ct).ConfigureAwait(false))
+                {
+                    var r = new Reply { Status = resp.StatusCode, Text = await resp.Content.ReadAsStringAsync().ConfigureAwait(false) };
+                    try { r.Body = string.IsNullOrWhiteSpace(r.Text) ? null : LenientJson.ParseObject(r.Text); } catch (FormatException) { r.Body = null; }
+                    return r;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Redeems a one-time enrollment code (from an administrator) for this USB's own credential. The server
+        /// address must be HTTPS (or this machine). Throws <see cref="SyncRefusedException"/> with the server's
+        /// message when the code is refused; the key is returned to the caller only, never logged.
+        /// </summary>
+        public static async Task<EnrollmentResult> EnrollAsync(string baseUrl, string code, string appVersion, HttpClient http = null, CancellationToken ct = default(CancellationToken))
+        {
+            baseUrl = (baseUrl ?? "").Trim().TrimEnd('/');
+            if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var u) || !(u.Scheme == Uri.UriSchemeHttps || (u.Scheme == Uri.UriSchemeHttp && u.IsLoopback)))
+                throw new ArgumentException("The bbtech Inspection Hub address must start with https://");
+            var client = new PlatformSyncClient(baseUrl, "", http);
+            var fields = new Dictionary<string, object>(StringComparer.Ordinal) { ["code"] = code ?? "", ["app_version"] = appVersion ?? "" };
+            var computer = DefaultComputer;
+            if (computer != null) { fields["computer_id"] = computer.Id; fields["computer_name"] = computer.Name; fields["computer_model"] = computer.Model; }
+            var body = CanonicalJson.Write(fields);
+            using (var req = new HttpRequestMessage(HttpMethod.Post, baseUrl + "/v2/usb/enroll"))
+            {
+                req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+                req.Content = new StringContent(body, new UTF8Encoding(false), "application/json");
+                using (var resp = await client._http.SendAsync(req, ct).ConfigureAwait(false))
+                {
+                    string text = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                    Dictionary<string, object> b = null;
+                    try { b = string.IsNullOrWhiteSpace(text) ? null : LenientJson.ParseObject(text); } catch (FormatException) { }
+                    if (!resp.IsSuccessStatusCode || b == null)
+                        throw new SyncRefusedException((int)resp.StatusCode, b != null && b.TryGetValue("message", out object m) && m is string ms ? ms : "HTTP " + (int)resp.StatusCode);
+                    if (!UsbRegistrationId.TryParse(b.TryGetValue("registration_id", out object id) ? id as string : null, out var regId)
+                        || !(b.TryGetValue("api_key", out object k) && k is string key && key.Length >= 20)
+                        || !(b.TryGetValue("generation", out object g) && g is long gen && gen >= 1 && gen <= int.MaxValue))
+                        throw new SyncRefusedException((int)resp.StatusCode, "The server's reply was not a valid enrollment.");
+                    return new EnrollmentResult
+                    {
+                        RegistrationId = regId, Generation = (int)gen, ApiKey = key,
+                        Label = b.TryGetValue("label", out object l) ? l as string ?? "" : "",
+                        Department = b.TryGetValue("department", out object d) ? d as string ?? "" : "",
+                    };
+                }
+            }
+        }
+
+        public async Task<HeartbeatInfo> HeartbeatAsync(UsbRecordStore store, string appVersion, CancellationToken ct = default(CancellationToken))
+        {
+            var space = store.DriveSpace();
+            var all = store.All(out _);
+            var body = new Dictionary<string, object>(StringComparer.Ordinal)
+            {
+                ["app_version"] = appVersion ?? "",
+                ["local_records"] = (long)all.Count(s => !s.Status.LocalCopyCleaned),
+                ["pending_records"] = (long)all.Count(s => s.Status.Backup != BackupState.Verified),
+            };
+            var cfg = store.ReadConfig();
+            if (cfg != null) body["config_version"] = cfg.Version;
+            if (space.HasValue) { body["storage_total_bytes"] = space.Value.Total; body["storage_free_bytes"] = space.Value.Free; }
+            if (UsbIdentity != null && UsbIdentity.Count > 0) body["usb_identity"] = UsbIdentity;
+            var r = await SendAsync(HttpMethod.Post, "/v2/usb/heartbeat", CanonicalJson.Write(body), ct).ConfigureAwait(false);
+            if (!r.Ok || r.Body == null) throw new SyncRefusedException((int)r.Status, r.Error, r.Body != null && r.Body.TryGetValue("error", out object ec) ? ec as string : null);
+            var b = r.Body;
+            return new HeartbeatInfo
+            {
+                RegistrationId = b.TryGetValue("registration_id", out object id) ? id as string : null,
+                Generation = b.TryGetValue("generation", out object g) && g is long gl ? (int)gl : 0,
+                Status = b.TryGetValue("status", out object st) ? st as string : null,
+                ServerTime = b.TryGetValue("server_time", out object t) ? t as string : null,
+                TestDefinitionsVersion = b.TryGetValue("test_definitions_version", out object v) && v is long vl ? (int)vl : 0,
+                TestDefinitionsSha256 = b.TryGetValue("test_definitions_sha256", out object sh) ? sh as string : null,
+                Retention = new RetentionPolicy
+                {
+                    KeepDays = b.TryGetValue("retention_days", out object d) && d is long dl ? (int)Math.Max(1, Math.Min(3650, dl)) : 30,
+                    RequireItmsAccepted = b.TryGetValue("retention_require_itms", out object ri) && ri is bool rb && rb,
+                },
+                ItmsRelayEnabled = b.TryGetValue("itms_relay_enabled", out object ie) && ie is bool ib && ib,
+                ConfigVersion = b.TryGetValue("config_version", out object cv) && cv is long cvl ? cvl : 0,
+                ConfigSha256 = b.TryGetValue("config_sha256", out object cs) ? cs as string : null,
+                DirectorySha256 = b.TryGetValue("directory_sha256", out object ds) ? ds as string : null,
+                OfflineDays = b.TryGetValue("offline_days", out object od) && od is long odl ? (int)Math.Max(0, Math.Min(365, odl)) : 7,
+                MinimumVersion = b.TryGetValue("minimum_version", out object mv) ? mv as string ?? "" : "",
+                ComputerApprovalRequired = b.TryGetValue("computer_approval_required", out object car) && car is bool cab && cab,
+                WifiSha256 = b.TryGetValue("wifi_sha256", out object ws) ? ws as string : null,
+            };
+        }
+
+        /// <summary>Uploads one record and records the receipt in its ledger. Returns true when the backup is verified.</summary>
+        public async Task<bool> UploadAsync(UsbRecordStore store, StoredInspection s, CancellationToken ct = default(CancellationToken))
+        {
+            Reply r;
+            try { r = await SendAsync(HttpMethod.Post, "/v2/inspections", s.Record.ToEnvelopeJson(), ct).ConfigureAwait(false); }
+            catch (Exception ex) when (ex is HttpRequestException || ex is TaskCanceledException)
+            {
+                s.Ledger.RecordBackupFailed(_clock(), "Server not reachable: " + ex.Message);
+                store.SaveLedger(s);
+                return false;
+            }
+            if (!r.Ok || r.Body == null)
+            {
+                string code = r.Body != null && r.Body.TryGetValue("error", out object c) ? c as string : null;
+                s.Ledger.RecordBackupFailed(_clock(), "HTTP " + (int)r.Status + (code == null ? "" : " " + code) + ": " + r.Error);
+                store.SaveLedger(s);
+                // Refusals about this one record (made on another USB, unknown USB id) reject only the record;
+                // only a refusal of the credential itself stops the sync pass and blocks the USB.
+                bool recordOnly = code == "USB_MISMATCH" || code == "NOT_YOUR_RECORD" || code == "USB_UNKNOWN";
+                if (!recordOnly && (r.Status == HttpStatusCode.Unauthorized || (int)r.Status == 403 || (int)r.Status == 428 || code == "USB_NOT_ACTIVE"))
+                    throw new SyncRefusedException((int)r.Status, r.Error, code);
+                return false;
+            }
+            var b = r.Body;
+            var receipt = new BackupReceipt
+            {
+                ReceiptId = b.TryGetValue("receipt_id", out object rid) ? rid as string : null,
+                InspectionId = b.TryGetValue("inspection_id", out object iid) ? iid as string : null,
+                Revision = b.TryGetValue("revision", out object rev) && rev is long rl ? (int)rl : 0,
+                Sha256 = b.TryGetValue("sha256", out object sha) ? sha as string : null,
+                StoredAt = b.TryGetValue("stored_at", out object at) ? at as string : null,
+            };
+            bool ok = s.Ledger.RecordBackupReceipt(receipt, _clock());
+            store.SaveLedger(s);
+            return ok;
+        }
+
+        /// <summary>Sends this record's new local events (saved, QR, JSON export, cleanup) to the server.</summary>
+        public async Task<int> ReportEventsAsync(UsbRecordStore store, StoredInspection s, CancellationToken ct = default(CancellationToken))
+        {
+            var pending = s.Ledger.UnreportedClientEvents();
+            if (pending.Count == 0) { s.Ledger.ReportedEventCount = s.Ledger.Events.Count; return 0; }
+            string json = CanonicalJson.Write(new Dictionary<string, object> { ["events"] = pending.Select(e => (object)e.ToMap()).ToList() });
+            var r = await SendAsync(HttpMethod.Post, "/v2/inspections/" + s.InspectionId + "/revisions/" + s.Revision + "/events", json, ct).ConfigureAwait(false);
+            if (!r.Ok) return -1;
+            s.Ledger.ReportedEventCount = s.Ledger.Events.Count;
+            store.SaveLedger(s);
+            return pending.Count;
+        }
+
+        /// <summary>Fetches ITMS progress for backed-up records whose ITMS review is still open, and adds it to their ledgers.</summary>
+        public async Task<int> RefreshItmsAsync(UsbRecordStore store, IList<StoredInspection> records, CancellationToken ct = default(CancellationToken))
+        {
+            var open = records.Where(s => s.Status.Backup == BackupState.Verified && !s.Status.ItmsReviewerDecided).ToList();
+            int updates = 0;
+            for (int i = 0; i < open.Count; i += 200)
+            {
+                var chunk = open.Skip(i).Take(200).ToList();
+                var ids = chunk.Select(s => (object)s.Record.InspectionId.ToString()).Distinct().ToList();
+                var r = await SendAsync(HttpMethod.Post, "/v2/inspections/status", CanonicalJson.Write(new Dictionary<string, object> { ["inspection_ids"] = ids }), ct).ConfigureAwait(false);
+                if (!r.Ok || r.Body == null || !(r.Body.TryGetValue("inspections", out object list) && list is List<object> items)) continue;
+                foreach (var item in items.OfType<Dictionary<string, object>>())
+                {
+                    string id = item.TryGetValue("inspection_id", out object x) ? x as string : null;
+                    if (!(item.TryGetValue("revisions", out object revs) && revs is List<object> revList)) continue;
+                    foreach (var rev in revList.OfType<Dictionary<string, object>>())
+                    {
+                        int number = rev.TryGetValue("revision", out object n) && n is long nl ? (int)nl : 0;
+                        string sha = rev.TryGetValue("sha256", out object hs) ? hs as string : null;
+                        var local = chunk.FirstOrDefault(s => s.Record.InspectionId.ToString() == id && s.Record.Revision == number);
+                        if (local == null || sha != local.Record.Sha256) continue; // never take ITMS state for a different record
+                        var events = (rev.TryGetValue("events", out object ev) && ev is List<object> evList ? evList : new List<object>())
+                            .OfType<Dictionary<string, object>>().Select(DeliveryEvent.FromMap).ToList();
+                        int added = local.Ledger.MergeServerItmsEvents(events);
+                        if (added > 0)
+                        {
+                            store.SaveLedger(local);
+                            updates += added;
+                        }
+                    }
+                }
+            }
+            return updates;
+        }
+
+        /// <summary>
+        /// Downloads the test definitions in force. Returned only when the content's hash equals
+        /// <paramref name="expectedSha256"/> (from the heartbeat), so a damaged or substituted reply is never used.
+        /// </summary>
+        public async Task<TestDefinitionSet> FetchTestDefinitionsAsync(string expectedSha256, CancellationToken ct = default(CancellationToken))
+        {
+            var r = await SendAsync(HttpMethod.Get, "/v2/test-definitions", null, ct).ConfigureAwait(false);
+            if (!r.Ok) return null;
+            try
+            {
+                var set = TestDefinitionSet.FromJson(r.Text);
+                return set.Sha256 == expectedSha256 ? set : null;
+            }
+            catch (Exception ex) when (ex is FormatException || ex is ArgumentException) { return null; }
+        }
+
+        /// <summary>
+        /// Downloads this USB's configuration. Used only when its settings hash to <paramref name="expectedSha256"/>
+        /// (from the heartbeat) and every value passes the same checks the Hub applies.
+        /// </summary>
+        public async Task<EffectiveConfig> FetchConfigAsync(string expectedSha256, CancellationToken ct = default(CancellationToken))
+        {
+            var r = await SendAsync(HttpMethod.Get, "/v2/config", null, ct).ConfigureAwait(false);
+            if (!r.Ok) return null;
+            var cfg = EffectiveConfig.FromJson(r.Text);
+            return cfg != null && string.Equals(cfg.Sha256, expectedSha256, StringComparison.Ordinal) ? cfg : null;
+        }
+
+        /// <summary>The Hub's departments and employees, accepted only if they match the hash the heartbeat announced.</summary>
+        public async Task<StaffDirectory> FetchDirectoryAsync(string expectedSha256, CancellationToken ct = default(CancellationToken))
+        {
+            var r = await SendAsync(HttpMethod.Get, "/v2/directory", null, ct).ConfigureAwait(false);
+            if (!r.Ok) return null;
+            try { return StaffDirectory.FromJson(r.Text, expectedSha256); }
+            catch (FormatException) { return null; }
+        }
+
+        /// <summary>
+        /// Checks a technician authorization code an administrator created for this USB in the Hub (formatting
+        /// preparation, recovery, update install/undo, the local audit log). True when the Hub accepts it (the code
+        /// is then used up). There is no PIN on the USB: the Hub authorizes every protected local operation.
+        /// </summary>
+        public async Task<bool> RedeemAdminAuthorizationAsync(string code, CancellationToken ct = default(CancellationToken))
+        {
+            var r = await SendAsync(HttpMethod.Post, "/v2/usb/admin-authorization", CanonicalJson.Write(new Dictionary<string, object>(StringComparer.Ordinal) { ["code"] = code ?? "" }), ct).ConfigureAwait(false);
+            if (r.Ok) return true;
+            if ((int)r.Status == 400) return false;
+            throw new SyncRefusedException((int)r.Status, r.Error, r.Body != null && r.Body.TryGetValue("error", out object ec) ? ec as string : null);
+        }
+
+        /// <summary>The Hub's BBTECH Wi-Fi networks, accepted only if they match the hash the heartbeat announced.</summary>
+        public async Task<WorkplaceWifi> FetchWifiAsync(string expectedSha256, CancellationToken ct = default(CancellationToken))
+        {
+            var r = await SendAsync(HttpMethod.Get, "/v2/wifi-networks", null, ct).ConfigureAwait(false);
+            if (!r.Ok) return null;
+            try { return WorkplaceWifi.FromJson(r.Text, expectedSha256); }
+            catch (FormatException) { return null; }
+        }
+
+        /// <summary>The hash of the Wi-Fi list the caller already has (set before a sync pass; null = none).</summary>
+        public string KnownWifiSha256 { get; set; }
+
+        /// <summary>Checks a PIN reset code an administrator created for this USB. True when the Hub allows the reset (the code is then used up).</summary>
+        public async Task<bool> RedeemPinResetAsync(string code, CancellationToken ct = default(CancellationToken))
+        {
+            var r = await SendAsync(HttpMethod.Post, "/v2/usb/pin-reset", CanonicalJson.Write(new Dictionary<string, object>(StringComparer.Ordinal) { ["code"] = code ?? "" }), ct).ConfigureAwait(false);
+            if (r.Ok) return true;
+            if ((int)r.Status == 400) return false;
+            throw new SyncRefusedException((int)r.Status, r.Error, r.Body != null && r.Body.TryGetValue("error", out object ec) ? ec as string : null);
+        }
+
+        /// <summary>Tells the Hub about something that happened to this USB (formatting, recovery, update...).</summary>
+        public async Task<bool> ReportUsbEventAsync(string type, string detail, CancellationToken ct = default(CancellationToken))
+        {
+            var r = await SendAsync(HttpMethod.Post, "/v2/usb/events", CanonicalJson.Write(new Dictionary<string, object>(StringComparer.Ordinal) { ["type"] = type ?? "", ["detail"] = detail ?? "" }), ct).ConfigureAwait(false);
+            return r.Ok;
+        }
+
+        /// <summary>The release the Hub offers this USB, or null when nothing is offered (or the Hub has no releases).</summary>
+        public async Task<ReleaseInfo> CheckForUpdateAsync(string currentVersion, string channel = "stable", CancellationToken ct = default(CancellationToken))
+        {
+            var r = await SendAsync(HttpMethod.Get, "/v2/updates/latest?channel=" + Uri.EscapeDataString(channel ?? "stable") + "&current=" + Uri.EscapeDataString(currentVersion ?? ""), null, ct).ConfigureAwait(false);
+            if (!r.Ok || r.Body == null) throw new SyncRefusedException((int)r.Status, r.Error);
+            string action = r.Body.TryGetValue("action", out object a) ? a as string : "NONE";
+            if (action != "UPDATE" && action != "ROLLBACK" || !(r.Body.TryGetValue("release", out object rel) && rel is Dictionary<string, object> m)) return null;
+            return new ReleaseInfo
+            {
+                Version = CanonicalJson.Str(m, "version"), Channel = channel, Sha256 = CanonicalJson.Str(m, "sha256"),
+                SizeBytes = CanonicalJson.Int(m, "size_bytes") ?? 0, Notes = CanonicalJson.Str(m, "notes"), PublishedAt = CanonicalJson.Str(m, "published_at"),
+                CurrentWithdrawn = action == "ROLLBACK",
+            };
+        }
+
+        /// <summary>Downloads a release into the updater's staging folder; the updater verifies it.</summary>
+        public async Task<string> DownloadUpdateAsync(ReleaseInfo release, AppUpdater updater, CancellationToken ct = default(CancellationToken))
+        {
+            using (var req = new HttpRequestMessage(HttpMethod.Get, _baseUrl + "/v2/updates/" + Uri.EscapeDataString(release.Version) + "/file"))
+            {
+                req.Headers.Add(ApiKeyHeader, _apiKey);
+                AddComputer(req, Computer);
+                using (var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
+                {
+                    if (!resp.IsSuccessStatusCode) throw new SyncRefusedException((int)resp.StatusCode, "The update could not be downloaded (HTTP " + (int)resp.StatusCode + ").");
+                    using (var stream = await resp.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                        return updater.Stage(stream, release);
+                }
+            }
+        }
+
+        /// <summary>Asks the server to send one inspection to ITMS through its relay. Nothing is sent from this laptop.</summary>
+        public async Task<(bool Queued, bool RelayEnabled, string Message)> RequestItmsAsync(InspectionId id, string requestedBy, CancellationToken ct = default(CancellationToken))
+        {
+            var r = await SendAsync(HttpMethod.Post, "/v2/inspections/" + id + "/itms", CanonicalJson.Write(new Dictionary<string, object> { ["requested_by"] = requestedBy ?? "" }), ct).ConfigureAwait(false);
+            if (!r.Ok || r.Body == null) return (false, false, r.Error);
+            bool queued = r.Body.TryGetValue("queued", out object q) && q is bool qb && qb;
+            bool relay = r.Body.TryGetValue("relay_enabled", out object re) && re is bool rb && rb;
+            string prev = r.Body.TryGetValue("previous_state", out object p) ? p as string : "";
+            string msg = queued
+                ? (relay ? "Queued for ITMS on the bbtech Inspection Hub. Awaiting ITMS confirmation." : "Queued on the bbtech Inspection Hub. The ITMS relay is switched off, so nothing has been sent yet.")
+                : "Already with ITMS (" + prev + ").";
+            return (queued, relay, msg);
+        }
+
+        /// <summary>Downloads a stored record from the server (recovery after formatting).</summary>
+        public async Task<SealedInspection> DownloadAsync(InspectionId id, int revision, CancellationToken ct = default(CancellationToken))
+        {
+            var r = await SendAsync(HttpMethod.Get, "/v2/inspections/" + id + "/revisions/" + revision + "/record", null, ct).ConfigureAwait(false);
+            if (!r.Ok) throw new SyncRefusedException((int)r.Status, r.Error);
+            var s = SealedInspection.Open(r.Text);
+            if (s.InspectionId != id || s.Revision != revision) throw new FormatException("The server returned a different record.");
+            return s;
+        }
+
+        /// <summary>What the server holds for this USB: (inspection id, revision, sha256) of each record.</summary>
+        public async Task<List<(InspectionId Id, int Revision, string Sha256)>> ManifestAsync(CancellationToken ct = default(CancellationToken))
+        {
+            var r = await SendAsync(HttpMethod.Get, "/v2/usb/inspections", null, ct).ConfigureAwait(false);
+            if (!r.Ok || r.Body == null) throw new SyncRefusedException((int)r.Status, r.Error);
+            var list = new List<(InspectionId, int, string)>();
+            foreach (var o in (r.Body.TryGetValue("records", out object rec) && rec is List<object> l ? l : new List<object>()).OfType<Dictionary<string, object>>())
+                if (InspectionId.TryParse(o.TryGetValue("inspection_id", out object i) ? i as string : null, out var id) && o.TryGetValue("revision", out object rv) && rv is long rvl)
+                    list.Add((id, (int)rvl, o.TryGetValue("sha256", out object sh) ? sh as string : null));
+            return list;
+        }
+
+        /// <summary>
+        /// One complete pass: heartbeat, upload everything not yet backed up (oldest first, revisions in order),
+        /// report local events, refresh ITMS progress, then apply the retention policy the server sent.
+        /// Safe to repeat at any time; an interrupted pass loses nothing.
+        /// </summary>
+        /// <summary>
+        /// One complete synchronisation pass, in order: authorization (heartbeat), configuration, employees and departments,
+        /// General Testing and checklists (test definitions), Wi-Fi, upload of every record due (each confirmed only by a
+        /// matching receipt), events, ITMS status, retention cleanup and, when <paramref name="checkUpdates"/> is set, the
+        /// update metadata. Offline, it stops at the first step: cached data and queued records stay as they are.
+        /// </summary>
+        public async Task<SyncPassResult> SyncAsync(UsbRecordStore store, string appVersion, bool runCleanup = true, CancellationToken ct = default(CancellationToken), bool checkUpdates = false)
+        {
+            var result = new SyncPassResult();
+            if (!IsConfigured) { result.Errors.Add("The bbtech Inspection Hub is not configured on this USB."); return result; }
+            try
+            {
+                result.Heartbeat = await HeartbeatAsync(store, appVersion, ct).ConfigureAwait(false);
+                result.Reachable = true;
+                if (result.Heartbeat.Status != "ACTIVE") { result.UsbBlocked = true; result.Errors.Add("This USB is " + result.Heartbeat.Status + " on the server."); return result; }
+
+                if (!string.IsNullOrEmpty(result.Heartbeat.ConfigSha256) && result.Heartbeat.ConfigSha256 != store.ReadConfig()?.Sha256)
+                {
+                    var cfg = await FetchConfigAsync(result.Heartbeat.ConfigSha256, ct).ConfigureAwait(false);
+                    if (cfg != null)
+                    {
+                        store.WriteConfig(cfg);
+                        result.ConfigApplied = cfg;
+                        await ReportUsbEventAsync("CONFIG_APPLIED", "configuration version " + cfg.Version, ct).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        result.Errors.Add("The configuration from the bbtech Inspection Hub could not be verified; the previous one stays in use.");
+                        await ReportUsbEventAsync("CONFIG_REJECTED", "expected " + result.Heartbeat.ConfigSha256, ct).ConfigureAwait(false);
+                    }
+                }
+
+                if (!string.IsNullOrEmpty(result.Heartbeat.DirectorySha256) && result.Heartbeat.DirectorySha256 != store.ReadDirectory()?.Sha256)
+                {
+                    var dir = await FetchDirectoryAsync(result.Heartbeat.DirectorySha256, ct).ConfigureAwait(false);
+                    if (dir != null)
+                    {
+                        store.WriteDirectory(dir);
+                        result.DirectoryApplied = dir;
+                        await ReportUsbEventAsync("DIRECTORY_APPLIED", dir.Departments.Count + " departments, " + dir.Employees.Count + " employees", ct).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        result.Errors.Add("The employee list from the bbtech Inspection Hub could not be verified; the previous one stays in use.");
+                        await ReportUsbEventAsync("DIRECTORY_REJECTED", "expected " + result.Heartbeat.DirectorySha256, ct).ConfigureAwait(false);
+                    }
+                }
+
+                if (!string.IsNullOrEmpty(result.Heartbeat.TestDefinitionsSha256) && result.Heartbeat.TestDefinitionsSha256 != store.ReadTestDefinitions()?.Sha256)
+                {
+                    var set = await FetchTestDefinitionsAsync(result.Heartbeat.TestDefinitionsSha256, ct).ConfigureAwait(false);
+                    if (set != null)
+                    {
+                        store.WriteTestDefinitions(set);
+                        result.TestDefinitionsApplied = set;
+                        await ReportUsbEventAsync("TEST_DEFINITIONS_APPLIED", "version " + set.Version, ct).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        result.Errors.Add("The test configuration from the bbtech Inspection Hub could not be verified; the previous one stays in use.");
+                        await ReportUsbEventAsync("TEST_DEFINITIONS_REJECTED", "expected " + result.Heartbeat.TestDefinitionsSha256, ct).ConfigureAwait(false);
+                    }
+                }
+
+                if (result.Heartbeat.WifiSha256 != null && result.Heartbeat.WifiSha256 != (KnownWifiSha256 ?? WorkplaceWifi.Empty.Sha256))
+                {
+                    var wifi = await FetchWifiAsync(result.Heartbeat.WifiSha256, ct).ConfigureAwait(false);
+                    if (wifi != null) result.WifiReceived = wifi;
+                    else result.Errors.Add("The Wi-Fi networks from the bbtech Inspection Hub could not be verified; the previous ones stay in use.");
+                }
+
+                var all = store.All(out var damaged);
+                foreach (var d in damaged) result.Errors.Add("Damaged file moved to quarantine: " + d.Path + " (" + d.Problem + ")");
+                foreach (var s in all.Where(x => x.Status.Backup != BackupState.Verified).OrderBy(x => x.Record.Revision))
+                {
+                    if (!s.Ledger.UploadDue(_clock())) { result.Deferred++; continue; }   // retry backoff
+                    if (await UploadAsync(store, s, ct).ConfigureAwait(false)) result.Uploaded++;
+                    else result.Failed++;
+                }
+                foreach (var s in all.Where(x => x.Status.Backup == BackupState.Verified))
+                {
+                    int n = await ReportEventsAsync(store, s, ct).ConfigureAwait(false);
+                    if (n > 0) result.EventsReported += n;
+                }
+                result.ItmsUpdates = await RefreshItmsAsync(store, all, ct).ConfigureAwait(false);
+                if (runCleanup) result.Cleanup = store.Cleanup(result.Heartbeat.Retention, dryRun: false);
+                // Records cleaned now or earlier: their ledgers still have to tell the server.
+                foreach (var cleaned in store.CleanedLedgers().Where(c => c.Ledger.UnreportedClientEvents().Count > 0))
+                {
+                    int n = await ReportEventsAsync(store, cleaned, ct).ConfigureAwait(false);
+                    if (n > 0) result.EventsReported += n;
+                }
+                if (checkUpdates)
+                {
+                    // Not fatal: a failed check leaves everything else in this pass valid.
+                    try { result.UpdateOffered = await CheckForUpdateAsync(appVersion, "stable", ct).ConfigureAwait(false); result.UpdateChecked = true; }
+                    catch (Exception ex) when (ex is SyncRefusedException || ex is HttpRequestException || ex is TaskCanceledException) { }
+                }
+            }
+            catch (SyncRefusedException ex)
+            {
+                result.Reachable = ex.StatusCode != 0;
+                result.UsbBlocked = ex.StatusCode == 401 || ex.StatusCode == 403 || ex.StatusCode == 428;
+                result.RefusalCode = ex.ErrorCode;
+                result.Errors.Add(ex.Message);
+            }
+            catch (Exception ex) when (ex is HttpRequestException || ex is TaskCanceledException)
+            {
+                result.Errors.Add("Server not reachable: " + ex.Message);
+            }
+            return result;
+        }
+    }
+
+    public sealed class SyncRefusedException : Exception
+    {
+        public int StatusCode { get; }
+        /// <summary>The server's error code, e.g. COMPUTER_NOT_ACTIVATED, COMPUTER_REVOKED, USB_NOT_ACTIVE (null if none).</summary>
+        public string ErrorCode { get; }
+        public SyncRefusedException(int statusCode, string message, string errorCode = null) : base(message) { StatusCode = statusCode; ErrorCode = errorCode; }
+        public bool ComputerNotActivated => ErrorCode == "COMPUTER_NOT_ACTIVATED" || ErrorCode == "COMPUTER_REVOKED" || ErrorCode == "COMPUTER_ID_REQUIRED";
+    }
+}

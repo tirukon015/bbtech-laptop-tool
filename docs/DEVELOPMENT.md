@@ -1,5 +1,9 @@
 # Development Guide
 
+> **Subsystem reference.** The current system is described in [ARCHITECTURE.md](ARCHITECTURE.md) (version 2.1.1), which
+> wins where this document differs. Mentions of operator logins, an admin PIN, a Settings window or desktop-to-ITMS
+> sending refer to versions before 2.0.
+
 ## Setup
 
 1. Windows 10/11 and the .NET SDK 8+.

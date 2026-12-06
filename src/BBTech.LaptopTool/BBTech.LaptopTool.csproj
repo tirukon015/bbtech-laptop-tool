@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
   <!--
     BBTech Laptop Tool - portable WPF application, shipped as ONE executable.
 
@@ -34,6 +34,7 @@
     <Reference Include="System.IO.Compression" />
     <Reference Include="System.Security" />
     <Reference Include="System.Runtime.Serialization" />
+    <Reference Include="System.Net.Http" />
   </ItemGroup>
 
   <ItemGroup>
@@ -46,6 +47,11 @@
   <!-- Embedded third-party utilities (extracted to %TEMP% only when first used). -->
   <ItemGroup Condition="Exists('$(BundleDir)')">
     <EmbeddedResource Include="$(BundleDir)\*" LogicalName="bundle.%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <!-- Source text of the theme, used to build the dark theme at start (see UI/ThemeManager.cs). -->
+  <ItemGroup>
+    <EmbeddedResource Include="UI\Theme.xaml" LogicalName="theme.Theme.xaml" />
   </ItemGroup>
 </Project>
 

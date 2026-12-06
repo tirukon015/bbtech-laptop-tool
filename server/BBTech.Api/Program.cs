@@ -1,0 +1,1055 @@
+using BBTech.Api;
+using BBTech.Api.Data;
+using Microsoft.AspNetCore.Http.Json;
+using BBTech.Core.Records;
+using Npgsql;
+
+// ---------------------------------------------------------------------------------------------
+// Command-line tools (run on the server host, never exposed over HTTP):
+//   BBTech.Api migrate
+//   BBTech.Api create-user <userId> "<Name>" "<Role>"            (bootstrap the first Super Admin)
+//   BBTech.Api create-workstation "<name>" [--admin]             (prints the API key ONCE)
+// Without arguments the API runs.
+// ---------------------------------------------------------------------------------------------
+if (args.Length > 0 && args[0] is "migrate" or "create-user" or "create-workstation" or "assign-operators" or "set-dashboard-password" or "publish-release")
+{
+    var config = new ConfigurationBuilder().AddJsonFile("appsettings.json", optional: true).AddEnvironmentVariables().Build();
+    var db = new Database(config.GetConnectionString("Postgres"));
+    var applied = await db.MigrateAsync();
+    Console.WriteLine(applied.Count == 0 ? "Database is up to date." : "Applied: " + string.Join(", ", applied));
+    if (args[0] == "create-user" && args.Length >= 4)
+    {
+        await using var conn = await db.OpenAsync();
+        await AdminOps.UpsertUserAsync(conn, new UserUpsertRequest { UserId = args[1], Name = args[2], Role = args[3] }, "cli");
+        Console.WriteLine("User " + args[1] + " created/updated.");
+    }
+    else if (args[0] == "assign-operators" && args.Length >= 3 && Guid.TryParse(args[1], out var wsId))
+    {
+        // assign-operators <workstationId> <userId> [<userId> ...]: who may submit records (and QC decisions) with this USB key.
+        await using var conn = await db.OpenAsync();
+        foreach (var u in args.Skip(2))
+        {
+            await using var cmd = new NpgsqlCommand("INSERT INTO workstation_operators (workstation_id, user_id) VALUES (@w, @u) ON CONFLICT DO NOTHING", conn);
+            cmd.Parameters.AddWithValue("w", wsId);
+            cmd.Parameters.AddWithValue("u", u);
+            await cmd.ExecuteNonQueryAsync();
+        }
+        Console.WriteLine("Assigned " + (args.Length - 2) + " operator(s) to workstation " + wsId + ".");
+    }
+    else if (args[0] == "set-dashboard-password" && args.Length >= 2)
+    {
+        // set-dashboard-password <userId>: reads the password from standard input (one line). Never printed or logged.
+        Console.Error.Write("Password for " + args[1] + " (at least 12 characters): ");
+        string password = (Console.ReadLine() ?? "").TrimStart((char)0xFEFF);   // Windows PowerShell pipes may add a byte-order mark
+        await using var conn = await db.OpenAsync();
+        try { await DashboardAuth.SetPasswordAsync(conn, args[1], password, "cli"); Console.WriteLine("Dashboard password set for " + args[1] + "."); }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { Console.Error.WriteLine(ex.Message); return 1; }
+    }
+    else if (args[0] == "publish-release" && args.Length >= 3)
+    {
+        // publish-release <path-to-exe> <x.y.z> [channel] ["notes"]: stores the file and its SHA-256 for USBs to update from.
+        await using var conn = await db.OpenAsync();
+        var r = await AppReleases.PublishAsync(conn, AppReleases.StoreDir(config), args[1], args[2], args.Length > 3 ? args[3] : "stable", args.Length > 4 ? args[4] : "", "cli");
+        if (r.Status >= 300) { Console.Error.WriteLine(r.Body.GetValueOrDefault("message")); return 1; }
+        Console.WriteLine("Release " + args[2] + " published (sha256 " + r.Body["sha256"] + ", " + r.Body["size_bytes"] + " bytes).");
+    }
+    else if (args[0] == "create-workstation" && args.Length >= 2)
+    {
+        var (id, key) = await db.CreateWorkstationAsync(args[1], args.Contains("--admin"));
+        Console.WriteLine("Workstation " + id + " created. API key (shown only now, store it safely):");
+        Console.WriteLine(key);
+    }
+    return 0;
+}
+
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.Configure<JsonOptions>(o => ApiJson.Configure(o.SerializerOptions));
+builder.Services.AddSingleton(sp => new Database(builder.Configuration.GetConnectionString("Postgres")));
+builder.Services.AddSingleton<SyncProcessor>();
+var itmsOptions = builder.Configuration.GetSection("Itms").Get<ItmsRelayOptions>() ?? new ItmsRelayOptions();
+builder.Services.AddSingleton(itmsOptions);
+builder.Services.AddSingleton(sp => new ItmsRelay(sp.GetRequiredService<Database>(), itmsOptions, new HttpClient(), sp.GetRequiredService<ILogger<ItmsRelay>>()));
+if (!string.Equals(builder.Configuration["Itms:RelayWorker"], "false", StringComparison.OrdinalIgnoreCase))
+    builder.Services.AddHostedService<ItmsRelayService>();
+builder.WebHost.ConfigureKestrel(k => k.Limits.MaxRequestBodySize = 20 * 1024 * 1024);
+var hubOptions = builder.Configuration.GetSection("Hub").Get<InspectionHubOptions>() ?? new InspectionHubOptions();
+if (hubOptions.Problem() is string hubProblem) throw new InvalidOperationException(InspectionHub.Name + ": " + hubProblem);
+builder.Services.AddSingleton(hubOptions);
+// Encryption keys for secrets the Hub must give back (Wi-Fi passwords). Kept outside the release folders so a
+// deploy or rollback never loses them; Hub:KeyDirectory is set in the server's environment file.
+string keyDir = builder.Configuration["Hub:KeyDirectory"];
+if (string.IsNullOrWhiteSpace(keyDir)) keyDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create), "bbtech-inspection-hub", "keys");
+Microsoft.AspNetCore.DataProtection.DataProtectionBuilderExtensions.SetApplicationName(
+    Microsoft.AspNetCore.DataProtection.DataProtectionBuilderExtensions.PersistKeysToFileSystem(
+        builder.Services.AddDataProtection(), new DirectoryInfo(keyDir)), "bbtech-inspection-hub");
+DashboardPages.PublicBaseUrl = hubOptions.PublicBaseUrl;
+
+var app = builder.Build();
+WifiStore.Protector = Microsoft.AspNetCore.DataProtection.DataProtectionCommonExtensions.CreateProtector(
+    app.Services.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(), "bbtech.wifi-password.v1");
+await app.Services.GetRequiredService<Database>().MigrateAsync();
+
+if (!app.Environment.IsDevelopment()) app.UseHsts();
+app.Use(async (ctx, next) =>
+{
+    // Plain HTTP only from this machine (development / a TLS-terminating reverse proxy on the same host).
+    // (A null remote address only occurs for the in-process test host.)
+    var remote = ctx.Connection.RemoteIpAddress;
+    if (!ctx.Request.IsHttps && remote != null && !System.Net.IPAddress.IsLoopback(remote)
+        && !string.Equals(ctx.Request.Headers["X-Forwarded-Proto"], "https", StringComparison.OrdinalIgnoreCase))
+    {
+        ctx.Response.StatusCode = 403;
+        await ctx.Response.WriteAsync("HTTPS required");
+        return;
+    }
+    // TLS ends at Cloudflare, so UseHsts never fires: send HSTS when the local proxy reports the original request was HTTPS.
+    if (V2.ViaHttps(ctx)) ctx.Response.Headers["Strict-Transport-Security"] = "max-age=31536000";
+    await next();
+});
+
+// The site root opens the Hub: /dashboard shows the overview when signed in, otherwise redirects to the sign-in page.
+app.MapGet("/", () => Results.Redirect("/dashboard"));
+
+app.MapGet("/health", async (Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    await using var cmd = new NpgsqlCommand("SELECT 1", conn);
+    await cmd.ExecuteScalarAsync();
+    return Results.Ok(new { status = "ok", service = InspectionHub.Name });
+});
+
+var v1 = app.MapGroup("/v1").AddEndpointFilter<WorkstationAuth>().AddEndpointFilter<LegacyUsbGate>();
+
+v1.MapGet("/config/master", async (Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    return Results.Ok(await MasterData.BuildAsync(conn));
+});
+
+v1.MapGet("/users", async (Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    return Results.Ok(await MasterData.OperatorsAsync(conn));
+});
+
+v1.MapPost("/sync/upload", async (HttpContext ctx, SyncUploadBatchDto batch, SyncProcessor sync) =>
+{
+    var ws = WorkstationAuth.Current(ctx);
+    if (ctx.Request.Headers.TryGetValue("X-Idempotency-Key", out var key) && batch != null && key != batch.BatchId)
+        return Results.BadRequest(new SyncUploadResultDto { Success = false, ErrorMessage = "Idempotency key does not match the batch id." });
+    var result = await sync.ProcessAsync(batch, ws.Id);
+    return result.Success ? Results.Ok(result) : Results.BadRequest(result);
+});
+
+v1.MapGet("/devices/{deviceId}/status", async (string deviceId, Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    return Results.Ok(await Devices.StatusAsync(conn, deviceId));
+});
+
+v1.MapGet("/devices/{deviceId}/results", async (string deviceId, Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    return Results.Ok(await Devices.LatestResultsAsync(conn, deviceId));
+});
+
+v1.MapPost("/devices", async (SyncQueueItemDto device, Database db) =>
+{
+    if (string.IsNullOrWhiteSpace(device?.DeviceId) || device.DeviceId.Length > 200) return Results.BadRequest("DeviceId required.");
+    await using var conn = await db.OpenAsync();
+    await using var cmd = new NpgsqlCommand(
+        @"INSERT INTO devices (device_id, serial_number, manufacturer, model) VALUES (@d, @s, @m, @mo)
+          ON CONFLICT (device_id) DO UPDATE SET last_seen_at = now()", conn);
+    cmd.Parameters.AddWithValue("d", device.DeviceId);
+    cmd.Parameters.AddWithValue("s", device.DeviceSerial ?? "");
+    cmd.Parameters.AddWithValue("m", device.DeviceManufacturer ?? "");
+    cmd.Parameters.AddWithValue("mo", device.DeviceModel ?? "");
+    await cmd.ExecuteNonQueryAsync();
+    return Results.Ok(await Devices.StatusAsync(conn, device.DeviceId));
+});
+
+// Full history of one laptop (timeline; also used by the tool to restore a history wiped by a Windows install).
+v1.MapGet("/devices/{deviceId}/history", async (string deviceId, Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    var rows = await ServerLifecycle.HistoryAsync(conn, deviceId, null, withEvidence: true);
+    return Results.Ok(rows.Select(r => new DeviceHistoryDto
+    {
+        RecordId = r.TestResultId, DeviceId = deviceId, OperatorId = r.OperatorId, OperatorName = r.OperatorName, Department = r.Department,
+        TestId = r.TestId, TestName = r.TestName, Status = r.Status, Notes = r.Comment, Details = r.Details, TestedAt = r.StartedAt ?? default,
+    }));
+});
+
+// Lifecycle timeline in plain words (who did what, when, result, why returned).
+v1.MapGet("/devices/{deviceId}/timeline", async (string deviceId, Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    return Results.Ok(BBTech.Core.Testing.LaptopLifecycle.Timeline(await ServerLifecycle.HistoryAsync(conn, deviceId)));
+});
+
+// Latest technical snapshot (identity, inventory, raw measured health with sources).
+v1.MapGet("/devices/{deviceId}/snapshot", async (string deviceId, Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    await using var cmd = new NpgsqlCommand("SELECT inventory::text FROM device_snapshots WHERE device_id = @d ORDER BY captured_at DESC LIMIT 1", conn);
+    cmd.Parameters.AddWithValue("d", deviceId);
+    var json = (string)await cmd.ExecuteScalarAsync();
+    return json == null ? Results.NotFound() : Results.Content(json, "application/json");
+});
+
+// ITMS: laptops whose LATEST final QC decision is PASS.
+v1.MapGet("/devices/ready", async (Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    return Results.Ok(await Devices.ReadyAsync(conn));
+});
+
+// ---- administration (admin workstation key + an identified admin user in X-BBTech-Actor)
+var admin = v1.MapGroup("/admin").AddEndpointFilter<AdminAuth>();
+
+admin.MapPost("/users", async (HttpContext ctx, UserUpsertRequest req, Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    string error = await AdminOps.UpsertUserAsync(conn, req, AdminAuth.Actor(ctx).UserId);
+    return error == null ? Results.Ok(await MasterData.OperatorsAsync(conn)) : Results.BadRequest(error);
+});
+
+admin.MapPost("/packages", async (HttpContext ctx, SoftwarePackageDto pkg, Database db) =>
+{
+    string error = MasterData.ValidatePackage(pkg);
+    if (error != null) return Results.BadRequest(error);
+    await using var conn = await db.OpenAsync();
+    await AdminOps.UpsertPackageAsync(conn, pkg, AdminAuth.Actor(ctx).UserId);
+    return Results.Ok(await MasterData.BuildAsync(conn));
+});
+
+admin.MapPut("/test-definitions", async (HttpContext ctx, List<TestRequirementDto> tests, Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    string error = await AdminOps.ReplaceTestDefinitionsAsync(conn, tests, AdminAuth.Actor(ctx).UserId);
+    return error == null ? Results.Ok(await MasterData.BuildAsync(conn)) : Results.BadRequest(error);
+});
+
+admin.MapPost("/laptop-models", async (HttpContext ctx, LaptopModelDto model, Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    string error = await AdminOps.UpsertLaptopModelAsync(conn, model, AdminAuth.Actor(ctx).UserId);
+    return error == null ? Results.Ok() : Results.BadRequest(error);
+});
+
+admin.MapPost("/workstations", async (HttpContext ctx, WorkstationRequest req, Database db) =>
+{
+    if (string.IsNullOrWhiteSpace(req?.Name)) return Results.BadRequest("Name required.");
+    var (id, key) = await db.CreateWorkstationAsync(req.Name.Trim(), req.IsAdmin);
+    await using var conn = await db.OpenAsync();
+    await ServerAudit.WriteAsync(conn, null, AdminAuth.Actor(ctx).UserId, AdminAuth.Actor(ctx).Name, "WORKSTATION_CREATED", req.Name, "", id.ToString(), req.IsAdmin ? "admin" : "workstation", WorkstationAuth.Current(ctx).Id);
+    return Results.Ok(new { WorkstationId = id, ApiKey = key });
+});
+
+// Restrict which operators may submit records from a workstation key (empty list = no restriction).
+admin.MapPut("/workstations/{workstationId:guid}/operators", async (HttpContext ctx, Guid workstationId, List<string> userIds, Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    await using var tx = await conn.BeginTransactionAsync();
+    await using (var del = new NpgsqlCommand("DELETE FROM workstation_operators WHERE workstation_id = @w", conn, tx))
+    {
+        del.Parameters.AddWithValue("w", workstationId);
+        await del.ExecuteNonQueryAsync();
+    }
+    foreach (var u in (userIds ?? new()).Distinct())
+    {
+        await using var ins = new NpgsqlCommand(
+            @"INSERT INTO workstation_operators (workstation_id, user_id)
+              SELECT @w, user_id FROM users WHERE user_id = @u AND deleted_at IS NULL
+              AND EXISTS (SELECT 1 FROM workstations WHERE workstation_id = @w)", conn, tx);
+        ins.Parameters.AddWithValue("w", workstationId);
+        ins.Parameters.AddWithValue("u", u);
+        if (await ins.ExecuteNonQueryAsync() == 0) return Results.BadRequest("Unknown workstation or user: " + u);
+    }
+    var actor = AdminAuth.Actor(ctx);
+    await ServerAudit.WriteAsync(conn, tx, actor.UserId, actor.Name, "PERMISSION_CHANGED", "workstation:" + workstationId, "",
+        string.Join(", ", userIds ?? new()), "workstation operator allow-list", WorkstationAuth.Current(ctx).Id);
+    await tx.CommitAsync();
+    return Results.Ok();
+});
+
+admin.MapDelete("/results/{recordId}", async (HttpContext ctx, string recordId, Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    string error = await AdminOps.TombstoneResultAsync(conn, recordId, AdminAuth.Actor(ctx));
+    return error == null ? Results.Ok() : Results.BadRequest(error);
+});
+
+// Management report: where laptops are, time per stage, rework, QC failure reasons, work per operator.
+admin.MapGet("/reports/lifecycle", async (Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    return Results.Ok(await ServerLifecycle.ReportAsync(conn));
+});
+
+admin.MapGet("/audit", async (int? limit, Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    return Results.Ok(await AdminOps.AuditAsync(conn, Math.Clamp(limit ?? 200, 1, 2000)));
+});
+
+// ---- v2: sealed inspections, registered USBs, versioned test definitions (see docs/platform/API.md)
+// A stick redeeming its one-time enrollment code has no key yet: this is the only unauthenticated v2 route.
+app.MapPost("/v2/usb/enroll", async (HttpContext ctx, Database db) =>
+{
+    var b = await V2.ReadObjectAsync(ctx) ?? new();
+    await using var conn = await db.OpenAsync();
+    var reply = await UsbEnrollment.RedeemAsync(conn, b.GetValueOrDefault("code") as string, V2.ClientAddress(ctx), b.GetValueOrDefault("app_version") as string,
+        b.GetValueOrDefault("computer_id") as string, b.GetValueOrDefault("computer_name") as string, b.GetValueOrDefault("computer_model") as string);
+    ctx.Response.Headers["Cache-Control"] = "no-store";
+    return reply.ToResult();
+});
+
+var v2 = app.MapGroup("/v2").AddEndpointFilter<WorkstationAuth>().AddEndpointFilter<InstallationGate>();
+
+v2.MapPost("/inspections", async (HttpContext ctx, Database db) =>
+{
+    string body = await V2.ReadBodyAsync(ctx, InspectionStore.MaxEnvelopeBytes);
+    if (body == null) return ApiReply.Error(413, "TOO_LARGE", "The record is larger than the server accepts.").ToResult();
+    var ws = WorkstationAuth.Current(ctx);
+    var reply = await InspectionStore.IngestAsync(db, ws, body);
+    if (reply.Status >= 400) await InspectionStore.RecordRefusedUploadAsync(db, ws, reply);
+    return reply.ToResult();
+});
+v2.MapPost("/inspections/status", async (HttpContext ctx, Database db) =>
+{
+    var body = await V2.ReadObjectAsync(ctx);
+    await using var conn = await db.OpenAsync();
+    return (await InspectionStore.StatusManyAsync(conn, body)).ToResult();
+});
+v2.MapGet("/inspections/{id}", async (string id, Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    return (await InspectionStore.StatusAsync(conn, id)).ToResult();
+});
+v2.MapGet("/inspections/{id}/revisions/{revision:int}/record", async (HttpContext ctx, string id, int revision, Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    return (await InspectionStore.RecordAsync(conn, WorkstationAuth.Current(ctx), id, revision)).ToResult();
+});
+v2.MapPost("/inspections/{id}/revisions/{revision:int}/events", async (HttpContext ctx, string id, int revision, Database db) =>
+{
+    var body = await V2.ReadObjectAsync(ctx);
+    await using var conn = await db.OpenAsync();
+    if (await InspectionStore.OwnershipRefusalAsync(conn, WorkstationAuth.Current(ctx), id) is ApiReply refused) return refused.ToResult();
+    return (await InspectionStore.AddClientEventsAsync(conn, id, revision, body)).ToResult();
+});
+v2.MapPost("/inspections/{id}/itms", async (HttpContext ctx, string id, Database db) =>
+{
+    var body = await V2.ReadObjectAsync(ctx);
+    await using var conn = await db.OpenAsync();
+    var ws = WorkstationAuth.Current(ctx);
+    if (await InspectionStore.OwnershipRefusalAsync(conn, ws, id) is ApiReply refused) return refused.ToResult();
+    // Who asked is decided by the server (the USB or key), with the client's note only as a suffix.
+    var caller = await UsbRegistry.ForWorkstationAsync(conn, null, ws.Id);
+    string note = (body?.GetValueOrDefault("requested_by") as string ?? "").Trim();
+    string by = (caller?.RegistrationId ?? ws.Name) + (note.Length == 0 ? "" : " (" + (note.Length > 60 ? note.Substring(0, 60) : note) + ")");
+    return (await InspectionStore.RequestItmsAsync(conn, id, by)).ToResult();
+});
+v2.MapPost("/usb/heartbeat", async (HttpContext ctx, Database db) =>
+{
+    var body = await V2.ReadObjectAsync(ctx);
+    await using var conn = await db.OpenAsync();
+    return (await UsbRegistry.HeartbeatAsync(conn, WorkstationAuth.Current(ctx), body)).ToResult();
+});
+v2.MapGet("/usb/inspections", async (HttpContext ctx, int? limit, Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    return (await InspectionStore.ManifestAsync(conn, WorkstationAuth.Current(ctx), Math.Clamp(limit ?? 5000, 1, 20000))).ToResult();
+});
+v2.MapGet("/test-definitions", async (int? version, Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    var set = version == null ? await TestDefinitionStore.CurrentAsync(conn) : await TestDefinitionStore.VersionAsync(conn, version.Value);
+    return set == null ? ApiReply.Error(404, "NOT_FOUND", "No such version.").ToResult() : Results.Text(set.ToJson(), "application/json");
+});
+
+v2.MapGet("/directory", async (HttpContext ctx, Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    var d = await StaffDirectoryStore.BuildAsync(conn);
+    ctx.Response.Headers["X-BBTech-Sha256"] = d.Sha256;
+    return Results.Text(d.ToJson(), "application/json", System.Text.Encoding.UTF8);
+});
+v2.MapPost("/usb/pin-reset", async (HttpContext ctx, Database db) =>
+{
+    var b = await V2.ReadObjectAsync(ctx) ?? new();
+    await using var conn = await db.OpenAsync();
+    var usb = await UsbRegistry.ForWorkstationAsync(conn, null, WorkstationAuth.Current(ctx).Id);
+    if (usb == null) return ApiReply.Error(404, "USB_NOT_REGISTERED", "This key does not belong to a registered USB.").ToResult();
+    return (await PinResets.RedeemAsync(conn, usb, b.GetValueOrDefault("code") as string)).ToResult();
+});
+v2.MapPost("/usb/admin-authorization", async (HttpContext ctx, Database db) =>
+{
+    var b = await V2.ReadObjectAsync(ctx) ?? new();
+    await using var conn = await db.OpenAsync();
+    var usb = await UsbRegistry.ForWorkstationAsync(conn, null, WorkstationAuth.Current(ctx).Id);
+    if (usb == null) return ApiReply.Error(404, "USB_NOT_REGISTERED", "This key does not belong to a registered USB.").ToResult();
+    return (await PinResets.RedeemAsync(conn, usb, b.GetValueOrDefault("code") as string, PinResets.Technician)).ToResult();
+});
+v2.MapGet("/wifi-networks", async (HttpContext ctx, Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    var w = await WifiStore.BuildAsync(conn);
+    ctx.Response.Headers["X-BBTech-Sha256"] = w.Sha256;
+    ctx.Response.Headers.CacheControl = "no-store";
+    return Results.Text(w.ToJson(), "application/json", System.Text.Encoding.UTF8);
+});
+v2.MapGet("/config", async (HttpContext ctx, Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    var usb = await UsbRegistry.ForWorkstationAsync(conn, null, WorkstationAuth.Current(ctx).Id);
+    if (usb == null) return ApiReply.Error(404, "USB_NOT_REGISTERED", "This key does not belong to a registered USB.").ToResult();
+    return Results.Text((await RemoteConfigStore.EffectiveAsync(conn, usb.RegistrationId, usb.Department)).ToJson(), "application/json");
+});
+v2.MapPost("/usb/events", async (HttpContext ctx, Database db) =>
+{
+    var body = await V2.ReadObjectAsync(ctx);
+    await using var conn = await db.OpenAsync();
+    return (await UsbClientEvents.RecordAsync(conn, WorkstationAuth.Current(ctx), body)).ToResult();
+});
+v2.MapGet("/updates/latest", async (string channel, string current, Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    return (await AppReleases.LatestAsync(conn, channel, current)).ToResult();
+});
+v2.MapGet("/updates/{version}/file", async (string version, Database db, IConfiguration config) =>
+{
+    await using var conn = await db.OpenAsync();
+    var file = await AppReleases.FileAsync(conn, AppReleases.StoreDir(config), version);
+    return file == null ? ApiReply.Error(404, "RELEASE_NOT_FOUND", "No active release with that version.").ToResult()
+        : Results.File(file.Value.Path, "application/octet-stream", "BBTech.LaptopTool.exe");
+});
+
+var admin2 = v2.MapGroup("/admin").AddEndpointFilter<AdminAuth>();
+admin2.MapGet("/config", async (Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    return Results.Ok(new { versions = await RemoteConfigStore.ListAsync(conn), keys = RemoteSettings.Keys });
+});
+admin2.MapPost("/config", async (HttpContext ctx, Database db) =>
+{
+    var b = await V2.ReadObjectAsync(ctx) ?? new();
+    await using var conn = await db.OpenAsync();
+    return (await RemoteConfigStore.PublishAsync(conn, b.GetValueOrDefault("scope") as string, b.GetValueOrDefault("target") as string,
+        b.GetValueOrDefault("settings") as Dictionary<string, object>, b.GetValueOrDefault("note") as string, AdminAuth.Actor(ctx).UserId)).ToResult();
+});
+admin2.MapPost("/config/{version:long}/deactivate", async (HttpContext ctx, long version, Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    return (await RemoteConfigStore.DeactivateAsync(conn, version, AdminAuth.Actor(ctx).UserId)).ToResult();
+});
+admin2.MapGet("/releases", async (Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    return Results.Ok(new { releases = await AppReleases.ListAsync(conn) });
+});
+admin2.MapPost("/releases/{version}/status", async (HttpContext ctx, string version, Database db) =>
+{
+    var b = await V2.ReadObjectAsync(ctx) ?? new();
+    await using var conn = await db.OpenAsync();
+    return (await AppReleases.SetStatusAsync(conn, version, b.GetValueOrDefault("status") as string, b.GetValueOrDefault("reason") as string, AdminAuth.Actor(ctx).UserId)).ToResult();
+});
+admin2.MapGet("/usb/{registrationId}/events", async (string registrationId, Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    return Results.Ok(new { events = await HubQueries.UsbEventsAsync(conn, registrationId, null, 500), sync = await HubQueries.SyncLogAsync(conn, registrationId, 200) });
+});
+admin2.MapGet("/departments", async (Database db) => { await using var c = await db.OpenAsync(); return ApiReply.Ok(new() { ["departments"] = (await StaffDirectoryStore.DepartmentsAsync(c)).Cast<object>().ToList() }).ToResult(); });
+admin2.MapPost("/departments", async (HttpContext ctx, Database db) =>
+{
+    var b = await V2.ReadObjectAsync(ctx) ?? new();
+    await using var c = await db.OpenAsync();
+    return (await StaffDirectoryStore.UpsertDepartmentAsync(c, b.GetValueOrDefault("code") as string, b.GetValueOrDefault("name") as string, b.GetValueOrDefault("workflow") as string,
+        b.GetValueOrDefault("sort_order") is long o ? (int)Math.Clamp(o, -1, 100000) : 0, b.GetValueOrDefault("active") is not false, AdminAuth.Actor(ctx).UserId)).ToResult();
+});
+admin2.MapPost("/employees/{id}/active", async (HttpContext ctx, string id, Database db) =>
+{
+    var b = await V2.ReadObjectAsync(ctx) ?? new();
+    await using var c = await db.OpenAsync();
+    return (await StaffDirectoryStore.SetEmployeeActiveAsync(c, id, b.GetValueOrDefault("active") is true, AdminAuth.Actor(ctx).UserId)).ToResult();
+});
+admin2.MapGet("/directory", async (Database db) => { await using var c = await db.OpenAsync(); var d = await StaffDirectoryStore.BuildAsync(c); return Results.Text(d.ToJson(), "application/json"); });
+admin2.MapGet("/installations", async (HttpContext ctx, Database db) =>
+{
+    await using var c = await db.OpenAsync();
+    string usb = V2.Q(ctx, "usb");
+    return ApiReply.Ok(new() { ["installations"] = (await Installations.ListAsync(c, string.IsNullOrEmpty(usb) ? null : usb)).Cast<object>().ToList() }).ToResult();
+});
+admin2.MapPost("/installations/{id}/status", async (HttpContext ctx, string id, Database db) =>
+{
+    var b = await V2.ReadObjectAsync(ctx) ?? new();
+    await using var c = await db.OpenAsync();
+    return (await Installations.SetStatusAsync(c, id, b.GetValueOrDefault("status") as string, b.GetValueOrDefault("reason") as string, AdminAuth.Actor(ctx).UserId)).ToResult();
+});
+admin2.MapPost("/usb/{id}/accept-identity", async (HttpContext ctx, string id, Database db) =>
+{
+    await using var c = await db.OpenAsync();
+    return (await UsbRegistry.AcceptIdentityAsync(c, id, AdminAuth.Actor(ctx).UserId)).ToResult();
+});
+admin2.MapPost("/usb/{id}/technician-code", async (HttpContext ctx, string id, Database db) =>
+{
+    await using var c = await db.OpenAsync();
+    return (await PinResets.CreateAsync(c, id, AdminAuth.Actor(ctx).UserId, PinResets.Technician)).ToResult();
+});
+admin2.MapPost("/departments/{code}/tasks", async (HttpContext ctx, string code, Database db) =>
+{
+    var b = await V2.ReadObjectAsync(ctx) ?? new();
+    await using var c = await db.OpenAsync();
+    var f = new WorkConfig.TaskForm
+    {
+        Department = code, Id = b.GetValueOrDefault("id") as string, Name = b.GetValueOrDefault("name") as string,
+        Instructions = b.GetValueOrDefault("instructions") as string ?? "", ExpectedResult = b.GetValueOrDefault("expected_result") as string ?? "",
+        Mandatory = b.GetValueOrDefault("mandatory") is true, SkipAllowed = b.GetValueOrDefault("skip_allowed") is true,
+        Order = b.GetValueOrDefault("order") is long o ? (int)o : 0, Evidence = b.GetValueOrDefault("evidence") as string ?? EvidenceRequirement.None,
+    };
+    return (await WorkConfig.SaveTaskAsync(c, f, AdminAuth.Actor(ctx).UserId)).ToResult();
+});
+admin2.MapPost("/wifi-networks", async (HttpContext ctx, Database db) =>
+{
+    var b = await V2.ReadObjectAsync(ctx) ?? new();
+    await using var c = await db.OpenAsync();
+    return (await WifiStore.UpsertAsync(c, b.GetValueOrDefault("ssid") as string, b.GetValueOrDefault("security") as string, b.GetValueOrDefault("password") as string,
+        b.GetValueOrDefault("hidden") is true, b.GetValueOrDefault("active") is not false, AdminAuth.Actor(ctx).UserId)).ToResult();
+});
+admin2.MapPost("/usb/{id}/pin-reset", async (HttpContext ctx, string id, Database db) =>
+{
+    await using var c = await db.OpenAsync();
+    return (await PinResets.CreateAsync(c, id, AdminAuth.Actor(ctx).UserId)).ToResult();
+});
+admin2.MapGet("/analytics", async (HttpContext ctx, Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    string tz = await Dashboard.TimeZoneAsync(conn);
+    ReportPeriod p;
+    try { p = ReportPeriod.Parse(V2.Q(ctx, "period"), V2.Q(ctx, "from"), V2.Q(ctx, "to"), await Dashboard.TodayAsync(conn, tz)); }
+    catch (ArgumentException ex) { return ApiReply.Error(400, "INVALID_PERIOD", ex.Message).ToResult(); }
+    return Results.Ok(new Dictionary<string, object>
+    {
+        ["period"] = p.Name, ["from"] = p.From.ToString("yyyy-MM-dd"), ["to"] = p.ToExclusive.AddDays(-1).ToString("yyyy-MM-dd"),
+        ["hardware_tests"] = await HubQueries.TestOutcomesAsync(conn, p, tz, "HARDWARE"),
+        ["software_qc_tests"] = await HubQueries.TestOutcomesAsync(conn, p, tz, "SOFTWARE_QC"),
+        ["departments"] = await HubQueries.GroupedAsync(conn, p, tz, "department"),
+        ["operators"] = await HubQueries.GroupedAsync(conn, p, tz, "operator"),
+        ["models"] = await HubQueries.GroupedAsync(conn, p, tz, "model"),
+    });
+});
+admin2.MapPost("/usb", async (HttpContext ctx, Database db) =>
+{
+    var b = await V2.ReadObjectAsync(ctx) ?? new();
+    await using var conn = await db.OpenAsync();
+    return (await UsbRegistry.RegisterAsync(conn, b.GetValueOrDefault("label") as string, b.GetValueOrDefault("department") as string,
+        "", b.GetValueOrDefault("notes") as string, AdminAuth.Actor(ctx).UserId)).ToResult();   // "assigned_to" is accepted but ignored: USBs are shared
+});
+admin2.MapPost("/usb/{registrationId}/reissue", async (HttpContext ctx, string registrationId, Database db) =>
+{
+    var b = await V2.ReadObjectAsync(ctx) ?? new();
+    await using var conn = await db.OpenAsync();
+    return (await UsbRegistry.ReissueAsync(conn, registrationId, b.GetValueOrDefault("reason") as string, AdminAuth.Actor(ctx).UserId)).ToResult();
+});
+admin2.MapPost("/usb/{registrationId}/enrollment", async (HttpContext ctx, string registrationId, Database db) =>
+{
+    var b = await V2.ReadObjectAsync(ctx) ?? new();
+    int minutes = b.GetValueOrDefault("minutes") is long m ? (int)Math.Min(m, int.MaxValue) : 0;
+    await using var conn = await db.OpenAsync();
+    return (await UsbEnrollment.CreateAsync(conn, registrationId, minutes, AdminAuth.Actor(ctx).UserId)).ToResult();
+});
+admin2.MapPost("/usb/{registrationId}/status", async (HttpContext ctx, string registrationId, Database db) =>
+{
+    var b = await V2.ReadObjectAsync(ctx) ?? new();
+    await using var conn = await db.OpenAsync();
+    return (await UsbRegistry.SetStatusAsync(conn, registrationId, b.GetValueOrDefault("status") as string, b.GetValueOrDefault("reason") as string, AdminAuth.Actor(ctx).UserId)).ToResult();
+});
+admin2.MapPut("/usb/{registrationId}", async (HttpContext ctx, string registrationId, Database db) =>
+{
+    var b = await V2.ReadObjectAsync(ctx) ?? new();
+    await using var conn = await db.OpenAsync();
+    return (await UsbRegistry.UpdateAsync(conn, registrationId, b.GetValueOrDefault("label") as string, b.GetValueOrDefault("department") as string,
+        b.GetValueOrDefault("assigned_to") as string, b.GetValueOrDefault("notes") as string, AdminAuth.Actor(ctx).UserId)).ToResult();
+});
+admin2.MapGet("/settings", async (Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    var all = await PlatformSettings.AllAsync(conn);
+    return ApiReply.Ok(all.ToDictionary(kv => kv.Key, kv => (object)kv.Value)).ToResult();
+});
+admin2.MapPut("/settings/{key}", async (HttpContext ctx, string key, Database db) =>
+{
+    var b = await V2.ReadObjectAsync(ctx);
+    string value = b?.GetValueOrDefault("value") as string;
+    if (PlatformSettings.EditProblem(key, value) is string problem)
+        return ApiReply.Error(400, PlatformSettings.Editable.Contains(key) ? "INVALID_VALUE" : "NOT_EDITABLE", problem).ToResult();
+    await using var conn = await db.OpenAsync();
+    await PlatformSettings.SetAsync(conn, key, value, AdminAuth.Actor(ctx).UserId);
+    await ServerAudit.WriteAsync(conn, null, AdminAuth.Actor(ctx).UserId, AdminAuth.Actor(ctx).Name, "SETTING_CHANGED", key, "", value, "", null);
+    return ApiReply.Ok(new Dictionary<string, object> { ["key"] = key, ["value"] = value }).ToResult();
+});
+admin2.MapGet("/itms/status", async (Database db, ItmsRelayOptions opt) =>
+{
+    await using var conn = await db.OpenAsync();
+    var counts = await Sql.RowsAsync(conn, null, "SELECT state, count(*) AS n FROM itms_outbox GROUP BY state ORDER BY state");
+    var settings = await PlatformSettings.AllAsync(conn);
+    return ApiReply.Ok(new Dictionary<string, object>
+    {
+        ["relay_enabled"] = PlatformSettings.IsTrue(settings, PlatformSettings.RelayEnabled),
+        ["configuration_problem"] = opt.Problem(), ["environment"] = opt.Environment ?? "",
+        ["queue"] = counts.ToDictionary(r => (string)r["state"], r => r["n"]),
+    }).ToResult();
+});
+admin2.MapPost("/itms/relay-once", async (ItmsRelay relay) =>
+{
+    var r = await relay.RunOnceAsync();
+    return ApiReply.Ok(new Dictionary<string, object> { ["attempted"] = (long)r.Attempted, ["accepted"] = (long)r.Accepted,
+        ["unconfirmed"] = (long)r.Unconfirmed, ["failed"] = (long)r.Failed, ["skipped"] = r.Skipped }).ToResult();
+});
+// ---- dashboard data (the HTML pages use the same queries)
+var dash = admin2.MapGroup("/dashboard");
+dash.MapGet("/summary", async (HttpContext ctx, Database db) => await V2.DashboardAsync(ctx, db, async (c, p, tz) => ApiReply.Ok(await Dashboard.SummaryAsync(c, p, tz))));
+dash.MapGet("/list", async (HttpContext ctx, Database db) => await V2.DashboardAsync(ctx, db, async (c, p, tz) =>
+{
+    string figure = ctx.Request.Query["figure"].ToString();
+    var rows = Dashboard.LaptopFigures.ContainsKey(figure)
+        ? await Dashboard.LaptopListAsync(c, p, tz, figure)
+        : await Dashboard.InspectionListAsync(c, p, tz, string.IsNullOrEmpty(figure) ? "total_inspections" : figure,
+            V2.Q(ctx, "usb"), V2.Q(ctx, "serial"), V2.Q(ctx, "operator"));
+    return ApiReply.Ok(new Dictionary<string, object> { ["figure"] = figure, ["count"] = (long)rows.Count, ["rows"] = rows.Cast<object>().ToList() });
+}));
+dash.MapGet("/daily", async (HttpContext ctx, Database db) => await V2.DashboardAsync(ctx, db, async (c, p, tz) =>
+    ApiReply.Ok(new Dictionary<string, object> { ["days"] = (await Dashboard.DailyAsync(c, p, tz)).Cast<object>().ToList() })));
+dash.MapGet("/usbs", async (HttpContext ctx, Database db) => await V2.DashboardAsync(ctx, db, async (c, p, tz) =>
+    ApiReply.Ok(new Dictionary<string, object> { ["usbs"] = (await Dashboard.UsbTableAsync(c, p, tz)).Cast<object>().ToList() })));
+dash.MapGet("/laptops/{id:guid}", async (Guid id, Database db) =>
+{
+    await using var c = await db.OpenAsync();
+    var r = await Dashboard.LaptopAsync(c, id, await Dashboard.TimeZoneAsync(c));
+    return (r == null ? ApiReply.Error(404, "NOT_FOUND", "No such laptop.") : ApiReply.Ok(r)).ToResult();
+});
+dash.MapGet("/inspections/{id:guid}", async (Guid id, Database db) =>
+{
+    await using var c = await db.OpenAsync();
+    var r = await Dashboard.InspectionAsync(c, id);
+    return (r == null ? ApiReply.Error(404, "NOT_FOUND", "No such inspection.") : ApiReply.Ok(r)).ToResult();
+});
+
+admin2.MapPut("/test-definitions", async (HttpContext ctx, Database db) =>
+{
+    string body = await V2.ReadBodyAsync(ctx, 1024 * 1024);
+    if (body == null) return ApiReply.Error(413, "TOO_LARGE", "Too large.").ToResult();
+    await using var conn = await db.OpenAsync();
+    return (await TestDefinitionStore.PublishAsync(conn, body, AdminAuth.Actor(ctx).UserId)).ToResult();
+});
+
+// ---- dashboard pages (administrator sign-in, read-only, no scripts)
+var web = app.MapGroup("/dashboard").AddEndpointFilter(async (ctx, next) =>
+{
+    DashboardPages.Theme = ctx.HttpContext.Request.Cookies[DashboardPages.ThemeCookie];
+    DashboardPages.CurrentPath = ctx.HttpContext.Request.Path + ctx.HttpContext.Request.QueryString.Value;
+    object result;
+    try { result = await NextWithHeaders(ctx, next); }
+    catch (Exception ex) when (ex is not OperationCanceledException)
+    {
+        ctx.HttpContext.RequestServices.GetRequiredService<ILogger<Program>>().LogError(ex, "Dashboard page failed");
+        return DashboardPages.Error(500, "Something went wrong", "The page could not be shown. Nothing was changed. Try again; if it keeps happening, tell an administrator.");
+    }
+    return result is IResult r && r.GetType().Name.StartsWith("NotFound", StringComparison.Ordinal)
+        ? DashboardPages.Error(404, "Not found", "There is no such page or record.")
+        : result;
+});
+web.MapFallback(() => DashboardPages.Error(404, "Not found", "There is no such page."));
+// Light, Dark or System theme for the administrator's browser (a cookie; no scripts). Only local dashboard paths are accepted as "back".
+web.MapGet("/theme", (HttpContext ctx) =>
+{
+    string mode = V2.Q(ctx, "mode") is "light" or "dark" ? V2.Q(ctx, "mode") : "system";
+    string back = V2.Q(ctx, "back") ?? "/dashboard";
+    if (!back.StartsWith("/dashboard", StringComparison.Ordinal) || back.StartsWith("//", StringComparison.Ordinal) || back.Contains('\\')) back = "/dashboard";
+    ctx.Response.Cookies.Append(DashboardPages.ThemeCookie, mode, new CookieOptions { Path = "/dashboard", MaxAge = TimeSpan.FromDays(365), SameSite = SameSiteMode.Lax, HttpOnly = true, Secure = V2.ViaHttps(ctx) });
+    return Results.Redirect(back);
+});
+
+static async ValueTask<object> NextWithHeaders(EndpointFilterInvocationContext ctx, EndpointFilterDelegate next)
+{
+    var h = ctx.HttpContext.Response.Headers;
+    h["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+    h["X-Content-Type-Options"] = "nosniff";
+    h["Referrer-Policy"] = "no-referrer";
+    h["Cache-Control"] = "no-store";
+    return await next(ctx);
+}
+web.MapGet("/login", () => DashboardPages.Login(null));
+web.MapPost("/login", async (HttpContext ctx, Database db) =>
+{
+    if (!ctx.Request.HasFormContentType) return Results.BadRequest();
+    var form = await ctx.Request.ReadFormAsync();
+    await using var conn = await db.OpenAsync();
+    var (token, problem) = await DashboardAuth.SignInAsync(conn, form["user"].ToString(), form["password"].ToString());
+    if (token == null) return DashboardPages.Login(problem ?? "Sign-in failed.");
+    ctx.Response.Cookies.Append(DashboardAuth.Cookie, token, DashboardAuth.CookieOptions(ctx));
+    return Results.Redirect("/dashboard");
+});
+web.MapPost("/logout", async (HttpContext ctx, Database db) => { await DashboardAuth.SignOutAsync(ctx, db); return Results.Redirect("/dashboard/login"); });
+
+async Task<IResult> Signed(HttpContext ctx, Database db, Func<ServerUser, Npgsql.NpgsqlConnection, ReportPeriod, string, Task<IResult>> page)
+{
+    var user = await DashboardAuth.CurrentAsync(ctx, db);
+    if (user == null) return Results.Redirect("/dashboard/login");
+    await using var c = await db.OpenAsync();
+    string tz = await Dashboard.TimeZoneAsync(c);
+    ReportPeriod p;
+    try { p = ReportPeriod.Parse(V2.Q(ctx, "period"), V2.Q(ctx, "from"), V2.Q(ctx, "to"), await Dashboard.TodayAsync(c, tz)); }
+    catch (ArgumentException ex) { return DashboardPages.Page("Error", "<p class=\"bad\">" + System.Net.WebUtility.HtmlEncode(ex.Message) + "</p>", user); }
+    return await page(user, c, p, tz);
+}
+
+web.MapGet("", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+    DashboardPages.Page("Overview", DashboardPages.Overview(p, await Dashboard.SummaryAsync(c, p, tz), await Dashboard.UsbTableAsync(c, p, tz), await Dashboard.DailyAsync(c, p, tz), await Dashboard.AttentionAsync(c)), u)));
+web.MapGet("/usbs", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+    DashboardPages.Page("USB devices", "<h2>USB devices</h2>" + HubPages.Notice(V2.Q(ctx, "msg"), V2.Q(ctx, "ok") != "0") +
+        DashboardPages.UsbTable(await Dashboard.UsbTableAsync(c, p, tz)) + HubPages.RegisterUsbForm(DashboardAuth.Csrf(ctx), await StaffDirectoryStore.DepartmentsAsync(c)), u)));
+web.MapGet("/list", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+{
+    string figure = V2.Q(ctx, "figure") ?? "total_inspections";
+    string usb = V2.Q(ctx, "usb"), serial = V2.Q(ctx, "serial"), op = V2.Q(ctx, "operator");
+    if (!Dashboard.Figures.ContainsKey(figure) && !Dashboard.LaptopFigures.ContainsKey(figure))
+        return DashboardPages.Page("Error", "<p class=\"bad\">Unknown figure.</p>", u);
+    var rows = Dashboard.LaptopFigures.ContainsKey(figure) ? await Dashboard.LaptopListAsync(c, p, tz, figure) : await Dashboard.InspectionListAsync(c, p, tz, figure, usb, serial, op);
+    string extra = (usb == null ? "" : "&usb=" + Uri.EscapeDataString(usb)) + (serial == null ? "" : "&serial=" + Uri.EscapeDataString(serial)) + (op == null ? "" : "&operator=" + Uri.EscapeDataString(op));
+    return DashboardPages.Page("List", DashboardPages.List(p, figure, rows, extra), u);
+}));
+web.MapGet("/laptops/{id:guid}", (HttpContext ctx, Guid id, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+{
+    var l = await Dashboard.LaptopAsync(c, id, tz);
+    return l == null ? Results.NotFound() : DashboardPages.Page("Laptop", DashboardPages.Laptop(l), u);
+}));
+web.MapGet("/inspections/{id:guid}", (HttpContext ctx, Guid id, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+{
+    var i = await Dashboard.InspectionAsync(c, id);
+    return i == null ? Results.NotFound() : DashboardPages.Page("Inspection", DashboardPages.Inspection(i), u);
+}));
+
+
+async Task<IResult> Posted(HttpContext ctx, Database db, Func<ServerUser, Npgsql.NpgsqlConnection, IFormCollection, Task<IResult>> act)
+{
+    var user = await DashboardAuth.CurrentAsync(ctx, db);
+    if (user == null) return Results.Redirect("/dashboard/login");
+    if (!ctx.Request.HasFormContentType) return DashboardPages.Error(400, "Bad request", "The form could not be read.");
+    var form = await ctx.Request.ReadFormAsync();
+    if (!DashboardAuth.CsrfOk(ctx, form["csrf"])) return DashboardPages.Error(403, "Form expired", "The form was not sent from this signed-in page. Reload the page and try again.");
+    await using var c = await db.OpenAsync();
+    return await act(user, c, form);
+}
+static string Msg(HttpContext ctx) => V2.Q(ctx, "msg");
+static bool Good(HttpContext ctx) => V2.Q(ctx, "ok") != "0";
+static IResult Back(string path, ApiReply r, string okMessage) =>
+    Results.Redirect(path + (path.Contains('?') ? "&" : "?") + "ok=" + (r.Status < 300 ? "1" : "0") + "&msg=" +
+        Uri.EscapeDataString(r.Status < 300 ? okMessage : (r.Body.GetValueOrDefault("message") as string ?? "The change was refused.")));
+
+web.MapPost("/usbs", (HttpContext ctx, Database db) => Posted(ctx, db, async (u, c, f) =>
+{
+    var r = await UsbRegistry.RegisterAsync(c, f["label"], f["department"], "", "", u.UserId);   // USBs are shared devices: no assignee
+    if (r.Status >= 300) return Back("/dashboard/usbs", r, "");
+    string id = (string)r.Body["registration_id"]; // the API key in r.Body is discarded: USBs get their key by enrollment code
+    return Back("/dashboard/usbs/" + Uri.EscapeDataString(id), r, "Registered " + id + ". Create an enrollment code to put it on a USB.");
+}));
+
+async Task<IResult> UsbPage(HttpContext ctx, ServerUser u, Npgsql.NpgsqlConnection c, string id, string code, string codeExpires, string message, bool good, string pinResetCode = null)
+{
+    var usb = await HubQueries.UsbAsync(c, id);
+    if (usb == null) return Results.NotFound();
+    var cfg = await RemoteConfigStore.EffectiveAsync(c, id, (string)usb["department"]);
+    string hwJson = (string)await Sql.ScalarAsync(c, null, "SELECT hardware_identity::text FROM usb_devices WHERE registration_id = @r", ("r", id));
+    string hold = (string)await Sql.ScalarAsync(c, null, "SELECT identity_hold FROM usb_devices WHERE registration_id = @r", ("r", id));
+    var hw = hwJson == null ? null : CanonicalJson.ParseLenient(hwJson) as Dictionary<string, object>;
+    string csrf = DashboardAuth.Csrf(ctx);
+    return DashboardPages.Page(id, HubPages.UsbDetail(usb, csrf, code, codeExpires, message, good,
+        await HubQueries.UsbEventsAsync(c, id, null, 200), await HubQueries.SyncLogAsync(c, id, 50), await HubQueries.RecentReceiptsAsync(c, id, 25), cfg) +
+        HubPages.UsbSecurity(id, csrf, await Installations.ListAsync(c, id), hw, pinResetCode, hold), u);
+}
+web.MapGet("/usbs/{id}", (HttpContext ctx, string id, Database db) => Signed(ctx, db, (u, c, p, tz) => UsbPage(ctx, u, c, id, null, null, Msg(ctx), Good(ctx))));
+web.MapPost("/usbs/{id}/enrollment", (HttpContext ctx, string id, Database db) => Posted(ctx, db, async (u, c, f) =>
+{
+    int.TryParse(f["minutes"], out int minutes);
+    var r = await UsbEnrollment.CreateAsync(c, id, minutes, u.UserId);
+    if (r.Status >= 300) return Back("/dashboard/usbs/" + Uri.EscapeDataString(id), r, "");
+    ctx.Response.Headers.CacheControl = "no-store";
+    // Shown in this response only; never put in a URL or stored in clear.
+    return await UsbPage(ctx, u, c, id, (string)r.Body["code"], (string)r.Body["expires_at"], "Enrollment code created.", true);
+}));
+web.MapPost("/usbs/{id}/status", (HttpContext ctx, string id, Database db) => Posted(ctx, db, async (u, c, f) =>
+    Back("/dashboard/usbs/" + Uri.EscapeDataString(id), await UsbRegistry.SetStatusAsync(c, id, f["status"], f["reason"], u.UserId), "Status changed.")));
+web.MapPost("/usbs/{id}/revoke", (HttpContext ctx, string id, Database db) => Posted(ctx, db, async (u, c, f) =>
+{
+    if (string.IsNullOrWhiteSpace(f["reason"])) return Back("/dashboard/usbs/" + Uri.EscapeDataString(id), ApiReply.Error(400, "REASON_REQUIRED", "Give a reason."), "");
+    var r = await UsbRegistry.ReissueAsync(c, id, "revoked: " + f["reason"], u.UserId);
+    return Back("/dashboard/usbs/" + Uri.EscapeDataString(id), r.Status < 300 ? ApiReply.Ok(new()) : r,
+        "Credential revoked. The key on the USB no longer works; create an enrollment code to use the USB again.");
+}));
+
+web.MapGet("/analytics", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+    DashboardPages.Page("Analytics", HubPages.Analytics(p, await HubQueries.TestOutcomesAsync(c, p, tz, "HARDWARE"), await HubQueries.TestOutcomesAsync(c, p, tz, "SOFTWARE_QC"),
+        await HubQueries.GroupedAsync(c, p, tz, "department"), await HubQueries.GroupedAsync(c, p, tz, "operator"), await HubQueries.GroupedAsync(c, p, tz, "model"),
+        await HubQueries.GroupedAsync(c, p, tz, "work"), await HubQueries.GroupedAsync(c, p, tz, "performer_department")), u)));
+web.MapGet("/sync", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+    DashboardPages.Page("Sync and backup", HubPages.Sync(p, await Dashboard.UsbTableAsync(c, p, tz), await HubQueries.ReceiptsPerDayAsync(c, p, tz),
+        await HubQueries.SyncLogAsync(c, null, 100), await HubQueries.RecentReceiptsAsync(c, null, 50)), u)));
+web.MapGet("/itms", (HttpContext ctx, Database db, ItmsRelayOptions opt) => Signed(ctx, db, async (u, c, p, tz) =>
+{
+    string state = V2.Q(ctx, "state");
+    var settings = await PlatformSettings.AllAsync(c);
+    return DashboardPages.Page("ITMS delivery", HubPages.Itms(await HubQueries.ItmsAsync(c, state, 500), state, PlatformSettings.IsTrue(settings, PlatformSettings.RelayEnabled), opt.Problem()), u);
+}));
+web.MapGet("/recovery", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+    DashboardPages.Page("Storage and recovery", HubPages.Recovery(await HubQueries.UsbEventsAsync(c, null, HubPages.RecoveryEventTypes, 500),
+        await Sql.RowsAsync(c, null, @"SELECT DISTINCT ON (registration_id) registration_id, at, storage_free_bytes, storage_total_bytes, local_records, pending_records,
+                                              CASE WHEN storage_total_bytes > 0 THEN round(100.0 * storage_free_bytes / storage_total_bytes, 1) END AS free_percent
+                                       FROM usb_sync_log ORDER BY registration_id, at DESC")), u)));
+
+web.MapGet("/config", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+    DashboardPages.Page("Configuration", HubPages.Config(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), await RemoteConfigStore.ListAsync(c), await TestDefinitionStore.CurrentAsync(c)), u)));
+web.MapPost("/config", (HttpContext ctx, Database db) => Posted(ctx, db, async (u, c, f) =>
+{
+    var settings = f.Keys.Where(k => k.StartsWith("s:", StringComparison.Ordinal) && f[k].ToString().Trim().Length > 0)
+                    .ToDictionary(k => k.Substring(2), k => (object)f[k].ToString().Trim(), StringComparer.Ordinal);
+    var r = await RemoteConfigStore.PublishAsync(c, f["scope"], f["target"], settings, f["note"], u.UserId);
+    return Back("/dashboard/config", r, r.Status < 300 ? "Published configuration version " + r.Body["version"] + "." : "");
+}));
+web.MapPost("/config/{version:long}/deactivate", (HttpContext ctx, long version, Database db) => Posted(ctx, db, async (u, c, f) =>
+    Back("/dashboard/config", await RemoteConfigStore.DeactivateAsync(c, version, u.UserId), "Version " + version + " deactivated.")));
+web.MapPost("/config/test-definitions", (HttpContext ctx, Database db) => Posted(ctx, db, async (u, c, f) =>
+{
+    var r = await TestDefinitionStore.PublishAsync(c, f["json"], u.UserId);
+    return Back("/dashboard/config", r, r.Status < 300 ? "Published test definitions version " + r.Body.GetValueOrDefault("version") + "." : "");
+}));
+
+web.MapGet("/updates", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+    DashboardPages.Page("Updates", HubPages.Updates(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), await AppReleases.ListAsync(c)), u)));
+web.MapPost("/updates/{version}/status", (HttpContext ctx, string version, Database db) => Posted(ctx, db, async (u, c, f) =>
+    Back("/dashboard/updates", await AppReleases.SetStatusAsync(c, version, f["status"], f["reason"], u.UserId), "Release " + version + " is now " + f["status"].ToString().ToLowerInvariant() + ".")));
+
+web.MapGet("/employees", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+{
+    var roles = (await Sql.RowsAsync(c, null, "SELECT code FROM roles ORDER BY code")).Select(r => (string)r["code"]);
+    var users = await HubQueries.UsersAsync(c);
+    string edit = V2.Q(ctx, "edit");
+    var editing = string.IsNullOrEmpty(edit) ? null : users.FirstOrDefault(r => (string)r["user_id"] == edit);
+    var editingDepts = editing == null ? null : (await Sql.RowsAsync(c, null, "SELECT department_code FROM user_departments WHERE user_id = @u", ("u", edit))).Select(r => (string)r["department_code"]).ToList();
+    return DashboardPages.Page("Employees", HubPages.Employees(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), users, roles,
+        await StaffDirectoryStore.DepartmentsAsync(c), editing, editingDepts), u);
+}));
+web.MapPost("/employees", (HttpContext ctx, Database db) => Posted(ctx, db, async (u, c, f) =>
+{
+    var req = new UserUpsertRequest
+    {
+        UserId = f["user_id"].ToString().Trim(), EmployeeNumber = f["employee_number"].ToString().Trim(), Name = f["name"].ToString().Trim(), Role = f["role"], Active = f["active"] != "inactive",
+        Departments = f["dept"].Where(d => !string.IsNullOrWhiteSpace(d)).Select(d => d!.Trim()).Distinct().ToList(),
+    };
+    bool registering = string.IsNullOrWhiteSpace(req.UserId);
+    string problem = await AdminOps.UpsertUserAsync(c, req, u.UserId);
+    return Back("/dashboard/employees", problem == null ? ApiReply.Ok(new()) : ApiReply.Error(400, "INVALID", problem),
+        registering ? "Registered " + req.Name + " with employee ID " + req.EmployeeNumber + ". USBs receive it at their next sync."
+                    : "Saved " + req.Name + " (" + req.UserId + "). USBs receive it at their next sync.");
+}));
+web.MapPost("/employees/{id}/active", (HttpContext ctx, string id, Database db) => Posted(ctx, db, async (u, c, f) =>
+    Back("/dashboard/employees", await StaffDirectoryStore.SetEmployeeActiveAsync(c, id, f["active"] == "true", u.UserId),
+        f["active"] == "true" ? "Enabled " + id + "." : "Disabled " + id + ". It is no longer offered for new inspections after the next sync.")));
+
+web.MapGet("/departments", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+{
+    var rows = await StaffDirectoryStore.DepartmentsAsync(c);
+    string edit = V2.Q(ctx, "edit");
+    var editing = string.IsNullOrEmpty(edit) ? null : rows.FirstOrDefault(r => (string)r["code"] == edit);
+    return DashboardPages.Page("Departments", HubPages.Departments(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), rows, editing), u);
+}));
+web.MapPost("/departments", (HttpContext ctx, Database db) => Posted(ctx, db, async (u, c, f) =>
+{
+    int.TryParse(f["sort_order"], out int order);
+    return Back("/dashboard/departments", await StaffDirectoryStore.UpsertDepartmentAsync(c, f["code"], f["name"], f["workflow"], order, f["active"] != "inactive", u.UserId),
+        "Saved " + f["name"] + ". USBs receive it at their next sync.");
+}));
+
+web.MapGet("/activations", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+    DashboardPages.Page("Activations", HubPages.Activations(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), await Installations.ListAsync(c), await PlatformSettings.AllAsync(c)), u)));
+web.MapPost("/activations/{id}/status", (HttpContext ctx, string id, Database db) => Posted(ctx, db, async (u, c, f) =>
+    Back(string.IsNullOrEmpty(f["back"]) ? "/dashboard/activations" : "/dashboard/activations", await Installations.SetStatusAsync(c, id, f["status"], f["reason"], u.UserId),
+        f["status"] == "ACTIVE" ? "Computer approved." : "Computer revoked.")));
+web.MapPost("/usbs/{id}/accept-identity", (HttpContext ctx, string id, Database db) => Posted(ctx, db, async (u, c, f) =>
+    Back("/dashboard/usbs/" + Uri.EscapeDataString(id), await UsbRegistry.AcceptIdentityAsync(c, id, u.UserId), "Accepted. The stick's next report becomes its evidence.")));
+web.MapPost("/usbs/{id}/pin-reset", (HttpContext ctx, string id, Database db) => Posted(ctx, db, async (u, c, f) =>
+{
+    var r = await PinResets.CreateAsync(c, id, u.UserId);
+    if (r.Status >= 300) return Back("/dashboard/usbs/" + Uri.EscapeDataString(id), r, "");
+    return await UsbPage(ctx, u, c, id, null, null, "PIN reset code created.", true, (string)r.Body["code"]);
+}));
+
+web.MapPost("/usbs/{id}/technician-code", (HttpContext ctx, string id, Database db) => Posted(ctx, db, async (u, c, f) =>
+{
+    var r = await PinResets.CreateAsync(c, id, u.UserId, PinResets.Technician);
+    if (r.Status >= 300) return Back("/dashboard/usbs/" + Uri.EscapeDataString(id), r, "");
+    return await UsbPage(ctx, u, c, id, null, null, "Technician code created.", true, (string)r.Body["code"]);
+}));
+
+web.MapGet("/employees/{id}/history", (HttpContext ctx, string id, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+{
+    var user = (await HubQueries.UsersAsync(c)).FirstOrDefault(r => (string)r["user_id"] == id);
+    if (user == null) return Results.NotFound();
+    return DashboardPages.Page("Employee history", HubPages.EmployeeHistory(user, await HubHistory.EmployeeInspectionsAsync(c, id, (string)user["employee_number"])), u);
+}));
+web.MapGet("/departments/{code}/checklist", (HttpContext ctx, string code, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+{
+    var dept = (await StaffDirectoryStore.DepartmentsAsync(c)).FirstOrDefault(r => (string)r["code"] == code);
+    if (dept == null) return Results.NotFound();
+    return DashboardPages.Page("Checklist", HubPages.DepartmentChecklistPage(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), dept, await TestDefinitionStore.CurrentAsync(c), V2.Q(ctx, "edit"), await WorkConfig.VersionsAsync(c)), u);
+}));
+web.MapPost("/departments/{code}/checklist", (HttpContext ctx, string code, Database db) => Posted(ctx, db, async (u, c, f) =>
+{
+    int.TryParse(f["order"], out int order);
+    var form = new WorkConfig.TaskForm
+    {
+        Department = code, Id = f["id"], Name = f["name"], Instructions = f["instructions"], ExpectedResult = f["expected"],
+        Mandatory = f["mandatory"] == "true", SkipAllowed = f["skip_allowed"] == "true", Order = order, Evidence = f["evidence"].ToString() is { Length: > 0 } ev ? ev : EvidenceRequirement.None,
+    };
+    var r = await WorkConfig.SaveTaskAsync(c, form, u.UserId);
+    return Back("/dashboard/departments/" + Uri.EscapeDataString(code) + "/checklist", r, "Published test configuration version " + r.Body.GetValueOrDefault("version") + ". USBs receive it at their next sync.");
+}));
+web.MapPost("/departments/{code}/checklist/restore", (HttpContext ctx, string code, Database db) => Posted(ctx, db, async (u, c, f) =>
+{
+    if (!int.TryParse(f["version"], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int version)) return Back("/dashboard/departments/" + Uri.EscapeDataString(code) + "/checklist", ApiReply.Error(400, "INVALID", "Choose a version."), "");
+    var r = await WorkConfig.RestoreVersionAsync(c, version, u.UserId);
+    return Back("/dashboard/departments/" + Uri.EscapeDataString(code) + "/checklist", r, "Restored version " + version + " as version " + r.Body.GetValueOrDefault("version") + ".");
+}));
+web.MapPost("/departments/{code}/checklist/remove", (HttpContext ctx, string code, Database db) => Posted(ctx, db, async (u, c, f) =>
+{
+    var r = await WorkConfig.RemoveTaskAsync(c, code, f["id"], u.UserId);
+    return Back("/dashboard/departments/" + Uri.EscapeDataString(code) + "/checklist", r, "Removed. Published version " + r.Body.GetValueOrDefault("version") + ".");
+}));
+web.MapGet("/general-testing", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+    DashboardPages.Page("General Testing", HubPages.GeneralTesting(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), await TestDefinitionStore.CurrentAsync(c)), u)));
+web.MapPost("/general-testing", (HttpContext ctx, Database db) => Posted(ctx, db, async (u, c, f) =>
+{
+    int.TryParse(f["order"], out int order);
+    var r = await WorkConfig.SetGeneralAsync(c, f["id"], f["department"], f["enabled"] == "true", f["mandatory"] == "true", f["advanced"] == "true", f["skip_allowed"] == "true", order, u.UserId);
+    return Back("/dashboard/general-testing", r, "Published test configuration version " + r.Body.GetValueOrDefault("version") + ".");
+}));
+web.MapGet("/inspections", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+    DashboardPages.Page("Inspection history", HubPages.InspectionHistory(
+        await HubHistory.InspectionsAsync(c, V2.Q(ctx, "q"), V2.Q(ctx, "category"), V2.Q(ctx, "mode"), 500), V2.Q(ctx, "q"), V2.Q(ctx, "category"), V2.Q(ctx, "mode")), u)));
+web.MapGet("/backups", (HttpContext ctx, Database db, IConfiguration cfg) => Signed(ctx, db, (u, c, p, tz) =>
+{
+    var (dir, files, problem) = HubHistory.Backups(cfg);
+    return Task.FromResult(DashboardPages.Page("Server backups", HubPages.Backups(dir, files, problem), u));
+}));
+web.MapGet("/health", (HttpContext ctx, Database db, IConfiguration cfg, ItmsRelayOptions itms) => Signed(ctx, db, async (u, c, p, tz) =>
+{
+    var facts = new List<(string, string, string)>();   // (item, value, state: ok / warn / bad)
+    var asm = typeof(InspectionHub).Assembly;
+    string version = (asm.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false).FirstOrDefault() as System.Reflection.AssemblyInformationalVersionAttribute)?.InformationalVersion ?? asm.GetName().Version?.ToString();
+    facts.Add(("Hub version", (version ?? "unknown").Split('+')[0], "ok"));
+    var started = System.Diagnostics.Process.GetCurrentProcess().StartTime.ToUniversalTime();
+    facts.Add(("Running since", started.ToString("yyyy-MM-dd HH:mm") + " UTC", "ok"));
+    var db1 = (await Sql.RowsAsync(c, null, "SELECT version() AS v, pg_size_pretty(pg_database_size(current_database())) AS size, (SELECT count(*) FROM schema_migrations) AS migrations, (SELECT max(name) FROM schema_migrations) AS latest"))[0];
+    facts.Add(("Database", ((string)db1["v"]).Split(" on ")[0] + " · " + db1["size"], "ok"));
+    facts.Add(("Migrations applied", db1["migrations"] + " (latest " + db1["latest"] + ")", "ok"));
+    var (bdir, bfiles, bproblem) = HubHistory.Backups(cfg);
+    var last = bfiles.OrderByDescending(f => f.ModifiedUtc).FirstOrDefault();
+    facts.Add(("Last server backup", last == null ? (bproblem ?? "none found") : last.Name + " · " + last.ModifiedUtc.ToString("yyyy-MM-dd HH:mm") + " UTC" + (last.HasChecksum ? " · checksum present" : " · NO checksum"),
+        last == null || !last.HasChecksum || last.ModifiedUtc < DateTime.UtcNow.AddHours(-36) ? "bad" : "ok"));
+    string keyDir = cfg["Hub:KeyDirectory"];
+    bool keys = !string.IsNullOrEmpty(keyDir) && Directory.Exists(keyDir);
+    facts.Add(("Encryption key directory", keys ? "configured and present" : "not configured: Wi-Fi passwords cannot be kept after a restart", keys ? "ok" : "bad"));
+    var usb = (await Sql.RowsAsync(c, null, "SELECT count(*) FILTER (WHERE status = 'ACTIVE') AS active, max(last_sync_at) AS last FROM usb_devices"))[0];
+    facts.Add(("Active USBs", usb["active"] + " · last sync " + (usb["last"] is DateTime ls ? ls.ToUniversalTime().ToString("yyyy-MM-dd HH:mm") + " UTC" : "never"), "ok"));
+    long refused = Convert.ToInt64(await Sql.ScalarAsync(c, null, "SELECT count(*) FROM usb_events WHERE type = 'UPLOAD_REJECTED' AND occurred_at > now() - interval '24 hours'"));
+    facts.Add(("Refused uploads (24 h)", refused.ToString(), refused == 0 ? "ok" : "warn"));
+    facts.Add(("ITMS relay", string.IsNullOrWhiteSpace(itms.BaseUrl) ? "not configured (disabled until staging credentials are provided)" : "configured for " + (string.IsNullOrEmpty(itms.Environment) ? "unspecified environment" : itms.Environment), "ok"));
+    bool https = V2.ViaHttps(ctx);
+    facts.Add(("HTTPS", https ? "this request arrived over HTTPS" : "this request did not arrive over HTTPS", https ? "ok" : "warn"));
+    return DashboardPages.Page("System health", HubPages.SystemHealth(facts), u);
+}));
+web.MapGet("/wifi", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+    DashboardPages.Page("Wi-Fi", HubPages.Wifi(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), await WifiStore.ListAsync(c)), u)));
+web.MapPost("/wifi", (HttpContext ctx, Database db) => Posted(ctx, db, async (u, c, f) =>
+    Back("/dashboard/wifi", await WifiStore.UpsertAsync(c, f["ssid"], f["security"], f["password"], f["hidden"] == "true", f["active"] != "false", u.UserId),
+        "Saved " + f["ssid"] + ". USBs receive it at their next sync.")));
+
+web.MapGet("/audit", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+    DashboardPages.Page("Audit log", HubPages.Audit(await HubQueries.AuditAsync(c, V2.Q(ctx, "action"), V2.Q(ctx, "actor"), 500), V2.Q(ctx, "action"), V2.Q(ctx, "actor")), u)));
+
+web.MapGet("/settings", (HttpContext ctx, Database db, ItmsRelayOptions opt, InspectionHubOptions hub) => Signed(ctx, db, async (u, c, p, tz) =>
+    DashboardPages.Page("Settings", HubPages.Settings(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), await PlatformSettings.AllAsync(c), opt.Environment, opt.Problem(), hub.PublicBaseUrl), u)));
+web.MapPost("/settings", (HttpContext ctx, Database db) => Posted(ctx, db, async (u, c, f) =>
+{
+    string key = f["key"], value = f["value"].ToString().Trim();
+    if (PlatformSettings.EditProblem(key, value) is string problem) return Back("/dashboard/settings", ApiReply.Error(400, "INVALID_VALUE", problem), "");
+    await PlatformSettings.SetAsync(c, key, value, u.UserId);
+    await ServerAudit.WriteAsync(c, null, u.UserId, u.Name, "SETTING_CHANGED", key, "", value, "dashboard", null);
+    return Back("/dashboard/settings", ApiReply.Ok(new()), key + " saved.");
+}));
+
+app.Run();
+return 0;
+
+public partial class Program { }
+
+internal static class V2
+{
+    /// <summary>HTTPS directly, or via the reverse proxy on this machine reporting X-Forwarded-Proto: https (only trusted from loopback).</summary>
+    public static bool ViaHttps(HttpContext ctx) => ctx.Request.IsHttps ||
+        (ctx.Connection.RemoteIpAddress is { } r && System.Net.IPAddress.IsLoopback(r) &&
+         string.Equals(ctx.Request.Headers["X-Forwarded-Proto"], "https", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// The caller's address for rate limiting. X-Forwarded-For is believed only from a proxy on this host
+    /// (the deployment design puts the TLS proxy in front on the same machine); otherwise the socket address.
+    /// </summary>
+    public static string ClientAddress(HttpContext ctx)
+    {
+        var remote = ctx.Connection.RemoteIpAddress;
+        if (remote == null || System.Net.IPAddress.IsLoopback(remote))
+        {
+            string fwd = ctx.Request.Headers["X-Forwarded-For"].ToString();
+            string first = fwd.Split(',')[0].Trim();
+            if (first.Length > 0 && System.Net.IPAddress.TryParse(first, out var ip)) return ip.ToString();
+        }
+        return remote?.ToString() ?? "local";
+    }
+
+    public static string Q(HttpContext ctx, string key) { string v = ctx.Request.Query[key].ToString(); return string.IsNullOrWhiteSpace(v) ? null : v.Trim(); }
+
+    /// <summary>Resolves ?period=&amp;from=&amp;to= in the reporting time zone and runs a dashboard query.</summary>
+    public static async Task<IResult> DashboardAsync(HttpContext ctx, Database db, Func<Npgsql.NpgsqlConnection, ReportPeriod, string, Task<ApiReply>> query)
+    {
+        await using var c = await db.OpenAsync();
+        string tz = await Dashboard.TimeZoneAsync(c);
+        ReportPeriod p;
+        try { p = ReportPeriod.Parse(Q(ctx, "period"), Q(ctx, "from"), Q(ctx, "to"), await Dashboard.TodayAsync(c, tz)); }
+        catch (ArgumentException ex) { return ApiReply.Error(400, "INVALID_PERIOD", ex.Message).ToResult(); }
+        try { return (await query(c, p, tz)).ToResult(); }
+        catch (ArgumentException ex) { return ApiReply.Error(400, "INVALID_REQUEST", ex.Message).ToResult(); }
+    }
+
+    /// <summary>Reads the request body as UTF-8 text; null when it is larger than <paramref name="maxBytes"/>.</summary>
+    public static async Task<string> ReadBodyAsync(HttpContext ctx, int maxBytes)
+    {
+        using var ms = new MemoryStream();
+        var buffer = new byte[81920];
+        int n;
+        while ((n = await ctx.Request.Body.ReadAsync(buffer)) > 0)
+        {
+            if (ms.Length + n > maxBytes) return null;
+            ms.Write(buffer, 0, n);
+        }
+        return new System.Text.UTF8Encoding(false, false).GetString(ms.ToArray());
+    }
+
+    /// <summary>Reads a small JSON object body; null when the body is empty, too large or not an object.</summary>
+    public static async Task<Dictionary<string, object>> ReadObjectAsync(HttpContext ctx)
+    {
+        string body = await ReadBodyAsync(ctx, 256 * 1024);
+        if (string.IsNullOrWhiteSpace(body)) return null;
+        try { return BBTech.Core.Records.LenientJson.ParseObject(body); } catch (FormatException) { return null; }
+    }
+}

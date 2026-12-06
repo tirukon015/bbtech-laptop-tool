@@ -1,0 +1,6 @@
+out/
+
+# real environment files must never be committed (only hub.env.example)
+hub.env
+*.env
+!hub.env.example

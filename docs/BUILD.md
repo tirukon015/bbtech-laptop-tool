@@ -1,5 +1,9 @@
 # Build
 
+> **Subsystem reference.** The current system is described in [ARCHITECTURE.md](ARCHITECTURE.md) (version 2.1.1), which
+> wins where this document differs. Mentions of operator logins, an admin PIN, a Settings window or desktop-to-ITMS
+> sending refer to versions before 2.0.
+
 ## Build machine
 
 - **Windows** with the **.NET SDK 8 or newer.** `build.ps1` uses `dotnet` from PATH, or else `%LOCALAPPDATA%\Microsoft\dotnet\dotnet.exe`.

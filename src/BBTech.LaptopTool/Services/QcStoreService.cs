@@ -115,6 +115,15 @@ namespace BBTech.LaptopTool.Services
                     {
                         _store = SettingsStore.Load(FilePath);
                         if (_store.LoadFailed) AppLog.Warn("USB settings file is damaged or was modified; it was not used.");
+                        else
+                        {
+                            try
+                            {
+                                if (_store.RemoveStoredItmsCredential())
+                                    AppLog.Info("An ITMS address and key stored on this USB by an older version were removed. ITMS is reached through the bbtech Inspection Hub.");
+                            }
+                            catch (Exception ex) { AppLog.Warn("The old ITMS key could not be removed from the USB settings: " + ex.Message); }
+                        }
                     }
                     return _store;
                 }

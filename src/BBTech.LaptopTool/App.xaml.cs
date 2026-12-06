@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
@@ -14,10 +14,29 @@ namespace BBTech.LaptopTool
         {
             AppPaths.Init();
             AppLog.Init(AppPaths.LogsDir);
+
+            string exePath = "";
+            string exeHash = "";
+            try
+            {
+                exePath = System.Reflection.Assembly.GetExecutingAssembly().Location;
+                if (System.IO.File.Exists(exePath))
+                {
+                    using (var sha = System.Security.Cryptography.SHA256.Create())
+                    using (var fs = System.IO.File.OpenRead(exePath))
+                    {
+                        exeHash = BitConverter.ToString(sha.ComputeHash(fs)).Replace("-", "");
+                    }
+                }
+            }
+            catch { }
+
             AppLog.Info("==== BBTech Laptop Tool " + AppPaths.Version + " started from " +
                         (AppPaths.IsRunningFromRemovableDrive ? "removable drive" : "fixed drive") +
                         (AppPaths.UsingFallbackStorage ? " (USB not writable, using local data folder)" : "") +
-                        " | " + OsName() + (Environment.Is64BitProcess ? " x64" : " x86"));
+                        " | Exe: " + exePath + " | SHA256: " + exeHash +
+                        " | " + OsName() + (Environment.Is64BitProcess ? " x64" : " x86") +
+                        (ElevationHelper.IsAdministrator ? " [Admin]" : " [Standard User]"));
 
             // Never crash with a raw error dialog: log and show a friendly message.
             DispatcherUnhandledException += OnUiException;
@@ -31,8 +50,49 @@ namespace BBTech.LaptopTool
                 MessageBox.Show("BBTech Laptop Tool supports Windows 10 and Windows 11.\nSome features may not work on this version of Windows.",
                                 "BBTech Laptop Tool", MessageBoxButton.OK, MessageBoxImage.Information);
 
+            if (!ElevationHelper.IsAdministrator)
+            {
+                AppLog.Info("Application running as standard user. Full hardware diagnostics can be elevated via header button.");
+            }
+
+            // Theme before any window exists, so every view picks it up.
+            string theme = ThemeManager.System;
+            try { theme = SettingsService.Store.Settings.UiTheme ?? ThemeManager.System; } catch (Exception ex) { AppLog.Warn("Theme setting unreadable", ex); }
+            string forced = Environment.GetEnvironmentVariable("BBTECH_THEME");   // for checking a theme without changing settings
+            if (!string.IsNullOrEmpty(forced)) theme = forced;
+            ThemeManager.Apply(this, theme);
+            AppLog.Info("Theme: " + theme + (ThemeManager.IsDarkActive ? " (dark)" : " (light)"));
+
             // Only the UI is loaded here: no scans, no hardware access, no tool extraction.
             new MainWindow().Show();
+
+            // Retry anything left on the USB queue (also recovers uploads interrupted by a crash/restart).
+            // Background only; does nothing until a BBTech server is configured.
+            // (The activation check in the main window runs the first sync pass.)
+            System.Threading.Tasks.Task.Run(async () =>
+            {
+                AppLog.Info(await MasterDataService.RefreshAsync(null));
+                UsbSyncService.TriggerInBackground(null);
+            });
+
+            // Back up automatically as soon as the network returns: no Sync button needed.
+            System.Net.NetworkInformation.NetworkChange.NetworkAvailabilityChanged += (s, a) =>
+            {
+                AppLog.Info("Network " + (a.IsAvailable ? "available: syncing" : "lost: inspections stay queued on the USB"));
+                if (a.IsAvailable) PlatformRecordService.TriggerSyncInBackground();
+            };
+            System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += (s, a) => PlatformRecordService.TriggerSyncInBackground();
+
+            // Automatic synchronisation (no Sync page needed): at start-up (the activation check above runs the first full pass),
+            // after every saved inspection, when the network returns, and every 15 minutes (or the Hub's interval). Each pass also
+            // checks the update metadata; installing stays a separate, verified step and is refused during an inspection.
+            long? minutes = null;
+            try { minutes = BBTech.Core.Records.RemoteSettings.Int(PlatformRecordService.Store.ReadConfig()?.Settings, BBTech.Core.Records.RemoteSettings.SyncIntervalMinutes); }
+            catch (Exception ex) { AppLog.Warn("Sync interval unreadable; using 15 minutes", ex); }
+            var syncTimer = new DispatcherTimer { Interval = BBTech.Core.Records.AutoSync.Interval(minutes) };
+            syncTimer.Tick += (s, a) => PlatformRecordService.TriggerSyncInBackground();
+            syncTimer.Start();
+            AppLog.Info("Automatic sync every " + syncTimer.Interval.TotalMinutes + " minutes, after each saved inspection and when the network returns.");
         }
 
         private void OnUiException(object sender, DispatcherUnhandledExceptionEventArgs e)

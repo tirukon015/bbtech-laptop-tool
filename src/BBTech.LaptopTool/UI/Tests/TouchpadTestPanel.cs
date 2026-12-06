@@ -34,7 +34,7 @@ namespace BBTech.LaptopTool.UI.Tests
             for (int y = 0; y < Rows; y++)
                 for (int x = 0; x < Cols; x++)
                 {
-                    var r = new Rectangle { Fill = Res("NeutralSoft"), Stroke = Brushes.White, StrokeThickness = 2 };
+                    var r = new Rectangle { Fill = Res("NeutralSoft"), Stroke = Res("CardBackground"), StrokeThickness = 2 };
                     _cells[x, y] = r;
                     _grid.Children.Add(r);
                 }

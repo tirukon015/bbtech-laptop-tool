@@ -1,25 +1,33 @@
-# Troubleshooting
+# Troubleshooting (version 2.1.1)
 
-Logs: `BBTech Data\logs\app.log` next to the EXE (or `%LOCALAPPDATA%\BBTech Laptop Tool\logs\`). The log rotates at 2 MB and contains no test results, names, serials or passwords.
+There is no admin PIN or Settings window (removed in 2.0). Administration is in the bbtech Inspection Hub; protected
+local operations need a one-time **technician code** created on the USB's page in the Hub.
+
+## Desktop
 
 | Symptom | Cause | What to do |
 |---|---|---|
-| Windows SmartScreen warns on start | The EXE is not code-signed | "More info" → "Run anyway"; compare the SHA-256 with `release.sha256.txt` |
-| A field shows **Unknown** | The firmware reports a placeholder or nothing usable; the tool does not guess | Expected; check Details for the raw values |
-| Battery Health is Unknown | BatteryInfoView and the Windows fallbacks failed, or there is no battery | Check the battery connection; try again on charger |
-| Storage reliability values missing | Windows reliability counters need administrator rights | Run the EXE as administrator, or use the HD Sentinel report in the Storage test |
-| "No QC inspection found for this device." | The laptop was never tested with this tool, **or** Windows was reset / the disk was replaced (local history deleted) | A local-only store cannot be recovered after a wipe ([SECURITY.md](SECURITY.md) §3) |
-| "Identity conflict – QC history not shown" | Hardware identifiers disagree with the stored record (e.g. motherboard replaced) | An admin reviews the records with the PIN ([DEVICE-IDENTITY.md](DEVICE-IDENTITY.md)) |
-| "Unfinished inspection found" | The app closed or crashed during an inspection | **Resume**, or start new (the old one is kept as ABANDONED) |
-| Results are not being saved (banner) | No identifiers, a conflict with "test without saving", or the store could not be opened | Testing and export still work; see the banner text |
-| "The BBTech settings on this USB are damaged and cannot be used." | `settings.dat` was edited or corrupted (it is authenticated) | Restore `BBTech Data\config\` from another BBTech USB |
-| Settings locked for 60 seconds | 5 wrong admin PIN attempts | Wait, then enter the correct PIN |
-| Forgotten admin PIN | Only a hash is stored; there is no reset | Copy `BBTech Data\config\` from a USB with a known PIN |
-| Wi-Fi: "INSTALLED · MANUAL ONLY" | A profile with the same name exists without auto-connect | Click **Provision BBTech Wi-Fi** |
-| "Wi-Fi is not available on this laptop right now (the Windows Wi-Fi service did not respond)." | The WLAN AutoConfig service is stopped or the driver is not responding | Start the "WLAN AutoConfig" service or restart the laptop, then try again |
-| "WPA3 networks need a passphrase of 8 to 63 characters…" | A 64-digit hex key was entered for a WPA3 network | Use the passphrase, or choose WPA2-Personal if the router really uses a hex key |
-| "An active operator with this name already exists." when renaming or reactivating | Two active operators would have the same name | Rename one of them first (e.g. add a surname initial) |
-| Wi-Fi provisioning reports "current user only" | Windows policy denied an all-user profile | Run as administrator for an all-user profile |
-| "BBTech test media is unavailable." | The EXE was built with `-NoMedia` or the media was missing at build time | Use the generated left/right tones, or rebuild with media |
-| Camera preview black or unavailable | Privacy shutter, camera disabled, or the camera is used by another app | Open the shutter or close other apps; the Windows Camera fallback is offered |
-| Build: file in use / access denied | `dist\release\BBTech Laptop Tool.exe` is running | Close the app and rebuild |
+| Activation fails with "The calling thread cannot access this object…" | Desktop 1.8.0 or 2.0.0 | Replace the EXE with 2.1.1, ask for a new enrollment code |
+| "This code is not valid for this USB, already used or expired" | Codes work once, for 15 minutes | Administrator creates a new code (Hub → USB devices → the USB) |
+| "Too many wrong codes" | 5 wrong enrollment or technician codes in 15 minutes | Wait 15 minutes |
+| "The bbtech Inspection Hub could not be reached" | No internet, or the Hub is down | Check the connection; Hub status: `https://inspection.neksdev.tech/health` |
+| "Waiting for administrator approval" | The company enabled computer approval | Administrator approves the computer in Hub → Activations |
+| "Connect to the internet" | Offline allowance used up | Connect once; records stay on the USB |
+| "USB authorization problem" | USB lost/suspended/retired, or identity hold | Administrator checks the USB page in the Hub |
+| "No employees have been received" | Employee list not yet synced | Connect to the internet; administrator adds employees in the Hub |
+| "This department has no checklist yet" | Nothing published for it | Administrator publishes the checklist (Hub → Departments → Checklist) |
+| Update refused: "An inspection screen is open" | Updates never interrupt work | Press **Start**, then install |
+| "Backup pending" stays on | No connection, or the Hub refused a record | USB & Sync shows the state per record; Hub → Overview → *Needs attention* shows refused uploads |
+| "Results cannot be saved" | The laptop has no usable serial, or matches two records | Call an administrator ([DEVICE-IDENTITY.md](DEVICE-IDENTITY.md)) |
+| App started from a computer does not see the USB | USB plugged in after start | Close, plug in the USB, start again |
+
+Logs: `BBTech Data\logs\app.log` on the USB (no passwords, keys or codes are written).
+
+## Hub
+
+| Symptom | What to do |
+|---|---|
+| Sign-in refused after several attempts | Lockout after repeated failures; wait 15 minutes |
+| Wi-Fi network shows "enter it again" | The encryption key directory changed; re-enter the password |
+| Overview → *Needs attention* lists a USB | Follow the reason shown (backup waiting, uploads refused, identity hold, storage low, approval) |
+| System health shows a red line | See [platform/INSPECTION_HUB_DEPLOYMENT.md](platform/INSPECTION_HUB_DEPLOYMENT.md) |

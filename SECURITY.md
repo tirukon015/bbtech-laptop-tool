@@ -4,7 +4,10 @@
 
 | Version | Status |
 |---|---|
-| 1.0.0 | In development (not yet released) |
+| 2.1.1 | Current pre-release; supported |
+| 2.1.0 | Superseded by 2.1.1 |
+| 2.0.0, 1.8.0 | Superseded: cannot activate a USB (activation defect) |
+| 1.7.0 and earlier | Superseded: pre-Hub designs (admin PIN, desktop-side settings) |
 
 ## Reporting a problem
 

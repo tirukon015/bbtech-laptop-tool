@@ -85,7 +85,7 @@ namespace BBTech.LaptopTool.UI.Views
             if (SettingsService.Store.LoadFailed) { _status.Text = "The BBTech settings on this USB are damaged and cannot be used."; _busy = false; return; }
             if (nets.Count == 0)
             {
-                _status.Text = "No BBTech networks are configured on this USB. An admin can add them in Settings (Home → Settings).";
+                _status.Text = "No BBTECH networks have been received yet. An administrator adds them in the bbtech Inspection Hub (Wi-Fi); this USB receives them at its next sync.";
                 _list.Children.Clear();
                 _busy = false;
                 return;

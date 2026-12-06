@@ -1,0 +1,204 @@
+# bbtech Inspection Hub: deployment plan for inspection.neksdev.tech
+
+**Status: prepared, not applied.** Nothing on the server, in Cloudflare or in DNS has been changed. Each step marked
+**[approval]** needs the owner's explicit approval before it is run.
+
+## Three separate systems
+
+| System | What it is | Address |
+|---|---|---|
+| BBTECH Laptop Tools | Windows desktop app that inspects laptops from registered USBs | runs from the USB |
+| bbtech Inspection Hub | This server: inspection USBs, inspection records, sync, backups, analytics, ITMS delivery status | `https://inspection.neksdev.tech` (planned) |
+| ITMS | The organisation's laptop inventory and reporting system | `itms.neksdev.tech` (not changed by this plan) |
+
+The Hub does not depend on ITMS for its own work. It only relays finished inspections to ITMS, and that relay is off
+until an administrator turns it on.
+
+## What was found on the host (read-only check, 2026-12-05)
+
+| Item | Finding |
+|---|---|
+| DNS for `inspection.neksdev.tech` | **Does not exist** (NXDOMAIN). The `neksdev.tech` zone is on Cloudflare. |
+| Host | `bb-spec`, Ubuntu 26.04.1 LTS |
+| Traffic path used by every site | Cloudflare Tunnel (`cloudflared`, active) → Nginx on `127.0.0.1:80` → the application on a loopback port |
+| Nginx sites | ITMS (production and staging), their databases, erthone, the BBTech Hub demo, tracker. No site for `inspection.neksdev.tech`. |
+| Tunnel ingress | 7 hostnames, none for `inspection.neksdev.tech`; last rule returns 404 |
+| Port 5080 | Free |
+| PostgreSQL | Active on `127.0.0.1:5432` (system cluster). The Hub needs its own database and role there. |
+| .NET runtime | Not installed. The Hub is shipped self-contained, so none is needed. |
+| Account `bbtech-inspection-hub` | Does not exist yet |
+
+**Naming note:** `/srv/apps/bbtech-hub-mvp` and `bbtech-hub-mvp.service` are a different product (the commerce
+platform demo at `mvp-bbtech.neksdev.tech`, with `bbtech.neksdev.tech` reserved for it). The Inspection Hub must not
+reuse its folders, service name, port (3010) or hostnames. All names below start with `bbtech-inspection-hub`.
+
+## Prepared files (`deploy/inspection-hub/`)
+
+| File | Goes to | Purpose |
+|---|---|---|
+| `publish.sh` | run on a build machine | Self-contained linux-x64 build, tarball and SHA-256 |
+| `bbtech-inspection-hub.service` | `/etc/systemd/system/` | Runs as its own account on `127.0.0.1:5080`, hardened |
+| `hub.env.example` | `/etc/bbtech-inspection-hub/hub.env` (0600 root) | Connection string, public address, ITMS staging relay key |
+| `inspection.neksdev.tech.conf` | `/etc/nginx/sites-available/` | Nginx → `127.0.0.1:5080`, real client address from Cloudflare |
+| `cloudflared-ingress.snippet.yml` | added to `/etc/cloudflared/config.yml` | Tunnel ingress rule and the DNS route command |
+| `backup.sh` | release `deploy/` folder; nightly cron | `pg_dump` + release store, SHA-256, keeps 14 |
+| `restore.sh` | release `deploy/` folder | Checksum-verified restore into an empty database |
+| `healthcheck.sh` | release `deploy/` folder | Health, sign-in page, key required, Host filter, HTTPS redirect |
+
+## Configuration: one setting for the address
+
+| Where | Setting |
+|---|---|
+| Server | `Hub:PublicBaseUrl` (`appsettings.Production.json`: `https://inspection.neksdev.tech`; Development: `http://localhost:5080`). Override with the environment variable `Hub__PublicBaseUrl` for staging. A public address that is not HTTPS stops the server at startup. |
+| Server host filter | `AllowedHosts` in Production is `inspection.neksdev.tech;localhost;127.0.0.1`; any other Host header gets 400. |
+| Desktop app | `SettingsStore.InspectionHubSuggestedUrl` is the only place the address appears. It is offered in Settings when a USB has no address; it is used only after an administrator saves it or enrolls the USB. `BBTECH_API_URL` overrides an empty setting for development and staging. |
+
+## HTTPS
+
+TLS ends at Cloudflare; the tunnel carries the traffic to the host, so no certificate is needed on the host for this
+hostname (the same as the other tunnel sites). Requirements that must hold:
+
+* The Cloudflare zone SSL mode and "Always Use HTTPS" make `http://inspection.neksdev.tech` redirect to HTTPS (check
+  in the Cloudflare dashboard; not changed by this plan).
+* The dashboard cookie is `Secure` when the request arrived over HTTPS. Nginx sends `X-Forwarded-Proto: https`; the Hub
+  trusts forwarded headers only from the local machine.
+* The desktop app refuses a server address that does not start with `https://`.
+
+## Steps
+
+1. Build: `deploy/inspection-hub/publish.sh` → tarball + SHA-256. *(No approval needed; local.)*
+2. **[approval]** Create the account and folders:
+   `useradd --system --home /srv/data/bbtech-inspection-hub --shell /usr/sbin/nologin bbtech-inspection-hub`,
+   `/srv/apps/bbtech-inspection-hub/releases/<version>`, symlink `current`, `/srv/data/bbtech-inspection-hub`.
+3. **[approval]** Database: `CREATE ROLE bbtech_inspection_hub LOGIN PASSWORD …; CREATE DATABASE bbtech_inspection_hub OWNER bbtech_inspection_hub;`
+   The password is created on the server and written only into `hub.env`. The Hub creates its tables itself on start
+   (migrations 001–010). No ITMS database or role is touched.
+4. **[approval]** Install `hub.env` (0600 root) and the systemd unit; `systemctl enable --now bbtech-inspection-hub`;
+   check `curl -s http://127.0.0.1:5080/health -H 'Host: inspection.neksdev.tech'`.
+5. **[approval]** Create the first administrator and dashboard password with the CLI commands in `docs/SERVER.md`
+   (password typed on the server, read from standard input).
+6. **[approval, Nginx]** Install the site, `nginx -t`, `systemctl reload nginx`.
+7. **[approval, Cloudflare and DNS]** Add the ingress rule, `cloudflared tunnel route dns … inspection.neksdev.tech`,
+   restart `cloudflared`.
+8. Verify from outside: `/health`, the sign-in page, HTTPS redirect, a wrong Host header is refused.
+9. Backups: install the cron entry from `backup.sh` (nightly to `/srv/data/bbtech-inspection-hub/backups`, 14 kept);
+   run `deploy/restore.sh <dump> bbtech_inspection_hub_restore` once and drop that database afterwards.
+10. Health: `deploy/healthcheck.sh` on the host, then `deploy/healthcheck.sh https://inspection.neksdev.tech` from outside.
+
+## Rollback
+
+* Before step 7: stop and disable the service; nothing public changed.
+* After step 7: remove the ingress rule and restart `cloudflared` (the hostname then answers 404), remove the Nginx
+  site and reload. The database is kept until the owner decides otherwise; nothing in ITMS is affected at any step.
+* A new release: point `current` back at the previous release folder and restart. Migrations only add; a release
+  never removes a column a previous release needs.
+
+## Local verification done
+
+The server was run on the development PC with `ASPNETCORE_ENVIRONMENT=Production` against a scratch database and
+probed as Nginx would forward requests: `/health` answered `{"status":"ok","service":"bbtech Inspection Hub"}`, the
+sign-in page carried the branding and security headers, a request with a foreign Host header got 400, and an
+unknown dashboard page got the branded 404. The scratch database was dropped afterwards. **Not tested:** the tunnel,
+Nginx and Cloudflare path (nothing installed), and the self-contained Linux build on the host.
+
+## Deployment record (2026-12-05, approved by the owner)
+
+Deployed release `v1.6.0-27-g6b6b730` (commit `6b6b730`, tarball SHA-256 `9a2d0e38…638281b9`, checked on the host).
+
+| Step | Done |
+|---|---|
+| Host re-checked before deploying | Port 5080 free, account absent, DNS absent, cloudflared/Nginx/PostgreSQL active |
+| Account `bbtech-inspection-hub` (system, no shell) | Created |
+| `/srv/apps/bbtech-inspection-hub/releases/<version>` (root-owned, read-only to the service), `current` symlink | Created |
+| `/srv/data/bbtech-inspection-hub` (service-owned: releases, backups, `.pgpass`) | Created |
+| Database `bbtech_inspection_hub`, role `bbtech_inspection_hub` (PostgreSQL 18, 127.0.0.1:5432), PUBLIC access revoked | Created; password generated on the host, only in `hub.env` and the service's `.pgpass` |
+| `/etc/bbtech-inspection-hub/hub.env` (0600 root) | Connection string, public address, release store. **No ITMS values: the relay is not configured.** |
+| systemd `bbtech-inspection-hub.service` | Enabled and running on 127.0.0.1:5080; 10 migrations applied |
+| First administrator `hubadmin` (Super Admin) | Password generated on the host, in `/root/bbtech-inspection-hub-admin.txt` (0600 root). Change it after first sign-in, then delete the file. |
+| Nginx site `inspection.neksdev.tech.conf` | Installed, `nginx -t` passed, reloaded |
+| Cloudflare tunnel `bbtech-tunnel` (eb16ca8b): ingress rule above the final 404 | Added; backup `/etc/cloudflared/config.yml.bak_20261205_222718`; `ingress validate` OK; cloudflared restarted (all tunnelled sites reconnected within seconds) |
+| DNS | `cloudflared tunnel route dns` added the proxied CNAME `inspection.neksdev.tech` |
+| Nightly backup | `/etc/cron.d/bbtech-inspection-hub-backup`, 02:30 Asia/Kuala_Lumpur; first backup taken; restore test into a scratch database passed and the scratch database was dropped |
+
+**Verified from outside:** `/health` names the bbtech Inspection Hub; sign-in page 200; dashboard requires sign-in;
+USB API refuses a missing key; foreign Host refused (403 at Cloudflare); HTTP → HTTPS 301; real administrator sign-in
+302 to `/dashboard` with a `Secure; HttpOnly; SameSite=Strict` cookie. ITMS production and staging, mvp-bbtech and
+erthone answered as before.
+
+**Rollback:** remove the `inspection.neksdev.tech` rule from `/etc/cloudflared/config.yml` (or restore the backup above)
+and restart cloudflared; delete the DNS record in Cloudflare; remove the Nginx site and reload;
+`systemctl disable --now bbtech-inspection-hub`. The database stays until the owner decides.
+
+## Update to v1.8.0 (2026-12-05)
+
+Package `bbtech-inspection-hub-v1.8.0-linux-x64.tar.gz`, SHA-256 `f59f083b…b8aecde9…60338` (full value in the release's
+`SHA256SUMS.txt`), checked on the host after upload.
+
+| Step | Result |
+|---|---|
+| State before | 0 USBs, 0 inspections: no existing stick needed a computer approval for the changeover |
+| Backup | `hub-20261205T154936Z.dump` + checksums, run as the service account like the nightly job |
+| Release | `/srv/apps/bbtech-inspection-hub/releases/v1.8.0` (root-owned); previous release kept |
+| First switch | Failed: the package built on Windows carries no executable bit, systemd refused `BBTech.Api`; the guard switched `current` back to `v1.6.0-27-g6b6b730` within seconds |
+| Second switch | `chmod 755 BBTech.Api`, `current` → `v1.8.0`, restart, health OK; migration 011 applied (installations, PIN reset codes, department workflows, Delivery inactive, activation settings) |
+| Outside checks | `/health` 200, sign-in 200, Activations/Departments require sign-in, `/v2/directory` without a key 401, HTTP → HTTPS 301. Nginx, tunnel, DNS and ITMS untouched |
+
+**When deploying a package built on Windows, run `chmod 755 BBTech.Api` in the release directory before switching.**
+Rollback: `ln -sfn …/releases/v1.6.0-27-g6b6b730 current.new && mv -T current.new current && systemctl restart
+bbtech-inspection-hub` (migration 011 is additive; the older release ignores the new columns and tables).
+
+## v2.0.0 update (2026-12-06)
+
+1. Verified backup first, as the service account: `hub-20261205T164736Z.dump` (108 KB) with its SHA-256 file.
+2. New persistent key directory for Wi-Fi password encryption: `/srv/data/bbtech-inspection-hub/keys` (owner
+   `bbtech-inspection-hub`, mode 700, inside the unit's `ReadWritePaths`). `Hub__KeyDirectory` was appended to
+   `/etc/bbtech-inspection-hub/hub.env` (root:root 600). The previous file is kept as `hub.env.bak-v1.8.0` (same permissions).
+3. Package `bbtech-inspection-hub-v2.0.0-linux-x64.tar.gz` (SHA-256 `f0990ca5…f475cd`) checked, extracted to
+   `releases/v2.0.0`, `chmod 755 BBTech.Api`, switched with the health guard: healthy at the first switch.
+4. Migration 012 verified: `wifi_networks` exists, `inspections.work_category` and `operator_employee_ref` exist, no
+   user without `employee_number`, `activation.require_computer_approval = false`; the key ring was created.
+5. External checks: `/health` 200, sign-in page 200, new pages redirect to sign-in, `/v2/wifi-networks` and
+   `/v2/usb/admin-authorization` refuse without a USB key (401), HTTP → HTTPS 301. Nginx, tunnel, DNS and ITMS untouched.
+6. Rollback: `releases/v1.8.0` is kept; switch `current` back and restart (migration 012 only adds columns and a table,
+   so v1.8.0 runs on the migrated database).
+
+## v2.1.0 update (2026-12-06)
+
+Backup `hub-20261205T172909Z.dump` (112 KB, with SHA-256) taken first, as the service account. Package
+`bbtech-inspection-hub-v2.1.0-linux-x64.tar.gz` (SHA-256 `ee116941…c18340`) checked, extracted to `releases/v2.1.0`,
+switched with the health guard: healthy at the first switch. No migrations. External checks: `/health` 200, sign-in 200,
+`/dashboard/health` and Overview require sign-in, `/v2/wifi-networks` 401 without a key, an unknown Host header 403,
+HTTP → HTTPS 301. Rollback: switch `current` to `releases/v2.0.0` and restart. ITMS, nginx, tunnel and DNS untouched.
+
+## v2.1.1 update (2026-12-06)
+
+1. Pre-deploy backup `hub-20261205T185859Z.dump` (checksummed). The nightly backup had never run (root-owned
+   `backup.log`); ownership fixed before this update and verified with cron's own command line (KNOWN_ISSUES K28).
+2. Backup restoration verified the same night: newest dump restored into scratch `bbtech_hub_restore_test`, all 43
+   tables row-identical to live, scratch dropped.
+3. `bbtech-inspection-hub-v2.1.1-linux-x64.tar.gz` (SHA-256 `84d31dee…85cc6a`) checked, extracted to
+   `releases/v2.1.1`, switched with the health guard: healthy after 2 s.
+4. Migration `013_inspection_codes.sql` applied (additive: four columns, one index; 13 migrations in total).
+5. Checks: `/health` 200, `/dashboard` 302, USB APIs without a key 401 (`/v1` and `/v2`), wrong Host 400,
+   HTTP → HTTPS 301, **HSTS now sent**, no errors in the service journal.
+6. Rollback: switch `current` to `releases/v2.1.0` and restart (migration 013 is additive, 2.1.0 runs on it).
+7. Untouched: ITMS, nginx (the restricted site config in the repo is **not** applied; K24), Cloudflare Tunnel, DNS.
+
+## nginx: Hub reachable only through the Cloudflare Tunnel (2026-12-06, authorized by the owner)
+
+Before: the Hub's site (`listen 80`) answered direct requests on the LAN and Tailscale (HTTP 200) and set
+`X-Forwarded-Proto: https` / `X-Forwarded-For` itself, bypassing Cloudflare. cloudflared reaches nginx at
+`http://127.0.0.1:80` for every hostname on this host.
+
+Change (Hub `server` block only): `allow 127.0.0.1; allow ::1; deny all;` in `location /`. `listen 127.0.0.1:80`
+was rejected because nginx would then stop serving the other `listen 80` sites to the tunnel on 127.0.0.1.
+
+1. Full backup of `/etc/nginx` to `/root/nginx-backup-20261206T031443`.
+2. Diff against the live file: only the header comment and the three access lines.
+3. `nginx -t` successful; `systemctl reload nginx`.
+4. Verified: Hub through Cloudflare 200 (`/health`, `/dashboard/login`), HTTP → HTTPS 301, through the tunnel path
+   (127.0.0.1) 200; direct over Tailscale (100.73.68.80) **403**, over the LAN (192.168.8.173) **403**.
+   hoststg-itms, itms, erthone, mvp-erthone, mvp-bbtech: same status codes before and after (307/307/200/200/200),
+   publicly and directly. nginx and cloudflared active. DNS, Cloudflare Tunnel and Tailscale unchanged.
+
+Rollback: `sudo cp -a /root/nginx-backup-20261206T031443/sites-available/inspection.neksdev.tech.conf /etc/nginx/sites-available/ && sudo nginx -t && sudo systemctl reload nginx`.

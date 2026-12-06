@@ -1,41 +1,67 @@
-# Security
+# Security (version 2.1.1)
 
-Source: `src/BBTech.Core/Security/*`, `Storage/EncryptedJournal.cs`, `Settings/ToolSettings.cs`, `Wifi/*`, `src/BBTech.LaptopTool/Services/QcStoreService.cs`.
-Tests: `QcStoreTests.cs`, `SettingsAndWifiTests.cs`. The repository's vulnerability-reporting policy is in the root [SECURITY.md](../SECURITY.md).
+Authoritative overview: [ARCHITECTURE.md §8](ARCHITECTURE.md). Vulnerability-reporting policy: root [SECURITY.md](../SECURITY.md).
+Versions before 2.0 had an admin PIN, operator logins and a Settings window; they no longer exist.
 
 ## 0. Status summary
 
 | Control | Status |
 |---|---|
-| AES-256-CBC + HMAC-SHA256 encryption of every QC journal record | IMPLEMENTED |
-| Dual-locked data key (DPAPI LocalMachine + hardware recovery locks) | IMPLEMENTED |
-| Restricted ACL on `C:\ProgramData\BBTech\LaptopTool` | IMPLEMENTED |
-| Encrypted, tamper-evident USB settings file (operators, PIN hash, Wi-Fi) | IMPLEMENTED |
-| Admin PIN (PBKDF2-SHA256, 120,000 iterations) with lockout | IMPLEMENTED |
-| Wi-Fi passwords handed only to the Windows WLAN API (never logged or exported) | IMPLEMENTED |
-| Log scrubbing (user paths, user name; no results, names, serials, passwords) | IMPLEMENTED |
-| Spreadsheet formula neutralisation in exported CSV cells | IMPLEMENTED (2026-10-05) |
-| Code signing of the EXE | NOT IMPLEMENTED |
-| Signed git commits / tags | NOT IMPLEMENTED |
-| Off-laptop backup of QC history (ITMS sync) | PLANNED (see [ITMS-INTEGRATION.md](ITMS-INTEGRATION.md)) |
-| Password-based protection that resists an administrator with the EXE | NOT IMPLEMENTED (by design: unattended unlock) |
-| External security audit / penetration test | NOT IMPLEMENTED |
+| Per-USB credential from a one-time enrollment code (256-bit, only SHA-256 stored server-side, encrypted on the USB) | IMPLEMENTED |
+| No API key, server address, login or PIN typed on the desktop; no shared ITMS credentials in the EXE or on the USB | IMPLEMENTED |
+| USB status (suspended / lost / retired / identity hold / computer approval) enforced on `/v2` and `/v1` | IMPLEMENTED (2.1.1 closes the `/v1` gap) |
+| Enrollment / technician code limits (single use, expiry, attempt limits) | IMPLEMENTED |
+| Hub administrator passwords: PBKDF2-HMAC-SHA256, 600,000 iterations, upgraded at sign-in; lockout | IMPLEMENTED (2.1.1) |
+| Sessions: 256-bit tokens (hash stored), 8 h, HttpOnly, SameSite=Strict, CSRF tokens on every form | IMPLEMENTED |
+| All dashboard output HTML-encoded; CSP `default-src 'none'`; no open redirects | IMPLEMENTED (2.1.1 fixes one unencoded field) |
+| Per-inspection ownership checks (record download, events, ITMS re-queue) | IMPLEMENTED (2.1.1 adds events and ITMS) |
+| HSTS behind the Cloudflare Tunnel | IMPLEMENTED (2.1.1) |
+| Wi-Fi passwords encrypted at rest in the Hub (Data Protection), sent only to registered USBs | IMPLEMENTED (2.1.1 restricts recipients) |
+| Updates verified by size and SHA-256 before install; previous version kept; never during an inspection | IMPLEMENTED |
+| Dependency vulnerability scan (`dotnet list package --vulnerable --include-transitive`) | DONE 2026-12-06: none found (desktop and Hub) |
+| Laptop history journal: AES-256 + HMAC, dual-locked key | IMPLEMENTED (§4) |
+| nginx refuses requests not coming from the local tunnel | IMPLEMENTED 2026-12-06 (Hub site only; K24 fixed) |
+| Per-administrator API keys (admin API identity is a header on a shared admin key) | NOT IMPLEMENTED (K26) |
+| Code signing of the EXE | NOT IMPLEMENTED (needs a certificate) |
+| External penetration test | NOT DONE |
 
-## 1. Where data lives
+## 1. Where secrets live
 
-| Data | Location | Protection |
+| Secret | Where | Never in |
 |---|---|---|
-| QC history (devices, inspections, results) | **On the laptop:** `C:\ProgramData\BBTech\LaptopTool\qc.journal` | AES-256 + HMAC per record, data key in `qc.key` (dual-locked) |
-| QC data key | `C:\ProgramData\BBTech\LaptopTool\qc.key` (+ `.bak`) | Windows DPAPI (LocalMachine) + hardware recovery locks, file obfuscated |
-| Operators, current operator, admin PIN hash, managed Wi-Fi networks and passwords | **On the USB:** `BBTech Data\config\settings.dat` (+ `.bak`) | AES-256 + HMAC, key derived from the app constant + random salt; tamper-evident |
-| BBTech Wi-Fi profiles | Windows WLAN profile store on the laptop | Native Windows protection (key encrypted by Windows, SYSTEM-only storage) |
-| Reports (CSV/JSON) | USB `BBTech Data\reports\` | Plaintext, **only created when staff click Export** |
-| Logs | USB `BBTech Data\logs\app.log` | No QC results, names, serial numbers, PIN, Wi-Fi passwords or SSID lists |
+| Database password | server: service account `.pgpass`; `/etc/bbtech-inspection-hub/hub.env` | repository, EXE, USB, logs |
+| Data Protection keys | server: `/srv/data/bbtech-inspection-hub/keys` (mode 700) | repository, backups by default |
+| USB credential | the USB (encrypted); only its SHA-256 in the Hub | logs, Hub pages |
+| Administrator passwords | only PBKDF2 hashes in the Hub | anywhere in plain text |
+| ITMS credentials | none issued; would go only in `hub.env` | EXE, USB |
 
-- **Folder protection:** the QC folder is created with inheritance removed. Access is limited to SYSTEM, Administrators (full control) and Authenticated Users (modify), because the app runs as a normal user and must be able to write. The folder is also marked Hidden, which is cosmetic only.
-- **Nothing is deleted:** the application never deletes the QC history and never removes BBTech Wi-Fi profiles, including when a laptop is sold.
+`deploy/inspection-hub/.gitignore` ignores real env files; only `hub.env.example` (placeholders) is committed.
+Release packages are scanned for secrets before publishing.
 
-## 2. QC history encryption – the dual-locked key
+## 2. Security review 2026-12-06 (2.1.1)
+
+A read-only review of `server/BBTech.Api` and `deploy/inspection-hub` found one high and several medium issues; all
+code issues are fixed in 2.1.1 with regression tests (`server/BBTech.Api.Tests/SecurityReviewTests.cs`):
+
+| Finding | Severity | Resolution |
+|---|---|---|
+| A USB credential could use `/v1` without the USB-status and computer checks | High | Fixed: `LegacyUsbGate` |
+| A value reported by the USB (app version) was written to an admin page without encoding | Medium | Fixed: always encoded |
+| nginx serves the Hub on port 80 to the LAN/Tailscale and sets forwarding headers unconditionally | Medium | Fixed 2026-12-06: Hub site allows only the local tunnel (K24) |
+| Events / ITMS re-queue for another USB's inspection | Medium | Fixed: ownership check; `requested_by` set by the server |
+| Admin API actor is a header on a shared admin key | Medium | Open (K26); only the Hub itself holds an admin key today |
+| Legacy workstation keys could read Wi-Fi passwords | Low | Fixed |
+| HSTS never sent; theme cookie not Secure behind the tunnel | Low | Fixed |
+| PBKDF2 iterations below current guidance; per-account lockout only | Low | Iterations fixed; per-IP sign-in limit open (K26) |
+| `restore.sh` database-name validation; overwrite while running | Low | Fixed |
+| Real env files not git-ignored in `deploy/inspection-hub` | Low | Fixed |
+| Unbounded growth of failed-enrollment rows | Low | Open (K27) |
+
+## 3. Logs
+
+USB `BBTech Data\logs\app.log` and the Hub's journal: no passwords, keys, codes, Wi-Fi passwords or tokens.
+
+## 4. Laptop history encryption – the dual-locked key
 
 1. A random 64-byte data key (32 bytes encryption + 32 bytes MAC) encrypts every journal record.
 2. The data key is never stored in plaintext. `qc.key` holds it wrapped twice:
@@ -54,7 +80,7 @@ Verified on the real store: neither file contains readable names, results, seria
 - **Who could read it:** the app must read the history without anyone typing a password. So a determined, technical person with administrator access to that laptop and the BBTech EXE could decrypt it. No local-only design without a password can prevent that.
 - **No plaintext secrets:** no password is hard-coded and no key sits in plaintext. The application constant is split and obfuscated in the EXE, but it is **not** a secret against reverse engineering; DPAPI and the hardware binding provide the protection.
 
-## 3. Windows reset / reinstall / hardware changes
+## 5. Windows reset / reinstall / hardware changes
 
 | Event | Effect |
 |---|---|
@@ -64,43 +90,5 @@ Verified on the real store: neither file contains readable names, results, seria
 | Motherboard replaced (new UUID and board serial), BIOS serial kept | Store still unlocks (serial lock). DETECT flags an **identity conflict** instead of showing history, as designed; an admin can review the records |
 | **Windows "Reset this PC", clean reinstall, disk wiped or replaced** | **The local data folder is deleted. A local-only solution cannot recover it.** |
 
-> **Important:** if Windows is completely wiped or reinstalled and the protected data folder is deleted, the QC history on that laptop is gone. No local-only design can guarantee recovery in that case. The only robust protection is to copy the history off the laptop, which is the purpose of the planned ITMS sync (see [ITMS-INTEGRATION.md](ITMS-INTEGRATION.md) and [ARCHITECTURE.md §7](ARCHITECTURE.md)).
+> **Important:** if Windows is completely wiped or reinstalled and the protected data folder is deleted, the QC history on that laptop is gone. No local-only design can guarantee recovery in that case. Since 1.7 every sealed inspection is also backed up to the bbtech Inspection Hub, which is the off-laptop copy ([ARCHITECTURE.md §6](ARCHITECTURE.md)).
 
-## 4. Admin PIN
-
-- **Rules:** 4–12 ASCII digits (0–9). Bengali, Arabic-Indic and full-width digits are rejected, so the PIN does not depend on the keyboard layout.
-- **Damaged values:** a damaged salt or hash makes verification fail; it never unlocks Settings and never crashes the PIN dialog.
-- **Storage:** only a salted PBKDF2-SHA256 hash (120,000 iterations), kept inside the encrypted settings file.
-- **Lockout:** 5 wrong attempts lock Settings for 60 seconds.
-- **Tamper evidence:** hand-editing the settings file (for example, to remove the PIN) breaks its authentication. The file is then rejected and not overwritten, so the copy from another USB must be restored.
-- **What it protects:** adding, editing and deactivating operators; adding, editing and removing managed Wi-Fi networks; changing the PIN; reviewing conflicting device records.
-
-## 5. Wi-Fi credentials
-
-- **On the USB:** passwords are stored only inside the encrypted `settings.dat`. They never appear in logs, reports, exports, error messages or the provisioning state, which keeps only a keyed hash used to detect changes.
-- **Provisioning:**
-  - The app builds native WLAN profile XML in memory, sets **Connect automatically**, and installs it with `WlanSetProfile`.
-  - Windows encrypts the key in its own protected profile store.
-  - The profile is installed for all users where Windows allows it, otherwise for the current user.
-  - After installing, the profile is **read back from Windows** and must contain `connectionMode = auto`, the right SSID and the right security type. Otherwise provisioning reports a failure.
-  - Verified on a real laptop: `netsh` showed *All User Profile* and *Connect automatically*, the exported Windows XML had `<connectionMode>auto</connectionMode>` and `<protected>true</protected>`, and both survived deleting the tool's folder.
-  - `netsh` is never run with the password on its command line.
-- **Accepted trade-off (one-click):**
-  - The USB vault key is derivable by the app, so a determined person with the USB and the EXE could recover the passwords.
-  - Windows itself shows installed Wi-Fi passwords to any local administrator (`netsh wlan show profile key=clear`).
-  - Because BBTech keeps the profiles on sold laptops, their owners can read the password.
-- **Recommendation:** use a dedicated, isolated SSID for laptops (internet-only VLAN) and change its password periodically. Edit it in Settings; laptops update the next time Provision is run.
-
-## 6. Exported reports
-
-- **When:** CSV/JSON files are written only when staff click Export.
-- **Formula neutralisation:** a CSV cell that Excel would run as a formula (starting with `=`, `+`, `-`, `@`, tab or CR) gets a leading apostrophe. An operator comment such as `=HYPERLINK(...)` is therefore displayed, never executed.
-- **Error messages:** Wi-Fi provisioning errors, including exceptions from the native WLAN API, never include the profile XML, which contains the key.
-
-## 7. Privacy
-
-- **Collected:** hardware identification and test results only.
-- **Not collected:** browser data, passwords, personal files or Wi-Fi history.
-- **No network traffic:** no telemetry, no uploads, no ITMS calls.
-- **No system persistence:** no services, no startup entries, no security settings changed.
-- **No activation code:** `Activation.bat` from TEST-Laptop.zip is excluded, and no activation or licensing bypass exists.

@@ -1,49 +1,289 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using BBTech.Core.Models;
 using BBTech.Core.Parsing;
+using BBTech.Core.Storage;
 using BBTech.LaptopTool.Logging;
 using BBTech.LaptopTool.Services;
 
 namespace BBTech.LaptopTool.Detect
 {
     /// <summary>
+    /// Thread-safe in-memory cache for stable hardware specifications that do not change during an application session
+    /// (e.g. CPU, RAM, Serial Number, UUID, Board Serial, Model, Manufacturer).
+    /// Dynamic hardware (Battery, Storage drives, SSD Health) is re-scanned when requested.
+    /// </summary>
+    public static class HardwareCache
+    {
+        private static readonly object _sync = new object();
+        private static CachedHardware _cached;
+
+        public sealed class CachedHardware
+        {
+            public SystemDetails System { get; set; }
+            public string Brand { get; set; }
+            public string Model { get; set; }
+            public string ModelNumber { get; set; }
+            public string Cpu { get; set; }
+            public string Generation { get; set; }
+            public CpuDetails CpuDetails { get; set; }
+            public MemoryDetails Memory { get; set; }
+            public string Ram { get; set; }
+            public List<GpuDetails> Gpus { get; set; }
+            public DisplayDetails Display { get; set; }
+            public PeripheralDetails Peripherals { get; set; }
+            public FirmwareDetails Firmware { get; set; }
+        }
+
+        public static CachedHardware Get() { lock (_sync) return _cached; }
+        public static void Set(CachedHardware val) { lock (_sync) _cached = val; }
+        public static void Clear() { lock (_sync) _cached = null; }
+    }
+
+    /// <summary>
     /// DETECT orchestration. Each step is isolated: a failure in one step is logged,
     /// turned into a friendly warning, and the field is left as "Unknown".
+    /// Concurrent queries and session caching ensure high speed and non-blocking UI.
     /// </summary>
     public static class HardwareDetector
     {
-        public static Task<DetectionResult> DetectAsync(IProgress<string> progress)
+        public static async Task<DetectionResult> DetectAsync(IProgress<string> progress, bool forceRefresh = false)
         {
-            return Task.Run(() =>
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var r = new DetectionResult { ToolVersion = AppPaths.Version, DetectedAt = DateTime.Now };
+            AppLog.Info("Detection started" + (forceRefresh ? " (force refresh)" : ""));
+            progress?.Report("Scanning hardware specifications...");
+
+            var cached = !forceRefresh ? HardwareCache.Get() : null;
+            if (cached != null)
             {
-                var r = new DetectionResult { ToolVersion = AppPaths.Version, DetectedAt = DateTime.Now };
-                AppLog.Info("Detection started");
+                ApplyCached(r, cached);
+                progress?.Report("Refreshing battery and storage...");
 
-                Step(r, progress, "Reading system information...", () => SystemInfoProvider.Fill(r), "System model information unavailable.");
-                Step(r, progress, "Reading processor...", () => CpuProvider.Fill(r), "Processor information unavailable.");
-                Step(r, progress, "Reading memory...", () => MemoryProvider.Fill(r), "Memory information unavailable.");
-                Step(r, progress, "Reading storage drives...", () => StorageProvider.Fill(r), "Storage information unavailable.");
-                Step(r, progress, "Reading battery...", () => BatteryProvider.Fill(r), "Battery information is currently unavailable.");
+                var tFastStorage = Task.Run(() =>
+                {
+                    var ssw = System.Diagnostics.Stopwatch.StartNew();
+                    try
+                    {
+                        StorageProvider.Fill(r);
+                        ssw.Stop();
+                        AppLog.Info(string.Format("[Timing] Storage completed in {0} ms", ssw.ElapsedMilliseconds));
+                    }
+                    catch (Exception ex)
+                    {
+                        ssw.Stop();
+                        AppLog.Error("Storage detection failed", ex);
+                        r.AddWarning("Storage information unavailable.");
+                    }
+                });
 
-                AppLog.Info("Detection finished: " + r.Brand + " | " + r.Model + " | " + r.ModelNumber + " | " + r.Cpu + " | " +
-                            r.Generation + " | " + r.Ram + " | " + r.Storage + " | battery " + r.BatteryHealth +
-                            (r.Warnings.Count > 0 ? " | warnings: " + r.Warnings.Count : ""));
+                var tFastBattery = Task.Run(() =>
+                {
+                    var bsw = System.Diagnostics.Stopwatch.StartNew();
+                    try
+                    {
+                        BatteryProvider.Fill(r);
+                        bsw.Stop();
+                        AppLog.Info(string.Format("[Timing] Battery completed in {0} ms", bsw.ElapsedMilliseconds));
+                    }
+                    catch (Exception ex)
+                    {
+                        bsw.Stop();
+                        AppLog.Error("Battery detection failed", ex);
+                        r.AddWarning("Battery information is currently unavailable.");
+                    }
+                });
+
+                var tFastSsd = tFastStorage.ContinueWith(_ =>
+                {
+                    var ssw = System.Diagnostics.Stopwatch.StartNew();
+                    try
+                    {
+                        SsdHealthEngine.InspectAsync(r).GetAwaiter().GetResult();
+                        ssw.Stop();
+                        AppLog.Info(string.Format("[Timing] SSD health completed in {0} ms", ssw.ElapsedMilliseconds));
+                    }
+                    catch (Exception ex)
+                    {
+                        ssw.Stop();
+                        AppLog.Warn("Automatic SSD health inspection encountered an issue", ex);
+                        r.AddWarning("SSD health diagnosis unavailable.");
+                    }
+                });
+
+                await Task.WhenAll(tFastSsd, tFastBattery).ConfigureAwait(false);
+                sw.Stop();
+                AppLog.Info(string.Format("Detection (cached session) finished in {0} ms: {1} | {2} | {3} | {4} | {5} | {6} | {7} | battery {8} | ssd {9}",
+                    sw.ElapsedMilliseconds, r.Brand, r.Model, r.ModelNumber, r.Cpu, r.Generation, r.Ram, r.Storage, r.BatteryHealth, r.SsdHealth));
                 return r;
+            }
+
+            int completedStages = 0;
+            const int totalStages = 9;
+
+            Action<string, Action, string> runStep = (name, action, failureMsg) =>
+            {
+                var stepSw = System.Diagnostics.Stopwatch.StartNew();
+                try
+                {
+                    action();
+                    stepSw.Stop();
+                    AppLog.Info(string.Format("[Timing] {0} completed in {1} ms", name, stepSw.ElapsedMilliseconds));
+                }
+                catch (Exception ex)
+                {
+                    stepSw.Stop();
+                    AppLog.Error(string.Format("Detection step failed ({0}) after {1} ms", name, stepSw.ElapsedMilliseconds), ex);
+                    r.AddWarning(failureMsg);
+                }
+                finally
+                {
+                    int done = System.Threading.Interlocked.Increment(ref completedStages);
+                    progress?.Report(string.Format("Detecting hardware ({0}/{1})...", done, totalStages));
+                }
+            };
+
+            // Execute all independent hardware probes concurrently
+            var tSystem = Task.Run(() => runStep("System", () => SystemInfoProvider.Fill(r), "System model information unavailable."));
+            var tCpu = Task.Run(() => runStep("CPU", () => CpuProvider.Fill(r), "Processor information unavailable."));
+            var tMemory = Task.Run(() => runStep("Memory", () => MemoryProvider.Fill(r), "Memory information unavailable."));
+            var tStorage = Task.Run(() => runStep("Storage", () => StorageProvider.Fill(r), "Storage information unavailable."));
+            var tBattery = Task.Run(() => runStep("Battery", () => BatteryProvider.Fill(r), "Battery information is currently unavailable."));
+            var tGpu = Task.Run(() => runStep("GPU", () => GpuProvider.Fill(r), "Graphics adapter information unavailable."));
+            var tDisplay = Task.Run(() => runStep("Display", () => DisplayProvider.Fill(r), "Display information unavailable."));
+            var tPeripherals = Task.Run(() => runStep("Peripherals", () => PeripheralProvider.Fill(r), "Peripheral device information unavailable."));
+            var tFirmware = Task.Run(() => runStep("Firmware", () => FirmwareProvider.Fill(r), "Firmware security information unavailable."));
+
+            var tStorageWithSsd = tStorage.ContinueWith(_ =>
+            {
+                runStep("SSD health", () =>
+                {
+                    try { SsdHealthEngine.InspectAsync(r).GetAwaiter().GetResult(); }
+                    catch (Exception ex) { AppLog.Warn("Automatic SSD health inspection encountered an issue", ex); }
+                }, "SSD health diagnosis unavailable.");
             });
+
+            await Task.WhenAll(tSystem, tCpu, tMemory, tStorageWithSsd, tBattery, tGpu, tDisplay, tPeripherals, tFirmware).ConfigureAwait(false);
+
+            // Save stable hardware snapshot to cache for subsequent rescans in this application session
+            HardwareCache.Set(new HardwareCache.CachedHardware
+            {
+                System = r.System,
+                Brand = r.Brand,
+                Model = r.Model,
+                ModelNumber = r.ModelNumber,
+                Cpu = r.Cpu,
+                Generation = r.Generation,
+                CpuDetails = r.CpuDetails,
+                Memory = r.Memory,
+                Ram = r.Ram,
+                Gpus = r.Gpus,
+                Display = r.Display,
+                Peripherals = r.Peripherals,
+                Firmware = r.Firmware,
+            });
+
+            sw.Stop();
+            AppLog.Info(string.Format("Detection finished in {0} ms: {1} | {2} | {3} | {4} | {5} | {6} | {7} | battery {8} | ssd {9}{10}",
+                sw.ElapsedMilliseconds, r.Brand, r.Model, r.ModelNumber, r.Cpu, r.Generation, r.Ram, r.Storage, r.BatteryHealth, r.SsdHealth,
+                r.Warnings.Count > 0 ? " | warnings: " + r.Warnings.Count : ""));
+            return r;
         }
 
-        private static void Step(DetectionResult r, IProgress<string> progress, string label, Action action, string failureMessage)
+        private static void ApplyCached(DetectionResult r, HardwareCache.CachedHardware cached)
         {
-            progress?.Report(label);
-            try { action(); }
-            catch (Exception ex)
+            r.Brand = cached.Brand;
+            r.Model = cached.Model;
+            r.ModelNumber = cached.ModelNumber;
+            r.Cpu = cached.Cpu;
+            r.Generation = cached.Generation;
+            r.Ram = cached.Ram;
+
+            r.System = new SystemDetails
             {
-                AppLog.Error("Detection step failed: " + label, ex);
-                r.Warnings.Add(failureMessage);
-            }
+                RawManufacturer = cached.System.RawManufacturer,
+                RawModel = cached.System.RawModel,
+                SystemFamily = cached.System.SystemFamily,
+                ProductVersion = cached.System.ProductVersion,
+                SystemSku = cached.System.SystemSku,
+                ProductCode = cached.System.ProductCode,
+                SerialNumber = cached.System.SerialNumber,
+                SystemUuid = cached.System.SystemUuid,
+                BoardSerial = cached.System.BoardSerial,
+                BiosVersion = cached.System.BiosVersion,
+                BiosReleaseDate = cached.System.BiosReleaseDate,
+                FirmwareAssetTag = cached.System.FirmwareAssetTag,
+                ComputerName = cached.System.ComputerName,
+                ChassisType = cached.System.ChassisType,
+                IsPortable = cached.System.IsPortable,
+                OperatingSystem = cached.System.OperatingSystem,
+            };
+
+            r.CpuDetails = new CpuDetails
+            {
+                FullName = cached.CpuDetails.FullName,
+                Vendor = cached.CpuDetails.Vendor,
+                ModelCode = cached.CpuDetails.ModelCode,
+                Cores = cached.CpuDetails.Cores,
+                LogicalProcessors = cached.CpuDetails.LogicalProcessors,
+                MaxClockMhz = cached.CpuDetails.MaxClockMhz,
+            };
+
+            r.Memory = new MemoryDetails
+            {
+                TotalBytes = cached.Memory.TotalBytes,
+                FromModules = cached.Memory.FromModules,
+                Modules = cached.Memory.Modules.Select(m => new MemoryModule
+                {
+                    CapacityBytes = m.CapacityBytes,
+                    SpeedMhz = m.SpeedMhz,
+                    Type = m.Type,
+                    Slot = m.Slot,
+                    Manufacturer = m.Manufacturer,
+                    PartNumber = m.PartNumber,
+                }).ToList()
+            };
+
+            r.Gpus = cached.Gpus.Select(g => new GpuDetails
+            {
+                Name = g.Name,
+                Manufacturer = g.Manufacturer,
+                DedicatedVramBytes = g.DedicatedVramBytes,
+                DedicatedVramLabel = g.DedicatedVramLabel,
+                DriverVersion = g.DriverVersion,
+            }).ToList();
+
+            r.Display = new DisplayDetails
+            {
+                Resolution = cached.Display.Resolution,
+                RefreshRateHz = cached.Display.RefreshRateHz,
+                DisplayCount = cached.Display.DisplayCount,
+            };
+
+            r.Peripherals = new PeripheralDetails
+            {
+                MicrophoneName = cached.Peripherals.MicrophoneName,
+                SpeakerName = cached.Peripherals.SpeakerName,
+                WifiAdapter = cached.Peripherals.WifiAdapter,
+                BluetoothAdapter = cached.Peripherals.BluetoothAdapter,
+                EthernetAdapter = cached.Peripherals.EthernetAdapter,
+                FingerprintReader = cached.Peripherals.FingerprintReader,
+                TpmPresent = cached.Peripherals.TpmPresent,
+                TpmVersion = cached.Peripherals.TpmVersion,
+                SecureBootEnabled = cached.Peripherals.SecureBootEnabled,
+            };
+
+            r.Firmware = new FirmwareDetails
+            {
+                BiosVendor = cached.Firmware.BiosVendor,
+                BiosVersion = cached.Firmware.BiosVersion,
+                BiosReleaseDate = cached.Firmware.BiosReleaseDate,
+                SecureBoot = cached.Firmware.SecureBoot,
+                TpmReady = cached.Firmware.TpmReady,
+                TpmVersion = cached.Firmware.TpmVersion,
+            };
         }
     }
 
@@ -55,13 +295,23 @@ namespace BBTech.LaptopTool.Detect
         public static void Fill(DetectionResult r)
         {
             var s = r.System;
-            var cs = Wmi.Query("SELECT Manufacturer, Model, SystemFamily, SystemSKUNumber, TotalPhysicalMemory FROM Win32_ComputerSystem").FirstOrDefault()
-                     ?? Wmi.Query("SELECT * FROM Win32_ComputerSystem").FirstOrDefault();
-            var prod = Wmi.Query("SELECT Vendor, Name, Version, UUID FROM Win32_ComputerSystemProduct").FirstOrDefault();
-            var bios = Wmi.Query("SELECT SerialNumber, SMBIOSBIOSVersion FROM Win32_BIOS").FirstOrDefault();
-            var board = Wmi.Query("SELECT SerialNumber FROM Win32_BaseBoard").FirstOrDefault();
-            var enc = Wmi.Query("SELECT ChassisTypes FROM Win32_SystemEnclosure").FirstOrDefault();
-            var os = Wmi.Query("SELECT Caption, Version FROM Win32_OperatingSystem").FirstOrDefault();
+
+            // Execute all 6 independent system WMI queries concurrently
+            var tCs = Task.Run(() => Wmi.Query("SELECT Manufacturer, Model, SystemFamily, SystemSKUNumber, TotalPhysicalMemory FROM Win32_ComputerSystem", timeoutSeconds: 3).FirstOrDefault()
+                                     ?? Wmi.Query("SELECT * FROM Win32_ComputerSystem", timeoutSeconds: 3).FirstOrDefault());
+            var tProd = Task.Run(() => Wmi.Query("SELECT Vendor, Name, Version, UUID FROM Win32_ComputerSystemProduct", timeoutSeconds: 3).FirstOrDefault());
+            var tBios = Task.Run(() => Wmi.Query("SELECT SerialNumber, SMBIOSBIOSVersion, ReleaseDate FROM Win32_BIOS", timeoutSeconds: 3).FirstOrDefault());
+            var tBoard = Task.Run(() => Wmi.Query("SELECT SerialNumber FROM Win32_BaseBoard", timeoutSeconds: 3).FirstOrDefault());
+            var tEnc = Task.Run(() => Wmi.Query("SELECT ChassisTypes, SMBIOSAssetTag FROM Win32_SystemEnclosure", timeoutSeconds: 3).FirstOrDefault());
+            var tOs = Task.Run(() => Wmi.Query("SELECT Caption, Version FROM Win32_OperatingSystem", timeoutSeconds: 3).FirstOrDefault());
+
+            Task.WaitAll(tCs, tProd, tBios, tBoard, tEnc, tOs);
+            var cs = tCs.Result;
+            var prod = tProd.Result;
+            var bios = tBios.Result;
+            var board = tBoard.Result;
+            var enc = tEnc.Result;
+            var os = tOs.Result;
 
             if (cs != null)
             {
@@ -81,27 +331,33 @@ namespace BBTech.LaptopTool.Detect
                 string serial = Wmi.Str(bios, "SerialNumber");
                 s.SerialNumber = BrandCatalog.IsPlaceholder(serial) ? "" : serial;
                 s.BiosVersion = Wmi.Str(bios, "SMBIOSBIOSVersion");
+                s.BiosReleaseDate = Wmi.Str(bios, "ReleaseDate");
             }
             // Stable identifiers for physical-device identity (placeholders are discarded).
             if (prod != null) s.SystemUuid = BBTech.Core.Identity.DeviceIdentity.CleanUuid(Wmi.Str(prod, "UUID")) ?? "";
             if (board != null) s.BoardSerial = BBTech.Core.Identity.DeviceIdentity.CleanSerial(Wmi.Str(board, "SerialNumber")) ?? "";
-            if (enc != null && Wmi.Raw(enc, "ChassisTypes") is ushort[] types && types.Length > 0)
+            if (enc != null)
             {
-                int t = types[0];
-                s.ChassisType = ChassisName(t);
-                s.IsPortable = PortableChassis.Contains(t);
+                s.FirmwareAssetTag = Wmi.Str(enc, "SMBIOSAssetTag");
+                if (Wmi.Raw(enc, "ChassisTypes") is ushort[] types && types.Length > 0)
+                {
+                    int t = types[0];
+                    s.ChassisType = ChassisName(t);
+                    s.IsPortable = PortableChassis.Contains(t);
+                }
             }
             if (os != null) s.OperatingSystem = (Wmi.Str(os, "Caption") + " " + Wmi.Str(os, "Version")).Trim();
+            s.ComputerName = Environment.MachineName;
 
             var parsed = ModelParser.Parse(s.RawManufacturer, s.RawModel, s.SystemFamily, s.ProductVersion);
             r.Brand = parsed.Brand;
             r.Model = parsed.Model;
-            r.ModelNumber = parsed.ModelNumber;
+            r.ModelNumber = parsed.ModelNumber == DetectionResult.Unknown ? "" : (parsed.ModelNumber ?? "");
             s.ProductCode = parsed.ProductCode;
 
-            if (r.Brand == DetectionResult.Unknown) r.Warnings.Add("Laptop manufacturer could not be identified.");
-            if (r.Model == DetectionResult.Unknown) r.Warnings.Add("Laptop model name could not be identified from firmware.");
-            if (s.IsPortable == false) r.Warnings.Add("This computer reports a desktop chassis (" + s.ChassisType + ").");
+            if (r.Brand == DetectionResult.Unknown) r.AddWarning("Laptop manufacturer could not be identified.");
+            if (r.Model == DetectionResult.Unknown) r.AddWarning("Laptop model name could not be identified from firmware.");
+            if (s.IsPortable == false) r.AddWarning("This computer reports a desktop chassis (" + s.ChassisType + ").");
         }
 
         private static string ChassisName(int t)
@@ -122,7 +378,7 @@ namespace BBTech.LaptopTool.Detect
         public static void Fill(DetectionResult r)
         {
             var cpu = Wmi.Query("SELECT Name, NumberOfCores, NumberOfLogicalProcessors, MaxClockSpeed FROM Win32_Processor").FirstOrDefault();
-            if (cpu == null) { r.Warnings.Add("Processor information unavailable."); return; }
+            if (cpu == null) { r.AddWarning("Processor information unavailable."); return; }
 
             string name = Wmi.Str(cpu, "Name");
             var p = CpuParser.Parse(name);
@@ -135,7 +391,7 @@ namespace BBTech.LaptopTool.Detect
             r.CpuDetails.LogicalProcessors = Wmi.Int(cpu, "NumberOfLogicalProcessors");
             r.CpuDetails.MaxClockMhz = Wmi.Int(cpu, "MaxClockSpeed");
 
-            if (r.Cpu == DetectionResult.Unknown) r.Warnings.Add("Processor family not recognised (see details).");
+            if (r.Cpu == DetectionResult.Unknown) r.AddWarning("Processor family not recognised (see details).");
             AppLog.Info("CPU raw: " + name);
         }
     }
@@ -144,7 +400,7 @@ namespace BBTech.LaptopTool.Detect
     {
         public static void Fill(DetectionResult r)
         {
-            var modules = Wmi.Query("SELECT Capacity, Speed, ConfiguredClockSpeed, SMBIOSMemoryType, MemoryType, DeviceLocator, Manufacturer FROM Win32_PhysicalMemory");
+            var modules = Wmi.Query("SELECT Capacity, Speed, ConfiguredClockSpeed, SMBIOSMemoryType, MemoryType, DeviceLocator, Manufacturer, PartNumber FROM Win32_PhysicalMemory");
             if (modules.Count == 0) modules = Wmi.Query("SELECT * FROM Win32_PhysicalMemory");
 
             foreach (var m in modules)
@@ -159,9 +415,12 @@ namespace BBTech.LaptopTool.Detect
                 {
                     CapacityBytes = cap,
                     SpeedMhz = speed,
+                    RatedMts = Wmi.Int(m, "Speed"),
+                    ConfiguredMts = Wmi.Int(m, "ConfiguredClockSpeed"),
                     Type = MemoryTypeName(type),
                     Slot = Wmi.Str(m, "DeviceLocator"),
                     Manufacturer = Wmi.Str(m, "Manufacturer"),
+                    PartNumber = Wmi.Str(m, "PartNumber"),
                 });
             }
 
@@ -179,7 +438,7 @@ namespace BBTech.LaptopTool.Detect
             long visible = cs == null ? 0 : Wmi.Long(cs, "TotalPhysicalMemory");
             r.Memory.TotalBytes = visible;
             r.Ram = CapacityFormatter.FormatRamFromVisible(visible);
-            if (visible <= 0) r.Warnings.Add("Memory size could not be read.");
+            if (visible <= 0) r.AddWarning("Memory size could not be read.");
         }
 
         private static string MemoryTypeName(int t)
@@ -200,7 +459,7 @@ namespace BBTech.LaptopTool.Detect
 
         public static void Fill(DetectionResult r)
         {
-            var disks = Wmi.Query("SELECT FriendlyName, MediaType, BusType, Size, HealthStatus, SpindleSpeed, DeviceId FROM MSFT_PhysicalDisk", StorageNs);
+            var disks = Wmi.Query("SELECT FriendlyName, SerialNumber, MediaType, BusType, Size, HealthStatus, SpindleSpeed, DeviceId FROM MSFT_PhysicalDisk", StorageNs);
             foreach (var d in disks)
             {
                 int bus = Wmi.Int(d, "BusType");
@@ -210,10 +469,12 @@ namespace BBTech.LaptopTool.Detect
                 long size = Wmi.Long(d, "Size");
                 if (size <= 0) continue;
                 string model = Wmi.Str(d, "FriendlyName");
+                string serial = Wmi.Str(d, "SerialNumber");
 
                 r.StorageDevices.Add(new StorageDevice
                 {
                     Model = model,
+                    SerialNumber = serial,
                     CapacityBytes = size,
                     CapacityLabel = CapacityFormatter.FormatDrive(size),
                     BusType = BusName(bus),
@@ -226,32 +487,74 @@ namespace BBTech.LaptopTool.Detect
 
             if (r.StorageDevices.Count == 0) FillFromDiskDrive(r);
 
-            // Order: internal first, then by size.
-            r.StorageDevices = r.StorageDevices.OrderBy(d => d.IsExternal).ThenByDescending(d => d.CapacityBytes).ToList();
+            // Which disk Windows runs from (evidence from Windows itself, never "the first / largest drive").
+            var systemDisks = WindowsSystemDiskNumbers();
+            StorageOrdering.MarkSystemDisk(r.StorageDevices, systemDisks);
+            if (systemDisks.Count == 0) AppLog.Warn("Storage: Windows did not report which disk hosts the Windows partition; system disk not determined.");
+
+            // Order: the Windows system disk first, then other internal drives by size, then external drives.
+            r.StorageDevices = StorageOrdering.ForDisplay(r.StorageDevices);
             r.Storage = CapacityFormatter.StorageSummary(r.StorageDevices);
-            if (r.Storage == DetectionResult.Unknown) r.Warnings.Add("No internal storage drive was detected.");
-            foreach (var d in r.StorageDevices) AppLog.Info("Drive: " + d.DisplayValue + " bus=" + d.BusType + " external=" + d.IsExternal + " health=" + d.WindowsHealth);
+            if (r.Storage == DetectionResult.Unknown) r.AddWarning("No internal storage drive was detected.");
+            foreach (var d in r.StorageDevices) AppLog.Info("Drive: " + d.DisplayValue + " bus=" + d.BusType + " external=" + d.IsExternal + " system=" + (d.IsSystemDisk.HasValue ? d.IsSystemDisk.Value.ToString() : "not determined") + " health=" + d.WindowsHealth);
+        }
+
+        /// <summary>
+        /// Disk numbers Windows reports as hosting the Windows partition: MSFT_Disk.IsBoot (the disk with the
+        /// boot volume, i.e. the Windows directory), falling back to the disk behind the Windows drive letter
+        /// (Win32_LogicalDisk -> Win32_DiskPartition.DiskIndex). Empty when neither answers.
+        /// </summary>
+        private static HashSet<int> WindowsSystemDiskNumbers()
+        {
+            var numbers = new HashSet<int>();
+            foreach (var disk in Wmi.Query("SELECT Number, IsBoot FROM MSFT_Disk", StorageNs))
+            {
+                var isBoot = Wmi.Raw(disk, "IsBoot");
+                if (isBoot is bool b && b) numbers.Add(Wmi.Int(disk, "Number"));
+            }
+            if (numbers.Count > 0) return numbers;
+
+            try
+            {
+                string root = System.IO.Path.GetPathRoot(Environment.GetFolderPath(Environment.SpecialFolder.Windows)) ?? "";
+                string letter = root.TrimEnd('\\');
+                if (letter.Length == 2 && letter[1] == ':')
+                {
+                    string wql = "ASSOCIATORS OF {Win32_LogicalDisk.DeviceID='" + letter + "'} WHERE AssocClass=Win32_LogicalDiskToPartition";
+                    foreach (var part in Wmi.Query(wql))
+                    {
+                        if (Wmi.Raw(part, "DiskIndex") != null) numbers.Add(Wmi.Int(part, "DiskIndex"));
+                    }
+                }
+            }
+            catch (Exception ex) { AppLog.Warn("Storage: Windows drive to disk lookup failed", ex); }
+            return numbers;
         }
 
         private static void FillFromDiskDrive(DetectionResult r)
         {
-            foreach (var d in Wmi.Query("SELECT Model, Size, InterfaceType, MediaType, PNPDeviceID FROM Win32_DiskDrive"))
+            foreach (var d in Wmi.Query("SELECT Model, SerialNumber, Size, InterfaceType, MediaType, PNPDeviceID, DeviceID FROM Win32_DiskDrive"))
             {
                 long size = Wmi.Long(d, "Size");
                 if (size <= 0) continue;
                 string iface = Wmi.Str(d, "InterfaceType");
                 string pnp = Wmi.Str(d, "PNPDeviceID");
                 string model = Wmi.Str(d, "Model");
+                string serial = Wmi.Str(d, "SerialNumber");
+                string devId = Wmi.Str(d, "DeviceID");
                 bool usb = iface.Equals("USB", StringComparison.OrdinalIgnoreCase) || pnp.StartsWith("USBSTOR", StringComparison.OrdinalIgnoreCase);
                 bool nvme = pnp.IndexOf("NVME", StringComparison.OrdinalIgnoreCase) >= 0;
                 r.StorageDevices.Add(new StorageDevice
                 {
                     Model = model,
+                    SerialNumber = serial,
                     CapacityBytes = size,
                     CapacityLabel = CapacityFormatter.FormatDrive(size),
                     BusType = usb ? "USB" : nvme ? "NVMe" : iface,
-                    MediaType = nvme || model.IndexOf("SSD", StringComparison.OrdinalIgnoreCase) >= 0 ? "SSD" : "",
+                    // Win32_DiskDrive has no media-type evidence besides the NVMe bus and the model name.
+                    MediaType = DriveMediaType.Classify(0, nvme ? 17 : 0, 0, model),
                     IsExternal = usb || Wmi.Str(d, "MediaType").IndexOf("External", StringComparison.OrdinalIgnoreCase) >= 0,
+                    DeviceId = devId,
                 });
             }
         }
@@ -278,18 +581,13 @@ namespace BBTech.LaptopTool.Detect
             return true;
         }
 
-        public static string MediaTypeName(int mediaType, int bus, long spindle, string model)
-        {
-            if (mediaType == 4) return "SSD";
-            if (mediaType == 3) return "HDD";
-            if (mediaType == 5) return "SSD"; // storage-class memory
-            if (bus == 17) return "SSD";      // NVMe is always solid state
-            string m = model ?? "";
-            if (m.IndexOf("SSD", StringComparison.OrdinalIgnoreCase) >= 0 || m.IndexOf("NVMe", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                m.IndexOf("Solid State", StringComparison.OrdinalIgnoreCase) >= 0) return "SSD";
-            if (spindle > 0 && spindle < uint.MaxValue) return "HDD";
-            return ""; // not reliably known
-        }
+        /// <summary>
+        /// Evidence-based drive type; "" when not reliably known (never defaults to SSD). The decision lives in
+        /// BBTech.Core (DriveMediaType.Classify) so it is unit-tested; notably a reported spindle speed (HDD)
+        /// now wins over a model name that mentions SSD.
+        /// </summary>
+        public static string MediaTypeName(int mediaType, int bus, long spindle, string model) =>
+            DriveMediaType.Classify(mediaType, bus, spindle, model);
 
         private static string BusName(int bus)
         {
@@ -318,6 +616,14 @@ namespace BBTech.LaptopTool.Detect
         public static void Fill(DetectionResult r)
         {
             var power = PowerStatus.Read();
+            if (power.NoSystemBattery)
+            {
+                r.Battery = new BatteryDetails { Present = false };
+                r.BatteryHealth = DetectionResult.Unknown;
+                r.AddWarning("No battery detected (desktop PC, or battery removed/disconnected).");
+                return;
+            }
+
             BatteryDetails b = null;
             var notes = new List<string>();
 
@@ -336,15 +642,20 @@ namespace BBTech.LaptopTool.Detect
             {
                 r.Battery = b ?? new BatteryDetails();
                 r.BatteryHealth = DetectionResult.Unknown;
-                r.Warnings.Add(power.NoSystemBattery
-                    ? "No battery detected (desktop PC, or battery removed/disconnected)."
-                    : "Battery information is currently unavailable.");
+                r.AddWarning("Battery information is currently unavailable.");
                 return;
+            }
+
+            b.AcAdapterConnected = power.AcOnline;
+            b.ChargingStatus = power.Charging ? "Charging" : power.AcOnline == true ? "AC Connected" : "On Battery";
+            if (power.ChargePercent.HasValue && !b.ChargePercent.HasValue)
+            {
+                b.ChargePercent = power.ChargePercent.Value;
             }
 
             r.Battery = b;
             r.BatteryHealth = BatteryHealth.Format(b.HealthPercent);
-            if (b.HealthPercent == null) r.Warnings.Add("Battery found, but its health could not be determined.");
+            if (b.HealthPercent == null) r.AddWarning("Battery found, but its health could not be determined.");
         }
 
         private static BatteryDetails Merge(BatteryDetails primary, BatteryDetails fallback)
@@ -357,6 +668,143 @@ namespace BBTech.LaptopTool.Detect
             primary.HealthPercent = BatteryHealth.Compute(primary.DesignCapacityMWh, primary.FullChargeCapacityMWh) ?? fallback.HealthPercent;
             primary.Source += " + " + fallback.Source;
             return primary;
+        }
+    }
+
+    internal static class GpuProvider
+    {
+        public static void Fill(DetectionResult r)
+        {
+            var rows = Wmi.Query("SELECT Name, AdapterCompatibility, AdapterRAM, DriverVersion FROM Win32_VideoController");
+            foreach (var row in rows)
+            {
+                string name = Wmi.Str(row, "Name");
+                if (string.IsNullOrWhiteSpace(name)) continue;
+
+                long vram = Wmi.Long(row, "AdapterRAM");
+                string vramLabel = vram > 0 ? CapacityFormatter.FormatDrive(vram) : "";
+
+                r.Gpus.Add(new GpuDetails
+                {
+                    Name = name,
+                    Manufacturer = Wmi.Str(row, "AdapterCompatibility"),
+                    DedicatedVramBytes = vram > 0 ? (long?)vram : null,
+                    DedicatedVramLabel = vramLabel,
+                    DriverVersion = Wmi.Str(row, "DriverVersion"),
+                });
+            }
+        }
+    }
+
+    internal static class DisplayProvider
+    {
+        public static void Fill(DetectionResult r)
+        {
+            var vc = Wmi.Query("SELECT CurrentHorizontalResolution, CurrentVerticalResolution, CurrentRefreshRate FROM Win32_VideoController").FirstOrDefault();
+            if (vc != null)
+            {
+                int h = Wmi.Int(vc, "CurrentHorizontalResolution");
+                int v = Wmi.Int(vc, "CurrentVerticalResolution");
+                int rate = Wmi.Int(vc, "CurrentRefreshRate");
+
+                if (h > 0 && v > 0)
+                {
+                    r.Display.Resolution = h + " x " + v;
+                }
+                if (rate > 0)
+                {
+                    r.Display.RefreshRateHz = rate;
+                }
+            }
+
+            var desktopMonitors = Wmi.Query("SELECT MonitorType, ScreenHeight, ScreenWidth FROM Win32_DesktopMonitor");
+            if (desktopMonitors.Count > 0)
+            {
+                r.Display.DisplayCount = Math.Max(1, desktopMonitors.Count);
+            }
+        }
+    }
+
+    internal static class PeripheralProvider
+    {
+        public static void Fill(DetectionResult r)
+        {
+            var tAudio = Task.Run(() =>
+            {
+                try
+                {
+                    var audio = Wmi.Query("SELECT Name, Manufacturer FROM Win32_SoundDevice", timeoutSeconds: 2).FirstOrDefault();
+                    if (audio != null)
+                    {
+                        r.Peripherals.SpeakerName = Wmi.Str(audio, "Name");
+                    }
+                }
+                catch { }
+            });
+
+            var tNet = Task.Run(() =>
+            {
+                try
+                {
+                    var netAdapters = Wmi.Query("SELECT Name, AdapterType, NetConnectionID, PhysicalAdapter FROM Win32_NetworkAdapter", timeoutSeconds: 3);
+                    foreach (var net in netAdapters)
+                    {
+                        string name = Wmi.Str(net, "Name");
+                        string conn = Wmi.Str(net, "NetConnectionID");
+                        if (conn.IndexOf("Wi-Fi", StringComparison.OrdinalIgnoreCase) >= 0 || name.IndexOf("Wireless", StringComparison.OrdinalIgnoreCase) >= 0 || name.IndexOf("Wi-Fi", StringComparison.OrdinalIgnoreCase) >= 0 || name.IndexOf("802.11", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            if (string.IsNullOrEmpty(r.Peripherals.WifiAdapter)) r.Peripherals.WifiAdapter = name;
+                        }
+                        else if (conn.IndexOf("Bluetooth", StringComparison.OrdinalIgnoreCase) >= 0 || name.IndexOf("Bluetooth", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            if (string.IsNullOrEmpty(r.Peripherals.BluetoothAdapter)) r.Peripherals.BluetoothAdapter = name;
+                        }
+                        else if (conn.IndexOf("Ethernet", StringComparison.OrdinalIgnoreCase) >= 0 || name.IndexOf("Ethernet", StringComparison.OrdinalIgnoreCase) >= 0 || name.IndexOf("Gigabit", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            if (string.IsNullOrEmpty(r.Peripherals.EthernetAdapter)) r.Peripherals.EthernetAdapter = name;
+                        }
+                    }
+                }
+                catch { }
+            });
+
+            var tPnp = Task.Run(() =>
+            {
+                try
+                {
+                    var pnp = Wmi.Query("SELECT Name, Description FROM Win32_PnPEntity WHERE Service = 'WbioSrvc' OR Description LIKE '%Fingerprint%' OR Description LIKE '%Biometric%'", timeoutSeconds: 2);
+                    if (pnp.Count > 0)
+                    {
+                        r.Peripherals.FingerprintReader = Wmi.Str(pnp[0], "Name");
+                    }
+                }
+                catch { }
+            });
+
+            Task.WaitAll(tAudio, tNet, tPnp);
+        }
+    }
+
+    internal static class FirmwareProvider
+    {
+        public static void Fill(DetectionResult r)
+        {
+            try
+            {
+                // root\CIMV2\Security\MicrosoftTpm is restricted to Windows Administrators.
+                // Standard user tokens trigger a 5+ second DCOM RPC authentication retry that always returns Access Denied.
+                if (!ElevationHelper.IsAdministrator) return;
+
+                var tpm = Wmi.Query("SELECT IsActivated_InitialValue, IsEnabled_InitialValue, SpecVersion FROM Win32_Tpm", @"root\CIMV2\Security\MicrosoftTpm", timeoutSeconds: 2).FirstOrDefault();
+                if (tpm != null)
+                {
+                    r.Firmware.TpmReady = true;
+                    r.Firmware.TpmVersion = Wmi.Str(tpm, "SpecVersion");
+                    r.Peripherals.TpmPresent = true;
+                    r.Peripherals.TpmVersion = r.Firmware.TpmVersion;
+                }
+            }
+            catch { }
         }
     }
 }

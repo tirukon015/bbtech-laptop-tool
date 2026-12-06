@@ -29,7 +29,7 @@ namespace BBTech.LaptopTool.UI.Tests
                     Children =
                     {
                         Card("Full-screen pattern test",
-                            T("Patterns: red, green, blue, white, black, grey, gradient, colour bars and grid.", 14),
+                            T("Patterns: white, black, grey and grid. Colours are checked in the Screen Colour test.", 14),
                             new Border { Height = 12 },
                             Row(B("Start display test", (s, e) => StartPatterns(), "PrimaryButton")),
                             _status),
@@ -37,7 +37,6 @@ namespace BBTech.LaptopTool.UI.Tests
                         Card("Confirm what you saw",
                             Check("No dead or stuck pixels"),
                             Check("No lines, bands or cracks"),
-                            Check("Colours look correct"),
                             Check("Backlight even, no flicker or bleeding")),
                     }
                 }
@@ -46,7 +45,7 @@ namespace BBTech.LaptopTool.UI.Tests
 
         private void StartPatterns()
         {
-            var w = new DisplayPatternWindow { Owner = Window.GetWindow(this) };
+            var w = new DisplayPatternWindow(DisplayPatternWindow.DefectPatterns()) { Owner = Window.GetWindow(this) };
             w.ShowDialog();
             _patternsViewed = Math.Max(_patternsViewed, w.ViewedCount);
             _patternCount = w.PatternCount;
@@ -57,7 +56,7 @@ namespace BBTech.LaptopTool.UI.Tests
 
         public override string Notes => Join("Patterns viewed " + _patternsViewed + "/" + _patternCount, ChecklistNotes());
 
-        private static class Forms
+        internal static class Forms
         {
             public static int MonitorCount()
             {
@@ -65,6 +64,56 @@ namespace BBTech.LaptopTool.UI.Tests
             }
             [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
         }
+    }
+
+    /// <summary>Screen Colour: full-screen solid colours, colour bars and a gradient to check colour reproduction and banding.</summary>
+    public sealed class ScreenColourTestPanel : TestPanelBase
+    {
+        private readonly TextBlock _status;
+        private int _viewed;
+        private int _count;
+
+        public override string Instructions =>
+            "Start the full-screen colour test. Each colour must look pure and even across the whole screen, with no tint, " +
+            "patches or banding in the gradient. Click or press Space / → for the next colour, ← for the previous one, Esc to stop.";
+
+        public ScreenColourTestPanel()
+        {
+            _status = T("Not started yet.", 14, false, "TextMuted");
+            Content = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Content = new StackPanel
+                {
+                    Children =
+                    {
+                        Card("Full-screen colour test",
+                            T("Colours: red, green, blue, cyan, magenta, yellow, colour bars and a black-to-white gradient.", 14),
+                            new Border { Height = 12 },
+                            Row(B("Start colour test", (s, e) => Start(), "PrimaryButton")),
+                            _status),
+                        Card("Confirm what you saw",
+                            Check("Red, green and blue look pure, with no tint"),
+                            Check("Each colour is even across the screen (no patches or yellowing)"),
+                            Check("The gradient is smooth, without visible bands"),
+                            Check("No colour shift at the edges or corners")),
+                    }
+                }
+            };
+        }
+
+        private void Start()
+        {
+            var w = new DisplayPatternWindow(DisplayPatternWindow.ColourPatterns()) { Owner = Window.GetWindow(this) };
+            w.ShowDialog();
+            _viewed = Math.Max(_viewed, w.ViewedCount);
+            _count = w.PatternCount;
+            _status.Text = "Viewed " + _viewed + " of " + _count + " colours.";
+            Host?.SetSuggestion(_viewed >= _count ? "All colours shown. Confirm the checklist, then choose PASS or FAIL."
+                                                  : "Not all colours were shown.", _viewed >= _count ? SuggestionKind.Info : SuggestionKind.Bad);
+        }
+
+        public override string Notes => Join("Colours viewed " + _viewed + "/" + _count, ChecklistNotes());
     }
 
     /// <summary>Borderless full-screen window that cycles through test patterns.</summary>
@@ -78,8 +127,31 @@ namespace BBTech.LaptopTool.UI.Tests
         public int ViewedCount { get; private set; }
         public int PatternCount => _patterns.Length;
 
-        public DisplayPatternWindow()
+        /// <summary>Patterns for physical defects: dead or stuck pixels, lines, backlight.</summary>
+        public static Tuple<string, Brush>[] DefectPatterns() => new[]
         {
+            Tuple.Create("White", (Brush)Brushes.White),
+            Tuple.Create("Black", (Brush)Brushes.Black),
+            Tuple.Create("Grey 50%", (Brush)new SolidColorBrush(Color.FromRgb(128, 128, 128))),
+            Tuple.Create("Grid", GridBrush()),
+        };
+
+        /// <summary>Patterns for colour reproduction and banding.</summary>
+        public static Tuple<string, Brush>[] ColourPatterns() => new[]
+        {
+            Tuple.Create("Red", (Brush)Brushes.Red),
+            Tuple.Create("Green", (Brush)new SolidColorBrush(Color.FromRgb(0, 255, 0))),
+            Tuple.Create("Blue", (Brush)Brushes.Blue),
+            Tuple.Create("Cyan", (Brush)Brushes.Cyan),
+            Tuple.Create("Magenta", (Brush)Brushes.Magenta),
+            Tuple.Create("Yellow", (Brush)Brushes.Yellow),
+            Tuple.Create("Colour bars", ColourBars()),
+            Tuple.Create("Gradient", (Brush)new LinearGradientBrush(Colors.Black, Colors.White, 0)),
+        };
+
+        public DisplayPatternWindow(Tuple<string, Brush>[] patterns)
+        {
+            if (patterns == null || patterns.Length == 0) throw new ArgumentException("At least one pattern is needed.", nameof(patterns));
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.NoResize;
             WindowState = WindowState.Maximized;
@@ -88,18 +160,7 @@ namespace BBTech.LaptopTool.UI.Tests
             Background = Brushes.Black;
             Cursor = Cursors.None;
 
-            _patterns = new[]
-            {
-                Tuple.Create("Red", (Brush)Brushes.Red),
-                Tuple.Create("Green", (Brush)new SolidColorBrush(Color.FromRgb(0, 255, 0))),
-                Tuple.Create("Blue", (Brush)Brushes.Blue),
-                Tuple.Create("White", (Brush)Brushes.White),
-                Tuple.Create("Black", (Brush)Brushes.Black),
-                Tuple.Create("Grey 50%", (Brush)new SolidColorBrush(Color.FromRgb(128, 128, 128))),
-                Tuple.Create("Gradient", (Brush)new LinearGradientBrush(Colors.Black, Colors.White, 0)),
-                Tuple.Create("Colour bars", ColourBars()),
-                Tuple.Create("Grid", GridBrush()),
-            };
+            _patterns = patterns;
 
             _hint.Foreground = Brushes.White;
             _hint.Background = new SolidColorBrush(Color.FromArgb(170, 0, 0, 0));

@@ -2,9 +2,353 @@
 
 All notable changes to BBTech Laptop Tool. Dates are in YYYY-MM-DD format.
 
-## [1.0.0] — Unreleased (in development)
+## [2.2.0] — 2026-12-06 — Automatic employee IDs, shared USBs, automatic sync, reorganised Hub
 
-Version 1.0.0 is planned for 2026-10-09 and is **not yet released or tagged**. Daily details: [DAY-01](docs/development/DAY-01.md) (2026-10-04), [DAY-02](docs/development/DAY-02.md) (2026-10-05).
+Desktop and Hub. Requires Hub 2.2.0 for the generated employee IDs; desktop 2.1.1 keeps working with Hub 2.2.0.
+
+### Employees (Hub, database)
+- The Hub **generates employee IDs** `BBE-0001`, `BBE-0002`, … from a database sequence (migration 014): no ID is
+  typed, simultaneous registrations never share an ID, an ID already used by hand is skipped, and uniqueness stays
+  enforced by the database. The confirmation shows the new ID. Existing employees keep their IDs; the internal
+  reference never changes and the ID is read-only when editing. The registration form has name, role, status and
+  departments only.
+
+### USBs (Hub)
+- A USB is a **shared operational device**: "Assigned to" is gone from registration (the API ignores it), and the
+  home department is an optional choice from the Hub's departments. Assignments recorded earlier are kept and shown
+  as historical. Nothing ever restricted a USB to an employee; each inspection records who performed it.
+- **"Last sync" was wrong**: it changed only when an inspection was uploaded, so a USB that synced without new
+  inspections showed "never". Every successful sync now sets it; migration 014 fills it from the sync log.
+
+### Synchronisation (desktop)
+- Every automatic pass (start-up, after each saved inspection, network return, every 15 minutes) now also checks the
+  update metadata, so a newer approved version is shown as **Update x.y.z available** within 15 minutes (it was an
+  hourly check). Installing stays separate, SHA-256-verified and refused during an inspection.
+- The status bar says **Synced HH:mm** or **Offline / Hub not reachable: using the saved configuration**.
+- Finish inspection explains an empty employee list (no employees in the Hub yet, or nobody matches the search).
+
+### Hub pages
+- Grouped navigation (Monitor · People & devices · Configuration · Data & system) that wraps instead of running off
+  the screen, with the current page highlighted and a **Menu** button on narrow windows (CSS only; no scripts).
+- Every table scrolls inside its own box; the page never scrolls sideways.
+- Breadcrumb and a short description on every page; consistent buttons, status badges, notices and empty states;
+  required fields marked, optional ones labelled; inline validation styling. Light and Dark checked for contrast.
+
+### Tests
+- Server: RegistrationAndLayoutTests (14) and AutomaticSyncTests (11).
+
+## [2.1.2] — 2026-12-06 — Hub: the site root opens the Hub
+
+Hub-only fix. The desktop application is unchanged: **desktop 2.1.1 remains the current EXE**.
+
+### Fixed (Hub)
+- `https://inspection.neksdev.tech/` returned HTTP 404 because the application mapped no route for `/`. It now
+  redirects to `/dashboard`, which shows the overview when signed in or redirects to the sign-in page.
+  Authentication, Host validation, HTTPS and API security are unchanged. Test: `SiteRoot_OpensTheHub_ThroughSignIn`.
+
+## [2.1.1] — 2026-12-06 — Security and data-model review fixes, verified backups, one architecture document
+
+Supersedes 2.1.0. Desktop 1.8.0 and 2.0.0 remain unusable for activation; use 2.1.1.
+
+### Security (Hub)
+- A suspended, lost, retired or identity-held USB, or one on an unapproved computer, is now also refused on the
+  older `/v1` API (it could get around the `/v2` checks).
+- Wi-Fi passwords are sent only to registered USBs and admin keys.
+- Adding events to, or re-queuing ITMS for, an inspection requires being the USB that made it.
+- A value reported by the USB (app version) is HTML-encoded on the USB page.
+- HSTS is sent behind the Cloudflare Tunnel; the theme cookie is Secure there.
+- Administrator passwords: PBKDF2 600,000 iterations; older hashes upgrade at the next sign-in.
+- `restore.sh` validates the database name and refuses to overwrite while the Hub runs; real env files are ignored
+  by git. The repo's nginx site config allows only the local tunnel (not yet applied on the server).
+
+### Fixed
+- Allowed skips were recorded as INCOMPLETE when a department's display name differed from its code (test settings
+  were looked up by name). Checklist results now carry the department code, and the configuration version sealed
+  is the one the employee saw.
+- One refused record (for example made on another USB) no longer blocks the whole USB from syncing.
+- Uploads back off after failures (1, 2, 4 … 30 minutes; daily for refusals) instead of being re-sent every pass.
+- A finished inspection that could not be written to the USB can be written again (same inspection id); the screen
+  said "save again" but that was impossible.
+- Departments disabled in the Hub leave the start screen after the next sync, and work cannot be finished under them.
+- Updates and undo are refused while an inspection screen is open.
+- Removed the legacy Home screen: *Start* on the activation screen could open it, a path around activation.
+- USB & Sync tabs follow the Light/Dark palette.
+
+### Added
+- Migration 013 (additive): inspections store the department code, test-definition SHA-256, mismatch reason and
+  configuration version as columns (backfilled from the sealed records).
+- Overview totals for departmental checklists, General Testing and Departmental Work.
+- Tests: activation failure modes and a source rule that keeps the 2.0 activation defect from returning; security
+  review regressions; upload backoff; refusal isolation; department-code lookup; new columns.
+
+### Operations
+- The nightly Hub backup had never run (root-owned log file, so cron could not write it); fixed on the server and
+  verified. A production backup was restored into a scratch database and matched the live database in all 43 tables.
+
+### Documentation
+- `docs/ARCHITECTURE.md` rewritten as the single authoritative description; `docs/README.md` index;
+  `REQUIREMENTS_MATRIX.md`, `DISASTER_RECOVERY.md`; SECURITY, INSTALLATION and TROUBLESHOOTING rewritten; older
+  documents marked historical or as subsystem references.
+
+## [2.1.0] — 2026-12-06 — Activation fix, Hub operations views, UI verification
+
+### Fixed
+- **Critical: activation from the desktop failed** with "The calling thread cannot access this object because a
+  different thread owns it" (since 1.8.0): the code and address were read from the text boxes on a worker thread, so
+  the Hub was never contacted. Found by activating the real EXE against a local test Hub; failures are now logged.
+- The hardware/software/QC lifecycle panel could be drawn twice (re-entrant refresh).
+- RAM: the screen no longer invents a "DDR" type or calls memory "Healthy" from capacity alone; rated and operating
+  speeds are shown separately with their source and time ("Unknown (not reported)" when Windows gives nothing).
+- Scrollbars follow the theme (they stayed light grey in Dark mode); a live theme switch is logged.
+- Accessibility: sidebar buttons, employee rows in *Who performed this inspection?* and checklist comment boxes have
+  names for screen readers; comment boxes show whether a comment is required, required on fail or optional.
+- USB & Sync shows the last backup in local time, and "Remote settings" / "Test configuration" versions clearly.
+
+### Added (Hub)
+- **Needs attention** on the Overview: backups waiting over a day, refused uploads (7 days), identity holds, low USB
+  storage, computers waiting for approval — all from stored records.
+- Refused uploads are recorded per USB (`UPLOAD_REJECTED`, error code only).
+- **System health** page: Hub version, uptime, database and migrations, last server backup and its checksum, key
+  directory, active USBs, refused uploads (24 h), ITMS relay state, HTTPS. No secret values.
+- **Restore an earlier checklist/test-configuration version** (published as a new version; history kept; audited).
+
+### Security
+- Technician-code redemption is limited to 5 wrong codes per USB per 15 minutes (HTTP 429 after that).
+
+## [2.0.0] — 2026-12-06 — Website-centric administration, portable USBs, General Testing and Departmental Work
+
+### Changed
+- **The bbtech Inspection Hub is the only administration system.** The desktop Settings window, the USB admin PIN,
+  local employee/department/Wi-Fi management and manual Hub address/API key entry were removed. Activation needs
+  only the one-time code (a test Hub address is under *Advanced*).
+- **Portable USBs:** a registered USB works on any compatible computer; every computer is recorded in Hub →
+  Activations and can be revoked. Binding USBs to approved computers is an optional policy
+  (`activation.require_computer_approval`, now off by default; migration 012 switches an existing `true` off).
+  Offline use on another computer is allowed unless binding is on; a copied stick still never inherits authorization.
+- **Start screen:** two categories, **General Testing** (Hardware Inspection, Software/QC Inspection; open to
+  everyone, no department mismatch) and **Departmental Work** (one card per Hub department). Four cards per row,
+  rounded icon tiles, a blue outline on the selected card. Every employee may do any work; the department is context.
+- **Finish Inspection:** the mismatch message is the owner's wording; General Testing records the performer without
+  a department check; records carry `work_category` and the employee's permanent reference (`employee_ref`).
+- **Themes:** Light = white, Dark = black with BBTECH navy/blue accents, on desktop and Hub; the desktop applies a
+  change immediately. Primary buttons are brand blue; inputs follow the theme.
+- The desktop menu is hidden by default (≡ shows it) and lists only the chosen work's screens.
+- Employee ID can be edited in the Hub (`users.employee_number`); history follows the permanent reference.
+
+### Added
+- **Departmental checklists** (workflow CHECKLIST): tasks with instructions, expected result, mandatory/optional,
+  Not applicable, evidence rules and order, published from Hub → Departments → Checklist; a checklist runner on the
+  desktop seals inspections in mode `CHECKLIST`.
+- **Hub pages:** General Testing configuration, department checklist editor, Inspection history (filters),
+  employee history, Server backups, Wi-Fi networks, USB storage, technician codes on the USB page, Light/Dark/System
+  theme, settings explanations; analytics split General vs Departmental and by the performer's registered department;
+  the inspection page shows work category, performer, performer's department and the acknowledgement.
+- **Technician codes** (Hub → USB → Create technician code): one use, that USB only, 30 minutes; unlocks protected
+  desktop operations (format preparation, recovery, update install/undo, local audit log, record deletion) for 15 minutes.
+- **Hub-managed Wi-Fi:** encrypted at rest (ASP.NET Core Data Protection, `Hub:KeyDirectory`), delivered with a
+  SHA-256, stored on the USB only in its encrypted settings.
+- An installed copy of the EXE uses a plugged-in enrolled BBTECH USB's data folder.
+- API: `POST /v2/usb/admin-authorization`, `GET /v2/wifi-networks`, `POST /v2/admin/usb/{id}/technician-code`,
+  `POST /v2/admin/departments/{code}/tasks`, `POST /v2/admin/wifi-networks`; heartbeat adds
+  `computer_approval_required` and `wifi_sha256`.
+- Migration 012 (`portability_and_work`): CHECKLIST workflow and mode, `inspections.work_category` and
+  `operator_employee_ref`, `users.employee_number`, technician code purpose, `wifi_networks`.
+- Tests: end-to-end acceptance scenario (enroll once, Laptop A offline/online, Laptop B without duplicates, employee
+  edit, new task, Wi-Fi, technician code, revocation), Hub page/navigation/theme tests, Core tests for checklists,
+  work categories, Wi-Fi and portability.
+
+### Removed
+- `SettingsWindow` (admin PIN gate, local Departments & employees, Audit Logs, Wi-Fi, Security, ITMS, Hub server pages).
+
+## [1.8.0] — 2026-12-05 — Hub-only registration, activation, attribution at Finish
+
+### Changed
+- **Start asks only for the department** ("Choose your department"). No employee name, ID, PIN, password or
+  registration at start; the session is the department with its workflow's permissions only.
+- **Finish Inspection asks "Who performed this inspection?"** from the employee list the administrator registered
+  in the bbtech Inspection Hub. A department mismatch offers Go Back / Proceed Anyway; proceeding is stored as an
+  acknowledged override. After saving, the app returns to department selection.
+- Records store the inspection department (id and name), the performer (id and name), the performer's registered
+  departments, the mismatch flag, the override and the attribution time (`identity_assurance = selected_at_finish`);
+  older records are unchanged. The Hub keeps department and operator analytics separate.
+- Employees and departments can no longer be created on the desktop; Settings shows the Hub's list read-only.
+  The operator selection screen and the unused test view were removed.
+
+### Added
+- Administrator-controlled activation: activation screen with a one-time code; every Hub call requires a computer
+  activated for that USB (approval in Hub → Activations, revocation, optional computer limit); offline allowance
+  per administrator policy for the confirmed computer and stick only; minimum app version.
+- Layered identity: hashed computer id (SMBIOS UUID, board serial, MachineGuid); USB evidence (manufacturer,
+  product, hardware and volume serials); a credential used from a different stick is held until an administrator
+  accepts it, so copying the app to another stick does not carry its authorization.
+- Hub: Departments page (workflow per department), Employees edit / disable / department checkboxes, Activations
+  page, per-USB computers, hardware evidence, identity hold and admin PIN reset codes; migration 011.
+- Status bar: Activated, USB recognized, Internet, Hub connected, Config up to date, Backup pending / completed,
+  Update available, USB authorization problem.
+- Automatic sync when the network returns; employee list delivered with a hash and refused if it does not match.
+- Backup states: Pending, Uploading, Backup confirmed, Retry required, Integrity failure, Server rejected.
+- Admin PIN: lockout escalates (1 min, 5 min, 30 min, 2 h) and survives restarts; first PIN only during activation;
+  reset with a one-time Hub code; PIN events reported to the Hub; formatting preparation needs the PIN.
+
+### Tests
+- Server: `ActivationAndDirectoryTests` (8). Client: `DepartmentWorkflowAndActivationTests` (15).
+
+## [1.6.0] — 2026-11-25 — ITMS traceability gap audit
+
+### Fixed
+- NVMe raw health log was never read: the request used the wrong buffer layout (offset 12 instead of 8) **and** the
+  wrong protocol type (1 = SCSI instead of 3 = NVMe). Verified on a real ThinkPad: all 17 health-log values are read,
+  even as a standard user. An unavailable log states why (ADMIN_REQUIRED only for access denied,
+  NOT_SUPPORTED_BY_DRIVER otherwise).
+- The Storage test can no longer be passed by hand while SSD health is unmeasured or a measured internal drive is
+  CRITICAL/FAILED.
+- Every UNKNOWN value carries a reason (NOT_REPORTED, NO_UNIQUE_ID, NOT_CONNECTED, ...); raw drive values carry units.
+- SATA SMART stored "0 reallocated sectors" when the drive did not report the attribute. Only reported attributes are
+  stored now, each raw, plus pending/uncorrectable sectors, power cycles and LBAs read/written.
+- Microsoft 365 (subscription) Office was shown as "Not Activated": now UNKNOWN with the reason; no false FAIL recorded.
+- CPU "max clock" was the base clock: now `base_clock_mhz`; turbo maximum UNKNOWN (not exposed).
+- Snapshot evidence is now covered by the USB integrity tag and the server content hash.
+- An inactive built-in panel (docked, lid closed) is UNKNOWN with a reason and never counts as a hardware change.
+- Windows' virtual storage controllers are no longer listed as laptop drivers.
+
+### Added
+- Every inventory value carries unit, source, confidence (DETECTED / MEASURED / CALCULATED / VERIFIED / MANUAL /
+  UNKNOWN), the formula for calculated values and the reason for unknown ones (ADMIN_REQUIRED, NOT_EXPOSED_BY_HARDWARE,
+  NOT_PRESENT, ...).
+- `StorageHealthRules`: the only place the SSD health word is decided, from raw values with documented thresholds;
+  derived remaining life kept separate from the drive's own percentage used.
+- CPU family/model/stepping, battery health with two decimals and its formula, display connection type,
+  audio playback vs recording, USB controllers (separate from physical port tests), network PHYSICAL / EXTERNAL / VIRTUAL,
+  chipset drivers, TPM details UNKNOWN with ADMIN_REQUIRED.
+- Snapshots at Hardware handover, Software handover, QC start, QC decision and the final check (all kept).
+- Hardware changes as component / old / new / reason; a change after QC PASS cancels the PASS until QC verifies again.
+- READY FOR DELIVERY requires a hardware re-check after QC PASS.
+- ITMS payload `bbtech_traceability` v2 with the requested section tree, snapshot history and QC-PASS-vs-current
+  hardware comparison; `traceability_sha256` sent and checked against the ITMS receipt (VERIFIED / UNCONFIRMED /
+  MISMATCH, mismatch = not delivered).
+- ITMS contract 1.1 §3.4 (ITMS stores the record and returns its own SHA-256), with an integration test over real HTTP.
+- Real-hardware harnesses (`RealHardwarePipelineTests`, server `RealLaptopSnapshot_…`).
+- `docs/TRACEABILITY-GAP-REPORT.md` with real-hardware vs unit-test verification.
+
+## [1.5.0] — 2026-11-25 — Laptop lifecycle, QC traceability and complete device data
+
+### Added
+- **Laptop lifecycle** (one engine for the tool and the server, `LaptopLifecycle`): RECEIVED → Hardware
+  (fail → repair → retest) → READY_FOR_SOFTWARE → Software → READY_FOR_QC → QC → READY_FOR_ECOMMERCE →
+  final delivery check → READY_FOR_DELIVERY / HOLD. QC can return a laptop to Hardware or Software (rework loop);
+  the status is always recomputed from the full, never-overwritten history.
+- **Stage order enforced** in the service layer and on the server: Software needs the Hardware handover, QC needs
+  both, handovers need the stage complete, QC PASS needs everything, the delivery check needs QC PASS.
+- **Screens:** stage strip on every department screen (who, when, returned-by-QC reason), "Send to Software" /
+  "Send to QC", Windows installation card (start / verify from Windows' own install date), QC screen answers
+  READY / NOT READY first and lists items that were repaired earlier, QC FAIL returns the laptop to the right
+  department, final delivery check card (with ITMS order reference), laptop **History** timeline.
+- **Repairs** are recorded between a FAIL and its retest, so a laptop never looks "always perfect".
+- **QC checklist** extended (mouse, microphone, Bluetooth, storage, Windows, software, activation, accessories,
+  overall) and the **delivery checklist**, both configuration (server test definitions).
+- **Technical evidence:** `TechnicalInventory` with source and confidence for every value: identity, BIOS, chassis,
+  baseboard, CPU, each RAM module (part/serial/type/rated + configured speed), each drive with the **raw NVMe health
+  log / ATA SMART values**, battery capacities (health = full ÷ design), GPU, EDID display, network adapters, audio,
+  camera, Bluetooth, TPM, boot mode, Secure Boot, Windows, Office. Missing values are UNKNOWN, never invented.
+  Stored as history; a replaced part creates a "Hardware changed" event. **Details** window for QC.
+- **ITMS payload** carries `bbtech_traceability`: identity, lifecycle, inventory with raw values, every result with
+  operator and time, repairs, hardware changes, QC and delivery decisions.
+- **History survives a Windows reinstall:** stable device id from the hardware identity, encrypted per-laptop copy
+  on the USB, restore from the USB or the server.
+- **Server:** migration 004 (lifecycle status per device, `lifecycle_events` with from/to/who/why, `device_snapshots`
+  as JSONB), server-side lifecycle rules, `/devices/{id}/history | timeline | snapshot`, readiness from the lifecycle,
+  management report `/admin/reports/lifecycle`.
+- Audit actions: HARDWARE_TEST/FAIL/RETEST/PASS/REPAIR/HANDOVER, SOFTWARE_STARTED, WINDOWS_INSTALLED,
+  ACTIVATION_CHECK, SOFTWARE_PASS, QC_ITEM_CHECKED, QC_FAIL, QC_REWORK, QC_PASS, FINAL_QC_*, DEVICE_SNAPSHOT,
+  HARDWARE_CHANGED.
+
+### Fixed
+- Windows activation was looked up with a wrong licensing application id, so "activated" could never be confirmed
+  from the Microsoft licensing service.
+- Driver check counted switched-off paired Bluetooth accessories as laptop driver problems.
+- USB docks (DisplayLink) were reported as the laptop's GPU / network adapter.
+- Virtualization showed "not supported" while a hypervisor (WSL2/Docker) was running.
+
+## [1.4.0] — 2026-11-25 — Central server, managed software, configurable QC rules
+
+### Added
+- **BBTech server** (`server/`): ASP.NET Core 8 API + PostgreSQL schema (users, departments, roles, permissions,
+  workstations, devices, test results, QC decisions, audit logs, sync batches/records, software packages,
+  installers, laptop models, test definitions, configuration). Append-only guards in the database (audit, QC
+  decisions, immutable results). Per-workstation API keys (hash only), admin endpoints need an admin key and an
+  admin user from the database. Docker Compose, Dockerfile, migrations, bootstrap commands, 23 tests.
+- **Server authority:** every uploaded record is re-authorized with server data; a QC PASS is accepted only when the
+  server's own latest results satisfy every required test. Rejected records stay on the USB with the reason.
+- **Master configuration** from the server (operators, test definitions, approved packages, laptop models), cached
+  encrypted on the USB for offline use; server operators replace the USB list (sessions of removed users end).
+- **Hardware:** Mouse and Headphone cards. **Software:** Drivers (problem devices, missing graphics driver: no Device
+  Manager needed), Audio, Microphone and Camera checks (reusing the existing panels).
+- **Configurable QC rules:** required/optional tests per department; SKIPPED counts only where skipping is allowed
+  (e.g. no headphone jack); Windows activation required, Office activation optional by default.
+- **Managed installation:** approved packages only (online bootstrapper or offline package), fixed validated
+  arguments, HTTPS download, SHA-256 and/or exact Authenticode publisher, elevation only when required, exit code +
+  post-install detection, recorded as a Software result and audited.
+- **ITMS:** every send path requires QC PASS; when the server is reachable the tool syncs first and requires the
+  server to report the laptop READY.
+- Settings → **BBTech Server** tab (address, key, test connection, refresh configuration, sync now, queue status).
+- Audit events: SESSION_STARTED, TEST_EXECUTED, TEST_RESULT_RECORDED, QC_STARTED, QC_RESULT_RECORDED,
+  QC_DECISION_CREATED, SOFTWARE_INSTALLED, USER_CHANGED, ITMS_SUBMISSION (plus the existing ones).
+
+### Fixed
+- Authenticode publisher check matched substrings ("Microsoft Corporation Fake Ltd"); now exact O= and CN=.
+- `RetryAsync` / `SendAsync` could send to ITMS without QC PASS.
+- Activation: a run longer than 60 s was reported as an error; the license status afterwards decides the result.
+
+## [1.3.0] — 2026-11-25 — Department workflow, QC gate and production hardening
+
+### Added
+- **Operator profiles:** operators pick their name once, and the choice is kept for 1 hour on this workstation. Operators with
+  several departments choose from their own departments only. Administrator profiles require the admin PIN.
+- **Hardware, Software and QC dashboards** with per-test history (each run is a new record; the latest counts).
+- **QC is the final gate:** QC sees the latest Hardware and Software results for the laptop: who ran each test, when, and what is
+  missing or failed. QC PASS is only possible when every required Hardware, Software and QC checklist item
+  passed. QC FAIL can always be recorded. The decision stores a snapshot of what QC saw and cannot be deleted.
+- **ITMS:** a laptop can be sent to ITMS only when its latest final QC decision is PASS.
+- **Audit log:** operator selection, admin unlocks, test results, QC decisions, deletions, installs, activation
+  and sync are recorded in a hash-chained log with keyed integrity tags, so edits and removals are detectable.
+- **USB sync queue** for the central BBTech API. It has a separate setting from ITMS and stays disabled until configured.
+- Windows and Office activation status checks (Microsoft WMI licensing classes), recorded as Software results.
+
+### Security fixes
+- Settings (users, permissions, Wi-Fi passwords, ITMS key) now always require the admin PIN.
+- Permission checks fail closed: with no signed-in operator, no result is recorded, nothing is installed and nothing is activated.
+- Results are never attributed to a fallback name ("Technician", or the first operator in the list).
+- The workstation session file is signed. A forged or edited file is ignored. Sessions never exceed 1 hour.
+- Installers run only from the approved USB folder, and only with a matching SHA-256 or a valid Microsoft
+  Authenticode signature. The user's Downloads folder is no longer searched. Product keys are format-checked.
+
+### Data safety fixes
+- A damaged audit log or sync queue is set aside and the last good copy is restored, instead of being overwritten.
+- USB records are removed only after the server returns a receipt that names them. Records interrupted by a crash
+  or restart are queued again. An empty or unreadable server answer never counts as success.
+- Dashboards show why results cannot be saved (identity conflict, no identifiers, store unavailable) instead of
+  silently discarding them.
+
+### Release
+- There is one release location (`dist\release`). The build fails instead of leaving an old EXE in place, removes stale
+  copies, and stamps the commit into the EXE (with `-dirty` for builds from uncommitted changes).
+
+## [1.2.0] — 2026-11-07
+
+### Added & Optimized
+- **Mandatory UTF-8 JSON QR Format:** Single-standard uncompressed UTF-8 JSON QR code schema (`schema_version: "1.0"`) eliminating legacy compression friction with handheld and 2D hardware barcode scanners.
+- **Enhanced QR Screen Readability:** Switched to `EccLevel.L` (7% redundancy) to lower QR matrix version from Version 14 to Version 10/11, enlarging individual code modules on screen by ~35%.
+- **Crisp Pixel Rendering:** Enabled WPF `RenderOptions.SetEdgeMode(Aliased)` and `BitmapScalingMode.NearestNeighbor` across a 440×440px viewport to eliminate sub-pixel antialiasing and blur during screen scanning.
+- **SSD Health Engine & Percentage Scoring:** Fully integrated SSD wear percentages and health status parsing across NVMe, SATA, and eMMC drives.
+- **Hardware Elevation Helper:** Streamlined admin privilege elevation on startup to guarantee raw access to storage controllers and WMI diagnostics.
+
+## [1.1.0] — 2026-10-29
+
+### Added
+- **Direct ITMS Submission Dialog:** Native `HttpItmsConnector` with retry idempotency and offline queue fallback.
+- **QC Diagnostics Integration:** Comprehensive diagnostic test suites bundled into payload schema.
+
+## [1.0.0] — 2026-10-09
 
 ### 2026-10-05
 

@@ -1,0 +1,308 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using BBTech.Core.Models;
+using BBTech.Core.Records;
+using BBTech.Core.Settings;
+using BBTech.Core.Storage;
+using BBTech.LaptopTool.Logging;
+
+namespace BBTech.LaptopTool.Services
+{
+    /// <summary>
+    /// The sealed inspection records on this USB (BBTech Data\platform) and their sync with the BBTech server.
+    /// The existing encrypted journal is still written; this store is what the server, JSON export and QR use.
+    /// </summary>
+    public static class PlatformRecordService
+    {
+        private static UsbRecordStore _store;
+        private static int _syncRunning;
+
+        public static string Root => Path.Combine(AppPaths.DataDir, "platform");
+
+        public static UsbRecordStore Store => _store ?? (_store = new UsbRecordStore(Root));
+
+        /// <summary>True when the store is on the USB itself rather than the laptop's fallback folder.</summary>
+        public static bool OnUsb => !AppPaths.UsingFallbackStorage;
+
+        public static UsbRegistrationInfo Registration => Store.ReadRegistration();
+
+        public static PlatformSyncClient CreateClient()
+        {
+            var s = SettingsService.Store;
+            if (PlatformSyncClient.DefaultComputer == null) PlatformSyncClient.DefaultComputer = MachineIdentity.Computer;
+            return new PlatformSyncClient(s.EffectiveBbtechApiUrl, s.EffectiveBbtechApiKey) { UsbIdentity = MachineIdentity.Usb, KnownWifiSha256 = s.Settings.HubWifiSha256 };
+        }
+
+        /// <summary>The departments and employees from the Hub (the built-in departments until the first sync).</summary>
+        public static StaffDirectory Staff => Store.ReadDirectory() ?? StaffDirectory.BuiltIn();
+
+        /// <summary>Raised after a sync applied a new department/employee list from the Hub.</summary>
+        public static event Action DirectoryChanged;
+
+        /// <summary>
+        /// True when the open departmental session's department is no longer in the Hub's list (an administrator
+        /// disabled or removed it). Work must not be sealed under it; the employee goes back to the start screen.
+        /// </summary>
+        public static bool SessionDepartmentWithdrawn
+        {
+            get
+            {
+                var s = SettingsService.Store;
+                if (!s.InDepartmentSession || s.InGeneralTesting || string.IsNullOrEmpty(s.SessionDepartmentCode)) return false;
+                var dir = Store.ReadDirectory();
+                return dir != null && dir.Department(s.SessionDepartmentCode) == null;
+            }
+        }
+
+        /// <summary>True when the Hub's directory has been received at least once.</summary>
+        public static bool HasHubDirectory => Store.ReadDirectory() != null;
+
+        /// <summary>The latest status for the header indicators; raised after every sync pass.</summary>
+        public static PlatformStatus Status { get; private set; } = new PlatformStatus();
+        public static event Action<PlatformStatus> StatusChanged;
+
+        /// <summary>The activation decision from the last check (null before the first).</summary>
+        public static ActivationDecision Activation { get; private set; }
+
+        public static bool IsEnrolled => CreateClient().IsConfigured && Registration != null;
+
+        /// <summary>
+        /// Checks with the Hub whether this USB may be used on this computer (a full sync pass); offline, decides from
+        /// the last confirmation and the administrator's offline policy.
+        /// </summary>
+        public static async Task<ActivationDecision> CheckActivationAsync()
+        {
+            if (!IsEnrolled)
+            {
+                Activation = new ActivationDecision { State = ActivationState.NotEnrolled, ComputerReference = MachineIdentity.Computer.Reference,
+                    Message = "This USB has not been activated. An administrator activates it with a one-time code from the bbtech Inspection Hub." };
+                Publish(null);
+                return Activation;
+            }
+            try { await SyncNowAsync().ConfigureAwait(false); }
+            catch (Exception ex) { AppLog.Warn("Activation check failed: " + ex.Message); }
+            if (Activation == null || Activation.State == ActivationState.NotEnrolled) Activation = OfflineDecision();
+            return Activation;
+        }
+
+        private static ActivationDecision OfflineDecision() =>
+            ActivationPolicy.Offline(SettingsService.Store.Authorization, MachineIdentity.Computer.Id, MachineIdentity.VolumeSerial, DateTime.UtcNow, AppPaths.Version);
+
+        private static void ApplyActivation(SyncPassResult r)
+        {
+            var store = SettingsService.Store;
+            var computer = MachineIdentity.Computer;
+            string minimum = r.Heartbeat?.MinimumVersion ?? store.Authorization.MinimumVersion;
+            var online = ActivationPolicy.Online(r, computer, AppPaths.Version, minimum);
+            if (online == null) { Activation = OfflineDecision(); return; }
+            if (online.State == ActivationState.Activated || online.State == ActivationState.UpdateRequired)
+                store.RecordAuthorization(computer.Id, MachineIdentity.VolumeSerial, DateTime.UtcNow, r.Heartbeat.OfflineDays, r.Heartbeat.MinimumVersion,
+                                          bindComputer: r.Heartbeat.ComputerApprovalRequired);
+            else if (online.State != ActivationState.ComputerPending)
+                store.ClearAuthorization();
+            if (Activation?.State != online.State) AppLog.Info("Activation: " + online.State + (string.IsNullOrEmpty(online.Message) ? "" : " - " + online.Message));
+            Activation = online;
+        }
+
+        private static void Publish(SyncPassResult r)
+        {
+            try
+            {
+                var all = Store.All(out _);
+                var st = new PlatformStatus
+                {
+                    Activated = Activation?.MayWork == true,
+                    Offline = Activation?.State == ActivationState.OfflineAllowed,
+                    UsbRecognized = Registration != null && OnUsb,
+                    RegistrationId = Registration?.RegistrationId.ToString() ?? "",
+                    Internet = r?.Reachable == true || System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable(),
+                    HubConnected = r?.Heartbeat != null,
+                    ConfigUpToDate = r?.Heartbeat != null && (string.IsNullOrEmpty(r.Heartbeat.ConfigSha256) || r.Heartbeat.ConfigSha256 == Store.ReadConfig()?.Sha256)
+                                     && (string.IsNullOrEmpty(r.Heartbeat.DirectorySha256) || r.Heartbeat.DirectorySha256 == Store.ReadDirectory()?.Sha256),
+                    BackupPending = all.Count(x => x.Status.Backup != BackupState.Verified),
+                    BackedUp = all.Count(x => x.Status.Backup == BackupState.Verified),
+                    UsbProblem = Activation != null && (Activation.State == ActivationState.UsbBlocked || Activation.State == ActivationState.UsbHeld),
+                    LastSyncUtc = r?.Heartbeat != null ? DateTime.UtcNow : Status.LastSyncUtc,
+                    UpdateAvailable = r?.UpdateChecked == true ? r.UpdateOffered != null : Status.UpdateAvailable,
+                    UpdateVersion = r?.UpdateChecked == true ? r.UpdateOffered?.Version ?? "" : Status.UpdateVersion,
+                    Message = Activation?.Message ?? "",
+                    Uploading = false,
+                };
+                Status = st;
+                StatusChanged?.Invoke(st);
+            }
+            catch (Exception ex) { AppLog.Warn("Status could not be read: " + ex.Message); }
+        }
+
+        /// <summary>Marks the start of an upload pass for the indicators.</summary>
+        private static void PublishUploading()
+        {
+            var st = Status.Copy();
+            st.Uploading = true;
+            Status = st;
+            try { StatusChanged?.Invoke(st); } catch { }
+        }
+
+        /// <summary>The newer version the Hub offered at the last check (null when none). Installing it stays a separate, verified step.</summary>
+        public static BBTech.Core.Records.ReleaseInfo UpdateOffer { get; private set; }
+
+        /// <summary>Remembers that the Hub offers a newer version (from the Updates check).</summary>
+        public static void SetUpdateAvailable(bool available)
+        {
+            var st = Status.Copy();
+            st.UpdateAvailable = available;
+            Status = st;
+            try { StatusChanged?.Invoke(st); } catch { }
+        }
+
+        /// <summary>
+        /// Puts this USB's own server credential onto the stick using a one-time code from an administrator: the key
+        /// goes into the encrypted settings, the registration into usb.json (no secret). Returns a message for the user.
+        /// </summary>
+        public static async Task<string> EnrollAsync(string serverUrl, string code)
+        {
+            if (PlatformSyncClient.DefaultComputer == null) PlatformSyncClient.DefaultComputer = MachineIdentity.Computer;
+            var result = await PlatformSyncClient.EnrollAsync(serverUrl, code, AppPaths.Version);
+            SettingsService.Store.SetBbtechApiConfig(serverUrl, result.ApiKey);
+            Store.WriteRegistration(new UsbRegistrationInfo
+            {
+                RegistrationId = result.RegistrationId, Generation = result.Generation, Label = result.Label ?? "",
+                RegisteredAt = RecordTime.Utc(DateTime.UtcNow),
+            });
+            AppLog.Info("USB enrolled as " + result.RegistrationId + " generation " + result.Generation + ".");
+            // The enrolling computer is activated by the administrator's code (there is no USB PIN since 2.0).
+            SettingsService.Store.RecordAuthorization(MachineIdentity.Computer.Id, MachineIdentity.VolumeSerial, DateTime.UtcNow, 7, "");
+            TriggerSyncInBackground();
+            return "This USB is now " + result.RegistrationId + (string.IsNullOrEmpty(result.Label) ? "" : " (" + result.Label + ")") +
+                   ". Any earlier key for it no longer works. Saved inspections will be backed up at the next sync.";
+        }
+
+        public static SealerOperator OperatorFrom(OperatorRecord op) => op == null ? null : new SealerOperator
+        {
+            EmployeeId = op.OperatorId ?? "", Name = op.Name, ListedDepartments = op.Departments, IsAdmin = op.IsAdmin,
+        };
+
+        /// <summary>
+        /// Seals a completed inspection and saves it on the USB, then starts a background sync.
+        /// Returns the stored record, or null with the reason logged; the journal copy is kept either way.
+        /// </summary>
+        public static StoredInspection SealAndSave(InspectionRecord inspection, System.Collections.Generic.IEnumerable<TestResultRecord> results,
+            DetectionResult detection, TechnicalInventory inventory, OperatorRecord op, string mode, string department, string mismatchReason = null,
+            FinishAttribution finish = null, TestDefinitionSet definitions = null)
+        {
+            try
+            {
+                var reg = Registration;
+                // Platform 1.8: the department is the one chosen at start; the person is chosen at Finish Inspection.
+                if (finish == null && SettingsService.Store.InDepartmentSession)
+                    throw new InvalidOperationException("Who performed this inspection was not chosen.");
+                var doc = InspectionSealer.Build(inspection, results, detection, inventory,
+                    finish != null ? finish.ToOperator() : InspectionSealer.Attribution(OperatorFrom(op), department, mismatchReason),
+                    reg?.Source, definitions ?? MasterDataService.TestDefinitions, mode, AppPaths.Version,
+                    (int)TimeZoneInfo.Local.GetUtcOffset(DateTime.Now).TotalMinutes);
+                var stored = Store.Save(SealedInspection.Seal(doc), finish?.Employee.Name ?? op?.Name);
+                if (finish != null)
+                    AppLog.Info("Attributed to " + finish.Employee.EmployeeId + " in " + finish.InspectionDepartment.Code + (finish.DepartmentMismatch ? " (cross-department, acknowledged)" : ""));
+                AppLog.Info("Inspection sealed and saved on " + (OnUsb ? "the USB" : "the fallback folder (USB not writable)") +
+                            (reg == null ? " (USB not registered yet)" : " (" + reg.RegistrationId + ")"));
+                TriggerSyncInBackground();
+                return stored;
+            }
+            catch (Exception ex)
+            {
+                AppLog.Error("Inspection could not be sealed on the USB; the journal copy is kept", ex);
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// The newest sealed inspection on this USB for the laptop described by <paramref name="detection"/>,
+        /// matched by verified identity only. Null when the laptop's identity is unverified or nothing is saved.
+        /// </summary>
+        public static StoredInspection LatestFor(DetectionResult detection)
+        {
+            try
+            {
+                var identity = InspectionSealer.LaptopFrom(detection).Identity;
+                if (identity == null || !identity.IsVerified) return null;
+                StoredInspection best = null; string bestAt = null;
+                foreach (var s in Store.All(out _))
+                {
+                    var doc = s.Record.Document;
+                    if (!identity.Equals(doc.Laptop.Identity)) continue;
+                    if (best == null || string.CompareOrdinal(doc.CompletedAt, bestAt) > 0 || (doc.CompletedAt == bestAt && s.Record.Revision > best.Record.Revision))
+                    { best = s; bestAt = doc.CompletedAt; }
+                }
+                return best;
+            }
+            catch (Exception ex) { AppLog.Warn("Saved inspections could not be read: " + ex.Message); return null; }
+        }
+
+        /// <summary>Records that a QR code was shown or a JSON file was exported for an inspection.</summary>
+        public static void RecordEvent(InspectionId id, string type, string actor, string reference = null)
+        {
+            try
+            {
+                var s = Store.Latest(id);
+                if (s == null) return;
+                if (type == DeliveryEventType.QrGenerated) s.Ledger.RecordQrGenerated(DateTime.UtcNow, actor);
+                else if (type == DeliveryEventType.JsonExported) s.Ledger.RecordJsonExported(DateTime.UtcNow, actor, reference);
+                else return;
+                Store.SaveLedger(s);
+            }
+            catch (Exception ex) { AppLog.Warn("Could not record " + type + ": " + ex.Message); }
+        }
+
+        public static async Task<SyncPassResult> SyncNowAsync(CancellationToken ct = default(CancellationToken))
+        {
+            if (Interlocked.Exchange(ref _syncRunning, 1) == 1) return new SyncPassResult { Reachable = true };
+            try
+            {
+                var client = CreateClient();
+                PublishUploading();
+                var result = await client.SyncAsync(Store, AppPaths.Version, runCleanup: OnUsb, ct: ct, checkUpdates: true).ConfigureAwait(false);
+                if (result.UpdateChecked) { UpdateOffer = result.UpdateOffered; if (result.UpdateOffered != null) AppLog.Info("The Hub offers version " + result.UpdateOffered.Version + " (install from USB & Sync → Updates; never during an inspection)."); }
+                ApplyActivation(result);
+                // Test definitions are fetched, verified and stored by the sync pass itself (UsbRecordStore).
+                if (result.TestDefinitionsApplied != null) AppLog.Info("Test configuration updated to version " + result.TestDefinitionsApplied.Version + ".");
+                if (result.WifiReceived != null)
+                {
+                    try
+                    {
+                        int n = SettingsService.Store.ApplyHubWifi(result.WifiReceived);
+                        AppLog.Info("BBTECH Wi-Fi list updated from the Hub: " + n + " network(s).");
+                        try { await client.ReportUsbEventAsync("WIFI_APPLIED", n + " network(s)", ct).ConfigureAwait(false); } catch { }
+                    }
+                    catch (Exception ex) { AppLog.Warn("The Wi-Fi list from the Hub could not be stored: " + ex.Message); }
+                }
+                if (result.DirectoryApplied != null)
+                {
+                    AppLog.Info("Departments and employees updated from the Hub: " + result.DirectoryApplied.Departments.Count + " departments, " + result.DirectoryApplied.Employees.Count + " employees.");
+                    try { DirectoryChanged?.Invoke(); } catch (Exception ex) { AppLog.Warn("Directory change not shown: " + ex.Message); }
+                }
+                Publish(result);
+                return result;
+            }
+            finally { Interlocked.Exchange(ref _syncRunning, 0); }
+        }
+
+        public static void TriggerSyncInBackground()
+        {
+            Task.Run(async () =>
+            {
+                try
+                {
+                    var client = CreateClient();
+                    if (!client.IsConfigured) return;
+                    var r = await SyncNowAsync().ConfigureAwait(false);
+                    if (r.Uploaded > 0 || r.Errors.Count > 0)
+                        AppLog.Info("Server backup: " + r.Uploaded + " uploaded, " + r.Failed + " failed, " + r.Deferred + " waiting to retry" + (r.Errors.Count > 0 ? " (" + string.Join("; ", r.Errors) + ")" : ""));
+                }
+                catch (Exception ex) { AppLog.Warn("Server backup pass failed; records stay on the USB: " + ex.Message); }
+            });
+        }
+    }
+}

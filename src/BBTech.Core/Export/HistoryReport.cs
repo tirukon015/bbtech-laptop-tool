@@ -89,6 +89,8 @@ namespace BBTech.Core.Export
                 case "FAIL": return TestState.Fail;
                 case "SKIPPED": return TestState.Skipped;
                 case "TESTING": return TestState.Testing;
+                case "WARNING": return TestState.Warning;
+                case "COULD NOT CHECK": return TestState.CouldNotCheck;
                 default: return TestState.NotTested;
             }
         }
