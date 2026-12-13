@@ -1,4 +1,4 @@
-# Documentation index (version 2.1.1)
+# Documentation index (version 2.3.0)
 
 **Start here: [ARCHITECTURE.md](ARCHITECTURE.md)**, the single authoritative description of the system. Where any
 other document differs from it, ARCHITECTURE.md is right.
@@ -15,6 +15,9 @@ other document differs from it, ARCHITECTURE.md is right.
 | Administrators' guide (the Hub) | [ADMIN-GUIDE.md](ADMIN-GUIDE.md), [OPERATOR-MANAGEMENT.md](OPERATOR-MANAGEMENT.md), [WIFI-MANAGER.md](WIFI-MANAGER.md) |
 | Troubleshooting | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) |
 | Security | [SECURITY.md](SECURITY.md) |
+| Google sign-in and email setup | [AUTHENTICATION-SETUP.md](AUTHENTICATION-SETUP.md) |
+| Hardware history, returns, API for ITMS | [HARDWARE-HISTORY.md](HARDWARE-HISTORY.md) |
+| Interface design rules | [DESIGN-SYSTEM.md](DESIGN-SYSTEM.md) |
 | Hub deployment, backup, restore | [platform/INSPECTION_HUB_DEPLOYMENT.md](platform/INSPECTION_HUB_DEPLOYMENT.md), [platform/DISASTER_RECOVERY.md](platform/DISASTER_RECOVERY.md) |
 | ITMS interface (relay is off) | [ITMS-LAPTOP-TOOL-CONTRACT.md](ITMS-LAPTOP-TOOL-CONTRACT.md) |
 | Test results, known issues, what needs a person | [platform/TEST_RESULTS.md](platform/TEST_RESULTS.md), [platform/KNOWN_ISSUES.md](platform/KNOWN_ISSUES.md), [platform/HUMAN_ASSISTANCE.md](platform/HUMAN_ASSISTANCE.md) |

@@ -2,6 +2,31 @@
 
 All notable changes to BBTech Laptop Tool. Dates are in YYYY-MM-DD format.
 
+## [2.3.0] — 2026-12-13 — New interface, Google sign-in and email, hardware history
+
+Desktop and Hub. Desktop 2.2.0 and 2.1.x keep working with Hub 2.3.0. Hub 2.3.0 adds migrations 015 and 016 (new tables only).
+
+### Hub: interface
+- Permanent sidebar (icons only if wanted, a drawer on phones), light and dark theme, one compact style for every page.
+- **Overview** shows what needs attention, system status, inspections per day and the latest inspections, next to the same figures as before.
+- Inspection history and Audit search **all** records with pages; they used to stop silently at the newest 500. Inspection history can be
+  filtered by date and result. CSV export for both, and for every longer table.
+- Times are shown in the reporting time zone instead of UTC. Stored codes are shown as words, with the code in the tooltip.
+- Actions that stop something ask first; a form is sent only once.
+- Fixed: System health always said "last sync never".
+
+### Hub: sign-in and email
+- Sign in with an email address or user ID, **Continue with Google**, forgotten password, invitations, confirmed email addresses, signed-in devices.
+- Google and email are off until the server has their settings ([AUTHENTICATION-SETUP.md](docs/AUTHENTICATION-SETUP.md)). Existing accounts, passwords
+  and roles are unchanged.
+
+### Hardware history
+- Every laptop gets a history of hardware scans. Changes between scans are listed for review, with how certain they are. A value that could not
+  be read is never reported as a missing or faulty part.
+- Ask for a new scan from the Hub; it runs when the desktop app is open on that laptop.
+- Customer returns: original hardware against hardware now, with findings written by a person.
+- API for ITMS with its own revocable keys ([HARDWARE-HISTORY.md](docs/HARDWARE-HISTORY.md)).
+
 ## [2.2.0] — 2026-12-06 — Automatic employee IDs, shared USBs, automatic sync, reorganised Hub
 
 Desktop and Hub. Requires Hub 2.2.0 for the generated employee IDs; desktop 2.1.1 keeps working with Hub 2.2.0.
