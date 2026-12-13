@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -47,6 +48,7 @@ namespace BBTech.LaptopTool.RenderCheck
         private static int Run(string output)
         {
             Directory.CreateDirectory(output);
+            Watch(Thread.CurrentThread);
 
             Application.ResourceAssembly = typeof(App).Assembly;   // the screens' images and theme are in the app, not in this program
             var app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -66,6 +68,35 @@ namespace BBTech.LaptopTool.RenderCheck
 
             Console.WriteLine(Failures.Count == 0 ? "All screens were drawn: " + output : Failures.Count + " problem(s):\n" + string.Join("\n", Failures));
             return Failures.Count == 0 ? 0 : 1;
+        }
+
+        private static int _drawn;
+
+        /// <summary>A screen that never becomes idle would hang the check: says where it is stuck, then gives up.</summary>
+        private static void Watch(Thread ui)
+        {
+            var t = new Thread(() =>
+            {
+                while (true)
+                {
+                    int before = _drawn;
+                    Thread.Sleep(30000);
+                    if (_drawn != before) continue;
+                    for (int i = 0; i < 3; i++)
+                    {
+                        string stack;
+#pragma warning disable 618 // the only way to see another thread's stack on .NET Framework; the process ends right after
+                        try { ui.Suspend(); try { stack = new System.Diagnostics.StackTrace(ui, true).ToString(); } finally { ui.Resume(); } }
+                        catch (Exception ex) { stack = ex.Message; }
+#pragma warning restore 618
+                        Console.WriteLine("STUCK at " + _current + ":\n" + stack);
+                        Thread.Sleep(1000);
+                    }
+                    Console.Out.Flush();
+                    Environment.Exit(3);
+                }
+            }) { IsBackground = true };
+            t.Start();
         }
 
         private static void Screens(string folder)
@@ -128,6 +159,7 @@ namespace BBTech.LaptopTool.RenderCheck
             catch (Exception ex) { Fail(ex); }
             finally
             {
+                _drawn++;
                 try { if (w != null && !(w is MainWindow)) w.Close(); else w?.Hide(); } catch (Exception ex) { Fail(ex); }
             }
         }

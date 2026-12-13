@@ -35,6 +35,24 @@ jobs:
         timeout-minutes: 10
         run: dotnet run --project tests/BBTech.LaptopTool.RenderCheck -c Release -- render-check
 
+      # The real program: its window must open, answer and close by itself.
+      - name: Start the application
+        if: always()
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $exe = (Get-ChildItem src/BBTech.LaptopTool/bin/Release -Recurse -Filter *.exe | Where-Object { $_.FullName -notmatch 'obj' } | Select-Object -First 1).FullName
+          $dir = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/start-check"
+          Copy-Item (Join-Path (Split-Path $exe) '*') $dir -Recurse
+          $p = Start-Process (Join-Path $dir (Split-Path $exe -Leaf)) -PassThru
+          $ok = 0
+          foreach ($i in 1..30) { Start-Sleep 1; $p.Refresh(); if ($p.HasExited) { break }; if ($p.MainWindowHandle -ne 0 -and $p.Responding) { $ok++ } else { $ok = 0 }; if ($ok -ge 10) { break } }
+          "window '$($p.MainWindowTitle)', answered $ok s in a row, exited $($p.HasExited), CPU $($p.CPU) s"
+          Get-ChildItem $dir -Recurse -Filter *.log | ForEach-Object { Get-Content $_.FullName -Tail 40 }
+          $closed = $p.CloseMainWindow() -and $p.WaitForExit(10000)
+          if (-not $p.HasExited) { $p.Kill() }
+          if ($ok -lt 10 -or -not $closed) { throw "The application did not open and close normally." }
+
       - name: Upload screens
         if: always()
         uses: actions/upload-artifact@v4
