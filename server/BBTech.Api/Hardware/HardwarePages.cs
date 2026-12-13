@@ -201,7 +201,7 @@ public static class HardwarePages
     {
         ("identity", "System"), ("cpu", "Processor"), ("memory", "Memory"), ("ram_module", "Memory modules"), ("storage", "Drives"), ("partition", "Partitions"), ("volume", "Volumes"), ("battery", "Battery"), ("gpu", "Graphics"), ("display", "Display"),
         ("baseboard", "Mainboard"), ("bios", "BIOS"), ("firmware", "Firmware"), ("tpm", "TPM"), ("chassis", "Chassis"), ("network", "Network"), ("bluetooth", "Bluetooth"), ("camera", "Camera"), ("audio", "Audio"), ("keyboard", "Keyboard"),
-        ("pointing_device", "Touchpad and pointing devices"), ("windows", "Windows"), ("office", "Office"), ("antivirus", "Antivirus"), ("driver", "Drivers"), ("software", "Installed software"),
+        ("pointing_device", "Touchpad and pointing devices"), ("usb_controller", "USB controllers"), ("windows", "Windows"), ("office", "Office"), ("antivirus", "Antivirus"), ("driver", "Drivers"), ("software", "Installed software"),
     };
 
     private static string Inventory(TechnicalInventory inv)

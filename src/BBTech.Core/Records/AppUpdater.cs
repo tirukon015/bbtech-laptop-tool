@@ -84,9 +84,10 @@ namespace BBTech.Core.Records
             using (var file = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
             using (var crypto = new CryptoStream(file, sha, CryptoStreamMode.Write))
             {
-                download.CopyTo(crypto);
+                // Never more than one block beyond the published size, so a wrong download cannot fill the USB.
+                var block = new byte[81920]; int n; size = 0;
+                while (size <= release.SizeBytes && (n = download.Read(block, 0, block.Length)) > 0) { crypto.Write(block, 0, n); size += n; }
                 crypto.FlushFinalBlock();
-                size = file.Length;
                 hash = Hex(sha.Hash);
             }
             if (size != release.SizeBytes || !string.Equals(hash, release.Sha256, StringComparison.OrdinalIgnoreCase))
@@ -117,7 +118,17 @@ namespace BBTech.Core.Records
             }
             if (File.Exists(PreviousPath)) File.Delete(PreviousPath);
             if (File.Exists(_exePath)) File.Move(_exePath, PreviousPath);
-            try { File.Copy(staged, _exePath); }
+            try
+            {
+                File.Copy(staged, _exePath);
+                // What counts is the file that will be started, not the one that was checked before the copy.
+                if (!string.Equals(HashFile(_exePath), release.Sha256, StringComparison.OrdinalIgnoreCase))
+                {
+                    File.Delete(_exePath);
+                    Log("REJECTED", release.Version, "installed file did not match");
+                    throw new UpdateVerificationException("The update changed while it was being installed. The previous version was put back.");
+                }
+            }
             catch
             {
                 if (!File.Exists(_exePath) && File.Exists(PreviousPath)) File.Move(PreviousPath, _exePath);

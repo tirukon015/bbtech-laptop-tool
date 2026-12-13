@@ -348,18 +348,6 @@ namespace BBTech.LaptopTool.Services
                 if (File.Exists(p)) return p;
             }
 
-            // 3. Check active running process
-            try
-            {
-                var procs = Process.GetProcessesByName("HDSentinel");
-                if (procs.Length > 0 && procs[0].MainModule != null)
-                {
-                    string procPath = procs[0].MainModule.FileName;
-                    if (File.Exists(procPath)) return procPath;
-                }
-            }
-            catch { }
-
             return null;
         }
 

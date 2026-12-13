@@ -55,6 +55,23 @@ namespace BBTech.Core.Tests
             Assert.Throws<UpdateVerificationException>(() => u.Stage(new MemoryStream(v2), new ReleaseInfo { Version = "2.0.1", SizeBytes = v2.Length }));
         }
 
+        /// <summary>A stream that never ends, like a server that keeps sending.</summary>
+        private sealed class Endless : MemoryStream
+        {
+            public long Given;
+            public override int Read(byte[] b, int o, int c) { Given += c; if (Given > 50_000_000) throw new InvalidOperationException("read far too much"); return c; }
+        }
+
+        [Fact]
+        public void ADownloadThatNeverEnds_IsCutOff_AndLeavesNoFile()
+        {
+            var u = new AppUpdater(Path.Combine(_dir, "BBTech.LaptopTool.exe"), _dir);
+            var endless = new Endless();
+            Assert.Throws<UpdateVerificationException>(() => u.Stage(endless, Release("2.0.0", Encoding.UTF8.GetBytes("v2 build"))));
+            Assert.True(endless.Given < 1_000_000);
+            Assert.Empty(Directory.GetFiles(_dir, "*.download", SearchOption.AllDirectories));
+        }
+
         [Theory]
         [InlineData("1.10.0", "1.9.9", true)]
         [InlineData("1.7.0", "1.7.0", false)]
