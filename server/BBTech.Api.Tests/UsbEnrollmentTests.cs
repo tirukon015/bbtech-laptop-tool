@@ -64,7 +64,7 @@ public sealed class UsbEnrollmentTests : IClassFixture<ApiFixture>
         Assert.Equal(HttpStatusCode.Forbidden, (await usb.Http.Send(HttpMethod.Post, "/v2/admin/usb/" + usb.Id + "/enrollment", "{}")).Status);
         string code = await NewCode(usb.Id);
         Assert.Equal(HttpStatusCode.OK, (await Admin().Send(HttpMethod.Post, "/v2/admin/usb/" + usb.Id + "/status", PlatformTestKit.Obj(("status", "LOST"), ("reason", "left in a taxi")))).Status);
-        Assert.Equal(409, (await Assert.ThrowsAsync<SyncRefusedException>(() => Redeem(code))).StatusCode);
+        Assert.Equal(400, (await Assert.ThrowsAsync<SyncRefusedException>(() => Redeem(code))).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await Admin().Send(HttpMethod.Post, "/v2/admin/usb/" + usb.Id + "/enrollment", "{}")).Status);
         Assert.Equal(HttpStatusCode.BadRequest, (await Admin().Send(HttpMethod.Post, "/v2/admin/usb/" + usb.Id + "/enrollment", PlatformTestKit.Obj(("minutes", 600L)))).Status);
     }

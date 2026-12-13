@@ -49,11 +49,15 @@ public static class HardwareApi
 {
     public const string RatePolicy = "integration";
 
+    public const string DevicePolicy = "device";
     public static void AddRateLimit(IServiceCollection services) => services.AddRateLimiter(o =>
     {
         o.RejectionStatusCode = 429;
         o.AddPolicy(RatePolicy, ctx => RateLimitPartition.GetFixedWindowLimiter(
             IntegrationAuth.Presented(ctx) is { Length: > 0 } k ? Database.Sha256Hex(k) : V2.ClientAddress(ctx), _ => new FixedWindowRateLimiterOptions { PermitLimit = 300, Window = TimeSpan.FromMinutes(1) }));
+        // Far above what restoring a full USB needs; stops one key from flooding the Hub.
+        o.AddPolicy(DevicePolicy, ctx => RateLimitPartition.GetFixedWindowLimiter(
+            ctx.Request.Headers[WorkstationAuth.Header].ToString() is { Length: > 0 and <= 200 } k ? Database.Sha256Hex(k) : V2.ClientAddress(ctx), _ => new FixedWindowRateLimiterOptions { PermitLimit = 3000, Window = TimeSpan.FromMinutes(1) }));
     });
 
     private static Dictionary<string, object> Body(params (string, object)[] kv) => kv.ToDictionary(x => x.Item1, x => x.Item2);

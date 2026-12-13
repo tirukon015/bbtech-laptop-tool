@@ -1,3 +1,4 @@
+using System.Net.Http.Json;
 using System.Net;
 using BBTech.Core.Records;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -23,6 +24,55 @@ public sealed class SecurityReviewTests : IClassFixture<ApiFixture>
             Assert.Equal(HttpStatusCode.Forbidden, (await usb.Http.GetAsync(url)).StatusCode);
         await Admin().Send(HttpMethod.Post, "/v2/admin/usb/" + usb.Id + "/status", PlatformTestKit.Obj(("status", "ACTIVE")));
         Assert.Equal(HttpStatusCode.OK, (await usb.Http.GetAsync("/v1/config/master")).StatusCode);
+    }
+
+    [Fact]
+    public async Task ASuspendedUsb_MayOnlyReportIn()
+    {
+        var usb = await _f.NewUsb("Suspended v2");
+        Assert.Equal(HttpStatusCode.OK, (await usb.Http.GetAsync("/v2/wifi-networks")).StatusCode);
+        await Admin().Send(HttpMethod.Post, "/v2/admin/usb/" + usb.Id + "/status", PlatformTestKit.Obj(("status", "SUSPENDED"), ("reason", "test")));
+        foreach (var url in new[] { "/v2/wifi-networks", "/v2/directory", "/v2/config", "/v2/usb/inspections", "/v2/test-definitions" })
+            Assert.Equal(HttpStatusCode.Forbidden, (await usb.Http.GetAsync(url)).StatusCode);
+        foreach (var url in new[] { "/v2/usb/events", "/v2/usb/pin-reset", "/v2/usb/admin-authorization", "/v2/hardware/snapshots", "/v2/inspections/status" })
+        {
+            var (status, body) = await usb.Http.Send(HttpMethod.Post, url, "{}");
+            Assert.Equal(HttpStatusCode.Forbidden, status); Assert.Equal("USB_NOT_ACTIVE", body["error"]);
+        }
+        var (beat, reply) = await usb.Http.Send(HttpMethod.Post, "/v2/usb/heartbeat", "{}");
+        Assert.Equal(HttpStatusCode.OK, beat); Assert.Equal("SUSPENDED", reply["status"]);   // the USB learns why
+    }
+
+    [Fact]
+    public async Task AnEnrollmentCodeMadeEarlier_DoesNotUndoASuspension_AndRevokingKeepsTheStatus()
+    {
+        var usb = await _f.NewUsb("Old code");
+        await using var c = await _f.Db.OpenAsync();
+        string code = (string)(await UsbEnrollment.CreateAsync(c, usb.Id, 60, "touhidul")).Body["code"];
+        await UsbRegistry.SetStatusAsync(c, usb.Id, "SUSPENDED", "test", "touhidul");
+        Assert.Equal(400, (await UsbEnrollment.RedeemAsync(c, code, "203.0.113.50", "2.3.1")).Status);
+        await UsbRegistry.SetStatusAsync(c, usb.Id, "LOST", "test", "touhidul");
+        Assert.Equal(200, (await UsbRegistry.ReissueAsync(c, usb.Id, "revoked", "touhidul", keepStatus: true)).Status);
+        Assert.Equal("LOST", await Sql.ScalarAsync(c, null, "SELECT status FROM usb_devices WHERE registration_id = @r", ("r", usb.Id)));
+    }
+
+    /// <summary>The admin API only hears who its caller claims to be, so not even a claimed Super Admin may touch that role there.</summary>
+    [Fact]
+    public async Task TheAdminApi_CannotGiveOrTouchTheSuperAdminRole_WhoeverItClaimsToBe()
+    {
+        await using var c = await _f.Db.OpenAsync();
+        await Sql.ExecAsync(c, null, "INSERT INTO users (user_id, name, role_code, employee_number) VALUES ('apiadmin', 'Api Admin', 'Admin', 'BBE-91001'), ('apiboss', 'Api Boss', 'Super Admin', 'BBE-91002') ON CONFLICT DO NOTHING");
+        foreach (string actor in new[] { "apiboss", "apiadmin" })
+        {
+            var api = _f.Client(_f.AdminKey, actor);
+            foreach (string role in new[] { "Super Admin", "super admin", " Super Admin " })
+                Assert.Equal(HttpStatusCode.BadRequest, (await api.PostAsync("/v1/admin/users", JsonContent.Create(new { UserId = "apiadmin", Name = "Api Admin", Role = role, Active = true }))).StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest, (await api.PostAsync("/v1/admin/users", JsonContent.Create(new { UserId = "apiboss", Name = "Api Boss", Role = "Technician", Active = true }))).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await api.Send(HttpMethod.Post, "/v2/admin/employees/apiboss/active", "{\"active\":false}")).Status);
+        }
+        Assert.Equal("Admin", await Sql.ScalarAsync(c, null, "SELECT role_code FROM users WHERE user_id = 'apiadmin'"));
+        Assert.Equal(true, await Sql.ScalarAsync(c, null, "SELECT active AND role_code = 'Super Admin' FROM users WHERE user_id = 'apiboss'"));
+        Assert.Equal(HttpStatusCode.OK, (await _f.Client(_f.AdminKey, "apiadmin").Send(HttpMethod.Post, "/v2/admin/employees/apiadmin/active", "{\"active\":true}")).Status);
     }
 
     [Fact]

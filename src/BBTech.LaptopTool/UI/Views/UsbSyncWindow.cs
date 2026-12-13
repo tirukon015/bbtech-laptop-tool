@@ -259,6 +259,7 @@ namespace BBTech.LaptopTool.UI.Views
         private async Task Recover(Button b, string url, string code)
         {
             if (code.Length < 12) { _recoveryResult.Text = "Enter the 12-character code from the administrator."; _recoveryResult.Foreground = Res("WarnBrush"); return; }
+            if (!TechnicianGate.AllowHubAddress(this, url)) return;
             b.IsEnabled = false;
             _recoveryResult.Foreground = Res("TextMuted");
             try

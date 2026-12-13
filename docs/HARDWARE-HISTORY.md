@@ -22,7 +22,7 @@ address alone.
 ## Asking for a scan
 
 **Hardware history → a laptop → Request a scan.** The request waits up to 7 days until BBTech Laptop Tools is open on that laptop with
-a registered USB and online. The person there is told. The only thing that can be requested is this hardware scan: there is no way to
+a registered USB and online. The laptop's page shows whether it is online now; the app asks every 2 minutes. The person there is told. The only thing that can be requested is this hardware scan: there is no way to
 run a command on a laptop.
 
 Not collected: files, documents, browsing history, passwords, product keys.
@@ -45,11 +45,11 @@ key. Times are UTC.
 | Request | Answer |
 |---|---|
 | `GET /devices?q=&offset=` | laptops by serial, asset number, model or part serial; 100 per page with `total` |
-| `GET /devices/{id}` | the laptop, its references and its latest snapshot |
+| `GET /devices/{id}` | the laptop, its references, its latest snapshot, `last_contact_at` and `online` (contact in the last 5 minutes) |
 | `GET /devices/{id}/snapshots`, `/snapshots/{snapshot}` | all scans; one scan with its inventory |
 | `GET /devices/{id}/changes` | detected changes and their review |
 | `GET /devices/{id}/compare?from=&to=` | differences between two scans |
-| `GET /devices/{id}/returns`, `GET /returns/{id}` | returns and findings |
+| `GET /devices/{id}/returns`, `GET /returns/{id}` | returns and findings; a single return also has `differences`, `references` and `original_inspection_id` |
 | `GET /scan-requests/{id}` | state of a scan request |
 | `POST /devices/{id}/scan-requests` `{reason}` | asks for a scan; 200 with the open one if there already is one |
 | `POST /devices/{id}/returns` `{reference, reason}` | opens a return; 200 with the open one if there already is one |
@@ -57,9 +57,9 @@ key. Times are UTC.
 
 Errors are `{"error": "CODE", "message": "…"}`: 400 wrong input, 401 key, 403 read-only key, 404, 409 already done, 429 too many requests.
 
-**What ITMS has to add on its side** (not part of this repository): keep the laptop ID returned by `/devices`; send the asset, sale and
-warranty numbers when they are known; call the POST requests from a retry queue (repeating them is safe); show the hardware page in its
-asset screen. Inspections continue to go from the Hub to ITMS through the relay described in `ITMS-INTEGRATION.md`.
+**The ITMS side** exists since 2026-12-13 in the ITMS repository (branch `feature/hub-hardware-history`, its
+`docs/integrations/inspection-hub-hardware.md`): a Hardware tab on the device page, sync with retries, scan requests and returns. It is not
+yet released in ITMS. Inspections continue to go from the Hub to ITMS through the relay described in `ITMS-INTEGRATION.md`.
 
 ## USB endpoints
 

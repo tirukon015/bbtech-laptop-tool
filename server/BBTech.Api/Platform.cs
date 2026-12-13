@@ -165,17 +165,17 @@ public static class UsbRegistry
     /// Starts a new generation of an existing registration (after formatting or replacing the stick).
     /// The previous credential stops working immediately; the registration id and its history are kept.
     /// </summary>
-    public static async Task<ApiReply> ReissueAsync(NpgsqlConnection conn, string registrationId, string reason, string by)
+    public static async Task<ApiReply> ReissueAsync(NpgsqlConnection conn, string registrationId, string reason, string by, bool keepStatus = false)
     {
         if (!UsbRegistrationId.TryParse(registrationId, out var id)) return ApiReply.Error(400, "INVALID_USB_ID", "Not a USB registration id.");
         await using var tx = await conn.BeginTransactionAsync();
-        var reply = await ReissueInTxAsync(conn, tx, id.ToString(), reason, by);
+        var reply = await ReissueInTxAsync(conn, tx, id.ToString(), reason, by, keepStatus);
         if (reply.Status < 300) await tx.CommitAsync();
         return reply;
     }
 
     /// <summary>The reissue itself, inside the caller's transaction (also used by enrollment).</summary>
-    internal static async Task<ApiReply> ReissueInTxAsync(NpgsqlConnection conn, NpgsqlTransaction tx, string id, string reason, string by)
+    internal static async Task<ApiReply> ReissueInTxAsync(NpgsqlConnection conn, NpgsqlTransaction tx, string id, string reason, string by, bool keepStatus = false)
     {
         var rows = await Sql.RowsAsync(conn, tx, "SELECT generation, workstation_id, status FROM usb_devices WHERE registration_id = @r FOR UPDATE", ("r", id));
         if (rows.Count == 0) { return ApiReply.Error(404, "USB_NOT_FOUND", "No USB with that registration id."); }
@@ -185,7 +185,7 @@ public static class UsbRegistry
             await Sql.ExecAsync(conn, tx, "UPDATE workstations SET active = false WHERE workstation_id = @w", ("w", Guid.Parse(oldWs)));
         string key = NewKey();
         Guid ws = await InsertWorkstationAsync(conn, tx, id + " g" + generation.ToString(CultureInfo.InvariantCulture), key);
-        await Sql.ExecAsync(conn, tx, "UPDATE usb_devices SET generation = @g, workstation_id = @w, status = 'ACTIVE', identity_hold = '' WHERE registration_id = @r", ("g", generation), ("w", ws), ("r", id));
+        await Sql.ExecAsync(conn, tx, "UPDATE usb_devices SET generation = @g, workstation_id = @w, status = CASE WHEN @k THEN status ELSE 'ACTIVE' END, identity_hold = '' WHERE registration_id = @r", ("k", keepStatus), ("g", generation), ("w", ws), ("r", id));
         await EventAsync(conn, tx, id, generation, "REISSUED", by, reason);
         await ServerAudit.WriteAsync(conn, tx, by, by, "USB_REISSUED", id, "generation " + (generation - 1), "generation " + generation, reason ?? "", null);
         return ApiReply.Ok(new Dictionary<string, object> { ["registration_id"] = id, ["generation"] = (long)generation, ["api_key"] = key, ["workstation_id"] = ws.ToString("D") });
@@ -205,6 +205,8 @@ public static class UsbRegistry
         await Sql.ExecAsync(conn, tx, "UPDATE usb_devices SET status = @s WHERE registration_id = @r", ("s", status), ("r", id.ToString()));
         if (rows[0]["workstation_id"] is string ws)
             await Sql.ExecAsync(conn, tx, "UPDATE workstations SET active = @a WHERE workstation_id = @w", ("a", status is "ACTIVE" or "SUSPENDED"), ("w", Guid.Parse(ws)));
+        // A code made before this decision must not undo it.
+        if (status != "ACTIVE") await Sql.ExecAsync(conn, tx, "UPDATE usb_enrollments SET expires_at = now() WHERE registration_id = @r AND used_at IS NULL AND expires_at > now()", ("r", id.ToString()));
         await EventAsync(conn, tx, id.ToString(), (int)(long)rows[0]["generation"], "STATUS_" + status, by, reason);
         await ServerAudit.WriteAsync(conn, tx, by, by, "USB_STATUS_CHANGED", id.ToString(), old, status, reason ?? "", null);
         await tx.CommitAsync();
@@ -299,6 +301,7 @@ public static class UsbRegistry
         {
             string detail = string.Join("; ", changed.Select(f => f + ": " + old[f] + " -> " + clean[f]));
             await Sql.ExecAsync(conn, null, "UPDATE usb_devices SET identity_hold = @d WHERE registration_id = @r", ("d", detail), ("r", usb.RegistrationId));
+            await Sql.ExecAsync(conn, null, "UPDATE usb_enrollments SET expires_at = now() WHERE registration_id = @r AND used_at IS NULL AND expires_at > now()", ("r", usb.RegistrationId));
             await Sql.ExecAsync(conn, null, "INSERT INTO usb_events (registration_id, generation, type, actor, detail) VALUES (@r, @g, 'USB_IDENTITY_CHANGED', 'server', @d)",
                 ("r", usb.RegistrationId), ("g", usb.Generation), ("d", detail + " (held for an administrator)"));
             return IdentityHeld(usb);

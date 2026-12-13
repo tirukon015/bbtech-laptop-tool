@@ -75,3 +75,34 @@ jobs:
         with:
           name: test-results
           path: test-results
+
+  # The Inspection Hub: its tests need a real PostgreSQL (same major version as production).
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+      BBTECH_TEST_PG: Host=127.0.0.1;Port=5432;Username=postgres;Password=ci-only;Database=postgres
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: ci-only   # exists only inside this job
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Hub tests
+        run: dotnet test server/BBTech.Api.Tests -c Release
+      - name: Known vulnerabilities in packages
+        run: |
+          dotnet list server/BBTech.Api package --vulnerable --include-transitive | tee vulnerable.txt
+          ! grep -q "has the following vulnerable packages" vulnerable.txt
+      - name: Tokens never reach the web server's logs
+        run: |
+          command -v nginx || (sudo apt-get update -q && sudo apt-get install -yq nginx-light)
+          bash deploy/inspection-hub/test-logging.sh

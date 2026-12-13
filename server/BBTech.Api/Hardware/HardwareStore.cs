@@ -135,6 +135,7 @@ public static class HardwareStore
         if (await BlockedAsync(conn, ws) is { } blocked) return blocked;
         var key = Identity(b, out _);
         if (!key.IsVerified) return ApiReply.Ok(new() { ["request"] = null });
+        await Sql.ExecAsync(conn, null, "UPDATE laptops SET last_contact_at = now() WHERE identity_key = @k", ("k", key.Key));
         await ExpireAsync(conn);
         var r = await Sql.RowsAsync(conn, null,
             @"UPDATE hardware_scan_requests SET status = 'ASSIGNED', assigned_to = @w, assigned_at = now()
@@ -158,6 +159,7 @@ public static class HardwareStore
 
     // ------------------------------------------------------------------ reading
     private const string LaptopColumns = @"l.laptop_id, l.manufacturer, l.model, l.serial_number, l.identity_method, l.first_seen_at, l.last_seen_at,
+        l.last_contact_at, coalesce(l.last_contact_at > now() - interval '5 minutes', false) AS online,
         (SELECT reference FROM laptop_references x WHERE x.laptop_id = l.laptop_id AND x.kind = 'ASSET') AS asset_reference,
         (SELECT count(*) FROM hardware_snapshots s WHERE s.laptop_id = l.laptop_id) AS snapshots, (SELECT max(captured_at) FROM hardware_snapshots s WHERE s.laptop_id = l.laptop_id) AS last_scan_at,
         (SELECT count(*) FROM hardware_changes c WHERE c.laptop_id = l.laptop_id AND c.reviewed_at IS NULL AND c.kind IN ('REPLACED', 'ADDED', 'REMOVED', 'DETERIORATED')) AS open_changes";
@@ -174,9 +176,12 @@ public static class HardwareStore
     public static async Task<Dictionary<string, object>> LaptopAsync(NpgsqlConnection conn, Guid id)
     {
         var l = (await Sql.RowsAsync(conn, null, "SELECT " + LaptopColumns + " FROM laptops l WHERE l.laptop_id = @i", ("i", id))).FirstOrDefault();
-        if (l != null) l["references"] = await Sql.RowsAsync(conn, null, "SELECT kind, reference, source, updated_at FROM laptop_references WHERE laptop_id = @i ORDER BY kind", ("i", id));
+        if (l != null) l["references"] = await ReferencesAsync(conn, id);
         return l;
     }
+
+    private static Task<List<Dictionary<string, object>>> ReferencesAsync(NpgsqlConnection conn, Guid laptop) =>
+        Sql.RowsAsync(conn, null, "SELECT kind, reference, source, updated_at FROM laptop_references WHERE laptop_id = @i ORDER BY kind", ("i", laptop));
 
     public static Task<List<Dictionary<string, object>>> SnapshotsAsync(NpgsqlConnection conn, Guid laptop, int limit = 200) => Sql.RowsAsync(conn, null,
         @"SELECT s.snapshot_id, s.stage, s.captured_at, s.received_at, s.collector_version, s.inspection_id, s.scan_request_id, s.sha256, coalesce(u.registration_id, w.name) AS source
@@ -217,7 +222,9 @@ public static class HardwareStore
         return ApiReply.Ok(new() { ["kind"] = kind, ["reference"] = reference });
     }
 
-    private const string ReturnColumns = "r.return_id, r.laptop_id, r.reference, r.reason, r.status, r.baseline_snapshot_id, r.return_snapshot_id, r.inspection_id, r.findings, r.opened_by, r.opened_at, r.reviewed_by, r.reviewed_at, l.manufacturer, l.model, l.serial_number";
+    private const string ReturnColumns = @"r.return_id, r.laptop_id, r.reference, r.reason, r.status, r.baseline_snapshot_id, r.return_snapshot_id, r.inspection_id, r.findings, r.opened_by, r.opened_at, r.reviewed_by, r.reviewed_at, l.manufacturer, l.model, l.serial_number,
+        coalesce((SELECT b.inspection_id FROM hardware_snapshots b JOIN inspections i ON i.inspection_id = b.inspection_id AND i.is_latest WHERE b.snapshot_id = r.baseline_snapshot_id),
+                 (SELECT i.inspection_id FROM inspections i WHERE i.laptop_id = r.laptop_id AND i.is_latest AND i.completed_at < r.opened_at ORDER BY i.completed_at LIMIT 1)) AS original_inspection_id";
 
     /// <summary>Opens a return. The original hardware is the oldest snapshot unless staff choose another, for example the one taken at the sale.</summary>
     public static async Task<ApiReply> OpenReturnAsync(NpgsqlConnection conn, Guid laptop, string reference, string reason, string actorId, string by)
@@ -241,6 +248,7 @@ public static class HardwareStore
         var r = (await Sql.RowsAsync(conn, null, "SELECT " + ReturnColumns + " FROM laptop_returns r JOIN laptops l USING (laptop_id) WHERE r.return_id = @i", ("i", id))).FirstOrDefault();
         if (r == null) return null;
         var laptop = Guid.Parse((string)r["laptop_id"]);
+        r["references"] = await ReferencesAsync(conn, laptop);
         r["differences"] = r["baseline_snapshot_id"] is string a && r["return_snapshot_id"] is string b && a != b ? await CompareAsync(conn, laptop, Guid.Parse(a), Guid.Parse(b)) : null;
         return r;
     }

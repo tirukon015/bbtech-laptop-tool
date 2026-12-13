@@ -117,6 +117,7 @@ namespace BBTech.LaptopTool.UI.Views
             _body.Children.Add(Ui.Text("This computer: " + reference + ". After activation the USB works on any compatible computer (unless the administrator binds USBs to approved computers); every computer it is used on is recorded in the Hub.", 12, false, "TextMuted"));
             go.Click += async (s, e) =>
             {
+                if (!TechnicianGate.AllowHubAddress(Window.GetWindow(this), url.Text)) return;
                 go.IsEnabled = false; status.Text = "Contacting the bbtech Inspection Hub…"; status.Foreground = Ui.Res("TextMuted");
                 try
                 {

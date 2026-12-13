@@ -80,7 +80,8 @@ public sealed class HubEmail
     public HubEmail(IDataProtectionProvider protection, AuthOptions options) { _protector = protection.CreateProtector("bbtech.email-body.v1"); _options = options; }
 
     public bool Available => _options.Smtp.Available;
-    public string Link(string path, string token) => _options.PublicBaseUrl + path + "?token=" + Uri.EscapeDataString(token);
+    /// <summary>The token stands behind "#". Browsers never send that part, so it cannot reach an access log, a proxy or a referrer.</summary>
+    public string Link(string path, string token) => _options.PublicBaseUrl + path + "#" + token;
 
     /// <summary>Returns the message id, or null when email is not configured (nothing is queued then).</summary>
     public async Task<Guid?> QueueAsync(NpgsqlConnection conn, NpgsqlTransaction tx, string kind, string userId, string to, (string Subject, string Text, string Html) m)

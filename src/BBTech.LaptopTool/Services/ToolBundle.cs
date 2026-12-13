@@ -13,8 +13,8 @@ namespace BBTech.LaptopTool.Services
     /// "BBTech Laptop Tool.exe" as compressed resources, so the USB only needs the single EXE.
     ///
     /// A tool is extracted only when it is first used (lazy), into
-    /// %TEMP%\BBTechLaptopTool\&lt;version&gt;\&lt;tool&gt;, and the whole folder is deleted when the app
-    /// closes, so nothing is left behind on the customer's laptop and every run starts with fresh
+    /// a folder made new for this run (see <see cref="Core.Security.PrivateFolder"/>; files found from an earlier
+    /// run are never started), and the whole folder is deleted when the app closes, so nothing is left behind on the customer's laptop and every run starts with fresh
     /// tool data (no previous laptop's HD Sentinel data).
     ///
     /// Override: if a folder "tools\&lt;tool&gt;" exists next to the EXE it is used instead (for example a
@@ -30,8 +30,11 @@ namespace BBTech.LaptopTool.Services
         private static readonly object Sync = new object();
         private static readonly Dictionary<string, string> Resolved = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-        public static string ExtractRoot =>
-            Path.Combine(Path.GetTempPath(), "BBTechLaptopTool", AppPaths.Version);
+        private static string _root;
+        private static string ExtractRoot
+        {
+            get { lock (Sync) return _root ?? (_root = Core.Security.PrivateFolder.Create(ElevationHelper.IsAdministrator)); }
+        }
 
         private static string ResourceName(string tool) => "bundle." + tool + (tool.EndsWith(".mp4") ? "" : ".zip");
 
@@ -58,8 +61,6 @@ namespace BBTech.LaptopTool.Services
                 if (Directory.Exists(external)) return Resolved[tool] = external;
 
                 string target = Path.Combine(ExtractRoot, tool);
-                string marker = Path.Combine(target, ".complete");
-                if (File.Exists(marker)) return Resolved[tool] = target;
 
                 using (var res = Assembly.GetExecutingAssembly().GetManifestResourceStream(ResourceName(tool)))
                 {
@@ -72,11 +73,9 @@ namespace BBTech.LaptopTool.Services
                     {
                         if (Directory.Exists(target))
                         {
-                            // An incomplete earlier extraction may still be locked (e.g. the tool is open):
-                            // use a fresh folder instead of failing.
+                            // An extraction that failed halfway may still be locked: use another folder instead of failing.
                             try { Directory.Delete(target, true); }
-                            catch (IOException) { target = target + "-" + Guid.NewGuid().ToString("N").Substring(0, 8); marker = Path.Combine(target, ".complete"); }
-                            catch (UnauthorizedAccessException) { target = target + "-" + Guid.NewGuid().ToString("N").Substring(0, 8); marker = Path.Combine(target, ".complete"); }
+                            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { target = target + "-" + Guid.NewGuid().ToString("N").Substring(0, 8); }
                         }
                         Directory.CreateDirectory(target);
                         using (var zip = new ZipArchive(res, ZipArchiveMode.Read))
@@ -91,7 +90,6 @@ namespace BBTech.LaptopTool.Services
                                 entry.ExtractToFile(dest, true);
                             }
                         }
-                        File.WriteAllText(marker, DateTime.Now.ToString("s"));
                         AppLog.Info("Extracted embedded tool: " + tool);
                         return Resolved[tool] = target;
                     }
@@ -111,16 +109,16 @@ namespace BBTech.LaptopTool.Services
             {
                 string external = Path.Combine(AppPaths.BaseDir, "tests", name);
                 if (File.Exists(external)) return external;
-                string target = Path.Combine(ExtractRoot, "media", name);
-                if (File.Exists(target)) return target;
+                if (Resolved.TryGetValue(name, out var made) && File.Exists(made)) return made;
                 using (var res = Assembly.GetExecutingAssembly().GetManifestResourceStream(ResourceName(name)))
                 {
                     if (res == null) return null;
                     try
                     {
+                        string target = Path.Combine(ExtractRoot, "media", name);
                         Directory.CreateDirectory(Path.GetDirectoryName(target));
                         using (var f = File.Create(target)) res.CopyTo(f);
-                        return target;
+                        return Resolved[name] = target;
                     }
                     catch (Exception ex)
                     {
@@ -135,9 +133,13 @@ namespace BBTech.LaptopTool.Services
             File.Exists(Path.Combine(AppPaths.BaseDir, "tests", name)) ||
             Assembly.GetExecutingAssembly().GetManifestResourceInfo(ResourceName(name)) != null;
 
-        /// <summary>Called on exit: remove everything extracted to %TEMP% (best effort).</summary>
+        /// <summary>Called on exit: remove everything that was extracted (best effort).</summary>
         public static void Cleanup()
         {
+            string mine; lock (Sync) mine = _root;
+            if (mine != null) try { Directory.Delete(mine, true); } catch (IOException) { } catch (UnauthorizedAccessException) { /* a tool may still be open */ }
+            Core.Security.PrivateFolder.RemoveOld(ElevationHelper.IsAdministrator, DateTime.UtcNow.AddDays(-1));
+            // The work folder, and tools that versions before 2.3.1 left here.
             try
             {
                 string all = Path.Combine(Path.GetTempPath(), "BBTechLaptopTool");

@@ -143,7 +143,7 @@ app.MapGet("/health", async (Database db) =>
     return Results.Ok(new { status = "ok", service = InspectionHub.Name });
 });
 
-var v1 = app.MapGroup("/v1").AddEndpointFilter<WorkstationAuth>().AddEndpointFilter<LegacyUsbGate>();
+var v1 = app.MapGroup("/v1").RequireRateLimiting(HardwareApi.DevicePolicy).AddEndpointFilter<WorkstationAuth>().AddEndpointFilter<LegacyUsbGate>();
 
 v1.MapGet("/config/master", async (Database db) =>
 {
@@ -235,7 +235,7 @@ var admin = v1.MapGroup("/admin").AddEndpointFilter<AdminAuth>();
 admin.MapPost("/users", async (HttpContext ctx, UserUpsertRequest req, Database db) =>
 {
     await using var conn = await db.OpenAsync();
-    string error = await AdminOps.RoleProblemAsync(conn, AdminAuth.Actor(ctx), req?.UserId, req?.Role) ?? await AdminOps.UpsertUserAsync(conn, req, AdminAuth.Actor(ctx).UserId);
+    string error = await AdminOps.RoleProblemAsync(conn, AdminAuth.Actor(ctx), req?.UserId, req?.Role, signedIn: false) ?? await AdminOps.UpsertUserAsync(conn, req, AdminAuth.Actor(ctx).UserId);
     return error == null ? Results.Ok(await MasterData.OperatorsAsync(conn)) : Results.BadRequest(error);
 });
 
@@ -330,7 +330,7 @@ app.MapPost("/v2/usb/enroll", async (HttpContext ctx, Database db) =>
     return reply.ToResult();
 });
 
-var v2 = app.MapGroup("/v2").AddEndpointFilter<WorkstationAuth>().AddEndpointFilter<InstallationGate>();
+var v2 = app.MapGroup("/v2").RequireRateLimiting(HardwareApi.DevicePolicy).AddEndpointFilter<WorkstationAuth>().AddEndpointFilter<InstallationGate>();
 
 HardwareApi.Map(app, v2);
 v2.MapPost("/inspections", async (HttpContext ctx, Database db) =>
@@ -498,6 +498,7 @@ admin2.MapPost("/employees/{id}/active", async (HttpContext ctx, string id, Data
 {
     var b = await V2.ReadObjectAsync(ctx) ?? new();
     await using var c = await db.OpenAsync();
+    if (await AdminOps.RoleProblemAsync(c, AdminAuth.Actor(ctx), id, null, signedIn: false) is { } problem) return ApiReply.Error(403, "SUPER_ADMIN_ONLY", problem).ToResult();
     return (await StaffDirectoryStore.SetEmployeeActiveAsync(c, id, b.GetValueOrDefault("active") is true, AdminAuth.Actor(ctx).UserId)).ToResult();
 });
 admin2.MapGet("/directory", async (Database db) => { await using var c = await db.OpenAsync(); var d = await StaffDirectoryStore.BuildAsync(c); return Results.Text(d.ToJson(), "application/json"); });
@@ -825,7 +826,7 @@ web.MapPost("/usbs/{id}/status", (HttpContext ctx, string id, Database db) => Po
 web.MapPost("/usbs/{id}/revoke", (HttpContext ctx, string id, Database db) => Posted(ctx, db, async (u, c, f) =>
 {
     if (string.IsNullOrWhiteSpace(f["reason"])) return Back("/dashboard/usbs/" + Uri.EscapeDataString(id), ApiReply.Error(400, "REASON_REQUIRED", "Give a reason."), "");
-    var r = await UsbRegistry.ReissueAsync(c, id, "revoked: " + f["reason"], u.UserId);
+    var r = await UsbRegistry.ReissueAsync(c, id, "revoked: " + f["reason"], u.UserId, keepStatus: true);
     return Back("/dashboard/usbs/" + Uri.EscapeDataString(id), r.Status < 300 ? ApiReply.Ok(new()) : r,
         "Credential revoked. The key on the USB no longer works; create an enrollment code to use the USB again.");
 }));

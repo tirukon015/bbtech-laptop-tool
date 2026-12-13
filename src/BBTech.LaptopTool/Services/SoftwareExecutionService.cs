@@ -205,9 +205,18 @@ namespace BBTech.LaptopTool.Services
             }
 
             progress?.Report("Verifying the installer...");
+            // Held open until the installer runs: nobody can change or replace the file between the check and the start.
+            FileStream held;
+            try { held = await Task.Run(() => new FileStream(installerPath, FileMode.Open, FileAccess.Read, FileShare.Read)); }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                _audit.Log(actor, AuditActions.InstallRejected, package.Name, null, null, "In use by another program. File: " + installerPath);
+                throw new IOException("The installer was not run: another program is using the file. Close it and try again.", ex);
+            }
             string rejection = await Task.Run(() => VerifyInstaller(package, installerPath));
             if (rejection != null)
             {
+                held.Dispose();
                 _audit.Log(actor, AuditActions.InstallRejected, package.Name, null, null, rejection + " File: " + installerPath);
                 throw new SecurityException("The installer was not run: " + rejection);
             }
@@ -243,6 +252,7 @@ namespace BBTech.LaptopTool.Services
                     AppLog.Error("Installer execution failed", ex);
                     return -1;
                 }
+                finally { held.Dispose(); }
             });
 
             var after = Detect(package);

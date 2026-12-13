@@ -4,14 +4,15 @@
 
 | Version | Status |
 |---|---|
-| 2.1.1 | Current pre-release; supported |
-| 2.1.0 | Superseded by 2.1.1 |
+| 2.3.1 | Current; supported |
+| 2.1.1 to 2.3.0 | Still work with the Hub; update after the trial of 2.3.1 |
+| 2.1.0 | Superseded |
 | 2.0.0, 1.8.0 | Superseded: cannot activate a USB (activation defect) |
 | 1.7.0 and earlier | Superseded: pre-Hub designs (admin PIN, desktop-side settings) |
 
 ## Reporting a problem
 
-This is a private BBTech repository. Report suspected security problems directly to the lead developer, Touhidul Islam Rukon (tirukon015@gmail.com). Do not open public issues.
+Report suspected security problems directly to the lead developer, Touhidul Islam Rukon (tirukon015@gmail.com). Do not open public issues.
 
 Include the version, the Windows build, the steps to reproduce, and whether QC data, Wi-Fi credentials or the admin PIN could be exposed. **Never include real Wi-Fi passwords, PINs, serial numbers or customer data in a report.**
 

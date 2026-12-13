@@ -26,6 +26,24 @@ namespace BBTech.LaptopTool.UI.Views
 
         public static void Lock() { _until = DateTime.MinValue; _principal = null; }
 
+        /// <summary>
+        /// The Hub address decides who gets this USB's records and who approves codes and updates. Another address than BBTECH's own
+        /// needs a technician code on a USB that is already in use, and always a clear confirmation.
+        /// </summary>
+        public static bool AllowHubAddress(Window owner, string url)
+        {
+            string Site(string u) => Uri.TryCreate((u ?? "").Trim(), UriKind.Absolute, out var x) ? x.GetLeftPart(UriPartial.Authority) : null;
+            string wanted = Site(url), current = Site(SettingsService.Store.EffectiveBbtechApiUrl);
+            if (wanted == null || string.Equals(wanted, Site(SettingsStore.InspectionHubSuggestedUrl), StringComparison.OrdinalIgnoreCase)) return true;   // an unreadable address is refused later
+            bool inUse = PlatformRecordService.Registration != null;
+            if (inUse && string.Equals(wanted, current, StringComparison.OrdinalIgnoreCase)) return true;
+            if (inUse && !Unlock(owner)) return false;
+            bool yes = Dialogs.Choice(owner, "Another Hub address", "This is not BBTECH's Inspection Hub", "All records of this USB would be sent to " + wanted +
+                ", and that server would approve technician codes and updates.\n\nContinue only if you are testing with your own Hub. If someone asked you to enter this address, stop and ask your administrator.", "Cancel", "Use this address") == 1;
+            Audit(yes ? "HUB_ADDRESS_ALLOWED" : "HUB_ADDRESS_REFUSED", wanted);
+            return yes;
+        }
+
         public static bool Unlock(Window owner)
         {
             if (IsUnlocked) return true;
