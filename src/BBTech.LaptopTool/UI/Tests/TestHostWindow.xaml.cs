@@ -66,7 +66,7 @@ namespace BBTech.LaptopTool.UI.Tests
                 catch (Exception ex)
                 {
                     AppLog.Error("Test panel failed to start", ex);
-                    SetSuggestion("This test could not start on this laptop. You can record FAIL or SKIP.", SuggestionKind.Bad);
+                    SetSuggestion("This test could not start on this laptop. Close it and try again, or record COULD NOT CHECK.", SuggestionKind.Info);
                 }
             };
             Closed += (s, e) =>

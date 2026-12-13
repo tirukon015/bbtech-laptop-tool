@@ -43,7 +43,7 @@ namespace BBTech.LaptopTool.UI.Tests
         private TouchpadCheck? _current;
         private TouchFrame _frame;
         private double _aspect = 1.6;
-        private bool _closed, _reading;
+        private bool _closed, _reading, _readAgain;
 
         // Progress of the check being done; started again by Start().
         private readonly HashSet<int> _corners = new HashSet<int>();
@@ -151,7 +151,8 @@ namespace BBTech.LaptopTool.UI.Tests
 
         private async Task ReadDevicesAsync()
         {
-            if (_reading || _closed || _input == null) return;
+            if (_closed || _input == null) return;
+            if (_reading) { _readAgain = true; return; }   // a device changed while reading: its handle is new
             _reading = true;
             try
             {
@@ -170,6 +171,7 @@ namespace BBTech.LaptopTool.UI.Tests
                 _deviceDetail.Text = "Press \"Look for the touchpad again\", or record COULD NOT CHECK.";
             }
             finally { _reading = false; }
+            if (_readAgain) { _readAgain = false; await ReadDevicesAsync(); }
         }
 
         private void ShowDevice()
