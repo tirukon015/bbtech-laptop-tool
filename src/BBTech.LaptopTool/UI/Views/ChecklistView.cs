@@ -27,12 +27,19 @@ namespace BBTech.LaptopTool.UI.Views
         private readonly TextBlock _problems = Ui.Text("", 13, false, "FailBrush");
         private readonly Button _finish = new Button { Content = "Finish inspection", MinWidth = 170, Margin = new Thickness(0, 10, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, IsEnabled = false };
         private readonly DateTime _started = DateTime.UtcNow;
+        private readonly Dictionary<string, ChecklistAnswer> _previous;
         private readonly string _deptName, _deptCode;
         private readonly TestDefinitionSet _defs;   // the configuration the employee saw is the one recorded
 
-        public ChecklistView(MainWindow shell)
+        /// <summary>True when the employee has answered or written something that is not saved yet.</summary>
+        public bool HasAnswers => _answers.Values.Any(a => a.Status != TestStatus.NotTested || !string.IsNullOrWhiteSpace(a.Comment));
+        public string DepartmentCode => _deptCode;
+
+        /// <param name="previous">The same checklist from before a theme change: its answers are taken over.</param>
+        public ChecklistView(MainWindow shell, ChecklistView previous = null)
         {
             _shell = shell;
+            if (previous != null && previous._deptCode == (SettingsService.Store.SessionDepartmentCode ?? "")) { _previous = previous._answers; _started = previous._started; }
             var store = SettingsService.Store;
             _deptName = store.SessionDepartmentName ?? store.SessionDepartmentCode ?? "";
             _deptCode = store.SessionDepartmentCode ?? "";
@@ -41,8 +48,8 @@ namespace BBTech.LaptopTool.UI.Views
             _finish.Style = Ui.St("PrimaryButton");
             _finish.Click += (s, e) => Finish();
 
-            var sp = new StackPanel { Margin = new Thickness(28, 20, 28, 28), MaxWidth = 980 };
-            sp.Children.Add(Ui.Text(_deptName + ": Departmental Work", 22, true));
+            var sp = new StackPanel { Margin = new Thickness(24, 20, 24, 28), MaxWidth = 900, HorizontalAlignment = HorizontalAlignment.Left };
+            sp.Children.Add(Ui.Text(_deptName + " checklist", 20, true));
             sp.Children.Add(Ui.Text("Checklist published in the bbtech Inspection Hub (test configuration version " + defs.Version + "). " +
                                     "Mandatory tasks must be answered before Finish; you choose who performed the work at Finish.", 13, false, "TextMuted"));
             sp.Children.Add(_laptop);
@@ -78,10 +85,12 @@ namespace BBTech.LaptopTool.UI.Views
 
         private UIElement Row(int number, ChecklistItem item)
         {
-            var answer = new ChecklistAnswer { TestId = item.Id };
+            ChecklistAnswer before = null;
+            _previous?.TryGetValue(item.Id, out before);
+            var answer = before ?? new ChecklistAnswer { TestId = item.Id };
             _answers[item.Id] = answer;
             var sp = new StackPanel();
-            var head = new TextBlock { FontSize = 16, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Foreground = Ui.Res("TextPrimary") };
+            var head = new TextBlock { FontSize = 14, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Foreground = Ui.Res("TextPrimary") };
             head.Text = number + ". " + item.Definition.Name + (item.Mandatory ? "" : "  (optional)");
             sp.Children.Add(head);
             if (!string.IsNullOrWhiteSpace(item.Definition.Instructions)) sp.Children.Add(Ui.Text(item.Definition.Instructions, 13, false, "TextSecondary"));
@@ -96,14 +105,16 @@ namespace BBTech.LaptopTool.UI.Views
             {
                 var rb = new RadioButton { Content = o.Label, GroupName = "c_" + item.Id, Margin = new Thickness(0, 0, 18, 0), Foreground = Ui.Res("TextPrimary"), FontSize = 14 };
                 string status = o.Status;
+                rb.IsChecked = answer.Status == status;   // before the handler: restoring is not a new answer
                 rb.Checked += (s, e) => { answer.Status = status; answer.AnsweredAtUtc = DateTime.UtcNow; Refresh(); };
                 choices.Children.Add(rb);
             }
+            comment.Text = answer.Comment ?? "";
             comment.TextChanged += (s, e) => { answer.Comment = comment.Text; Refresh(); };
             sp.Children.Add(choices);
             sp.Children.Add(Ui.Text(CommentLabel(item.Definition.EvidenceRequirement), 12, false, "TextMuted"));
             sp.Children.Add(comment);
-            return new Border { Style = Ui.St("Card"), Padding = new Thickness(18, 14, 18, 14), Margin = new Thickness(0, 8, 0, 0), Child = sp };
+            return new Border { BorderBrush = Ui.Res("CardBorder"), BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(0, 14, 0, 14), Child = sp };
         }
 
         private void Refresh()

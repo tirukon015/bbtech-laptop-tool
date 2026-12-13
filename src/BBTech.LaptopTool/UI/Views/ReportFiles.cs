@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Windows;
 using BBTech.Core.Export;
@@ -15,6 +16,18 @@ namespace BBTech.LaptopTool.UI.Views
     /// <summary>Writes exported reports to BBTech Data\reports on the USB (only when staff ask for an export).</summary>
     public static class ReportFiles
     {
+        /// <summary>The latest results as they stand now, for a report before (or without) a finished inspection.</summary>
+        public static InspectionView LatestResults(DeviceRecord device, System.Collections.Generic.List<TestResultRecord> results, string appVersion) => new InspectionView
+        {
+            Results = results,
+            Inspection = new InspectionRecord
+            {
+                InspectionId = "", DeviceId = device.DeviceId, Status = InspectionStatus.InProgress, AppVersion = appVersion, Specs = device.Specs,
+                OperatorNameSnapshot = string.Join(", ", results.Select(r => r.OperatorName).Where(n => !string.IsNullOrWhiteSpace(n)).Distinct()),
+                StartedAt = results.Select(r => r.CompletedAt ?? r.StartedAt ?? DateTime.Now).Min(),
+            },
+        };
+
         public static string Save(InspectionView view, DeviceRecord device, string ext)
         {
             var insp = view.Inspection;

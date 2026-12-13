@@ -1,71 +1,216 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Media;
+using BBTech.Core.Records;
 using BBTech.LaptopTool.Services;
+using BBTech.LaptopTool.UI.Components;
 using BBTech.LaptopTool.UI.Views;
 
 namespace BBTech.LaptopTool.UI
 {
-    /// <summary>Shell window: header + one of Home / Detect / Test (views are created only when opened).</summary>
+    /// <summary>
+    /// Shell window: sidebar, header with one status line, the laptop's specification and one work screen
+    /// (screens are created only when opened).
+    /// </summary>
     public partial class MainWindow : Window
     {
-        private DetectView _detect;
+        private const double FullWidth = 248, IconWidth = 64, NarrowWindow = 1100;
 
-        public MainWindow()
+        private sealed class NavItem
+        {
+            public string Key;
+            public string Text;
+            public Button Button;
+            public TextBlock Label;
+        }
+
+        private readonly List<NavItem> _nav = new List<NavItem>();
+        private readonly TextBlock _workHeading, _toolsHeading;
+        private readonly OverviewPanel _specs;
+        private DetectView _detect;
+        private ChecklistView _checklist;
+        private string _current = "";
+        private string _reopen;
+
+        /// <param name="previous">The window this one replaces after a theme change: its open screen and unsaved checklist answers are kept.</param>
+        public MainWindow(MainWindow previous = null)
         {
             InitializeComponent();
-            FitToScreen(this, 1180, 800);
-            UsbText.Text = AppPaths.DataOnOtherDrive
-                ? "BBTECH USB " + System.IO.Path.GetPathRoot(AppPaths.DataDir).TrimEnd('\\')
-                : AppPaths.IsRunningFromRemovableDrive
-                ? "Running from USB " + AppPaths.DriveLetter.TrimEnd('\\')
-                : "Running from " + AppPaths.DriveLetter.TrimEnd('\\');
-
-            if (ElevationHelper.IsAdministrator)
+            FitToScreen(this, 1240, 820);
+            if (previous != null)
             {
-                AdminBadge.Visibility = Visibility.Visible;
-                RunAdminButton.Visibility = Visibility.Collapsed;
-            }
-            else
-            {
-                AdminBadge.Visibility = Visibility.Collapsed;
-                RunAdminButton.Visibility = Visibility.Visible;
+                Left = previous.Left; Top = previous.Top; Width = previous.Width; Height = previous.Height;
+                WindowStartupLocation = WindowStartupLocation.Manual;
+                WindowState = previous.WindowState;
+                _reopen = previous._current;
             }
 
-            SizeChanged += (s, e) => UsbChip.Visibility = ActualWidth < 960 ? Visibility.Collapsed : Visibility.Visible;
+            // Work: only the screens of the session chosen at the start. Tools and the bottom entries are always the same.
+            _workHeading = NavHeading("Work");
+            AddNav(WorkNav, "start", "\uE80F", "Start", "Choose General Testing or a department", NavHome);
+            AddNav(WorkNav, "hardware", "\uE7F8", "Hardware inspection", null, ShowHardwareDashboard);
+            AddNav(WorkNav, "qc", "\uE9D5", "Software / QC inspection", null, ShowQcDashboard);
+            AddNav(WorkNav, "software", "\uE896", "Software installs", null, ShowSoftwareDashboard);
+            AddNav(WorkNav, "ecommerce", "\uE7BF", "E-Commerce", null, ShowEcommerceDashboard);
+            AddNav(WorkNav, "checklist", "\uE9D5", "Checklist", null, ShowChecklist);
+            _toolsHeading = NavHeading("Tools");
+            AddNav(WorkNav, "detect", "\uE721", "Detect specs", "Full hardware report of this laptop", ShowDetect);
+            AddNav(WorkNav, "wifi", "\uE701", "Wi-Fi", "Add the company networks to this laptop", ShowWifi);
+            AddNav(BottomNav, "usb", "\uE895", "USB & Sync", "Backup status, sync, formatting, recovery and updates", () => UsbSyncWindow.ShowFor(this));
+            AddNav(BottomNav, "theme", "\uE793", ThemeManager.IsDarkActive ? "Light theme" : "Dark theme", null, ToggleTheme);
+            AddNav(BottomNav, "about", "\uE946", "About", null, () => new AboutWindow { Owner = this }.ShowDialog());
+            AddNav(BottomNav, "collapse", "\uE700", "Show icons only", null, ToggleSidebar);
+
+            _specs = new OverviewPanel(ReloadCurrentAsync);
+            SpecsHost.Content = _specs;
+            RunAdminButton.Visibility = ElevationHelper.IsAdministrator ? Visibility.Collapsed : Visibility.Visible;
+            SizeChanged += (s, e) => { if (e.WidthChanged) ShowSidebarWidth(); if (e.HeightChanged) _specs.MaxSpecsHeight = ActualHeight * 0.36; };
 
             // Employees are registered only in the bbtech Inspection Hub; a session is a department, never a person.
             // A person's session from an older version is not carried over.
             var store = SettingsService.Store;
             if (!store.InDepartmentSession) store.ResetSession();
+            if (previous != null) _checklist = previous._checklist == null ? null : new ChecklistView(this, previous._checklist);
 
             UpdateUserDeptChip();
-            PlatformRecordService.StatusChanged += st => Dispatcher.BeginInvoke(new Action(() => RenderStatus(st)));
-            // New departments appear, and disabled ones disappear, on the start screen as soon as a sync brings them.
-            PlatformRecordService.DirectoryChanged += () => Dispatcher.BeginInvoke(new Action(() =>
+            PlatformRecordService.StatusChanged += OnStatus;
+            PlatformRecordService.DirectoryChanged += OnDirectory;
+            RemoteScanService.NoticeChanged += OnScanNotice;
+            // Static events would keep a window closed by a theme change alive.
+            Closed += (s, e) =>
             {
-                if (Host.Content is StartView && IsLoaded) ShowDepartmentSelect();
-            }));
+                PlatformRecordService.StatusChanged -= OnStatus;
+                PlatformRecordService.DirectoryChanged -= OnDirectory;
+                RemoteScanService.NoticeChanged -= OnScanNotice;
+            };
             RenderStatus(PlatformRecordService.Status);
+            ShowScanNotice();
 
             // Activation, this computer and this USB are checked first (in the background); then the department.
-            Host.Content = new TextBlock { Text = "Checking activation…", FontSize = 16, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Foreground = (System.Windows.Media.Brush)FindResource("TextMuted") };
+            Host.Content = new TextBlock { Text = "Checking activation…", FontSize = 14, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("TextMuted") };
             UpdateSidebar();
             Loaded += async (s, e) => await StartAsync();
         }
 
-        private async System.Threading.Tasks.Task StartAsync()
+        private void OnStatus(PlatformStatus st) => Dispatcher.BeginInvoke(new Action(() => RenderStatus(st)));
+        private void OnScanNotice() => Dispatcher.BeginInvoke(new Action(ShowScanNotice));
+        // New departments appear, and disabled ones disappear, on the start screen as soon as a sync brings them.
+        private void OnDirectory() => Dispatcher.BeginInvoke(new Action(() => { if (Host.Content is StartView && IsLoaded) ShowDepartmentSelect(); }));
+
+        private void ShowScanNotice()
         {
-            BBTech.Core.Records.ActivationDecision d;
-            try { d = await System.Threading.Tasks.Task.Run(() => PlatformRecordService.CheckActivationAsync()); }
+            ScanNoticeText.Text = RemoteScanService.Notice;
+            ScanNotice.Visibility = string.IsNullOrEmpty(RemoteScanService.Notice) ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        private void ScanNoticeClose_Click(object sender, RoutedEventArgs e)
+        {
+            // The text also goes away while a scan is waiting or running; its result is announced again.
+            RemoteScanService.DismissNotice();
+            ScanNotice.Visibility = Visibility.Collapsed;
+        }
+
+        /// <summary>After "Rescan": the open screen reads its records for the laptop again.</summary>
+        private Task ReloadCurrentAsync() => Host.Content is IReloadable view ? view.ReloadAsync() : Task.CompletedTask;
+
+        // ------------------------------------------------------------------ sidebar
+
+        private TextBlock NavHeading(string text)
+        {
+            var t = new TextBlock { Text = text.ToUpperInvariant(), Style = (Style)FindResource("NavGroupLabel") };
+            WorkNav.Children.Add(t);
+            return t;
+        }
+
+        private void AddNav(Panel parent, string key, string glyph, string text, string tip, Action open)
+        {
+            var label = new TextBlock { Text = text, Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.NoWrap };
+            var sp = new StackPanel { Orientation = Orientation.Horizontal };
+            sp.Children.Add(new TextBlock { Text = glyph, FontFamily = (FontFamily)FindResource("IconFont"), FontSize = 16, Width = 20, VerticalAlignment = VerticalAlignment.Center });
+            sp.Children.Add(label);
+            var b = new Button { Content = sp, Style = (Style)FindResource("SidebarNavButton"), ToolTip = tip };
+            AutomationProperties.SetName(b, text);
+            b.Click += (s, e) => open();
+            parent.Children.Add(b);
+            _nav.Add(new NavItem { Key = key, Text = text, Button = b, Label = label });
+        }
+
+        private NavItem Nav(string key) => _nav.First(n => n.Key == key);
+
+        private void ToggleSidebar()
+        {
+            var settings = SettingsService.Store.Settings;
+            settings.SidebarCollapsed = settings.SidebarCollapsed != true;
+            try { SettingsService.Store.Save(); } catch (Exception ex) { Logging.AppLog.Warn("Sidebar choice not remembered: " + ex.Message); }
+            ShowSidebarWidth();
+        }
+
+        private void ShowSidebarWidth()
+        {
+            bool narrow = ActualWidth > 0 && ActualWidth < NarrowWindow;
+            bool icons = narrow || SettingsService.Store.Settings.SidebarCollapsed == true;
+            SidebarCol.Width = new GridLength(icons ? IconWidth : FullWidth);
+            AppName.Visibility = icons ? Visibility.Collapsed : Visibility.Visible;
+            SessionBox.Visibility = icons || string.IsNullOrEmpty(UserDeptText.Text) ? Visibility.Collapsed : Visibility.Visible;
+            var collapse = Nav("collapse");
+            collapse.Button.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;   // a narrow window always shows icons
+            collapse.Text = icons ? "Show names" : "Show icons only";
+            collapse.Label.Text = collapse.Text;
+            AutomationProperties.SetName(collapse.Button, collapse.Text);
+            foreach (var n in _nav)
+            {
+                n.Label.Visibility = icons ? Visibility.Collapsed : Visibility.Visible;
+                if (icons) n.Button.ToolTip = n.Text;
+                else if (Equals(n.Button.ToolTip, n.Text)) n.Button.ToolTip = null;
+            }
+            bool session = InWork;
+            _workHeading.Visibility = icons ? Visibility.Collapsed : Visibility.Visible;
+            _toolsHeading.Visibility = icons || !session ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        private bool InWork => !(Host.Content is StartView || Host.Content is ActivationView) && Host.Content is UserControl;
+
+        private void ToggleTheme()
+        {
+            string choice = ThemeManager.IsDarkActive ? ThemeManager.Light : ThemeManager.Dark;
+            SettingsService.Store.Settings.UiTheme = choice;
+            try { SettingsService.Store.Save(); } catch (Exception ex) { Logging.AppLog.Warn("Theme choice not remembered: " + ex.Message); }
+            ThemeManager.SwitchLive(choice);
+        }
+
+        /// <summary>Puts a screen into the window and updates everything around it.</summary>
+        private void Open(string key, string title, UserControl view)
+        {
+            _current = key;
+            Host.Content = view;
+            SectionTitle.Text = title;
+            UpdateUserDeptChip();
+            UpdateSidebar();
+        }
+
+        private async Task StartAsync()
+        {
+            ActivationDecision d;
+            try { d = await Task.Run(() => PlatformRecordService.CheckActivationAsync()); }
             catch (Exception ex)
             {
                 Logging.AppLog.Error("Activation check failed", ex);
-                d = new BBTech.Core.Records.ActivationDecision { State = BBTech.Core.Records.ActivationState.NeedsConnection, Message = "The activation could not be checked: " + ex.Message };
+                d = new ActivationDecision { State = ActivationState.NeedsConnection, Message = "The activation could not be checked: " + ex.Message };
             }
             if (!d.MayWork) { ShowActivation(d); return; }
-            if (SettingsService.Store.InDepartmentSession) OpenSessionWork();
-            else ShowDepartmentSelect();
+            string reopen = _reopen;
+            _reopen = null;
+            if (!SettingsService.Store.InDepartmentSession) ShowDepartmentSelect();
+            else if (reopen == "qc") ShowQcDashboard();
+            else if (reopen == "software") ShowSoftwareDashboard();
+            else if (reopen == "detect") ShowDetect();
+            else if (reopen == "wifi") ShowWifi();
+            else OpenSessionWork();
         }
 
         /// <summary>True when the app may be used now; otherwise shows why (activation, approval, revocation...).</summary>
@@ -77,14 +222,11 @@ namespace BBTech.LaptopTool.UI
             return false;
         }
 
-        public void ShowActivation(BBTech.Core.Records.ActivationDecision d)
+        public void ShowActivation(ActivationDecision d)
         {
             SettingsService.Store.ResetSession();
-            Host.Content = new ActivationView(this, d);
-            BackButton.Visibility = Visibility.Collapsed;
-            SectionTitle.Text = "·  Activation";
-            UpdateUserDeptChip();
-            UpdateSidebar();
+            _checklist = null;
+            Open("activation", "Activation", new ActivationView(this, d));
         }
 
         /// <summary>The start screen: General Testing and Departmental Work. Also shown after every finished inspection.</summary>
@@ -92,11 +234,8 @@ namespace BBTech.LaptopTool.UI
         {
             if (!EnsureActivated()) return;
             SettingsService.Store.ResetSession();
-            Host.Content = new StartView(this);
-            BackButton.Visibility = Visibility.Collapsed;
-            SectionTitle.Text = "";
-            UpdateUserDeptChip();
-            UpdateSidebar();
+            _checklist = null;
+            Open("start", "Start", new StartView(this));
         }
 
         /// <summary>After an inspection was saved: back to department selection for the next one.</summary>
@@ -113,53 +252,55 @@ namespace BBTech.LaptopTool.UI
                 return;
             }
             if (store.InGeneralTesting) { ShowHardwareDashboard(); return; }
-            if (store.SessionWorkflow == BBTech.Core.Records.DepartmentWorkflow.Checklist) { ShowChecklist(); return; }
-            ApplyDepartment(BBTech.Core.Records.DepartmentWorkflow.ViewName(store.SessionWorkflow));
+            if (store.SessionWorkflow == DepartmentWorkflow.Checklist) { ShowChecklist(); return; }
+            ApplyDepartment(DepartmentWorkflow.ViewName(store.SessionWorkflow));
         }
 
         public void ShowChecklist()
         {
             if (!EnsureActivated()) return;
-            Host.Content = new ChecklistView(this);
-            BackButton.Visibility = Visibility.Visible;
-            SectionTitle.Text = "·  " + SettingsService.Store.SessionDepartmentName;
-            UpdateUserDeptChip();
-            UpdateSidebar();
+            // Kept while the session lasts, so looking at another screen does not lose answers.
+            if (_checklist == null || _checklist.DepartmentCode != (SettingsService.Store.SessionDepartmentCode ?? "")) _checklist = new ChecklistView(this);
+            Open("checklist", SettingsService.Store.SessionDepartmentName, _checklist);
         }
-
-        private bool _sidebarOpen;
-        private void Menu_Click(object sender, RoutedEventArgs e) { _sidebarOpen = !_sidebarOpen; UpdateSidebar(); }
 
         private void RenderStatus(PlatformStatus st)
         {
             // Revoked computer, held or blocked USB: authorized operations stop at once (results already recorded stay).
             var act = PlatformRecordService.Activation;
-            if (act != null && !act.MayWork && act.State != BBTech.Core.Records.ActivationState.NotEnrolled && !(Host.Content is ActivationView) && Host.Content is UserControl)
+            if (act != null && !act.MayWork && act.State != ActivationState.NotEnrolled && !(Host.Content is ActivationView) && Host.Content is UserControl)
                 ShowActivation(act);
-            StatusStrip.Children.Clear();
-            void Chip(string text, string brush, string tip)
-            {
-                var sp = new StackPanel { Orientation = Orientation.Horizontal };
-                sp.Children.Add(new System.Windows.Shapes.Ellipse { Width = 8, Height = 8, Fill = (System.Windows.Media.Brush)FindResource(brush), VerticalAlignment = VerticalAlignment.Center });
-                sp.Children.Add(new TextBlock { Text = text, FontSize = 11, Margin = new Thickness(5, 0, 0, 0), Foreground = (System.Windows.Media.Brush)FindResource("TextMuted"), VerticalAlignment = VerticalAlignment.Center });
-                StatusStrip.Children.Add(new Border { Child = sp, Margin = new Thickness(0, 0, 10, 0), ToolTip = tip, VerticalAlignment = VerticalAlignment.Center });
-            }
-            var a = PlatformRecordService.Activation;
-            if (a == null) { Chip("Checking…", "TextMuted", "Activation is being checked."); return; }
-            if (st.UsbProblem) Chip("USB authorization problem", "FailBrush", st.Message);
-            else Chip(st.Offline ? "Activated (offline)" : st.Activated ? "Activated" : "Not activated", st.Activated ? (st.Offline ? "WarnBrush" : "PassBrush") : "FailBrush", a.Message);
-            Chip(st.UsbRecognized ? "USB " + st.RegistrationId : "USB not recognized", st.UsbRecognized ? "PassBrush" : "WarnBrush",
-                st.UsbRecognized ? "This BBTECH USB is registered." : "The app is not running from a registered BBTECH USB.");
-            Chip(st.Internet ? "Internet" : "No internet", st.Internet ? "PassBrush" : "WarnBrush", st.Internet ? "A network is available." : "No network connection.");
-            Chip(BBTech.Core.Records.AutoSync.Describe(st.HubConnected, st.Internet, st.LastSyncUtc, 0, DateTime.UtcNow), st.HubConnected ? "PassBrush" : "WarnBrush",
-                st.HubConnected ? "Synchronised automatically with the bbtech Inspection Hub (at start, after each saved inspection, when the network returns and every 15 minutes)."
-                                : "Inspections stay saved on the USB and are backed up automatically when the Hub can be reached.");
-            if (st.HubConnected) Chip(st.ConfigUpToDate ? "Config up to date" : "Config updating", st.ConfigUpToDate ? "PassBrush" : "WarnBrush", "Configuration and employee list from the Hub.");
-            if (st.Uploading) Chip("Backing up…", "WarnBrush", "Uploading inspections to the bbtech Inspection Hub.");
-            else if (st.BackupPending > 0) Chip("Backup pending: " + st.BackupPending, "WarnBrush", st.BackupPending + " inspection(s) are saved on the USB and not yet confirmed by the Hub.");
-            else if (st.BackedUp > 0) Chip("Backup completed", "PassBrush", "Every inspection on this USB has a verified receipt from the Hub.");
-            if (st.UpdateAvailable) Chip(string.IsNullOrEmpty(st.UpdateVersion) ? "Update available" : "Update " + st.UpdateVersion + " available", "WarnBrush",
-                "A newer approved version is on the Hub. Install it from USB & Sync → Updates when no inspection is open (checked by SHA-256).");
+            var lines = new List<string>();
+            if (act == null) { ShowStatus("\uE895", "TextMuted", "Checking…", "Activation is being checked."); return; }
+            lines.Add(st.UsbProblem ? "USB authorization problem: " + st.Message : st.Activated ? (st.Offline ? "Activated, working offline" : "Activated") : "Not activated. " + act.Message);
+            lines.Add(st.UsbRecognized ? "BBTECH USB " + st.RegistrationId + " is registered" : "Not running from a registered BBTECH USB");
+            lines.Add(AppPaths.DataOnOtherDrive ? "Data on " + System.IO.Path.GetPathRoot(AppPaths.DataDir).TrimEnd('\\') : "Running from " + AppPaths.DriveLetter.TrimEnd('\\'));
+            lines.Add((st.Internet ? "Network available" : "No network connection") + "; " + AutoSync.Describe(st.HubConnected, st.Internet, st.LastSyncUtc, 0, DateTime.UtcNow));
+            if (st.HubConnected) lines.Add(st.ConfigUpToDate ? "Configuration from the Hub is up to date" : "Configuration from the Hub is being updated");
+            lines.Add(st.Uploading ? "Uploading inspections to the Hub" : st.BackupPending > 0 ? st.BackupPending + " inspection(s) saved on the USB, not yet confirmed by the Hub"
+                : st.BackedUp > 0 ? "Every inspection on this USB is confirmed by the Hub" : "No inspections waiting for backup");
+            if (ElevationHelper.IsAdministrator) lines.Add("Running as administrator");
+            if (st.UpdateAvailable) lines.Add("Update " + st.UpdateVersion + " can be installed in USB & Sync → Updates");
+            string details = string.Join("\n", lines) + "\n\nClick to open USB & Sync.";
+
+            // Only the most important point is written out.
+            if (st.UsbProblem) ShowStatus("\uE783", "FailBrush", "USB problem", details);
+            else if (!st.Activated) ShowStatus("\uE783", "FailBrush", "Not activated", details);
+            else if (!st.UsbRecognized) ShowStatus("\uE7BA", "WarnBrush", "USB not recognized", details);
+            else if (st.Uploading) ShowStatus("\uE895", "TextMuted", "Backing up…", details);
+            else if (st.BackupPending > 0) ShowStatus("\uE7BA", "WarnBrush", st.BackupPending + " waiting for backup", details);
+            else if (st.UpdateAvailable) ShowStatus("\uE896", "AccentText", "Update available", details);
+            else if (!st.HubConnected) ShowStatus("\uE7BA", "WarnBrush", st.Internet ? "Hub not reached" : "Offline, saving on USB", details);
+            else ShowStatus("\uE73E", "PassBrush", "Connected and backed up", details);
+        }
+
+        private void ShowStatus(string glyph, string brush, string text, string details)
+        {
+            StatusMark.Text = glyph;
+            StatusMark.Foreground = (Brush)FindResource(brush);
+            StatusText.Text = text;
+            StatusButton.ToolTip = details;
+            AutomationProperties.SetName(StatusButton, "Status: " + text);
         }
 
         public void StartTestingWorkflow()
@@ -198,98 +339,53 @@ namespace BBTech.LaptopTool.UI
         public void UpdateUserDeptChip()
         {
             var store = SettingsService.Store;
-            string op = store.CurrentOperator?.Name;
-            string dept = store.CurrentDepartment;
-
-            if (store.InDepartmentSession)
-            {
-                UserDeptText.Text = store.SessionDepartmentName;
-                UserDeptChip.ToolTip = "Department: " + store.SessionDepartmentName + ". Who performed each inspection is chosen at Finish Inspection.";
-                UserDeptChip.Visibility = Visibility.Visible;
-            }
-            else if (!string.IsNullOrEmpty(op) && !string.IsNullOrEmpty(dept))
-            {
-                UserDeptText.Text = op + " • " + dept;
-                UserDeptChip.ToolTip = "Active Operator Session: " + op + " (" + dept + ")";
-                UserDeptChip.Visibility = Visibility.Visible;
-            }
-            else if (!string.IsNullOrEmpty(op))
-            {
-                UserDeptText.Text = op;
-                UserDeptChip.ToolTip = "Active Operator: " + op;
-                UserDeptChip.Visibility = Visibility.Visible;
-            }
-            else
-            {
-                UserDeptChip.Visibility = Visibility.Collapsed;
-            }
+            string op = store.CurrentOperator?.Name, dept = store.CurrentDepartment;
+            UserDeptText.Text = store.InDepartmentSession ? store.SessionDepartmentName ?? ""
+                : string.IsNullOrEmpty(op) ? "" : string.IsNullOrEmpty(dept) ? op : op + ", " + dept;
+            SessionBox.ToolTip = store.InDepartmentSession ? "Who performed the inspection is chosen when it is finished." : null;
+            ShowSidebarWidth();
         }
 
         /// <summary>True while an inspection or checklist screen is open (anything but the start and activation screens).</summary>
-        public bool WorkInProgress => !(Host.Content is StartView || Host.Content is ActivationView) && Host.Content is UserControl;
+        public bool WorkInProgress => InWork;
 
         /// <summary>Updates and undo are refused while work is open, so an inspection is never interrupted by them.</summary>
         public static string UpdateBlockedReason() =>
             Application.Current?.MainWindow is MainWindow m && m.WorkInProgress
-                ? "An inspection screen is open. Finish or leave it (Start, top left) first, then install the update."
+                ? "An inspection screen is open. Finish or leave it (Start, in the sidebar) first, then install the update."
                 : null;
 
         public void UpdateSidebar()
         {
-            // The menu is hidden unless the user opens it (≡ in the header); never on the start or activation screens.
-            bool workScreen = !(Host.Content is StartView || Host.Content is ActivationView) && Host.Content is UserControl;
-            MenuButton.Visibility = workScreen ? Visibility.Visible : Visibility.Collapsed;
-            if (!workScreen || !_sidebarOpen)
-            {
-                SidebarBorder.Visibility = Visibility.Collapsed;
-                SidebarCol.Width = new GridLength(0);
-                return;
-            }
-
-            SidebarBorder.Visibility = Visibility.Visible;
-            SidebarCol.Width = new GridLength(210);
-
-            // Everyone may do any work; the menu offers the screens of the work chosen at the start screen.
+            // Everyone may do any work; the sidebar offers the screens of the work chosen at the start screen.
             var store = SettingsService.Store;
-            bool general = store.InGeneralTesting;
+            bool work = InWork, general = store.InGeneralTesting;
             string wf = store.SessionWorkflow;
-            NavHeading.Text = general ? "GENERAL TESTING" : (store.SessionDepartmentName ?? "DEPARTMENT").ToUpperInvariant();
-            NavHardwareBtn.Visibility = general || wf == BBTech.Core.Records.DepartmentWorkflow.Hardware ? Visibility.Visible : Visibility.Collapsed;
-            NavQcBtn.Visibility = general || wf == BBTech.Core.Records.DepartmentWorkflow.Qc ? Visibility.Visible : Visibility.Collapsed;
-            NavSoftwareBtn.Visibility = general || wf == BBTech.Core.Records.DepartmentWorkflow.Software ? Visibility.Visible : Visibility.Collapsed;
-            NavEcommerceBtn.Visibility = wf == BBTech.Core.Records.DepartmentWorkflow.Ecommerce ? Visibility.Visible : Visibility.Collapsed;
-
-            // Highlight active navigation tab
-            HighlightNavButton(NavHardwareBtn, Host.Content is HardwareDashboardView);
-            HighlightNavButton(NavQcBtn, Host.Content is QcDashboardView);
-            HighlightNavButton(NavSoftwareBtn, Host.Content is SoftwareDashboardView);
-            HighlightNavButton(NavEcommerceBtn, Host.Content is EcommerceDashboardView);
+            void Offer(string key, bool visible) => Nav(key).Button.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            Offer("start", !(Host.Content is ActivationView) && Host.Content is UserControl);
+            Offer("hardware", work && (general || wf == DepartmentWorkflow.Hardware));
+            Offer("qc", work && (general || wf == DepartmentWorkflow.Qc));
+            Offer("software", work && (general || wf == DepartmentWorkflow.Software));
+            Offer("ecommerce", work && wf == DepartmentWorkflow.Ecommerce);
+            Offer("checklist", work && !general && wf == DepartmentWorkflow.Checklist);
+            Offer("detect", work);
+            Offer("wifi", work);
+            foreach (var n in _nav) n.Button.Tag = n.Key == _current ? "Active" : null;
+            // Detect shows the same values in more detail itself.
+            SpecsHost.Visibility = work && _current != "detect" && _current != "wifi" ? Visibility.Visible : Visibility.Collapsed;
+            ShowSidebarWidth();
         }
 
-        private void HighlightNavButton(Button btn, bool isActive)
+        /// <summary>"Start" leaves the current work. Test results are already saved; checklist answers are not, so that is asked.</summary>
+        private void NavHome()
         {
-            if (isActive)
-            {
-                btn.Background = (System.Windows.Media.Brush)FindResource("NeutralSoft");
-                btn.Foreground = (System.Windows.Media.Brush)FindResource("TextPrimary");
-                btn.FontWeight = FontWeights.SemiBold;
-            }
-            else
-            {
-                btn.Background = System.Windows.Media.Brushes.Transparent;
-                btn.Foreground = (System.Windows.Media.Brush)FindResource("TextMuted");
-                btn.FontWeight = FontWeights.Normal;
-            }
+            if (Host.Content is ActivationView) return;
+            if (_checklist?.HasAnswers == true &&
+                Dialogs.Choice(this, "Leave the checklist", "Leave without finishing?", "The answers in this checklist are not saved yet and will be lost.", "Stay", "Leave without saving") != 1) return;
+            ShowDepartmentSelect();
         }
-
-        private void NavHardware_Click(object sender, RoutedEventArgs e) => ShowHardwareDashboard();
-        private void NavQc_Click(object sender, RoutedEventArgs e) => ShowQcDashboard();
-        private void NavSoftware_Click(object sender, RoutedEventArgs e) => ShowSoftwareDashboard();
-        private void NavEcommerce_Click(object sender, RoutedEventArgs e) => ShowEcommerceDashboard();
-        private void NavHome_Click(object sender, RoutedEventArgs e) => ShowDepartmentSelect();
 
         private void NavUsbSync_Click(object sender, RoutedEventArgs e) => UsbSyncWindow.ShowFor(this);
-
 
         public void RouteSession(BBTech.Core.Settings.OperatorRecord op, string preferredDept)
         {
@@ -358,11 +454,7 @@ namespace BBTech.LaptopTool.UI
                 return;
             }
 
-            Host.Content = new HardwareDashboardView(this);
-            BackButton.Visibility = Visibility.Visible;
-            SectionTitle.Text = "·  Hardware";
-            UpdateUserDeptChip();
-            UpdateSidebar();
+            Open("hardware", "Hardware inspection", new HardwareDashboardView(this));
         }
 
         public void ShowQcDashboard()
@@ -377,11 +469,7 @@ namespace BBTech.LaptopTool.UI
                 return;
             }
 
-            Host.Content = new QcDashboardView(this);
-            BackButton.Visibility = Visibility.Visible;
-            SectionTitle.Text = "·  QC";
-            UpdateUserDeptChip();
-            UpdateSidebar();
+            Open("qc", "Software / QC inspection", new QcDashboardView(this));
         }
 
         public void ShowEcommerceDashboard()
@@ -396,11 +484,7 @@ namespace BBTech.LaptopTool.UI
                 return;
             }
 
-            Host.Content = new EcommerceDashboardView(this);
-            BackButton.Visibility = Visibility.Visible;
-            SectionTitle.Text = "·  E-Commerce";
-            UpdateUserDeptChip();
-            UpdateSidebar();
+            Open("ecommerce", "E-Commerce", new EcommerceDashboardView(this));
         }
 
         public void ShowSoftwareDashboard()
@@ -415,11 +499,7 @@ namespace BBTech.LaptopTool.UI
                 return;
             }
 
-            Host.Content = new SoftwareDashboardView(this);
-            BackButton.Visibility = Visibility.Visible;
-            SectionTitle.Text = "·  Software";
-            UpdateUserDeptChip();
-            UpdateSidebar();
+            Open("software", "Software installs", new SoftwareDashboardView(this));
         }
 
         /// <summary>Older entry point: there is no operator selection any more; the start is the department.</summary>
@@ -446,13 +526,11 @@ namespace BBTech.LaptopTool.UI
         /// <summary>DETECT is independent of TEST; it only runs when chosen.</summary>
         public void ShowDetect()
         {
+            if (!EnsureActivated()) return;
             bool first = _detect == null;
             if (first) _detect = new DetectView();
-            Host.Content = _detect;
-            BackButton.Visibility = Visibility.Visible;
-            SectionTitle.Text = "·  Detect Specs";
+            Open("detect", "Detect specs", _detect);
             if (first) _detect.StartDetection();
-            UpdateSidebar();
         }
 
         public void ShowTest()
@@ -462,18 +540,8 @@ namespace BBTech.LaptopTool.UI
 
         public void ShowWifi()
         {
-            Host.Content = new WifiView();
-            BackButton.Visibility = Visibility.Visible;
-            SectionTitle.Text = "·  Wi-Fi";
-            UpdateSidebar();
-        }
-
-        private void Back_Click(object sender, RoutedEventArgs e)
-        {
-            // "Start" leaves the current work and returns to the start screen (nothing unsaved is sealed).
-            // On the activation screen there is nothing to go back to: the app works only once activated.
-            if (Host.Content is ActivationView) return;
-            ShowDepartmentSelect();
+            if (!EnsureActivated()) return;
+            Open("wifi", "Wi-Fi", new WifiView());
         }
     }
 }
