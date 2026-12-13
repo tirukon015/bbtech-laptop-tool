@@ -5,11 +5,23 @@ using BBTech.LaptopTool.Logging;
 
 namespace BBTech.LaptopTool.Services
 {
+    /// <summary>Why a query returned nothing: it failed (Status is a CollectionStatus), or null when it simply had no rows.</summary>
+    public sealed class WmiFailure
+    {
+        public string Status { get; set; }
+        public string Detail { get; set; }
+    }
+
     /// <summary>Read-only WMI queries that never throw.</summary>
     public static class Wmi
     {
-        public static List<ManagementBaseObject> Query(string wql, string scope = @"root\cimv2", int timeoutSeconds = 5)
+        public static List<ManagementBaseObject> Query(string wql, string scope = @"root\cimv2", int timeoutSeconds = 5) =>
+            Query(wql, out _, scope, timeoutSeconds);
+
+        /// <summary>The same query, also telling whether it failed (an empty list alone does not say that the part is missing).</summary>
+        public static List<ManagementBaseObject> Query(string wql, out WmiFailure failure, string scope = @"root\cimv2", int timeoutSeconds = 5)
         {
+            failure = null;
             var list = new List<ManagementBaseObject>();
             try
             {
@@ -21,14 +33,17 @@ namespace BBTech.LaptopTool.Services
             }
             catch (ManagementException ex) when (ex.ErrorCode == ManagementStatus.AccessDenied)
             {
+                failure = new WmiFailure { Status = BBTech.Core.Models.CollectionStatus.PermissionDenied, Detail = "WMI access denied" };
                 AppLog.Warn("WMI access denied: " + wql);
             }
             catch (ManagementException ex) when (ex.ErrorCode == ManagementStatus.NotSupported || ex.ErrorCode == ManagementStatus.InvalidClass || ex.ErrorCode == ManagementStatus.InvalidNamespace)
             {
+                failure = new WmiFailure { Status = BBTech.Core.Models.CollectionStatus.Unsupported, Detail = "WMI: " + ex.ErrorCode };
                 AppLog.Warn("WMI not supported here: " + wql);
             }
             catch (Exception ex)
             {
+                failure = new WmiFailure { Status = BBTech.Core.Models.CollectionStatus.CollectionError, Detail = "WMI: " + ex.GetType().Name };
                 AppLog.Warn("WMI query failed: " + wql, ex);
             }
             return list;

@@ -22,6 +22,7 @@ namespace BBTech.LaptopTool.UI.Tests
     public partial class TestHostWindow : Window
     {
         private readonly TestPanelBase _panel;
+        private bool _opened;
 
         public TestOutcome Outcome { get; private set; }
 
@@ -49,6 +50,8 @@ namespace BBTech.LaptopTool.UI.Tests
 
             Loaded += (s, e) =>
             {
+                _opened = true;
+                Services.RemoteScanService.TestOpened();   // a scan requested from the Hub waits until this test is closed
                 try { _panel.Attach(this); }
                 catch (Exception ex)
                 {
@@ -58,6 +61,7 @@ namespace BBTech.LaptopTool.UI.Tests
             };
             Closed += (s, e) =>
             {
+                if (_opened) Services.RemoteScanService.TestClosed();
                 try { _panel.Detach(); } catch (Exception ex) { AppLog.Warn("Test panel cleanup error", ex); }
             };
         }

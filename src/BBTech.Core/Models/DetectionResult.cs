@@ -78,6 +78,10 @@ namespace BBTech.Core.Models
         public string ChassisType { get; set; } = "";
         public bool? IsPortable { get; set; }
         public string OperatingSystem { get; set; } = "";
+        /// <summary>The Windows release, e.g. "24H2"; empty when not reported.</summary>
+        public string WindowsVersion { get; set; } = "";
+        /// <summary>Build and update revision, e.g. "26100.2314"; empty when not reported.</summary>
+        public string WindowsBuild { get; set; } = "";
     }
 
     public sealed class CpuDetails

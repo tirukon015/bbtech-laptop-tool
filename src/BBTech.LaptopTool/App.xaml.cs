@@ -92,6 +92,10 @@ namespace BBTech.LaptopTool
             var syncTimer = new DispatcherTimer { Interval = BBTech.Core.Records.AutoSync.Interval(minutes) };
             syncTimer.Tick += (s, a) => PlatformRecordService.TriggerSyncInBackground();
             syncTimer.Start();
+            // Between sync passes, only ask whether an administrator requested a hardware scan of this laptop.
+            var scanTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(2) };
+            scanTimer.Tick += (s, a) => RemoteScanService.Poll();
+            scanTimer.Start();
             AppLog.Info("Automatic sync every " + syncTimer.Interval.TotalMinutes + " minutes, after each saved inspection and when the network returns.");
         }
 
