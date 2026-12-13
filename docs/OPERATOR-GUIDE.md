@@ -1,4 +1,4 @@
-# Technician Guide (version 2.0)
+# Technician Guide (version 2.3)
 
 The desktop app is a simple tool for doing the work. Everything administrative (employees, departments, USBs,
 tests, Wi-Fi, updates) is done by administrators in the **bbtech Inspection Hub** website, never in the app.
@@ -14,9 +14,9 @@ tests, Wi-Fi, updates) is done by administrators in the **bbtech Inspection Hub*
      the department you pick is the work's context, not a permission.
    - You are **not** asked for your name, employee ID, PIN or password, and you never register yourself.
 3. Do the work:
-   - Hardware Inspection: the laptop is detected automatically; click a card, do the test, **PASS** or **FAIL**.
+   - Hardware Inspection: the laptop is detected automatically; click a test, do it, then choose the result (see below).
      Keyboard, Touchpad, Display, Screen Colour, Battery and SSD are the default tests; Camera, Microphone, Speaker,
-     Network and Ports are under Advanced Testing. Values the laptop does not report are shown as Unknown, never guessed.
+     Network and Ports are under Advanced Testing. Values the laptop does not report are shown as Not available, never guessed.
    - Software/QC Inspection: the Software checks and the QC decision.
    - A department's checklist (departments whose work is a checklist): each task shows its instructions and the
      expected result; mark **Pass**, **Fail** or **Not applicable** (when allowed). A failed task needs a comment
@@ -25,12 +25,34 @@ tests, Wi-Fi, updates) is done by administrators in the **bbtech Inspection Hub*
    set up (type to search).
    - In Departmental Work, if you are registered in a different department the app asks: *"The selected employee
      belongs to a different department from the department selected for this inspection. Do you want to continue?"*
-     **Go Back** to choose another name, or **Proceed Anyway**. Proceeding records both departments and your
+     **Go back** to choose another name, or **Proceed anyway**. Proceeding records both departments and your
      acknowledgement. General Testing never asks this.
 5. After saving, the app returns to the start screen for the next laptop.
 
-Press **Start** (top left) to leave a screen and go back to the start screen. The **≡** button shows or hides the
-menu on work screens.
+The menu on the left is always there: **Start** goes back to the start screen, the other entries open the screens of this
+session, *Detect specs* and *Wi-Fi*. *USB & Sync*, the light or dark theme and *About* are at the bottom. **Show icons only**
+makes the menu narrow; the app remembers it.
+
+The **specification** of the laptop is open at the top of every work screen. *Copy* puts the serial number or the whole
+list on the clipboard; *Rescan* reads the hardware again.
+
+## Which result to choose
+
+| Result | When |
+|---|---|
+| **PASS** | You did the test and it works |
+| **Warning** | It works, but the next person should know something. Write it in the note |
+| **FAIL** | It does not work |
+| **Could not check** | You tried, but it cannot be judged here, for example because Windows reports no value |
+| **Skip** | Not done |
+
+When a result is not possible, the app says why and what to do. "Not supported" in the touchpad test means that the driver
+cannot show this; it is not a fault. Use the touchpad itself in that test: a mouse is not counted.
+
+## When an administrator asks for a hardware scan
+
+A notice at the top says who asked. The scan reads the hardware only and runs while you keep working. If a test is open, it
+waits until you close it.
 
 ## Backups happen by themselves
 
@@ -46,7 +68,10 @@ means a newer version is approved; it is installed from *USB & Sync → Updates*
 Any registered BBTECH USB may be used by any employee: at **Finish** you choose your own name. If your name is not
 listed, check the search box; if the list is empty, your administrator has not registered employees in the Hub yet.
 
-## The bar at the top
+The hardware information of each laptop is kept on the USB and sent the same way. Send it (*Sync now*) before formatting a USB.
+
+## The status at the top right
+
 
 | Indicator | Meaning |
 |---|---|

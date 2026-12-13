@@ -1,5 +1,28 @@
 # TEST / QC
 
+## Version 2.3.0
+
+This section describes the current tests; the rest of the page is kept for the rules that did not change.
+
+- **Opening a test** is one click from Hardware, Software / QC or a checklist. The result is saved when PASS, WARNING, FAIL,
+  COULD NOT CHECK or Skip is pressed. A test can be repeated at any time; every result stays in the history.
+- **WARNING**: works, with a condition the next person should know; write it in the note. **COULD NOT CHECK**: tried, but it
+  could not be judged. Neither counts as passed in the QC decision.
+- **Compatibility:** the older `/v1` sync interface does not know these two. It receives `NOT TESTED` with a note starting
+  `[WARNING]` or `[COULD NOT CHECK]`; the app turns it back into the real result when history is loaded.
+
+| Test | What decides | What the app asks or blocks |
+|---|---|---|
+| Keyboard (Hardware and Software) | Every key seen once | All keys go to the test, not to the buttons. PASS with missing or held keys asks for confirmation, because some keyboards lack a key |
+| Hotkeys | Ctrl, Shift and Alt with a letter, and the Windows key | PASS is suggested only after all four |
+| Touchpad (both) | [TOUCHPAD-TESTING.md](TOUCHPAD-TESTING.md) | PASS needs every check this touchpad supports |
+| Display, Screen colour | The technician looks at full-screen patterns | PASS before all patterns were shown asks for confirmation |
+| Battery | Health and the charger steps | Measured rules, unchanged (`MeasuredResultRules`) |
+| SSD | Measured health of the Windows drive | Measured rules, unchanged |
+
+**Still to be checked on Windows:** every screen in light and dark, scaling from 100 to 200 %, the keyboard test with a
+focused button, the Windows key and Print Screen, and the list in TOUCHPAD-TESTING.md.
+
 > **Subsystem reference.** The current system is described in [ARCHITECTURE.md](ARCHITECTURE.md) (version 2.1.1), which
 > wins where this document differs. Mentions of operator logins, an admin PIN, a Settings window or desktop-to-ITMS
 > sending refer to versions before 2.0.
@@ -48,7 +71,7 @@ See [OPERATOR-MANAGEMENT.md](OPERATOR-MANAGEMENT.md).
 | Sound (speaker) | Left-only and right-only tones, both, frequency sweep, and the BBTech test media played inside the app, plus a checklist |
 | Keyboard | Raw key messages; tested keys turn green; left/right Shift, Ctrl and Alt are distinguished; optional numeric keypad |
 | Battery | BatteryInfoView health plus live charger unplug → re-plug detection |
-| Touchpad | 12×6 coverage grid, left click, right click, double tap, scroll up/down |
+| Touchpad | See [TOUCHPAD-TESTING.md](TOUCHPAD-TESTING.md) |
 | Camera | DirectShow live preview inside the app; Windows Camera app as a fallback |
 | Microphone | Live level meter, plus a 5-second recording played back |
 | Headphone | Headphone output detection (Core Audio endpoints) and left/right tones |
