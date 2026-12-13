@@ -2,9 +2,52 @@
 
 All notable changes to BBTech Laptop Tool. Dates are in YYYY-MM-DD format.
 
-## [2.3.0] — 2026-12-13 — New interface, Google sign-in and email, hardware history
+## [2.3.0] — 2026-12-13 — New interface for both, touchpad test, Google sign-in and email, hardware history
 
 Desktop and Hub. Desktop 2.2.0 and 2.1.x keep working with Hub 2.3.0. Hub 2.3.0 adds migrations 015 and 016 (new tables only).
+
+### Desktop
+Not yet run on Windows or on real laptops: compiled and unit tested only. See docs/TOUCHPAD-TESTING.md and docs/TEST-QC.md
+for what has to be checked by hand.
+
+**Screens**
+- Permanent sidebar with the work of the session, tools, USB & Sync, theme and About. It can show icons only, does so by
+  itself on narrow windows, and remembers the choice. *Detect specs*, *Wi-Fi* and *About* are reachable from every session;
+  *Detect specs* and *Wi-Fi* now need an activated USB and an open session.
+- The full specification is open by default on every work screen, for everyone. A missing value reads "Not available".
+  Serial number and the whole list can be copied.
+- One design for all screens, light and dark: readable text sizes, visible keyboard focus, every state as mark and word.
+- **Rescan** now really reads the hardware again, and **Export** writes a CSV or JSON file. Neither did before.
+- Changing the theme keeps the open screen and the checklist answers; leaving a checklist with answers asks first.
+
+**Tests**
+- New touchpad test: it finds out which touchpad is built in, offers only the checks it supports, and counts only input
+  that came from the touchpad. A missing touchpad or an unsupported gesture is never a failure.
+- Keyboard and hotkey tests receive every key first, so Space or Enter can no longer press PASS or FAIL. PASS with keys
+  that were not pressed asks for confirmation. The Software keyboard test uses the same panel; before, it suggested PASS
+  after ten keys.
+- Display and colour tests ask for confirmation when PASS is chosen before all patterns were shown.
+- Software display test: values Windows does not report read "Not available" instead of "60 Hz" and "OK".
+- **WARNING** and **COULD NOT CHECK** are saved and shown; before, saving them failed. The older sync interface does not
+  know them, so it receives NOT TESTED with a note that starts with the real result.
+- Unreadable battery, drive or memory data is shown as not available, no longer as an error of the laptop. The scoring
+  rules for battery and SSD are unchanged.
+- Fixed: *Detect specs* failed when a laptop reported no model number.
+
+**Hardware information**
+- More is read: CPU cache, memory part numbers and slots, each drive with firmware, wear and read/write totals, battery
+  maker and voltage, displays, network, camera, audio and USB controllers, touchpad and keyboard ids, drivers, antivirus,
+  installed programs (name, version, publisher). No files, browsing data, passwords, product keys or account names.
+- Every value has a status: collected, not available, not exposed, unsupported, permission denied, error or stale.
+- A part that could not be read is no longer reported as removed or replaced.
+- Every snapshot is kept on the USB and sent to the Hub after the inspections. It is marked as sent only when the Hub
+  confirms the same checksum. With an older Hub it waits without an error. *USB & Sync* shows what is waiting.
+- An administrator can ask for a new hardware scan. It runs only while the app is open and activated, waits for an open
+  test, and shows who asked. It can start nothing except this scan.
+
+**Tests of the code**
+- New unit tests for snapshots, overview, touchpad rules, resource keys, text size and contrast; a Windows check in CI
+  that opens every screen in light and dark and saves pictures (added, not yet run).
 
 ### Hub: interface
 - Permanent sidebar (icons only if wanted, a drawer on phones), light and dark theme, one compact style for every page.
@@ -19,6 +62,10 @@ Desktop and Hub. Desktop 2.2.0 and 2.1.x keep working with Hub 2.3.0. Hub 2.3.0 
 - Sign in with an email address or user ID, **Continue with Google**, forgotten password, invitations, confirmed email addresses, signed-in devices.
 - Google and email are off until the server has their settings ([AUTHENTICATION-SETUP.md](docs/AUTHENTICATION-SETUP.md)). Existing accounts, passwords
   and roles are unchanged.
+
+### Security
+- Only a Super Admin can give or change the Super Admin role. Before, every administrator could, also for themselves.
+- A sign-in lock that has ended starts a new count; before, one wrong password renewed it.
 
 ### Hardware history
 - Every laptop gets a history of hardware scans. Changes between scans are listed for review, with how certain they are. A value that could not

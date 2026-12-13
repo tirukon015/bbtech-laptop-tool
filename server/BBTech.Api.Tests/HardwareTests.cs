@@ -42,7 +42,76 @@ public sealed class HardwareTests : IClassFixture<ApiFixture>
         Assert.Equal("ADDED", Assert.Single(Diff(Inv(), two)).Kind); Assert.Equal("REMOVED", Assert.Single(Diff(two, Inv())).Kind);
     }
 
+    [Fact]
+    public void ACategoryThatCouldNotBeReadCompletely_SaysNothingAboutItsParts()
+    {
+        var failed = Inv(ssd: "SSD2"); failed.SetCollection("storage", CollectionStatus.CollectionError, "one drive did not answer");
+        Assert.Equal("UNAVAILABLE", Assert.Single(Diff(Inv(), failed)).Kind);
+        Assert.Empty(Diff(failed, Inv()));
+        var read = Inv(ssd: "SSD2"); read.SetCollection("storage", CollectionStatus.Collected);
+        Assert.Equal("REPLACED", Assert.Single(Diff(Inv(), read)).Kind);
+    }
+    [Fact] public void AnOlderMeasurement_IsMarkedAsSuch() => Assert.Contains("older measurement", HardwarePages.Value(new InventoryValue { Key = "health_percent", Value = "88", Unit = "percent", Status = CollectionStatus.Stale }));
+
     // ------------------------------------------------------------------ over HTTP
+    [Fact]
+    public async Task ASuspendedUsb_CannotUseAnyHardwareRoute()
+    {
+        var usb = await _f.NewUsb("Suspended hardware");
+        Task<(HttpStatusCode Code, Dictionary<string, object> Body)> As(string url, Dictionary<string, object> b) => Send("POST", "/v2/hardware/" + url, b, usb.Key);
+        var before = await As("snapshots", Snap("PF0SUSP1", Inv(), T0));
+        await using (var c = await _f.Db.OpenAsync()) Assert.Equal(200, (await UsbRegistry.SetStatusAsync(c, usb.Id, "SUSPENDED", "lost for a day", "touhidul")).Status);
+        foreach (var (url, body) in new[] { ("snapshots", Snap("PF0SUSP1", Inv(ssd: "X"), T0.AddDays(1))), ("scan-requests/claim", new() { ["laptop"] = Laptop("PF0SUSP1") }), ("scan-requests/" + Guid.NewGuid() + "/status", new() { ["status"] = "RUNNING" }) })
+            Assert.Equal(HttpStatusCode.Forbidden, (await As(url, body)).Code);
+        Assert.Equal(HttpStatusCode.Created, before.Code);
+    }
+
+    [Fact]
+    public async Task SnapshotsThatCouldNotBeReadLater_AreNeverStored()
+    {
+        Dictionary<string, object> Raw(string json) { var s = Snap("PF0RAW01", Inv(), T0); s["inventory_json"] = json; s["sha256"] = Database.Sha256Hex(json); return s; }
+        foreach (string bad in new[] { "{\"Items\":[null]}", "{\"Items\":[]}", "{\"Items\":[{\"Category\":\"storage\",\"Name\":\"x\",\"Values\":null}]}", "{\"Items\":[{\"Category\":\"windows\",\"Name\":\"x\",\"Values\":[null]}]}", "{\"Items\":[{\"Name\":\"x\",\"Values\":[]}]}", "{\"Items\":[{\"Category\":\"windows\",\"Name\":\"x\",\"Values\":[]}],\"Collection\":[null]}" })
+            Assert.Equal("INVALID_INVENTORY", (await Usb("snapshots", Raw(bad))).Body["error"]);
+        var many = Inv(); for (int i = 0; i <= HardwareStore.MaxParts; i++) many.Add("storage", "Drive " + i, "t", identityKey: "S" + i);
+        Assert.Equal("INVALID_INVENTORY", (await Usb("snapshots", Snap("PF0RAW01", many, T0))).Body["error"]);
+        await using var c = await _f.Db.OpenAsync();
+        Assert.Null(await Sql.ScalarAsync(c, null, "SELECT 1 FROM laptops WHERE serial_number = 'PF0RAW01'"));
+    }
+
+    /// <summary>The desktop's own sync client against the real Hub: upload, receipt, a requested scan, its completion.</summary>
+    [Fact]
+    public async Task TheDesktopClient_UploadsItsQueue_AndAnswersAScanRequest()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "bbtech-hw-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var usb = await _f.NewUsb("Desktop client");
+            var client = new PlatformSyncClient("http://localhost", usb.Key, _f.Factory.CreateClient()) { Computer = ApiFixture.TestComputer };
+            var laptop = new SnapshotLaptop { Manufacturer = "LENOVO", Model = "ThinkPad T14", SerialNumber = "PF0DESK1" };
+            var queue = new HardwareSnapshotStore(dir);
+            var first = Inv(); first.CapturedAt = DateTime.UtcNow.AddMinutes(-10); first.SetCollection("storage", CollectionStatus.Collected);
+            queue.Save(HardwareSnapshot.Create(first, laptop));
+            var pass = new SyncPassResult();
+            await client.UploadSnapshotsAsync(queue, pass);
+            Assert.True(pass.SnapshotsUploaded == 1, pass.SnapshotMessage); Assert.Equal(0, queue.PendingCount());
+            string id = Assert.Single(queue.All()).LaptopId;
+
+            Assert.Null(await client.ClaimScanRequestAsync(laptop));
+            var asked = await Send("POST", "/api/v1/hardware/devices/" + id + "/scan-requests", new() { ["reason"] = "Customer return" }, await Key(true), true);
+            var request = await client.ClaimScanRequestAsync(laptop);
+            Assert.Equal((string)O(asked.Body["request"])["request_id"], request.RequestId); Assert.Equal(ScanRequest.HardwareScan, request.Operation); Assert.Equal(ScanDecision.Run, request.Decide(DateTime.UtcNow));
+            Assert.True(await client.ReportScanStatusAsync(request, "RUNNING"));
+            var second = Inv(ssd: "SSD2"); second.CapturedAt = DateTime.UtcNow;
+            queue.Save(HardwareSnapshot.Create(second, laptop, scanRequestId: request.RequestId));
+            pass = new SyncPassResult(); await client.UploadSnapshotsAsync(queue, pass);
+            Assert.True(pass.SnapshotsUploaded == 1, pass.SnapshotMessage);
+            string key = await Key(false);
+            Assert.Equal("COMPLETED", (await Send("GET", "/api/v1/hardware/scan-requests/" + request.RequestId, null, key, true)).Body["request"] is var done ? O(done)["status"] : null);
+            Assert.Contains(L((await Send("GET", "/api/v1/hardware/devices/" + id + "/changes", null, key, true)).Body["changes"]), x => (string)x["kind"] == "REPLACED");
+        }
+        finally { try { Directory.Delete(dir, true); } catch (IOException) { } }
+    }
+
     private static Dictionary<string, object> Laptop(string serial) => new() { ["manufacturer"] = "LENOVO", ["model"] = "ThinkPad T14", ["serial_number"] = serial };
     private static Dictionary<string, object> Snap(string serial, TechnicalInventory inv, DateTime at, Guid? id = null, string scan = null)
     {
@@ -52,6 +121,7 @@ public sealed class HardwareTests : IClassFixture<ApiFixture>
     private async Task<(HttpStatusCode Code, Dictionary<string, object> Body)> Send(string method, string url, Dictionary<string, object> body, string key, bool bearer = false)
     {
         var r = new HttpRequestMessage(new HttpMethod(method), url);
+        r.Headers.Add(PlatformSyncClient.ComputerHeader, ApiFixture.TestComputer.Id);
         if (key != null) r.Headers.TryAddWithoutValidation(bearer ? "Authorization" : "X-BBTech-Api-Key", bearer ? "Bearer " + key : key);
         if (body != null) r.Content = new StringContent(CanonicalJson.Write(body), Encoding.UTF8, "application/json");
         var a = await _f.Factory.CreateClient().SendAsync(r);

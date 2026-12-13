@@ -21,9 +21,21 @@ public static class AuthThrottle
         return n < max;
     }
 
-    /// <summary>Whether the limit is already reached, without counting this look (used where only failures count).</summary>
-    public static async Task<bool> IsFullAsync(NpgsqlConnection conn, string kind, string value, int max, TimeSpan window) =>
-        Convert.ToInt64(await Sql.ScalarAsync(conn, null, "SELECT count(*) FROM auth_throttle WHERE bucket = @b AND at > now() - @w", ("b", Bucket(kind, value)), ("w", window))) >= max;
+    /// <summary>Takes back the newest attempt (a successful sign-in does not count).</summary>
+    public static Task ReleaseAsync(NpgsqlConnection conn, string kind, string value) =>
+        Sql.ExecAsync(conn, null, "DELETE FROM auth_throttle WHERE ctid = (SELECT ctid FROM auth_throttle WHERE bucket = @b ORDER BY at DESC LIMIT 1)", ("b", Bucket(kind, value)));
+
+    /// <summary>The caller's address for limits. One IPv6 customer owns a whole /64, so that counts as one caller.</summary>
+    public static string Address(HttpContext ctx)
+    {
+        string text = V2.ClientAddress(ctx);
+        if (!System.Net.IPAddress.TryParse(text, out var ip)) return text;
+        if (ip.IsIPv4MappedToIPv6) return ip.MapToIPv4().ToString();
+        if (ip.AddressFamily != System.Net.Sockets.AddressFamily.InterNetworkV6) return text;
+        byte[] b = ip.GetAddressBytes();
+        Array.Clear(b, 8, 8);
+        return new System.Net.IPAddress(b) + "/64";
+    }
 
     private static string Bucket(string kind, string value) => Database.Sha256Hex("bbtech-throttle/1:" + kind + ":" + (value ?? "").Trim().ToLowerInvariant());
 }
@@ -76,6 +88,10 @@ public static class HubAccounts
         if (user == null || !user.Active || !user.IsAdmin) return null;
         return await Sql.ScalarAsync(conn, null, "SELECT sign_in_enabled FROM hub_accounts WHERE user_id = @u", ("u", user.UserId)) is false ? null : user;
     }
+
+    /// <summary>Whether the person already has a password or a connected Google account. Invitations are only for people who have neither.</summary>
+    public static async Task<bool> HasSignInAsync(NpgsqlConnection conn, NpgsqlTransaction tx, string userId) =>
+        await Sql.ScalarAsync(conn, tx, "SELECT 1 FROM dashboard_credentials WHERE user_id = @u UNION ALL SELECT 1 FROM auth_identities WHERE user_id = @u LIMIT 1", ("u", userId)) != null;
 
     /// <summary>A user ID as typed, or the owner of a verified email address.</summary>
     public static async Task<string> ResolveAsync(NpgsqlConnection conn, string typed)

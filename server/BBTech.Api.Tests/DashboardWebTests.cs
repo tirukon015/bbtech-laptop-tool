@@ -74,7 +74,7 @@ public sealed class DashboardWebTests : IClassFixture<ApiFixture>
         for (int i = 0; i < DashboardAuth.MaxFailures; i++) await SignIn(b, "touhidul", "wrong password!!");
         var locked = await SignIn(b, "touhidul", Password);
         Assert.Equal(HttpStatusCode.Unauthorized, locked.StatusCode);
-        Assert.Contains("Too many failed attempts", await locked.Content.ReadAsStringAsync());
+        Assert.Contains("After 5 wrong passwords", await locked.Content.ReadAsStringAsync());   // the same words as for an unknown ID
         await SetPassword("touhidul"); // an administrator resetting the password clears the lock
         Assert.Equal(HttpStatusCode.Redirect, (await SignIn(b, "touhidul", Password)).StatusCode);
     }

@@ -78,12 +78,13 @@ public static class AuthRoutes
         IResult Fail(string why) => AuthPages.Login(o, typed, next, remember, error: why, status: 401);
         if (!o.PasswordEnabled) return Fail("Password sign-in is switched off. Please continue with Google.");
         await using var conn = await db.OpenAsync();
-        string address = V2.ClientAddress(ctx);
-        if (await AuthThrottle.IsFullAsync(conn, "signin", address, 50, Window)) return Fail(Busy);
+        string address = AuthThrottle.Address(ctx);
+        if (!await AuthThrottle.AllowAsync(conn, "signin", address, 50, Window)) return Fail(Busy);   // counted before the slow check, so parallel attempts cannot slip past
         string id = await HubAccounts.ResolveAsync(conn, typed);
         string pending = id == null && typed.Contains('@') ? await HubAccounts.PendingOwnerAsync(conn, typed) : null;
         var (user, problem) = await DashboardAuth.CheckPasswordAsync(conn, id ?? pending ?? typed, form["password"].ToString());
-        if (user == null) { await AuthThrottle.AllowAsync(conn, "signin", address, 50, Window); return Fail(problem); }
+        if (user == null) return Fail(problem == DashboardAuth.Locked ? DashboardAuth.Generic : problem);   // "locked" would tell a stranger that the ID exists
+        await AuthThrottle.ReleaseAsync(conn, "signin", address);
         if (pending != null)
         {
             // The password is right, so it is safe to say what is missing.
@@ -103,7 +104,7 @@ public static class AuthRoutes
         string typed = form["user"].ToString().Trim();
         if (typed.Length == 0) return AuthPages.Forgot(o, error: "Enter your email or user ID.", status: 400);
         await using var conn = await db.OpenAsync();
-        if (!await AuthThrottle.AllowAsync(conn, "forgot", V2.ClientAddress(ctx), 10, TimeSpan.FromHours(1))) return AuthPages.Forgot(o, typed, Busy, 429);
+        if (!await AuthThrottle.AllowAsync(conn, "forgot", AuthThrottle.Address(ctx), 10, TimeSpan.FromHours(1))) return AuthPages.Forgot(o, typed, Busy, 429);
         // The answer is the same whether or not the account exists.
         var user = await HubAccounts.AllowedAsync(conn, await HubAccounts.ResolveAsync(conn, typed));
         string email = user == null ? null : await HubAccounts.VerifiedEmailAsync(conn, user.UserId);
@@ -134,6 +135,7 @@ public static class AuthRoutes
             if (await AuthTokens.UseAsync(conn, tx, purpose, token) == null) return AuthPages.BadLink();
             // A reset link sent to an address that is no longer the account's own must not work.
             if (purpose == AuthTokens.Reset && !string.Equals(await HubAccounts.VerifiedEmailAsync(conn, user.UserId), link.Email, StringComparison.OrdinalIgnoreCase)) return AuthPages.BadLink();
+            if (purpose == AuthTokens.Invite && await HubAccounts.HasSignInAsync(conn, tx, user.UserId)) return AuthPages.BadLink();
             if (purpose == AuthTokens.Invite && !await HubAccounts.ConfirmEmailAsync(conn, tx, user.UserId, link.Email)) return AuthPages.BadLink();
             await DashboardAuth.SetPasswordAsync(conn, user.UserId, password, user.UserId);
             await ServerAudit.WriteAsync(conn, tx, user.UserId, user.Name, purpose == AuthTokens.Reset ? "PASSWORD_RESET" : "INVITATION_ACCEPTED", user.UserId, "", "", "", null);
@@ -170,7 +172,7 @@ public static class AuthRoutes
     private static async Task<IResult> GoogleStart(HttpContext ctx, Database db, GoogleSignIn google, AuthOptions o)
     {
         await using var conn = await db.OpenAsync();
-        if (!await AuthThrottle.AllowAsync(conn, "google", V2.ClientAddress(ctx), 60, Window)) return AuthPages.Login(o, error: Busy, status: 429);
+        if (!await AuthThrottle.AllowAsync(conn, "google", AuthThrottle.Address(ctx), 60, Window)) return AuthPages.Login(o, error: Busy, status: 429);
         try
         {
             var (url, state) = await google.StartAsync(conn, "SIGN_IN", null, null, ctx.Request.Query["next"], ctx.RequestAborted);
@@ -200,6 +202,7 @@ public static class AuthRoutes
         string cookie = ctx.Request.Cookies[GoogleSignIn.StateCookie];
         ctx.Response.Cookies.Delete(GoogleSignIn.StateCookie, new CookieOptions { Path = "/dashboard/auth/google" });
         await using var conn = await db.OpenAsync();
+        if (!await AuthThrottle.AllowAsync(conn, "google-return", AuthThrottle.Address(ctx), 60, Window)) return AuthPages.Login(o, error: Busy, status: 429);
         try
         {
             if (!google.Available) throw new GoogleSignInException("not_configured", "Google sign-in is not set up on this server.");
@@ -233,6 +236,7 @@ public static class AuthRoutes
                 {
                     var inv = await Sql.RowsAsync(conn, tx, "UPDATE auth_tokens SET used_at = now() WHERE token_hash = @h AND purpose = 'INVITE' AND user_id = @u AND lower(email) = lower(@e) AND used_at IS NULL AND expires_at > now() RETURNING email", ("h", proof), ("u", target.UserId), ("e", who.Email));
                     if (inv.Count == 0) throw new GoogleSignInException("invite_mismatch", "Use the Google account the invitation was sent to, or choose a password instead.");
+                    if (await HubAccounts.HasSignInAsync(conn, tx, target.UserId)) throw new GoogleSignInException("already_set_up", "This account is already set up. Sign in and connect Google on the My account page.");
                     if (!await HubAccounts.ConfirmEmailAsync(conn, tx, target.UserId, who.Email)) throw new GoogleSignInException("email_taken", "This email address belongs to another Hub account.");
                 }
                 if (await Sql.ScalarAsync(conn, tx, "INSERT INTO auth_identities (provider, subject, user_id, email, last_used_at) VALUES ('google', @s, @u, @e, now()) ON CONFLICT DO NOTHING RETURNING user_id", ("s", who.Subject), ("u", target.UserId), ("e", who.Email)) == null)
@@ -246,7 +250,8 @@ public static class AuthRoutes
         }
         catch (GoogleSignInException ex)
         {
-            await ServerAudit.WriteAsync(conn, null, "google", "unknown", "GOOGLE_SIGNIN_REFUSED", "dashboard", "", "", ex.Code, null);
+            // Anyone can open this address; only attempts that really started here belong in the permanent audit log.
+            if (ex.Code is not ("state_mismatch" or "not_configured")) await ServerAudit.WriteAsync(conn, null, "google", "unknown", "GOOGLE_SIGNIN_REFUSED", "dashboard", "", "", ex.Code, null);
             return AuthPages.Login(o, error: ex.Message, status: ex.Code == "cancelled" ? 200 : 401);
         }
     }

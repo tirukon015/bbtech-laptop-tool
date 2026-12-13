@@ -9,7 +9,7 @@ namespace BBTech.Api;
 public static class HardwareStore
 {
     public const string Schema = "bbtech.hardware-snapshot/1";
-    public const int MaxBytes = 4 * 1024 * 1024;
+    public const int MaxBytes = 2 * 1024 * 1024, MaxItems = 3000, MaxParts = 200, MaxPerHour = 600;
     public static readonly TimeSpan ScanLife = TimeSpan.FromDays(7), ScanRunLimit = TimeSpan.FromMinutes(30);
 
     private static string S(Dictionary<string, object> m, string k) => (m?.GetValueOrDefault(k) as string)?.Trim();
@@ -21,16 +21,32 @@ public static class HardwareStore
         return LaptopIdentityKey.From(S(laptop, "manufacturer"), S(laptop, "serial_number"), S(laptop, "system_uuid"), S(laptop, "board_serial"));
     }
 
+    /// <summary>A suspended, lost or retired USB keeps its key, so every hardware route asks this first (inspections have the same rule).</summary>
+    private static async Task<ApiReply> BlockedAsync(NpgsqlConnection conn, WorkstationIdentity ws)
+    {
+        var usb = await UsbRegistry.ForWorkstationAsync(conn, null, ws.Id);
+        return usb == null || usb.Status == "ACTIVE" ? null : ApiReply.Error(403, "USB_NOT_ACTIVE", "USB " + usb.RegistrationId + " is " + usb.Status + ". Ask an administrator.");
+    }
+
+    /// <summary>Snapshots can never be deleted, so one that later code could not read must not be stored.</summary>
+    private static bool Readable(TechnicalInventory inv) =>
+        inv?.Items != null && inv.Items.Count is > 0 and <= MaxItems
+        && inv.Items.All(i => i != null && !string.IsNullOrEmpty(i.Category) && i.Values != null && i.Values.All(v => v != null && !string.IsNullOrEmpty(v.Key)))
+        && (inv.Collection == null || inv.Collection.All(c => c != null))
+        && inv.Items.Count(i => TechnicalInventory.ReplaceableCategories.Contains(i.Category)) <= MaxParts;
+
     /// <summary>Stores one snapshot. Sending the same one again is harmless; the same id with other content is refused.</summary>
     public static async Task<ApiReply> SubmitAsync(NpgsqlConnection conn, WorkstationIdentity ws, Dictionary<string, object> b)
     {
+        if (await BlockedAsync(conn, ws) is { } blocked) return blocked;
+        if (!await AuthThrottle.AllowAsync(conn, "hardware-snapshot", ws.Id.ToString(), MaxPerHour, TimeSpan.FromHours(1))) return ApiReply.Error(429, "TOO_MANY_SNAPSHOTS", "Too many hardware snapshots in one hour. The rest will be accepted later.");
         if (b == null || S(b, "schema") != Schema) return ApiReply.Error(400, "UNSUPPORTED_SCHEMA", "Send a " + Schema + " object.");
         if (!Guid.TryParse(S(b, "snapshot_id"), out var id)) return ApiReply.Error(400, "INVALID_SNAPSHOT_ID", "snapshot_id must be a UUID.");
         if (!RecordTime.TryParse(S(b, "captured_at"), out DateTime captured) || captured > DateTime.UtcNow.AddDays(1) || captured.Year < 2020) return ApiReply.Error(400, "INVALID_TIME", "captured_at must be a UTC time that is not in the future.");
         string json = b.GetValueOrDefault("inventory_json") as string ?? "", sha = S(b, "sha256") ?? "";
         if (Database.Sha256Hex(json) != sha) return ApiReply.Error(400, "HASH_MISMATCH", "sha256 does not match inventory_json.");
         var inv = TechnicalInventory.FromJson(json);
-        if (inv?.Items == null || inv.Items.Count is 0 or > 5000) return ApiReply.Error(400, "INVALID_INVENTORY", "inventory_json is not a technical inventory.");
+        if (!Readable(inv)) return ApiReply.Error(400, "INVALID_INVENTORY", "inventory_json is not a technical inventory.");
         Guid? inspection = null, scan = null;
         if (S(b, "inspection_id") is { Length: > 0 } i) { if (!Guid.TryParse(i, out var g)) return ApiReply.Error(400, "INVALID_INSPECTION_ID", "inspection_id must be a UUID."); inspection = g; }
         if (S(b, "scan_request_id") is { Length: > 0 } q) { if (!Guid.TryParse(q, out var g)) return ApiReply.Error(400, "INVALID_SCAN_REQUEST_ID", "scan_request_id must be a UUID."); scan = g; }
@@ -58,7 +74,7 @@ public static class HardwareStore
               VALUES (@i, @l, @s, @st, @t, @v, @in, @sc, @w, @h, @j) RETURNING received_at",
             ("i", id), ("l", laptopId), ("s", Schema), ("st", Cut(S(b, "stage"), 40)), ("t", captured), ("v", Cut(S(b, "collector_version"), 40)), ("in", (object)inspection ?? DBNull.Value), ("sc", (object)scan ?? DBNull.Value), ("w", ws.Id), ("h", sha), ("j", json));
         int n = 0;
-        foreach (var part in inv.Items.Where(p => p != null && TechnicalInventory.ReplaceableCategories.Contains(p.Category)))
+        foreach (var part in inv.Items.Where(p => TechnicalInventory.ReplaceableCategories.Contains(p.Category)))
             await Sql.ExecAsync(conn, tx, "INSERT INTO hardware_components (snapshot_id, ordinal, category, name, serial) VALUES (@i, @o, @c, @n, @s)", ("i", id), ("o", n++), ("c", part.Category), ("n", Cut(part.Name, 300)), ("s", Cut(HardwareCompare.Serial(part), 200)));
         if (next.Count > 0 && previous.Count > 0)   // this one now sits between two that were compared with each other; reviewed findings stay
             await Sql.ExecAsync(conn, tx, "DELETE FROM hardware_changes WHERE previous_snapshot_id = @p AND snapshot_id = @n AND reviewed_at IS NULL", ("p", Guid.Parse((string)previous[0]["snapshot_id"])), ("n", Guid.Parse((string)next[0]["snapshot_id"])));
@@ -116,6 +132,7 @@ public static class HardwareStore
     /// <summary>The desktop app on a laptop asks whether a scan is wanted. The only operation that exists is a hardware scan.</summary>
     public static async Task<ApiReply> ClaimAsync(NpgsqlConnection conn, WorkstationIdentity ws, Dictionary<string, object> b)
     {
+        if (await BlockedAsync(conn, ws) is { } blocked) return blocked;
         var key = Identity(b, out _);
         if (!key.IsVerified) return ApiReply.Ok(new() { ["request"] = null });
         await ExpireAsync(conn);
@@ -130,6 +147,7 @@ public static class HardwareStore
 
     public static async Task<ApiReply> ScanStatusAsync(NpgsqlConnection conn, WorkstationIdentity ws, string id, Dictionary<string, object> b)
     {
+        if (await BlockedAsync(conn, ws) is { } blocked) return blocked;
         string status = S(b, "status");
         if (!Guid.TryParse(id, out var request) || status is not ("RUNNING" or "FAILED")) return ApiReply.Error(400, "INVALID_STATUS", "Send status RUNNING or FAILED.");
         int n = await Sql.ExecAsync(conn, null,

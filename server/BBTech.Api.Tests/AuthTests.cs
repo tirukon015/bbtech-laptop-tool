@@ -328,6 +328,91 @@ public sealed class AuthTests : IClassFixture<ApiFixture>, IDisposable
         Assert.Equal(HttpStatusCode.Redirect, (await n.GetAsync("/dashboard")).StatusCode);
     }
 
+    [Fact]
+    public async Task AnOldInvitation_StopsWorking_WhenTheAccountIsSetUpAnotherWay()
+    {
+        await Do("INSERT INTO users (user_id, name, role_code, employee_number) VALUES ('latecomer', 'Late Admin', 'Admin', 'BBE-90002') ON CONFLICT DO NOTHING");
+        var b = Browser(); await SignIn(b); string csrf = await Csrf(b);
+        async Task<string> Invite() { await Post(b, "/dashboard/accounts/latecomer/invite", ("csrf", csrf), ("email", "wrong.person@example.com")); await Deliver(); return LastToken(); }
+        string old = await Invite();
+        await using (var c = await _f.Db.OpenAsync()) await DashboardAuth.SetPasswordAsync(c, "latecomer", Password, "cli");
+        Assert.NotEqual(HttpStatusCode.Redirect, (await Post(Browser(), "/dashboard/invite", ("token", old), ("password", "another good password"), ("repeat", "another good password"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Redirect, (await SignIn(Browser(), "latecomer")).StatusCode);
+
+        // Even a link that was somehow left open is refused once the person can sign in.
+        await Do("UPDATE auth_tokens SET used_at = NULL WHERE user_id = 'latecomer'");
+        Assert.NotEqual(HttpStatusCode.Redirect, (await Post(Browser(), "/dashboard/invite", ("token", old), ("password", "another good password"), ("repeat", "another good password"))).StatusCode);
+        Assert.Null(await One("SELECT email FROM hub_accounts WHERE user_id = 'latecomer'") as string);
+    }
+
+    [Fact]
+    public async Task SignInAttempts_AreLimitedPerAddress_AlsoWhenSentTogether_AndOversizedNamesAreRefused()
+    {
+        Assert.Equal(HttpStatusCode.Unauthorized, (await SignIn(Browser(), new string('x', 5000), "whatever-whatever")).StatusCode);
+        await Do("DELETE FROM auth_throttle");
+        for (int i = 0; i < 5; i++) Assert.Equal(HttpStatusCode.Redirect, (await SignIn(Browser())).StatusCode);
+        Assert.Equal(0L, Convert.ToInt64(await One("SELECT count(*) FROM auth_throttle")));   // successful sign-ins do not use up the limit
+        await Do("INSERT INTO auth_throttle (bucket) SELECT '" + Database.Sha256Hex("bbtech-throttle/1:signin:" + await AddressSeen()) + "' FROM generate_series(1, 48)");
+        var answers = await Task.WhenAll(Enumerable.Range(0, 8).Select(async _ => await (await SignIn(Browser(), "nobody", "whatever-whatever")).Content.ReadAsStringAsync()));
+        Assert.Equal(6, answers.Count(a => a.Contains("Too many attempts")));
+    }
+    private async Task<string> AddressSeen()
+    {
+        var ctx = new Microsoft.AspNetCore.Http.DefaultHttpContext(); await Task.CompletedTask;
+        return AuthThrottle.Address(ctx).ToLowerInvariant();
+    }
+
+    [Theory]
+    [InlineData("203.0.113.7", "203.0.113.7")] [InlineData("2001:db8:1:2:aaaa::1", "2001:db8:1:2::/64")] [InlineData("2001:db8:1:2:bbbb::9", "2001:db8:1:2::/64")] [InlineData("::ffff:203.0.113.7", "203.0.113.7")]
+    public void OneIpv6Network_CountsAsOneCaller(string address, string bucket)
+    {
+        var ctx = new Microsoft.AspNetCore.Http.DefaultHttpContext(); ctx.Request.Headers["X-Forwarded-For"] = address;
+        Assert.Equal(bucket, AuthThrottle.Address(ctx));
+    }
+
+    [Fact]
+    public async Task AFinishedLock_StartsANewCount()
+    {
+        for (int i = 0; i < DashboardAuth.MaxFailures; i++) await SignIn(Browser(), password: "wrong password!!");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await SignIn(Browser())).StatusCode);
+        await Do("UPDATE dashboard_credentials SET locked_until = now() - interval '1 second' WHERE user_id = 'touhidul'");
+        await SignIn(Browser(), password: "wrong password!!");
+        Assert.Equal(HttpStatusCode.Redirect, (await SignIn(Browser())).StatusCode);
+    }
+
+    [Fact]
+    public async Task StrayGoogleReturns_DoNotFillTheAuditLog()
+    {
+        object before = await One("SELECT count(*) FROM audit_logs");
+        for (int i = 0; i < 3; i++) Assert.Equal(HttpStatusCode.Unauthorized, (await Browser().GetAsync("/dashboard/auth/google/callback?code=x&state=y")).StatusCode);
+        Assert.Equal(before, await One("SELECT count(*) FROM audit_logs"));
+    }
+
+    [Fact]
+    public async Task OnlyASuperAdmin_GivesOrTouchesTheSuperAdminRole()
+    {
+        await Do("INSERT INTO users (user_id, name, role_code, employee_number) VALUES ('plainadmin', 'Plain Admin', 'Admin', 'BBE-90003'), ('boss', 'The Boss', 'Super Admin', 'BBE-90004') ON CONFLICT DO NOTHING");
+        await using (var c = await _f.Db.OpenAsync()) await DashboardAuth.SetPasswordAsync(c, "plainadmin", Password, "cli");
+        var b = Browser(); await SignIn(b, "plainadmin"); string csrf = await Csrf(b);
+        await Post(b, "/dashboard/employees", ("csrf", csrf), ("user_id", "plainadmin"), ("name", "Plain Admin"), ("role", "Super Admin"));
+        await Post(b, "/dashboard/employees", ("csrf", csrf), ("user_id", "boss"), ("name", "The Boss"), ("role", "Technician"));
+        await Post(b, "/dashboard/employees/boss/active", ("csrf", csrf), ("active", "false"));
+        Assert.Equal("Admin", await One("SELECT role_code FROM users WHERE user_id = 'plainadmin'"));
+        Assert.Equal("Super Admin", await One("SELECT role_code FROM users WHERE user_id = 'boss' AND active"));
+        await Post(b, "/dashboard/employees", ("csrf", csrf), ("user_id", "plainadmin"), ("name", "Renamed Admin"), ("role", "Admin"));
+        Assert.Equal("Renamed Admin", await One("SELECT name FROM users WHERE user_id = 'plainadmin'"));   // ordinary changes still work
+    }
+
+    [Fact]
+    public void AWrongAppUrl_IsReported_AndDoesNotStopTheHub()
+    {
+        foreach (string wrong in new[] { "hub.example.com", "https://hub.example.com/path", "http://hub.example.com" })
+        {
+            var b = new ConfigurationBuilder(); AuthOptions.AddAliases(b, k => k == "APP_URL" ? wrong : null); var cfg = b.Build();
+            Assert.Null(cfg["Hub:PublicBaseUrl"]); Assert.Contains(AuthOptions.Read(cfg, false).Report(), r => !r.Ok && r.Text.Contains("APP_URL is ignored"));
+        }
+    }
+
     [Theory]
     [InlineData("//evil.example")] [InlineData("https://evil.example")] [InlineData("/dashboard/../x")] [InlineData("/dashboard\\evil")] [InlineData("/dashboardevil")] [InlineData("/dashboard/auth/google/start")] [InlineData("/dashboard/\r\nX: y")]
     public void ReturnAddress_StaysInsideTheHub(string path) => Assert.Equal("/dashboard", HubAccounts.SafeReturn(path));

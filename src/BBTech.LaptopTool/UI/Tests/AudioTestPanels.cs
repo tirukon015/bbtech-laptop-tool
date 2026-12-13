@@ -35,9 +35,9 @@ namespace BBTech.LaptopTool.UI.Tests
         {
             _headphones = headphones;
             var controls = Row(
-                B("◀  Play LEFT", (s, e) => Play(Channel.Left), "PrimaryButton"),
-                B("Play RIGHT  ▶", (s, e) => Play(Channel.Right), "PrimaryButton"),
-                B("Play BOTH", (s, e) => Play(Channel.Both)),
+                B("◀  Play left", (s, e) => Play(Channel.Left), "PrimaryButton"),
+                B("Play right  ▶", (s, e) => Play(Channel.Right), "PrimaryButton"),
+                B("Play both", (s, e) => Play(Channel.Both)),
                 B("Frequency sweep", (s, e) => Run(AudioPlayback.PlaySweep)),
                 B("Stop", (s, e) => AudioPlayback.Stop()));
 
@@ -198,7 +198,7 @@ namespace BBTech.LaptopTool.UI.Tests
         private void Record()
         {
             _recordBtn.IsEnabled = false;
-            _recordBtn.Content = "Recording...";
+            _recordBtn.Content = "Recording…";
             _rec.RecordSeconds(5);
         }
 

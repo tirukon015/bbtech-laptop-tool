@@ -80,7 +80,7 @@ public static class AccountRoutes
             var who = await HubAccounts.AllowedAsync(c, id);
             if (who == null) return Go(Accounts, false, "Only an active administrator can be invited. Change the role or suspension first.");
             // An account that can already sign in manages its own email address; otherwise an invitation would be a way to take it over.
-            if (await HasSignIn(c, id)) return Go(Accounts, false, who.Name + " can already sign in and sets the email address on their own My account page.");
+            if (await HubAccounts.HasSignInAsync(c, null, id)) return Go(Accounts, false, who.Name + " can already sign in and sets the email address on their own My account page.");
             if (who.Role == "Super Admin" && u.Role != "Super Admin") return Go(Accounts, false, "Only a Super Admin can invite a Super Admin.");
             if (await Sql.ScalarAsync(c, null, "SELECT 1 FROM hub_accounts WHERE lower(email) = lower(@e) AND user_id <> @u", ("e", email), ("u", id)) != null) return Go(Accounts, false, "Another account already uses this email address.");
             if (!await AuthThrottle.AllowAsync(c, "invite", u.UserId, 20, TimeSpan.FromHours(1))) return Go(Accounts, false, "Too many invitations. Try again in an hour.");
@@ -131,9 +131,6 @@ public static class AccountRoutes
         var (ok, problem) = await DashboardAuth.CheckPasswordAsync(c, u.UserId, password);
         return ok != null ? null : problem.StartsWith("Too many", StringComparison.Ordinal) ? problem : "The current password is not right.";
     }
-
-    private static async Task<bool> HasSignIn(NpgsqlConnection c, string id) =>
-        await Sql.ScalarAsync(c, null, "SELECT 1 FROM dashboard_credentials WHERE user_id = @u UNION ALL SELECT 1 FROM auth_identities WHERE user_id = @u LIMIT 1", ("u", id)) != null;
 
     private static async Task<string> AccountPage(HttpContext ctx, NpgsqlConnection c, ServerUser u, AuthOptions o, string tz)
     {

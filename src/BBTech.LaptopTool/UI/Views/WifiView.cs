@@ -31,7 +31,7 @@ namespace BBTech.LaptopTool.UI.Views
 
         public WifiView()
         {
-            _provision = new Button { Content = "Provision BBTech Wi-Fi", Style = St("PrimaryButton"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 8, 0) };
+            _provision = new Button { Content = "Install BBTech Wi-Fi", Style = St("PrimaryButton"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 8, 0) };
             _provision.Click += async (s, e) => await ProvisionAsync();
             var refresh = new Button { Content = "Refresh", Style = St("BaseButton") };
             refresh.Click += async (s, e) => await RefreshAsync();
@@ -51,7 +51,7 @@ namespace BBTech.LaptopTool.UI.Views
             top.Children.Add(new Border { Height = 14 });
             top.Children.Add(_list);
 
-            Content = new ScrollViewer { Content = new Border { Padding = new Thickness(24, 18, 24, 24), Child = top }, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            Content = new ScrollViewer { Content = new Border { Padding = new Thickness(24, 16, 24, 24), Child = top }, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
             Loaded += async (s, e) => await RefreshAsync();
         }
 
@@ -90,7 +90,7 @@ namespace BBTech.LaptopTool.UI.Views
                 _busy = false;
                 return;
             }
-            _status.Text = "Checking Wi-Fi on this laptop...";
+            _status.Text = "Checking Wi-Fi on this laptop…";
             var info = await Task.Run(() =>
             {
                 var api = new WlanNativeApi();
@@ -123,18 +123,18 @@ namespace BBTech.LaptopTool.UI.Views
         private UIElement Row(WifiNetwork n, string windowsMode, bool inRange, bool connected, bool adapter)
         {
             var chips = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
-            if (windowsMode == "auto") chips.Children.Add(Chip("WINDOWS: CONNECT AUTOMATICALLY ✓", "Pass"));
-            else if (windowsMode.Length > 0) chips.Children.Add(Chip("INSTALLED · MANUAL ONLY – click Provision to fix", "Warn"));
-            else chips.Children.Add(Chip("NOT INSTALLED", "Neutral"));
-            if (connected) chips.Children.Add(Chip("CONNECTED", "Pass"));
-            else if (inRange) chips.Children.Add(Chip("IN RANGE", "Warn"));
-            else if (adapter) chips.Children.Add(Chip("NOT IN RANGE", "Neutral"));
+            if (windowsMode == "auto") chips.Children.Add(Chip("✓ Connects automatically", "Pass"));
+            else if (windowsMode.Length > 0) chips.Children.Add(Chip("! Installed, but connects only by hand. Press Install to fix", "Warn"));
+            else chips.Children.Add(Chip("○ Not installed", "Neutral"));
+            if (connected) chips.Children.Add(Chip("✓ Connected", "Pass"));
+            else if (inRange) chips.Children.Add(Chip("In range", "Neutral"));
+            else if (adapter) chips.Children.Add(Chip("Not in range", "Neutral"));
 
             var left = new StackPanel();
-            left.Children.Add(new TextBlock { Text = n.Ssid, FontSize = 17, FontWeight = FontWeights.SemiBold });
+            left.Children.Add(new TextBlock { Text = n.Ssid, FontSize = 15, FontWeight = FontWeights.SemiBold });
             left.Children.Add(chips);
 
-            var connect = new Button { Content = connected ? "Connected" : "CONNECT", Style = St(connected ? "BaseButton" : "PrimaryButton"), MinWidth = 120, IsEnabled = adapter && !connected };
+            var connect = new Button { Content = connected ? "Connected" : "Connect", Style = St(connected ? "BaseButton" : "PrimaryButton"), MinWidth = 120, IsEnabled = adapter && !connected };
             connect.Click += async (s, e) => await ConnectAsync(n, connect);
 
             var dock = new DockPanel();
@@ -146,9 +146,9 @@ namespace BBTech.LaptopTool.UI.Views
 
         private static Border Chip(string text, string kind) => new Border
         {
-            CornerRadius = new CornerRadius(6), Padding = new Thickness(8, 3, 8, 3), Margin = new Thickness(0, 0, 6, 0),
+            CornerRadius = new CornerRadius(4), Padding = new Thickness(8, 3, 8, 3), Margin = new Thickness(0, 0, 6, 0),
             Background = Res(kind + "Soft"),
-            Child = new TextBlock { Text = text, FontSize = 11, FontWeight = FontWeights.Bold, Foreground = Res(kind + "Brush") },
+            Child = new TextBlock { Text = text, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Res(kind + "Brush") },
         };
 
         private async Task ProvisionAsync()
@@ -156,12 +156,12 @@ namespace BBTech.LaptopTool.UI.Views
             if (_busy) return;
             _busy = true;
             _provision.IsEnabled = false;
-            _status.Text = "Installing BBTech Wi-Fi profiles...";
+            _status.Text = "Installing BBTech Wi-Fi profiles…";
             await EnsureStoreAsync();
             var nets = Networks;
             var results = await Task.Run(() => NewProvisioner().ProvisionAll(nets));
             AppLog.Info("Wi-Fi provisioning: " + string.Join(", ", results.Select(r => r.Outcome)));
-            _status.Text = string.Join("\n", results.Select(r => (r.Outcome == ProvisionOutcome.Failed ? "✗ " : "✓ ") + r.Ssid + ": " + r.Message));
+            _status.Text = string.Join("\n", results.Select(r => (r.Outcome == ProvisionOutcome.Failed ? "✕ " : "✓ ") + r.Ssid + ": " + r.Message));
             _provision.IsEnabled = true;
             _busy = false;
             string summary = _status.Text;
@@ -172,11 +172,11 @@ namespace BBTech.LaptopTool.UI.Views
         private async Task ConnectAsync(WifiNetwork n, Button b)
         {
             b.IsEnabled = false;
-            b.Content = "Connecting...";
+            b.Content = "Connecting…";
             await EnsureStoreAsync();
             string err = await Task.Run(() => NewProvisioner().ConnectNow(n));
             AppLog.Info("Wi-Fi connect requested" + (err == null ? "" : " (not connected)"));
-            _status.Text = err ?? "Connecting to " + n.Ssid + "...";
+            _status.Text = err ?? "Connecting to " + n.Ssid + "…";
             await Task.Delay(err == null ? 4000 : 0);
             await RefreshAsync();
             if (err != null) _status.Text = err;

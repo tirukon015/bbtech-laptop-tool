@@ -1,0 +1,148 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using BBTech.Core.Models;
+using BBTech.Core.Testing;
+using BBTech.LaptopTool.Logging;
+using BBTech.LaptopTool.Services;
+using BBTech.LaptopTool.UI;
+using BBTech.LaptopTool.UI.Components;
+using BBTech.LaptopTool.UI.Tests;
+using BBTech.LaptopTool.UI.Views;
+
+namespace BBTech.LaptopTool.RenderCheck
+{
+    /// <summary>
+    /// Smoke test for Windows: every main screen and test window is opened outside the visible area, drawn once and saved
+    /// as a PNG, in light and dark. It finds XAML that only fails when a screen is opened. It records no result, presses no
+    /// button and does not prove that any hardware works.
+    ///
+    /// Usage: BBTech.LaptopTool.RenderCheck.exe [output folder]. Exit code 1 when a screen failed or stayed empty.
+    /// </summary>
+    internal static class Program
+    {
+        private static readonly List<string> Failures = new List<string>();
+        private static string _current = "start";
+
+        [STAThread]
+        private static int Main(string[] args)
+        {
+            string output = Path.GetFullPath(args.Length > 0 ? args[0] : "render-check");
+            Directory.CreateDirectory(output);
+
+            Application.ResourceAssembly = typeof(App).Assembly;   // the screens' images and theme are in the app, not in this program
+            var app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            app.InitializeComponent();
+            app.DispatcherUnhandledException += (s, e) => { Fail(e.Exception); e.Handled = true; };
+            AppPaths.Init();
+            AppLog.Init(AppPaths.LogsDir);
+
+            foreach (var theme in new[] { ThemeManager.Light, ThemeManager.Dark })
+            {
+                ThemeManager.Apply(app, theme);
+                if (ThemeManager.IsDarkActive != (theme == ThemeManager.Dark)) Failures.Add("theme " + theme + " was not applied");
+                string folder = Path.Combine(output, theme.ToLowerInvariant());
+                Directory.CreateDirectory(folder);
+                Screens(folder);
+            }
+
+            Console.WriteLine(Failures.Count == 0 ? "All screens were drawn: " + output : Failures.Count + " problem(s):\n" + string.Join("\n", Failures));
+            return Failures.Count == 0 ? 0 : 1;
+        }
+
+        private static void Screens(string folder)
+        {
+            var shell = new MainWindow();
+            Draw(folder, "main", () => shell, 1240, 820);
+            var views = new Dictionary<string, Func<UIElement>>
+            {
+                ["start"] = () => new StartView(shell),
+                ["hardware"] = () => new HardwareDashboardView(shell),
+                ["qc"] = () => new QcDashboardView(shell),
+                ["software"] = () => new SoftwareDashboardView(shell),
+                ["checklist"] = () => new ChecklistView(shell),
+                ["detect"] = () => new DetectView(),
+                ["ecommerce"] = () => new EcommerceDashboardView(shell),
+                ["wifi"] = () => new WifiView(),
+                ["overview"] = () => new OverviewPanel(() => System.Threading.Tasks.Task.CompletedTask),
+            };
+            foreach (var v in views) Draw(folder, v.Key, () => Host(v.Value()), 1240, 820);
+            Draw(folder, "hardware-1366x768-at-125", () => Host(new HardwareDashboardView(shell)), 1092, 580);
+            Draw(folder, "about", () => new AboutWindow(), 0, 0);
+            Draw(folder, "qr", () => new QrCodeWindow(new DetectionResult()), 0, 0);
+            foreach (HardwareTest kind in Enum.GetValues(typeof(HardwareTest)))
+                Draw(folder, "test-" + kind.ToString().ToLowerInvariant(), () => new TestHostWindow(new TestItem(kind, TestText.Name(kind)), TestPanelFactory.Create(kind)), 1120, 720);
+            shell.Close();
+        }
+
+        private static Window Host(UIElement view) => new Window { Content = view, Background = (Brush)Application.Current.FindResource("AppBackground"), Foreground = (Brush)Application.Current.FindResource("TextPrimary"), FontFamily = new FontFamily("Segoe UI") };
+
+        private static void Draw(string folder, string name, Func<Window> create, double width, double height)
+        {
+            _current = Path.GetFileName(folder) + "/" + name;
+            Console.WriteLine(_current);
+            Window w = null;
+            try
+            {
+                w = create();
+                w.WindowState = WindowState.Normal;
+                w.WindowStartupLocation = WindowStartupLocation.Manual;
+                w.ShowInTaskbar = false; w.ShowActivated = false;
+                w.Left = -20000; w.Top = -20000;
+                if (width > 0) { w.Width = width; w.Height = height; }
+                w.Show();
+                Wait(700);
+                var root = (FrameworkElement)w.Content;
+                var size = new Size(Math.Max(1, root.ActualWidth), Math.Max(1, root.ActualHeight));
+                var image = new RenderTargetBitmap((int)Math.Ceiling(size.Width), (int)Math.Ceiling(size.Height), 96, 96, PixelFormats.Pbgra32);
+                var visual = new DrawingVisual();
+                using (var dc = visual.RenderOpen())
+                {
+                    dc.DrawRectangle(w.Background, null, new Rect(size));
+                    dc.DrawRectangle(new VisualBrush(root) { Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top }, null, new Rect(size));
+                }
+                image.Render(visual);
+                if (IsEmpty(image)) Failures.Add(_current + ": nothing was drawn");
+                var png = new PngBitmapEncoder();
+                png.Frames.Add(BitmapFrame.Create(image));
+                using (var f = File.Create(Path.Combine(folder, name + ".png"))) png.Save(f);
+            }
+            catch (Exception ex) { Fail(ex); }
+            finally
+            {
+                try { if (w != null && !(w is MainWindow)) w.Close(); else w?.Hide(); } catch (Exception ex) { Fail(ex); }
+            }
+        }
+
+        private static bool IsEmpty(BitmapSource image)
+        {
+            int stride = image.PixelWidth * 4;
+            var pixels = new byte[stride * image.PixelHeight];
+            image.CopyPixels(pixels, stride, 0);
+            int first = BitConverter.ToInt32(pixels, 0);
+            return Enumerable.Range(0, pixels.Length / 4).All(i => BitConverter.ToInt32(pixels, i * 4) == first);
+        }
+
+        /// <summary>Lets the window lay itself out and its first background reads come back.</summary>
+        private static void Wait(int ms)
+        {
+            var frame = new DispatcherFrame();
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(ms) };
+            timer.Tick += (s, e) => { timer.Stop(); frame.Continue = false; };
+            timer.Start();
+            Dispatcher.PushFrame(frame);
+        }
+
+        private static void Fail(Exception ex)
+        {
+            while (ex.InnerException != null) ex = ex.InnerException;
+            Failures.Add(_current + ": " + ex.GetType().Name + ": " + ex.Message);
+        }
+    }
+}

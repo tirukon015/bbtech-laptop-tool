@@ -27,6 +27,21 @@ namespace BBTech.LaptopTool.Services
         /// <summary>True when the store is on the USB itself rather than the laptop's fallback folder.</summary>
         public static bool OnUsb => !AppPaths.UsingFallbackStorage;
 
+        /// <summary>Hardware snapshots waiting for, or confirmed by, the Hub.</summary>
+        public static HardwareSnapshotStore Snapshots => new HardwareSnapshotStore(Root);
+
+        /// <summary>Puts a hardware snapshot in the USB's queue. Returns false (with the reason logged) when it could not be saved.</summary>
+        public static bool SaveSnapshot(TechnicalInventory inventory, DetectionResult detection, string inspectionId = null, string scanRequestId = null)
+        {
+            try
+            {
+                var s = Snapshots.Save(HardwareSnapshot.Create(inventory, SnapshotLaptop.From(detection), inspectionId, scanRequestId));
+                AppLog.Info("Hardware snapshot " + s.Snapshot.SnapshotId.ToString("D") + " saved (" + inventory.Stage + ").");
+                return true;
+            }
+            catch (Exception ex) { AppLog.Error("The hardware snapshot could not be saved on the USB", ex); return false; }
+        }
+
         public static UsbRegistrationInfo Registration => Store.ReadRegistration();
 
         public static PlatformSyncClient CreateClient()
@@ -262,6 +277,7 @@ namespace BBTech.LaptopTool.Services
             try
             {
                 var client = CreateClient();
+                if (RemoteScanService.CanClaim) client.Laptop = MachineIdentity.Laptop;
                 PublishUploading();
                 var result = await client.SyncAsync(Store, AppPaths.Version, runCleanup: OnUsb, ct: ct, checkUpdates: true).ConfigureAwait(false);
                 if (result.UpdateChecked) { UpdateOffer = result.UpdateOffered; if (result.UpdateOffered != null) AppLog.Info("The Hub offers version " + result.UpdateOffered.Version + " (install from USB & Sync → Updates; never during an inspection)."); }
@@ -283,10 +299,20 @@ namespace BBTech.LaptopTool.Services
                     AppLog.Info("Departments and employees updated from the Hub: " + result.DirectoryApplied.Departments.Count + " departments, " + result.DirectoryApplied.Employees.Count + " employees.");
                     try { DirectoryChanged?.Invoke(); } catch (Exception ex) { AppLog.Warn("Directory change not shown: " + ex.Message); }
                 }
+                if (result.SnapshotsUploaded > 0 || result.SnapshotMessage != null)
+                    AppLog.Info("Hardware snapshots: " + result.SnapshotsUploaded + " sent, " + result.SnapshotsPending + " waiting" + (result.SnapshotMessage == null ? "" : " (" + result.SnapshotMessage + ")"));
                 Publish(result);
+                if (result.ScanRequested != null) RemoteScanService.Accept(result.ScanRequested);
                 return result;
             }
             finally { Interlocked.Exchange(ref _syncRunning, 0); }
+        }
+
+        /// <summary>A sync pass that first waits (up to a minute) for a pass already running, so something just saved is included.</summary>
+        public static async Task SyncWhenFreeAsync()
+        {
+            for (int i = 0; i < 30 && Volatile.Read(ref _syncRunning) == 1; i++) await Task.Delay(2000).ConfigureAwait(false);
+            TriggerSyncInBackground();
         }
 
         public static void TriggerSyncInBackground()

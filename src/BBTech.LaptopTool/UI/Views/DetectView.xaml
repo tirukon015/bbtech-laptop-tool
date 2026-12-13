@@ -3,7 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Grid>
         <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
-            <StackPanel x:Name="Root" Margin="24,18,24,24">
+            <StackPanel x:Name="Root" Margin="24,16,24,24">
                 <!-- Toolbar -->
                 <Grid x:Name="ToolbarGrid" Margin="0,0,0,14">
                     <Grid.ColumnDefinitions>
@@ -16,7 +16,7 @@
                     </Grid.RowDefinitions>
                     <StackPanel>
                         <TextBlock Text="Laptop information" Style="{StaticResource H1}" />
-                        <TextBlock x:Name="SubTitle" Style="{StaticResource Muted}" Text="Detecting..." Margin="0,2,0,0" />
+                        <TextBlock x:Name="SubTitle" Style="{StaticResource Muted}" Text="Detecting…" Margin="0,2,0,0" />
                     </StackPanel>
                     <WrapPanel x:Name="ToolbarButtons" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                         <Button x:Name="RescanButton" Style="{StaticResource BaseButton}" Margin="0,0,8,8" Click="Rescan_Click" AutomationProperties.Name="Detect again">
@@ -28,7 +28,7 @@
                         <Button x:Name="CopyButton" Style="{StaticResource BaseButton}" Margin="0,0,8,8" Click="Copy_Click" Content="Copy" ToolTip="Copy the ITMS fields to the clipboard" />
                         <Button x:Name="CsvButton" Style="{StaticResource BaseButton}" Margin="0,0,8,8" Click="Csv_Click" Content="Export CSV" />
                         <Button x:Name="JsonButton" Style="{StaticResource PrimaryButton}" Margin="0,0,8,8" Click="Json_Click" Content="Export JSON" />
-                        <Button x:Name="QrButton" Style="{StaticResource BaseButton}" Margin="0,0,8,8" Content="QR Code" IsEnabled="False"
+                        <Button x:Name="QrButton" Style="{StaticResource BaseButton}" Margin="0,0,8,8" Content="QR code" IsEnabled="False"
                                 ToolTipService.ShowOnDisabled="True" ToolTip="Display an offline QR code containing this laptop's inspection data" Click="QrCode_Click" />
                         <Button x:Name="ItmsButton" Style="{StaticResource BaseButton}" Margin="0,0,0,8" Content="Send to ITMS" IsEnabled="False"
                                 ToolTipService.ShowOnDisabled="True" ToolTip="Submit this detected laptop to the ITMS review queue" Click="Itms_Click" />
@@ -36,7 +36,7 @@
                 </Grid>
 
                 <!-- Saved-file notice -->
-                <Border x:Name="Notice" Visibility="Collapsed" Background="{StaticResource PassSoft}" CornerRadius="8" Padding="14,10" Margin="0,0,0,14">
+                <Border x:Name="Notice" Visibility="Collapsed" Background="{StaticResource PassSoft}" CornerRadius="4" Padding="12,8" Margin="0,0,0,14">
                     <DockPanel>
                         <Button DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Content="Open folder" Click="OpenExports_Click" />
                         <TextBlock x:Name="NoticeText" VerticalAlignment="Center" Foreground="{StaticResource PassBrush}" FontWeight="SemiBold" />
@@ -44,27 +44,29 @@
                 </Border>
 
                 <!-- Full Laptop Name Card -->
-                <Border x:Name="FullNameBox" Visibility="Collapsed" Background="{StaticResource CardBackground}" BorderBrush="{StaticResource CardBorder}" BorderThickness="1" CornerRadius="10" Padding="18,12" Margin="0,0,0,14">
+                <Border x:Name="FullNameBox" Visibility="Collapsed" Background="{StaticResource CardBackground}" BorderBrush="{StaticResource CardBorder}" BorderThickness="1" CornerRadius="6" Padding="16,12" Margin="0,0,0,14">
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <StackPanel VerticalAlignment="Center">
-                            <TextBlock Text="FULL LAPTOP NAME" Style="{StaticResource FieldLabel}" Margin="0,0,0,3" />
-                            <TextBlock x:Name="FullNameValue" FontSize="22" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="Full laptop name" Style="{StaticResource FieldLabel}" Margin="0,0,0,3" />
+                            <TextBlock x:Name="FullNameValue" FontSize="20" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" TextTrimming="CharacterEllipsis" />
                         </StackPanel>
-                        <Button x:Name="CopyFullNameBtn" Grid.Column="1" Style="{StaticResource BaseButton}" VerticalAlignment="Center" Padding="14,8" MinHeight="36" Click="CopyFullName_Click" ToolTip="Copy full laptop name to clipboard">
+                        <Button x:Name="CopyFullNameBtn" Grid.Column="1" Style="{StaticResource BaseButton}" VerticalAlignment="Center" Click="CopyFullName_Click" ToolTip="Copy full laptop name to clipboard">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock x:Name="CopyFullNameIcon" FontFamily="{StaticResource IconFont}" Text="&#xE8C8;" VerticalAlignment="Center" FontSize="13" />
-                                <TextBlock x:Name="CopyFullNameLabel" Text="Copy Name" Margin="6,0,0,0" VerticalAlignment="Center" FontSize="13" />
+                                <TextBlock x:Name="CopyFullNameLabel" Text="Copy name" Margin="6,0,0,0" VerticalAlignment="Center" FontSize="13" />
                             </StackPanel>
                         </Button>
                     </Grid>
                 </Border>
 
                 <!-- Primary ITMS fields (3x3 grid for the 9 core fields including Battery & SSD Health) -->
-                <UniformGrid x:Name="FieldGrid" Columns="3" Margin="-6,0" />
+                <Border Style="{StaticResource Card}" Padding="16,8">
+                    <UniformGrid x:Name="FieldGrid" Columns="3" />
+                </Border>
 
                 <!-- QC history found on THIS laptop (encrypted local store) -->
                 <Border x:Name="HistoryBox" Style="{StaticResource Card}" Margin="0,14,0,0" Visibility="Collapsed">
@@ -72,7 +74,7 @@
                 </Border>
 
                 <!-- Warnings -->
-                <Border x:Name="WarningsBox" Visibility="Collapsed" Background="{StaticResource WarnSoft}" CornerRadius="8" Padding="16,12" Margin="0,14,0,0">
+                <Border x:Name="WarningsBox" Visibility="Collapsed" Background="{StaticResource WarnSoft}" CornerRadius="4" Padding="16,12" Margin="0,14,0,0">
                     <StackPanel>
                         <TextBlock Text="Notes" FontWeight="SemiBold" Foreground="{StaticResource WarnBrush}" Margin="0,0,0,4" />
                         <ItemsControl x:Name="WarningsList">
@@ -86,7 +88,7 @@
                 </Border>
 
                 <!-- Details -->
-                <TextBlock Text="Details" Style="{StaticResource H2}" Margin="0,26,0,10" />
+                <TextBlock Text="Details" Style="{StaticResource H2}" Margin="0,24,0,8" />
                 <Grid x:Name="DetailsGrid">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
@@ -102,7 +104,7 @@
                 </Grid>
 
                 <!-- Reused external tools -->
-                <TextBlock Text="Advanced tools" Style="{StaticResource H2}" Margin="0,22,0,10" />
+                <TextBlock Text="Advanced tools" Style="{StaticResource H2}" Margin="0,24,0,8" />
                 <Border Style="{StaticResource Card}">
                     <StackPanel>
                         <TextBlock Style="{StaticResource Muted}" Margin="0,0,0,10"
@@ -119,11 +121,11 @@
 
         <!-- Progress overlay -->
         <Border x:Name="Overlay" Background="{StaticResource AppBackground}" Opacity="0.85" Visibility="Collapsed">
-            <Border Style="{StaticResource Card}" HorizontalAlignment="Center" VerticalAlignment="Center" Width="420" Padding="28">
+            <Border Style="{StaticResource Card}" HorizontalAlignment="Center" VerticalAlignment="Center" Width="420" Padding="24">
                 <StackPanel>
                     <TextBlock Text="Detecting laptop hardware" Style="{StaticResource H2}" />
                     <ProgressBar IsIndeterminate="True" Height="6" Margin="0,8,0,12" Foreground="{StaticResource Brand}" BorderThickness="0" />
-                    <TextBlock x:Name="ProgressText" Style="{StaticResource Muted}" Text="Starting..." />
+                    <TextBlock x:Name="ProgressText" Style="{StaticResource Muted}" Text="Starting…" />
                 </StackPanel>
             </Border>
         </Border>

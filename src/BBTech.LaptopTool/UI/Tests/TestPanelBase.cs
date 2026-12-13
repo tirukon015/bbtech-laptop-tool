@@ -27,6 +27,14 @@ namespace BBTech.LaptopTool.UI.Tests
         /// <summary>Why <paramref name="state"/> may not be recorded (a measured test whose result is known), or null.</summary>
         public virtual string BlockedReason(TestState state) => state == TestState.Pass ? PassBlockedReason : null;
 
+        /// <summary>What the technician should know before recording <paramref name="state"/> (they may still go on), or null.</summary>
+        public virtual string ConfirmReason(TestState state) => null;
+
+        /// <summary>True for keyboard tests: keys go to <see cref="OnKeyMessage"/> and to nothing else.</summary>
+        public virtual bool CapturesKeys => false;
+        /// <summary>One key message (WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN or WM_SYSKEYUP).</summary>
+        public virtual void OnKeyMessage(int message, IntPtr wParam, IntPtr lParam) { }
+
         public virtual void Attach(TestHostWindow host) { Host = host; }
         public virtual void Detach() { }
 
@@ -53,7 +61,7 @@ namespace BBTech.LaptopTool.UI.Tests
         protected static Border Card(string title, params UIElement[] children)
         {
             var sp = new StackPanel();
-            if (!string.IsNullOrEmpty(title)) sp.Children.Add(new TextBlock { Text = title, FontSize = 16, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 10), Foreground = Res("TextPrimary") });
+            if (!string.IsNullOrEmpty(title)) sp.Children.Add(new TextBlock { Text = title, FontSize = 15, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 10), Foreground = Res("TextPrimary") });
             foreach (var c in children) if (c != null) sp.Children.Add(c);
             return new Border { Style = (Style)Application.Current.FindResource("Card"), Child = sp, Margin = new Thickness(0, 0, 0, 12) };
         }
@@ -83,12 +91,45 @@ namespace BBTech.LaptopTool.UI.Tests
             return g;
         }
 
+        /// <summary>One thing to try: a mark and a word, so the state never depends on the colour alone.</summary>
+        protected sealed class Step : Border
+        {
+            private readonly TextBlock _mark = new TextBlock { FontSize = 14, Width = 22, FontWeight = FontWeights.SemiBold };
+            private readonly string _label;
+            public bool Done { get; private set; }
+            public Step(string label)
+            {
+                _label = label;
+                var sp = new StackPanel { Orientation = Orientation.Horizontal };
+                sp.Children.Add(_mark);
+                sp.Children.Add(T(label, 13));
+                Child = sp;
+                Margin = new Thickness(0, 0, 24, 8);
+                Set(false);
+            }
+            public void Set(bool done)
+            {
+                Done = done;
+                _mark.Text = done ? "✓" : "○";
+                _mark.Foreground = Res(done ? "PassBrush" : "TextMuted");
+                System.Windows.Automation.AutomationProperties.SetName(this, _label + (done ? ", done" : ", not done"));
+            }
+            public override string ToString() => _label + ": " + (Done ? "OK" : "not done");
+        }
+
+        /// <summary>The area in which mouse actions are tried.</summary>
+        protected static Border Area(string text) => new Border
+        {
+            Height = 220, Background = Res("NeutralSoft"), BorderBrush = Res("CardBorder"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4),
+            Child = new TextBlock { Text = text, FontSize = 13, Foreground = Res("TextMuted"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+        };
+
         protected static KeyValuePair<string, string> KV(string k, string v) => new KeyValuePair<string, string>(k, v);
 
         /// <summary>Operator checklist item; ticked items are included in the notes.</summary>
         protected CheckBox Check(string text)
         {
-            var c = new CheckBox { Content = text, FontSize = 15, Margin = new Thickness(0, 4, 0, 4) };
+            var c = new CheckBox { Content = text, FontSize = 14, Margin = new Thickness(0, 5, 0, 5) };
             _checklist.Add(c);
             return c;
         }
@@ -129,11 +170,11 @@ namespace BBTech.LaptopTool.UI.Tests
                 case HardwareTest.PhysicalInspection: return new PhysicalInspectionTestPanel();
                 case HardwareTest.OtherInspection: return new OtherInspectionTestPanel();
                 case HardwareTest.SoftwareDisplay: return new SoftwareDisplayTestPanel();
-                case HardwareTest.SoftwareKeyboard: return new SoftwareKeyboardTestPanel();
+                case HardwareTest.SoftwareKeyboard: return new KeyboardTestPanel();
                 case HardwareTest.SoftwareMouse: return new SoftwareMouseTestPanel();
                 case HardwareTest.SoftwareScroll: return new SoftwareScrollTestPanel();
                 case HardwareTest.SoftwareHotkeys: return new SoftwareHotkeyTestPanel();
-                case HardwareTest.SoftwareTouchpad: return new SoftwareTouchpadTestPanel();
+                case HardwareTest.SoftwareTouchpad: return new TouchpadTestPanel();
                 // Same physical checks, reused (no duplicate implementations):
                 case HardwareTest.Mouse: return new SoftwareMouseTestPanel();
                 case HardwareTest.SoftwareAudio: return new AudioOutputTestPanel(headphones: false);

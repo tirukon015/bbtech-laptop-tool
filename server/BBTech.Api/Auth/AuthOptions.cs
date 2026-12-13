@@ -29,6 +29,11 @@ public sealed class AuthOptions
         foreach (var (name, key) in Aliases)
         {
             string v = env(name);
+            if (name == "APP_URL" && !string.IsNullOrWhiteSpace(v) && string.IsNullOrWhiteSpace(env(key.Replace(":", "__"))) && new InspectionHubOptions { PublicBaseUrl = v.Trim() }.Problem() != null)
+            {
+                map["Auth:AppUrlProblem"] = "true";   // reported by Read; a typing mistake here must not stop the Hub
+                continue;
+            }
             if (!string.IsNullOrWhiteSpace(v) && string.IsNullOrWhiteSpace(env(key.Replace(":", "__")))) map[key] = v.Trim();
         }
         if (map.Count > 0) builder.AddInMemoryCollection(map);
@@ -56,6 +61,7 @@ public sealed class AuthOptions
             problems.Add($"{env} must be a whole number of minutes from {min} to {max}; using {fallback}.");
             return TimeSpan.FromMinutes(fallback);
         }
+        if (cfg["Auth:AppUrlProblem"] == "true") problems.Add("APP_URL is ignored; it must be a bare address such as https://hub.example.com.");
         string baseUrl = (cfg["Hub:PublicBaseUrl"] ?? "").Trim().TrimEnd('/');
         var google = GoogleOptions.Read(cfg, baseUrl, development);
         var smtp = SmtpOptions.Read(cfg, baseUrl, development);

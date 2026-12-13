@@ -1,10 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
-using System.Windows.Input;
 using System.Windows.Media;
 using BBTech.Core.Records;
 using BBTech.Core.Settings;
@@ -26,7 +25,7 @@ namespace BBTech.LaptopTool.UI.Views
 
         public static Border Card(UIElement content, double maxWidth = 560) => new Border
         {
-            Style = St("Card"), Padding = new Thickness(30, 26, 30, 26), Child = content, MaxWidth = maxWidth,
+            Style = St("Card"), Padding = new Thickness(24), Child = content, MaxWidth = maxWidth,
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(24),
         };
     }
@@ -87,18 +86,16 @@ namespace BBTech.LaptopTool.UI.Views
 
         private void Head(string title, string message)
         {
-            _body.Children.Add(Ui.Text(title, 22, true));
+            _body.Children.Add(Ui.Text(title, 20, true));
             _body.Children.Add(Ui.Text(message ?? "", 14, false, "TextMuted"));
         }
 
         private void Reference(string reference)
         {
-            var b = new Border { Background = Ui.Res("NeutralSoft"), CornerRadius = new CornerRadius(8), Padding = new Thickness(14, 10, 14, 10), Margin = new Thickness(0, 8, 0, 0) };
-            var sp = new StackPanel();
-            sp.Children.Add(Ui.Text("Computer reference", 12, true, "TextMuted"));
-            sp.Children.Add(new TextBlock { Text = reference, FontSize = 26, FontWeight = FontWeights.Bold, FontFamily = new FontFamily("Consolas"), Foreground = Ui.Res("TextPrimary") });
-            b.Child = sp;
-            _body.Children.Add(b);
+            var label = Ui.Text("Computer reference (tell this to the administrator)", 12, false, "TextMuted");
+            label.Margin = new Thickness(0, 8, 0, 2);
+            _body.Children.Add(label);
+            _body.Children.Add(new TextBlock { Text = reference, FontSize = 24, FontWeight = FontWeights.SemiBold, FontFamily = new FontFamily("Consolas"), Foreground = Ui.Res("TextPrimary") });
         }
 
         private void RenderEnroll(string reference, bool compact = false)
@@ -160,38 +157,38 @@ namespace BBTech.LaptopTool.UI.Views
         public StartView(MainWindow shell)
         {
             _shell = shell;
-            var sp = new StackPanel { Margin = new Thickness(28, 22, 28, 28), MaxWidth = 1100 };
+            var sp = new StackPanel { Margin = new Thickness(24, 16, 24, 28), MaxWidth = 900, HorizontalAlignment = HorizontalAlignment.Left };
             var act = PlatformRecordService.Activation;
             if (act?.State == ActivationState.OfflineAllowed) sp.Children.Add(Ui.Text(act.Message, 12, false, "WarnBrush"));
 
             sp.Children.Add(Section("General Testing", "Open to everyone. Hardware checks and Software/QC checks for any laptop."));
-            var general = Grid4();
-            general.Children.Add(Tile("\uE7F4", "Hardware Inspection", "Keyboard, touchpad, display, colours, battery, SSD and Advanced tests", () =>
+            var general = new List<Button>();
+            general.Add(Item("\uE7F8", "Hardware inspection", "Keyboard, touchpad, display, colours, battery, SSD and advanced tests", () =>
             {
                 SettingsService.Store.StartGeneralSession();
                 AppLog.Info("General Testing: Hardware Inspection");
                 _shell.ShowHardwareDashboard();
             }));
-            general.Children.Add(Tile("\uE9D9", "Software/QC Inspection", "Software checks and the QC decision", () =>
+            general.Add(Item("\uE9D5", "Software / QC inspection", "Software checks and the QC decision", () =>
             {
                 SettingsService.Store.StartGeneralSession();
                 AppLog.Info("General Testing: Software/QC Inspection");
                 _shell.ShowQcDashboard();
             }));
-            sp.Children.Add(general);
+            sp.Children.Add(ListOf(general));
 
             var dir = PlatformRecordService.Staff;
             sp.Children.Add(Section("Departmental Work", PlatformRecordService.HasHubDirectory
                 ? "Each department's work as the administrator set it up in the bbtech Inspection Hub. Anyone may work for any department."
                 : "Departments from the bbtech Inspection Hub appear after the first sync; until then the standard departments are shown."));
-            var depts = Grid4();
+            var depts = new List<Button>();
             foreach (var d in dir.Departments)
             {
                 var dept = d;
-                depts.Children.Add(Tile(Icon(d.Workflow), d.Name, DepartmentWorkflow.ViewName(d.Workflow) + " work", () => Choose(dept)));
+                depts.Add(Item(Icon(d.Workflow), d.Name, DepartmentWorkflow.ViewName(d.Workflow) + " work", () => Choose(dept)));
             }
             if (dir.Departments.Count == 0) sp.Children.Add(Ui.Text("No active department is set up. An administrator adds departments in the bbtech Inspection Hub.", 14, false, "FailBrush"));
-            sp.Children.Add(depts);
+            if (depts.Count > 0) sp.Children.Add(ListOf(depts));
             Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = sp };
         }
 
@@ -199,57 +196,46 @@ namespace BBTech.LaptopTool.UI.Views
         {
             switch (workflow)
             {
-                case DepartmentWorkflow.Software: return "\uE756";
-                case DepartmentWorkflow.Qc: return "\uE9D9";
-                case DepartmentWorkflow.Ecommerce: return "\uE719";
-                case DepartmentWorkflow.Checklist: return "\uE762";
-                default: return "\uE7F4";
+                case DepartmentWorkflow.Software: return "\uE896";
+                case DepartmentWorkflow.Qc: return "\uE9D5";
+                case DepartmentWorkflow.Ecommerce: return "\uE7BF";
+                case DepartmentWorkflow.Checklist: return "\uE9D5";
+                default: return "\uE7F8";
             }
         }
 
         private static UIElement Section(string title, string text)
         {
-            var sp = new StackPanel { Margin = new Thickness(6, 14, 6, 6) };
-            sp.Children.Add(new TextBlock { Text = title, FontSize = 22, FontWeight = FontWeights.SemiBold, Foreground = Ui.Res("TextPrimary") });
+            var sp = new StackPanel { Margin = new Thickness(0, 12, 0, 8) };
+            sp.Children.Add(new TextBlock { Text = title, Style = Ui.St("H2"), Margin = new Thickness(0) });
             sp.Children.Add(new TextBlock { Text = text, FontSize = 13, TextWrapping = TextWrapping.Wrap, Foreground = Ui.Res("TextMuted"), Margin = new Thickness(0, 2, 0, 0) });
             return sp;
         }
 
-        private static UniformGrid Grid4() => new UniformGrid { Columns = 4, Margin = new Thickness(0, 4, 0, 8) };
-
-        /// <summary>A rounded card with an icon tile; a blue outline shows the hovered or focused (selected) card.</summary>
-        private static Button Tile(string glyph, string title, string sub, Action click)
+        /// <summary>One panel with a row per choice, separated by lines.</summary>
+        private static Border ListOf(List<Button> items)
         {
-            var icon = new Border
-            {
-                Width = 44, Height = 44, CornerRadius = new CornerRadius(12), Background = Ui.Res("BrandSoft"), HorizontalAlignment = HorizontalAlignment.Left,
-                Child = new TextBlock { Text = glyph, FontFamily = (FontFamily)Application.Current.FindResource("IconFont"), FontSize = 20, Foreground = Ui.Res("Brand"),
-                                        HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
-            };
-            var body = new StackPanel();
-            body.Children.Add(icon);
-            body.Children.Add(new TextBlock { Text = title, FontSize = 16, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 2), Foreground = Ui.Res("TextPrimary") });
-            body.Children.Add(new TextBlock { Text = sub, FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = Ui.Res("TextMuted") });
-            var card = new Border { CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(2), BorderBrush = Ui.Res("CardBorder"), Background = Ui.Res("CardBackground"),
-                                    Padding = new Thickness(16), Child = body, MinHeight = 150 };
-            var b = new Button { Content = card, Margin = new Thickness(6), Cursor = Cursors.Hand, Background = Brushes.Transparent, BorderThickness = new Thickness(0), Padding = new Thickness(0),
-                                 HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch, FocusVisualStyle = null,
-                                 Template = BareTemplate() };
-            System.Windows.Automation.AutomationProperties.SetName(b, title);
-            void Mark(bool on) => card.BorderBrush = Ui.Res(on ? "Brand" : "CardBorder");
-            b.MouseEnter += (s, e) => Mark(true);
-            b.MouseLeave += (s, e) => Mark(b.IsKeyboardFocused);
-            b.GotKeyboardFocus += (s, e) => Mark(true);
-            b.LostKeyboardFocus += (s, e) => Mark(b.IsMouseOver);
-            b.Click += (s, e) => { Mark(true); click(); };
-            return b;
+            var sp = new StackPanel();
+            for (int i = 0; i < items.Count; i++)
+                sp.Children.Add(new Border { Child = items[i], BorderBrush = Ui.Res("CardBorder"), BorderThickness = new Thickness(0, i == 0 ? 0 : 1, 0, 0) });
+            return new Border { Style = Ui.St("Card"), Padding = new Thickness(0), Child = sp };
         }
 
-        private static ControlTemplate BareTemplate()
+        private static Button Item(string glyph, string title, string sub, Action click)
         {
-            var t = new ControlTemplate(typeof(Button));
-            t.VisualTree = new FrameworkElementFactory(typeof(ContentPresenter));
-            return t;
+            var icons = (FontFamily)Application.Current.FindResource("IconFont");
+            var body = new DockPanel { Margin = new Thickness(4, 6, 4, 6) };
+            void Dock(UIElement e, System.Windows.Controls.Dock side) { DockPanel.SetDock(e, side); body.Children.Add(e); }
+            Dock(new TextBlock { Text = glyph, FontFamily = icons, FontSize = 20, Width = 36, Foreground = Ui.Res("TextMuted"), VerticalAlignment = VerticalAlignment.Center }, System.Windows.Controls.Dock.Left);
+            Dock(new TextBlock { Text = "\uE76C", FontFamily = icons, FontSize = 12, Foreground = Ui.Res("TextMuted"), VerticalAlignment = VerticalAlignment.Center }, System.Windows.Controls.Dock.Right);
+            var text = new StackPanel();
+            text.Children.Add(new TextBlock { Text = title, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = Ui.Res("TextPrimary") });
+            text.Children.Add(new TextBlock { Text = sub, FontSize = 12, FontWeight = FontWeights.Normal, Foreground = Ui.Res("TextMuted") });
+            body.Children.Add(text);
+            var b = new Button { Content = body, Style = Ui.St("BaseButton"), BorderThickness = new Thickness(0), HorizontalContentAlignment = HorizontalAlignment.Stretch };
+            System.Windows.Automation.AutomationProperties.SetName(b, title);
+            b.Click += (s, e) => click();
+            return b;
         }
 
         private void Choose(DirectoryDepartment d)
@@ -296,8 +282,8 @@ namespace BBTech.LaptopTool.UI.Views
                 int answer = Dialogs.Choice(owner, "Department mismatch", "Department mismatch",
                     "The selected employee belongs to a different department from the department selected for this inspection. Do you want to continue?\n\n" +
                     chosen.Name + ": " + (registered.Length == 0 ? "no department" : registered) + "\nThis inspection: " + dept.Name + "\n\n" +
-                    "Proceed Anyway records both departments and your acknowledgement on the inspection and in the bbtech Inspection Hub.",
-                    "Go Back", "Proceed Anyway");
+                    "Proceeding records both departments and your acknowledgement on the inspection and in the bbtech Inspection Hub.",
+                    "Go back", "Proceed anyway");
                 if (answer == 1)
                 {
                     AppLog.Info("Finish inspection: department mismatch acknowledged (" + chosen.EmployeeId + " registered in " + registered + ", inspection department " + dept.Code + ")");
@@ -330,8 +316,8 @@ namespace BBTech.LaptopTool.UI.Views
             DockPanel.SetDock(top, Dock.Top);
             root.Children.Add(top);
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
-            var ok = new Button { Content = "Finish inspection", Style = Ui.St("PrimaryButton"), MinWidth = 150, IsEnabled = false };
-            var back = new Button { Content = "Go back", Style = Ui.St("BaseButton"), MinWidth = 100, Margin = new Thickness(8, 0, 0, 0) };
+            var ok = new Button { Content = "Finish inspection", Style = Ui.St("PrimaryButton"), MinWidth = 150, MinHeight = 36, IsEnabled = false, IsDefault = true };
+            var back = new Button { Content = "Go back", Style = Ui.St("BaseButton"), MinWidth = 100, MinHeight = 36, IsCancel = true, Margin = new Thickness(8, 0, 0, 0) };
             buttons.Children.Add(ok); buttons.Children.Add(back);
             DockPanel.SetDock(buttons, Dock.Bottom);
             root.Children.Add(buttons);
@@ -354,14 +340,16 @@ namespace BBTech.LaptopTool.UI.Views
                 {
                     var row = new StackPanel { Margin = new Thickness(4, 6, 4, 6) };
                     row.Children.Add(new TextBlock { Text = e.Name, FontWeight = FontWeights.SemiBold });
-                    row.Children.Add(new TextBlock { Text = e.EmployeeId + " · " + (e.Departments.Count == 0 ? "no department" : dir.RegisteredDepartmentsText(e)) + (WorkCategory.IsGeneral(dept.Code) || e.BelongsTo(dept.Code) ? "" : "  (other department)"), FontSize = 12, Opacity = 0.75 });
+                    row.Children.Add(new TextBlock { Text = e.EmployeeId + " · " + (e.Departments.Count == 0 ? "no department" : dir.RegisteredDepartmentsText(e)) + (WorkCategory.IsGeneral(dept.Code) || e.BelongsTo(dept.Code) ? "" : "  (other department)"), FontSize = 12 });
                     var item = new ListBoxItem { Content = row, Tag = e };
                     System.Windows.Automation.AutomationProperties.SetName(item, e.Name + ", " + e.EmployeeId);   // read aloud by screen readers
                     list.Items.Add(item);
                 }
             }
             Fill();
-            search.TextChanged += (s, e) => Fill();
+            // When the search leaves one name, it is selected: type a name and press Enter.
+            search.TextChanged += (s, e) => { Fill(); if (search.Text.Trim().Length > 0 && list.Items.Count == 1) list.SelectedIndex = 0; };
+            search.PreviewKeyDown += (s, e) => { if (e.Key == System.Windows.Input.Key.Down && list.Items.Count > 0) { list.SelectedIndex = Math.Max(0, list.SelectedIndex); (list.SelectedItem as ListBoxItem)?.Focus(); e.Handled = true; } };
             list.SelectionChanged += (s, e) => ok.IsEnabled = list.SelectedItem != null;
             ok.Click += (s, e) => { result = (list.SelectedItem as ListBoxItem)?.Tag as DirectoryEmployee; w.Close(); };
             list.MouseDoubleClick += (s, e) => { if (list.SelectedItem != null) { result = (list.SelectedItem as ListBoxItem)?.Tag as DirectoryEmployee; w.Close(); } };

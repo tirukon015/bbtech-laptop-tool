@@ -55,6 +55,19 @@ namespace BBTech.LaptopTool.Services
             }
         }
 
+        private static SnapshotLaptop _laptop;
+
+        /// <summary>The firmware identifiers of this laptop (read once), so a scan request can be matched before any detection has run.</summary>
+        public static SnapshotLaptop Laptop => _laptop ?? (_laptop = new SnapshotLaptop
+        {
+            Manufacturer = Wmi("SELECT Manufacturer FROM Win32_ComputerSystem", "Manufacturer"),
+            Model = Wmi("SELECT Model FROM Win32_ComputerSystem", "Model"),
+            SerialNumber = Wmi("SELECT SerialNumber FROM Win32_BIOS", "SerialNumber"),
+            SystemUuid = Wmi("SELECT UUID FROM Win32_ComputerSystemProduct", "UUID"),
+            BoardSerial = Wmi("SELECT SerialNumber FROM Win32_BaseBoard", "SerialNumber"),
+            AssetTag = Wmi("SELECT SMBIOSAssetTag FROM Win32_SystemEnclosure", "SMBIOSAssetTag"),
+        });
+
         /// <summary>The volume serial of the drive the app runs from (changes when the stick is formatted).</summary>
         public static string VolumeSerial => Usb.TryGetValue("volume_serial", out object v) ? v as string : null;
 

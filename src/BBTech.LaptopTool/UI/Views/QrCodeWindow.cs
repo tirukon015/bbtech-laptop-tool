@@ -23,7 +23,6 @@ namespace BBTech.LaptopTool.UI.Views
         private readonly string _compactUtf8Payload;
         private readonly Image _qrImage;
         private readonly TextBlock _statusText;
-        private readonly TextBlock _formatHintText;
 
         public QrCodeWindow(DetectionResult detection) : this(detection, null, null) { }
 
@@ -34,7 +33,7 @@ namespace BBTech.LaptopTool.UI.Views
             _detection = detection ?? throw new ArgumentNullException(nameof(detection));
             AppLog.Info($"[QR-Diag] Stage 1: QrCodeWindow initialized for device '{_detection.Brand} {_detection.Model}' (S/N: {_detection.System?.SerialNumber ?? "Unknown"})");
 
-            Title = "Offline Inspection QR Code";
+            Title = "Offline inspection QR code";
             Width = 620;
             SizeToContent = SizeToContent.Height;
             ResizeMode = ResizeMode.NoResize;
@@ -56,14 +55,14 @@ namespace BBTech.LaptopTool.UI.Views
             // 1. Header
             mainPanel.Children.Add(new TextBlock
             {
-                Text = "Offline Inspection QR Code",
+                Text = "Offline inspection QR code",
                 FontSize = 20,
                 FontWeight = FontWeights.SemiBold,
                 Margin = new Thickness(0, 0, 0, 4)
             });
             mainPanel.Children.Add(new TextBlock
             {
-                Text = "Single-scan transfer to Central ITMS Tracker via 2D USB barcode scanner or camera.",
+                Text = "Scan this code with the 2D barcode scanner or a camera to send the laptop to ITMS. No internet is needed here.",
                 FontSize = 13,
                 Foreground = (Brush)Application.Current.FindResource("TextMuted"),
                 TextWrapping = TextWrapping.Wrap,
@@ -113,52 +112,13 @@ namespace BBTech.LaptopTool.UI.Views
             summaryBorder.Child = summaryPanel;
             mainPanel.Children.Add(summaryBorder);
 
-            // 3. Guaranteed Mandatory UTF-8 JSON Format Indicator
-            var formatBorder = new Border
-            {
-                Background = new SolidColorBrush(Color.FromArgb(24, 16, 185, 129)),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(70, 16, 185, 129)),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(6),
-                Padding = new Thickness(10, 6, 10, 6),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0, 0, 0, 8)
-            };
-            var formatStack = new StackPanel { Orientation = Orientation.Horizontal };
-            formatStack.Children.Add(new TextBlock
-            {
-                Text = "✓ UTF-8 JSON Format",
-                FontSize = 12,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(Color.FromRgb(16, 185, 129))
-            });
-            formatStack.Children.Add(new TextBlock
-            {
-                Text = " (Directly scannable by physical 2D barcode scanners & ITMS)",
-                FontSize = 11,
-                Foreground = (Brush)Application.Current.FindResource("TextMuted"),
-                Margin = new Thickness(4, 1, 0, 0)
-            });
-            formatBorder.Child = formatStack;
-            mainPanel.Children.Add(formatBorder);
-
-            _formatHintText = new TextBlock
-            {
-                Text = "Payload starts with standard '{' JSON. Fully compatible with ITMS review queue.",
-                FontSize = 11,
-                Foreground = (Brush)Application.Current.FindResource("TextMuted"),
-                TextAlignment = TextAlignment.Center,
-                Margin = new Thickness(0, 0, 0, 10)
-            };
-            mainPanel.Children.Add(_formatHintText);
-
             // 4. QR Code Image Container
             var qrBorder = new Border
             {
                 Background = Brushes.White,
                 BorderBrush = (Brush)Application.Current.FindResource("CardBorder"),
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(10),
+                CornerRadius = new CornerRadius(6),
                 Padding = new Thickness(22),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 Margin = new Thickness(0, 0, 0, 10)
@@ -180,7 +140,7 @@ namespace BBTech.LaptopTool.UI.Views
             // 5. Status & Telemetry
             _statusText = new TextBlock
             {
-                FontSize = 11,
+                FontSize = 12,
                 Foreground = (Brush)Application.Current.FindResource("TextMuted"),
                 TextAlignment = TextAlignment.Center,
                 Margin = new Thickness(0, 0, 0, 16)
@@ -196,7 +156,7 @@ namespace BBTech.LaptopTool.UI.Views
 
             var copyBtn = new Button
             {
-                Content = "Copy Payload",
+                Content = "Copy data",
                 Style = (Style)Application.Current.FindResource("BaseButton"),
                 Margin = new Thickness(0, 0, 8, 0),
                 MinWidth = 100
@@ -220,7 +180,7 @@ namespace BBTech.LaptopTool.UI.Views
 
             var saveBtn = new Button
             {
-                Content = "Save Image…",
+                Content = "Save image…",
                 Style = (Style)Application.Current.FindResource("BaseButton"),
                 Margin = new Thickness(0, 0, 8, 0),
                 MinWidth = 100
@@ -231,7 +191,8 @@ namespace BBTech.LaptopTool.UI.Views
             {
                 Content = "Close",
                 Style = (Style)Application.Current.FindResource("PrimaryButton"),
-                MinWidth = 80
+                MinWidth = 80,
+                IsCancel = true
             };
             closeBtn.Click += (s, e) => Close();
 
@@ -240,7 +201,9 @@ namespace BBTech.LaptopTool.UI.Views
             btnPanel.Children.Add(closeBtn);
             mainPanel.Children.Add(btnPanel);
 
-            Content = mainPanel;
+            // Small or scaled screens: the window stays on the screen and its buttons stay reachable.
+            MaxHeight = SystemParameters.WorkArea.Height;
+            Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = mainPanel };
 
             // 7. Prepare payload and render mandatory UTF-8 JSON QR code
             try

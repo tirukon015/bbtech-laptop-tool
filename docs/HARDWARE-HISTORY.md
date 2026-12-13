@@ -9,7 +9,7 @@ never changed or deleted. The Hub compares each one with the one before and list
 |---|---|
 | Replaced, Added, Removed | A part with another serial number, or a part more or less |
 | More worn | Battery health or drive life dropped by 10 points or more |
-| Not readable this time | The newer scan could not read it. **Not** a missing part |
+| Not readable this time | The newer scan could not read it, or only in part. **Not** a missing part |
 | Cannot be confirmed | Only one scan could read the serial number |
 | BIOS changed | Can change how other parts are reported, so their certainty is lowered |
 
@@ -65,4 +65,4 @@ asset screen. Inspections continue to go from the Hub to ITMS through the relay 
 
 `POST /v2/hardware/snapshots`, `POST /v2/hardware/scan-requests/claim` and `POST /v2/hardware/scan-requests/{id}/status` use the USB's own key and
 the same activation checks as inspections. Sending a snapshot again is harmless: the same ID with the same SHA-256 is accepted once, with
-another SHA-256 it is refused.
+another SHA-256 it is refused. Limits: 2 MB, 3,000 items, 200 replaceable parts per snapshot, 600 snapshots an hour per USB.

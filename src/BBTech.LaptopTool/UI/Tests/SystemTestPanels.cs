@@ -42,7 +42,7 @@ namespace BBTech.LaptopTool.UI.Tests
         {
             _scan.IsEnabled = false;
             _result.Children.Clear();
-            _result.Children.Add(T("Scanning (about 5 seconds)...", 14, false, "TextMuted"));
+            _result.Children.Add(T("Scanning (about 5 seconds)…", 14, false, "TextMuted"));
             _last = await Task.Run(() => WifiScanner.Scan());
             _scan.IsEnabled = true;
             _result.Children.Clear();
@@ -107,7 +107,7 @@ namespace BBTech.LaptopTool.UI.Tests
         {
             _scan.IsEnabled = false;
             _result.Children.Clear();
-            _result.Children.Add(T("Scanning (about 10 seconds)...", 14, false, "TextMuted"));
+            _result.Children.Add(T("Scanning (about 10 seconds)…", 14, false, "TextMuted"));
             _last = await Task.Run(() => BluetoothScanner.Scan());
             _scan.IsEnabled = true;
             _result.Children.Clear();
@@ -140,11 +140,11 @@ namespace BBTech.LaptopTool.UI.Tests
         private bool _sawUnplugged, _sawReplugged;
         private BatteryDetails _battery;
 
-        public override string Instructions => "Battery health is read with BatteryInfoView. Then unplug the charger and plug it back in so the tool can confirm the battery powers the laptop and charging is detected.";
+        public override string Instructions => "Read the battery health, then unplug the charger and plug it back in. Each step is ticked when Windows reports it.";
 
         public BatteryTestPanel()
         {
-            _info.Children.Add(T("Reading battery information...", 14, false, "TextMuted"));
+            _info.Children.Add(T("Reading battery information…", 14, false, "TextMuted"));
             Content = new ScrollViewer
             {
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -180,12 +180,13 @@ namespace BBTech.LaptopTool.UI.Tests
             _info.Children.Clear();
             if (!_battery.Present)
             {
-                _info.Children.Add(T(r.Warnings.FirstOrDefault() ?? BatteryInfoViewTool.Unavailable, 15, true, "FailBrush"));
-                Host?.SetSuggestion("No battery information.", SuggestionKind.Bad);
+                _info.Children.Add(T("Not available", 20, true, "TextMuted"));
+                _info.Children.Add(T(r.Warnings.FirstOrDefault() ?? BatteryInfoViewTool.Unavailable, 13, false, "TextPrimary"));
+                Host?.SetSuggestion("The battery could not be read. Press Read again; if it stays like this, check that the battery is connected, or record COULD NOT CHECK.", SuggestionKind.Info);
                 return;
             }
             string health = BatteryHealth.Format(_battery.HealthPercent);
-            var big = T("Health: " + health, 26, true, _battery.HealthPercent == null ? "NeutralBrush" : _battery.HealthPercent >= 80 ? "PassBrush" : _battery.HealthPercent >= 60 ? "WarnBrush" : "FailBrush");
+            var big = T("Health " + health, 24, true, _battery.HealthPercent == null ? "NeutralBrush" : _battery.HealthPercent >= 80 ? "PassBrush" : _battery.HealthPercent >= 60 ? "WarnBrush" : "FailBrush");
             _info.Children.Add(big);
             _info.Children.Add(KeyValue(new[]
             {
@@ -204,13 +205,13 @@ namespace BBTech.LaptopTool.UI.Tests
         {
             var p = PowerStatus.Read();
             if (p.NoSystemBattery) { _live.Text = "Windows reports no system battery."; return; }
-            _live.Text = "Charger: " + (p.AcOnline == true ? "CONNECTED" : p.AcOnline == false ? "UNPLUGGED" : "unknown") +
+            _live.Text = "Charger: " + (p.AcOnline == true ? "connected" : p.AcOnline == false ? "unplugged" : "unknown") +
                          "    Charging: " + (p.Charging ? "yes" : "no") + "    Charge: " + (p.ChargePercent?.ToString() ?? "?") + "%";
             if (p.AcOnline == false) _sawUnplugged = true;
             if (_sawUnplugged && p.AcOnline == true) _sawReplugged = true;
-            _step1.Text = (_sawUnplugged ? "✓ " : "1. ") + "Unplug the charger - laptop keeps running on battery";
+            _step1.Text = (_sawUnplugged ? "✓ " : "1  ") + "Unplug the charger: the laptop keeps running on battery";
             _step1.Foreground = Res(_sawUnplugged ? "PassBrush" : "TextPrimary");
-            _step2.Text = (_sawReplugged ? "✓ " : "2. ") + "Plug the charger back in - charger detected";
+            _step2.Text = (_sawReplugged ? "✓ " : "2  ") + "Plug the charger back in: Windows detects it";
             _step2.Foreground = Res(_sawReplugged ? "PassBrush" : "TextPrimary");
             UpdateSuggestion();
         }
@@ -240,11 +241,11 @@ namespace BBTech.LaptopTool.UI.Tests
         private DetectionResult _detection = new DetectionResult();
         private SsdHealthEngineResult _engineResult;
 
-        public override string Instructions => "Integrated SSD & Storage health diagnostic. Automatically queries HD Sentinel Pro and Windows NVMe SMART reliability counters to determine drive health, performance, and endurance life.";
+        public override string Instructions => "The health of every drive is read automatically. The result for the Windows drive decides which results can be recorded.";
 
         public StorageTestPanel()
         {
-            _rescanBtn = B("Re-scan SSD Health", async (s, e) => await RunInspectionAsync(forceRefresh: true), "PrimaryButton");
+            _rescanBtn = B("Scan again", async (s, e) => await RunInspectionAsync(forceRefresh: true), "PrimaryButton");
 
             Content = new ScrollViewer
             {
@@ -253,11 +254,11 @@ namespace BBTech.LaptopTool.UI.Tests
                 {
                     Children =
                     {
-                        Card("Physical Storage Health", _drivesPanel),
-                        Card("Diagnostic Engine",
+                        Card("Drives", _drivesPanel),
+                        Card("How it was read",
                             Row(_rescanBtn),
                             _engineStatus,
-                            T("The integrated engine non-interactively queries HD Sentinel Pro and Windows NVMe SMART diagnostics without requiring manual technician interaction.", 12, false, "TextMuted"))
+                            T("Values come from Hard Disk Sentinel and from Windows' own SMART counters. Nothing is written to the drives.", 12, false, "TextMuted"))
                     }
                 }
             };
@@ -273,8 +274,8 @@ namespace BBTech.LaptopTool.UI.Tests
         {
             _rescanBtn.IsEnabled = false;
             _drivesPanel.Children.Clear();
-            _drivesPanel.Children.Add(T("Inspecting SSD health & SMART counters...", 14, false, "TextMuted"));
-            _engineStatus.Text = "Running SSD Health Detection Engine (HD Sentinel Pro + Windows SMART)...";
+            _drivesPanel.Children.Add(T("Reading the drives…", 14, false, "TextMuted"));
+            _engineStatus.Text = "Reading Hard Disk Sentinel and Windows SMART values…";
             _engineStatus.Foreground = Res("TextMuted");
 
             _engineResult = await SsdHealthEngine.InspectAsync(_detection, forceRefresh);
@@ -289,10 +290,10 @@ namespace BBTech.LaptopTool.UI.Tests
 
             if (_engineResult == null || _engineResult.Disks == null || _engineResult.Disks.Count == 0)
             {
-                _drivesPanel.Children.Add(T("No physical solid-state or hard drives detected.", 15, true, "FailBrush"));
+                _drivesPanel.Children.Add(T("Windows reported no drive that could be read.", 14, true, "WarnBrush"));
                 _engineStatus.Text = _engineResult != null ? _engineResult.SummaryMessage : "Detection failed to report any physical drives.";
                 _engineStatus.Foreground = Res("FailBrush");
-                Host?.SetSuggestion("No drives detected.", SuggestionKind.Bad);
+                Host?.SetSuggestion("No drive could be read. Scan again; if it stays like this, record COULD NOT CHECK.", SuggestionKind.Info);
                 return;
             }
 
@@ -304,7 +305,7 @@ namespace BBTech.LaptopTool.UI.Tests
 
             foreach (var disk in _engineResult.Disks)
             {
-                _drivesPanel.Children.Add(CreateDriveCard(disk));
+                _drivesPanel.Children.Add(DriveRows(disk, _drivesPanel.Children.Count == 0));
             }
 
             if (_engineResult.AnyBadDrives)
@@ -333,137 +334,39 @@ namespace BBTech.LaptopTool.UI.Tests
 
         public override string BlockedReason(TestState state) =>
             _engineResult == null && state != TestState.Fail && state != TestState.Skipped && state != TestState.CouldNotCheck
-                ? "The SSD health has not been measured yet. Wait for the scan to finish (or press Re-scan SSD Health)."
+                ? "The SSD health has not been measured yet. Wait for the scan to finish (or press Scan again)."
                 : MeasuredResultRules.SsdBlocked(_engineResult?.Disks, state);
 
-        private UIElement CreateDriveCard(PhysicalSsdHealthResult disk)
+        /// <summary>One drive: name and status, then its values. Drives are separated by a line, not by boxes inside the panel.</summary>
+        private UIElement DriveRows(PhysicalSsdHealthResult disk, bool first)
         {
-            var card = new StackPanel();
+            string tone = disk.Status == SsdHealthStatus.Healthy ? "PassBrush" : disk.Status == SsdHealthStatus.Warning ? "WarnBrush" : disk.Status == SsdHealthStatus.Critical ? "FailBrush" : "TextMuted";
+            string mark = disk.Status == SsdHealthStatus.Healthy ? "✓ " : disk.Status == SsdHealthStatus.Warning ? "! " : disk.Status == SsdHealthStatus.Critical ? "✕ " : "○ ";
 
-            // 1. Header row with Model, capacity, and status badge
-            var headerGrid = new Grid { Margin = new Thickness(0, 0, 0, 10) };
-            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var head = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+            var status = T(mark + disk.StatusLabel + (disk.HealthPercent.HasValue ? "  " + disk.HealthPercent.Value + "%" : ""), 15, true, tone);
+            DockPanel.SetDock(status, Dock.Right);
+            head.Children.Add(status);
+            head.Children.Add(T(disk.DisplayTitle, 15, true));
 
-            var title = T(disk.DisplayTitle, 15, true, "TextPrimary");
-            Grid.SetColumn(title, 0);
-            headerGrid.Children.Add(title);
-
-            string statusBrushKey = "NeutralBrush";
-            string statusBgKey = "NeutralSoft";
-            switch (disk.Status)
+            var rows = new StackPanel();
+            rows.Children.Add(head);
+            rows.Children.Add(KeyValue(new[]
             {
-                case SsdHealthStatus.Healthy:
-                    statusBrushKey = "PassBrush";
-                    statusBgKey = "PassSoft";
-                    break;
-                case SsdHealthStatus.Warning:
-                    statusBrushKey = "WarnBrush";
-                    statusBgKey = "WarnSoft";
-                    break;
-                case SsdHealthStatus.Critical:
-                    statusBrushKey = "FailBrush";
-                    statusBgKey = "FailSoft";
-                    break;
-            }
-
-            var badge = new Border
-            {
-                Background = Res(statusBgKey),
-                BorderBrush = Res(statusBrushKey),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(4),
-                Padding = new Thickness(10, 3, 10, 3),
-                Child = new TextBlock
-                {
-                    Text = disk.StatusLabel,
-                    FontSize = 13,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = Res(statusBrushKey)
-                }
-            };
-            Grid.SetColumn(badge, 1);
-            headerGrid.Children.Add(badge);
-            card.Children.Add(headerGrid);
-
-            // 2. Health & Performance highlight row
-            var metricRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
-            if (disk.HealthPercent.HasValue)
-            {
-                var healthPill = new Border
-                {
-                    Background = Res(statusBgKey),
-                    CornerRadius = new CornerRadius(4),
-                    Padding = new Thickness(8, 4, 8, 4),
-                    Margin = new Thickness(0, 0, 8, 4),
-                    Child = new TextBlock
-                    {
-                        Text = "Health: " + disk.HealthPercent.Value + "%",
-                        FontSize = 14,
-                        FontWeight = FontWeights.Bold,
-                        Foreground = Res(statusBrushKey)
-                    }
-                };
-                metricRow.Children.Add(healthPill);
-            }
-            if (disk.PerformancePercent.HasValue)
-            {
-                var perfPill = new Border
-                {
-                    Background = Res("NeutralSoft"),
-                    CornerRadius = new CornerRadius(4),
-                    Padding = new Thickness(8, 4, 8, 4),
-                    Margin = new Thickness(0, 0, 8, 4),
-                    Child = new TextBlock
-                    {
-                        Text = "Performance: " + disk.PerformancePercent.Value + "%",
-                        FontSize = 14,
-                        FontWeight = FontWeights.Bold,
-                        Foreground = Res("TextPrimary")
-                    }
-                };
-                metricRow.Children.Add(perfPill);
-            }
-            if (metricRow.Children.Count > 0)
-            {
-                card.Children.Add(metricRow);
-            }
-
-            // 3. KeyValue details grid
-            card.Children.Add(KeyValue(new[]
-            {
-                KV("Serial Number", disk.SerialNumber),
-                KV("Drive Type", !string.IsNullOrEmpty(disk.MediaType) ? disk.MediaType : "Unknown"),
-                KV("Windows System Disk", disk.IsSystemDisk == true ? "Yes" : disk.IsSystemDisk == false ? "No" : "Not determined"),
-                KV("Status Reason", disk.StatusReason),
-                KV("Interface / Bus", disk.BusType),
+                KV("Why", disk.StatusReason),
+                KV("Performance", disk.PerformancePercent.HasValue ? disk.PerformancePercent.Value + "%" : ""),
+                KV("Serial number", disk.SerialNumber),
+                KV("Type", !string.IsNullOrEmpty(disk.MediaType) ? disk.MediaType : "Not available"),
+                KV("Connection", disk.BusType),
                 KV("Capacity", disk.CapacityLabel),
+                KV("Windows drive", disk.IsSystemDisk == true ? "Yes" : disk.IsSystemDisk == false ? "No" : "Not determined"),
                 KV("Temperature", !string.IsNullOrEmpty(disk.Temperature) ? disk.Temperature : (disk.TemperatureC != null ? disk.TemperatureC + " °C" : "")),
-                KV("Power-on Time", !string.IsNullOrEmpty(disk.PowerOnTime) ? disk.PowerOnTime : (disk.PowerOnHours != null ? disk.PowerOnHours.Value.ToString("N0") + " hours" : "")),
-                KV("NVMe Wear Used", disk.WearPercentUsed != null ? disk.WearPercentUsed + "%" : ""),
-                KV("Data Source", disk.DataSource),
+                KV("Power-on time", !string.IsNullOrEmpty(disk.PowerOnTime) ? disk.PowerOnTime : (disk.PowerOnHours != null ? disk.PowerOnHours.Value.ToString("N0") + " hours" : "")),
+                KV("Wear used", disk.WearPercentUsed != null ? disk.WearPercentUsed + "%" : ""),
+                KV("Read from", disk.DataSource),
+                KV("Details", string.IsNullOrWhiteSpace(disk.DiagnosticDetails) ? "" : disk.DiagnosticDetails),
             }));
-
-            // 4. Diagnostic details from SMART / HD Sentinel
-            if (!string.IsNullOrWhiteSpace(disk.DiagnosticDetails))
-            {
-                var notesBorder = new Border
-                {
-                    Background = Res("NeutralSoft"),
-                    CornerRadius = new CornerRadius(4),
-                    Padding = new Thickness(10, 8, 10, 8),
-                    Margin = new Thickness(0, 8, 0, 0),
-                    Child = T(disk.DiagnosticDetails, 12, false, "TextMuted")
-                };
-                card.Children.Add(notesBorder);
-            }
-
-            return new Border
-            {
-                Style = (Style)Application.Current.FindResource("Card"),
-                Child = card,
-                Margin = new Thickness(0, 0, 0, 12)
-            };
+            return new Border { Child = rows, BorderBrush = Res("CardBorder"), BorderThickness = new Thickness(0, first ? 0 : 1, 0, 0), Padding = new Thickness(0, first ? 0 : 12, 0, 12) };
         }
 
         public override string Notes
@@ -492,13 +395,13 @@ namespace BBTech.LaptopTool.UI.Tests
         private readonly Button _refresh;
         private string _notes = "";
 
-        public override string Instructions => "Verifies system memory capacity, installed modules, channels, speed, and health.";
+        public override string Instructions => "Compare the installed memory with the order. Windows does not report memory errors.";
 
         public RamTestPanel()
         {
             _refresh = B("Check RAM", async (s, e) => await CheckAsync(), "PrimaryButton");
-            _result.Children.Add(T("Checking memory...", 14, false, "TextMuted"));
-            Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = new StackPanel { Children = { Card("RAM Specifications", Row(_refresh), _result) } } };
+            _result.Children.Add(T("Checking memory…", 14, false, "TextMuted"));
+            Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = new StackPanel { Children = { Card("Memory", Row(_refresh), _result) } } };
         }
 
         public override async void Attach(TestHostWindow host)
@@ -511,7 +414,7 @@ namespace BBTech.LaptopTool.UI.Tests
         {
             _refresh.IsEnabled = false;
             _result.Children.Clear();
-            _result.Children.Add(T("Scanning memory hardware...", 14, false, "TextMuted"));
+            _result.Children.Add(T("Scanning memory hardware…", 14, false, "TextMuted"));
 
             var detection = await DetectionSession.GetOrDetectAsync();
             var mem = detection?.Memory;
@@ -520,20 +423,20 @@ namespace BBTech.LaptopTool.UI.Tests
 
             if (mem == null)
             {
-                _result.Children.Add(T("Could not read memory information.", 14, true, "FailBrush"));
-                Host?.SetSuggestion("Memory details could not be detected.", SuggestionKind.Bad);
+                _result.Children.Add(T("Not available: Windows did not return the memory information.", 14, true, "WarnBrush"));
+                Host?.SetSuggestion("The memory could not be read. Press Check RAM again, or record COULD NOT CHECK.", SuggestionKind.Info);
                 _notes = "Memory detection unavailable";
                 return;
             }
 
             var rows = new List<KeyValuePair<string, string>>
             {
-                KV("Total Installed", detection.Ram ?? (mem.TotalBytes > 0 ? (mem.TotalBytes / (1024.0 * 1024.0 * 1024.0)).ToString("0.#") + " GB" : "Unknown")),
-                KV("Modules Found", mem.Modules != null ? mem.Modules.Count.ToString() : "Unknown"),
+                KV("Total installed", detection.Ram ?? (mem.TotalBytes > 0 ? (mem.TotalBytes / (1024.0 * 1024.0 * 1024.0)).ToString("0.#") + " GB" : "Unknown")),
+                KV("Modules found", mem.Modules != null ? mem.Modules.Count.ToString() : "Unknown"),
                 KV("Rated speed", SpeedText(mem.Modules?.Select(m => m.RatedMts))),
                 KV("Operating speed", SpeedText(mem.Modules?.Select(m => m.ConfiguredMts))),
                 KV("Type", mem.Modules?.FirstOrDefault(m => !string.IsNullOrEmpty(m.Type))?.Type ?? "Unknown (not reported)"),
-                KV("Source", "SMBIOS via WMI Win32_PhysicalMemory · read " + DateTime.Now.ToString("yyyy-MM-dd HH:mm")),
+                KV("Source", "Firmware (SMBIOS), read " + DisplayFormat.DateTime(DateTime.Now)),
             };
 
             _result.Children.Add(KeyValue(rows));
@@ -541,7 +444,7 @@ namespace BBTech.LaptopTool.UI.Tests
             if (mem.Modules != null && mem.Modules.Count > 0)
             {
                 _result.Children.Add(new Border { Height = 8 });
-                _result.Children.Add(T("Installed Modules:", 14, true, "TextPrimary"));
+                _result.Children.Add(T("Installed modules", 14, true, "TextPrimary"));
                 int idx = 1;
                 foreach (var mod in mem.Modules)
                 {
@@ -591,7 +494,7 @@ namespace BBTech.LaptopTool.UI.Tests
             sp.Children.Add(Check("Bottom cover screws are present and secure"));
             sp.Children.Add(Check("Display bezel and rubber bumpers are intact"));
             sp.Children.Add(Check("Clean and cosmetically acceptable"));
-            Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = new StackPanel { Children = { Card("Physical Inspection Checklist", sp) } } };
+            Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = new StackPanel { Children = { Card("Physical inspection", sp) } } };
         }
     }
 
@@ -607,7 +510,7 @@ namespace BBTech.LaptopTool.UI.Tests
             sp.Children.Add(Check("Laptop powers on with battery and AC adapter"));
             sp.Children.Add(Check("Auxiliary ports / card reader in good condition"));
             sp.Children.Add(Check("Thermal fans spin normally without grinding noise"));
-            Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = new StackPanel { Children = { Card("Additional Inspection Checklist", sp) } } };
+            Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = new StackPanel { Children = { Card("Other checks", sp) } } };
         }
     }
 

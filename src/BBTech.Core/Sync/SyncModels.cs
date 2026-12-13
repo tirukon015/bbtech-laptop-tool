@@ -121,12 +121,17 @@ namespace BBTech.Core.Sync
         [DataMember] public string Details { get; set; }
         [DataMember] public DateTime TestedAt { get; set; }
 
-        public Storage.TestResultRecord ToRecord() => new Storage.TestResultRecord
+        public Storage.TestResultRecord ToRecord()
         {
-            TestResultId = RecordId, DeviceId = DeviceId, OperatorId = OperatorId, OperatorName = OperatorName, Department = Department,
-            TestId = TestId, TestName = TestName, Status = Status, Comment = Notes ?? "", Details = Details, Required = true,
-            StartedAt = TestedAt.ToLocalTime(), CompletedAt = Status == "TESTING" || Status == "NOT TESTED" ? (DateTime?)null : TestedAt.ToLocalTime(),
-        };
+            string status = Status, notes = Notes;
+            SyncQueueItem.FromServerResult(ref status, ref notes);
+            return new Storage.TestResultRecord
+            {
+                TestResultId = RecordId, DeviceId = DeviceId, OperatorId = OperatorId, OperatorName = OperatorName, Department = Department,
+                TestId = TestId, TestName = TestName, Status = status, Comment = notes ?? "", Details = Details, Required = true,
+                StartedAt = TestedAt.ToLocalTime(), CompletedAt = status == "TESTING" || status == "NOT TESTED" ? (DateTime?)null : TestedAt.ToLocalTime(),
+            };
+        }
     }
 
     /// <summary>A record the server refused, and why (it stays on the USB).</summary>

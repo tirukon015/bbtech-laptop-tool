@@ -43,29 +43,56 @@ namespace BBTech.LaptopTool.Detect
         public static TechnicalInventory Collect(DetectionResult d, DeviceRecord device)
         {
             var inv = new TechnicalInventory { CapturedAt = DateTime.UtcNow, ToolVersion = AppPaths.Version, DeviceId = device?.DeviceId };
-            Safe("identity", () => Identity(inv, d, device));
-            Safe("firmware", () => Firmware(inv));
-            Safe("cpu", () => Cpu(inv));
-            Safe("memory", () => Memory(inv));
-            Safe("storage", () => Storage(inv, d));
-            Safe("battery", () => Battery(inv, d));
-            Safe("gpu", () => Gpu(inv));
-            Safe("display", () => Display(inv, d));
-            Safe("network", () => Network(inv));
-            Safe("network_virtual", () => VirtualAdapters(inv));
-            Safe("usb", () => Usb(inv));
-            Safe("devices", () => Devices(inv));
-            Safe("tpm", () => Tpm(inv));
-            Safe("windows", () => WindowsAndOffice(inv));
-            Safe("drivers", () => Drivers(inv));
+            // Every section runs on its own: one that fails is recorded as failed and the others still run.
+            Safe(inv, () => Identity(inv, d, device), "identity");
+            Safe(inv, () => Bios(inv), "bios");
+            Safe(inv, () => Chassis(inv, d), "chassis");
+            Safe(inv, () => Baseboard(inv), "baseboard");
+            Safe(inv, () => Firmware(inv), "firmware");
+            Safe(inv, () => Cpu(inv), "cpu");
+            Safe(inv, () => Memory(inv), "ram_module", "memory");
+            Safe(inv, () => Storage(inv, d), "storage");
+            Safe(inv, () => Partitions(inv), "partition");
+            Safe(inv, () => Volumes(inv), "volume");
+            Safe(inv, () => Battery(inv, d), "battery");
+            Safe(inv, () => Gpu(inv), "gpu");
+            Safe(inv, () => Display(inv, d), "display");
+            Safe(inv, () => Network(inv), "network");
+            Safe(inv, () => VirtualAdapters(inv), "network_virtual");
+            Safe(inv, () => Usb(inv), "usb_controller");
+            Safe(inv, () => Devices(inv), "audio", "audio_endpoint", "camera", "bluetooth");
+            Safe(inv, () => InputDevices(inv), "keyboard", "pointing_device");
+            Safe(inv, () => Tpm(inv), "tpm");
+            Safe(inv, () => WindowsAndOffice(inv), "windows", "office");
+            Safe(inv, () => Drivers(inv), "driver", "driver_health");
+            Safe(inv, () => Antivirus(inv), "antivirus");
+            Safe(inv, () => Software(inv), "software");
             return inv;
         }
 
-        private static void Safe(string what, Action a)
+        private static void Safe(TechnicalInventory inv, Action a, params string[] categories)
         {
             try { a(); }
-            catch (Exception ex) { AppLog.Warn("Inventory section failed: " + what, ex); }
+            catch (Exception ex)
+            {
+                AppLog.Warn("Inventory section failed: " + categories[0], ex);
+                foreach (var c in categories) inv.SetCollection(c, CollectionStatus.CollectionError, ex.GetType().Name);
+            }
+            foreach (var c in categories) if (inv.CollectionOf(c) == null) inv.SetCollection(c, CollectionStatus.Collected);
         }
+
+        /// <summary>The query a category depends on: when it fails, the category is recorded as unreadable instead of empty.</summary>
+        private static List<ManagementBaseObject> QueryFor(TechnicalInventory inv, string category, string wql, string scope = @"root\cimv2", int timeoutSeconds = 5)
+        {
+            var rows = Wmi.Query(wql, out var failure, scope, timeoutSeconds);
+            if (failure != null) inv.SetCollection(category, failure.Status, failure.Detail);
+            return rows;
+        }
+
+        /// <summary>The reason for values that depend on a query which failed; null when the query worked.</summary>
+        private static string ReasonFor(WmiFailure f) =>
+            f == null ? null : f.Status == CollectionStatus.PermissionDenied ? UnknownReason.AdminRequired
+            : f.Status == CollectionStatus.Unsupported ? UnknownReason.Unsupported : UnknownReason.ReadFailed;
 
         private static string Date(string wmiDate)
         {
@@ -85,22 +112,33 @@ namespace BBTech.LaptopTool.Detect
                .SetId("manufacturer", sys?.RawManufacturer).SetId("model", sys?.RawModel).SetId("product_name", sys?.ProductCode)
                .SetId("system_family", sys?.SystemFamily).SetId("system_sku", sys?.SystemSku)
                .SetId("serial_number", sys?.SerialNumber).SetId("system_uuid", sys?.SystemUuid).SetId("baseboard_serial", sys?.BoardSerial);
+        }
 
-            foreach (var b in Wmi.Query("SELECT Manufacturer, SMBIOSBIOSVersion, ReleaseDate, SerialNumber, Version FROM Win32_BIOS"))
+        private static void Bios(TechnicalInventory inv)
+        {
+            foreach (var b in QueryFor(inv, "bios", "SELECT Manufacturer, SMBIOSBIOSVersion, ReleaseDate, SerialNumber, Version FROM Win32_BIOS"))
                 inv.Add("bios", Wmi.Str(b, "SMBIOSBIOSVersion"), "SMBIOS (WMI Win32_BIOS)")
                    .SetId("vendor", Wmi.Str(b, "Manufacturer")).SetId("version", Wmi.Str(b, "SMBIOSBIOSVersion"))
                    .Set("release_date", Date(Wmi.Str(b, "ReleaseDate"))).SetId("bios_serial", Wmi.Str(b, "SerialNumber"));
 
-            foreach (var c in Wmi.Query("SELECT SerialNumber, SMBIOSAssetTag, ChassisTypes, Manufacturer FROM Win32_SystemEnclosure"))
+        }
+
+        private static void Chassis(TechnicalInventory inv, DetectionResult d)
+        {
+            foreach (var c in QueryFor(inv, "chassis", "SELECT SerialNumber, SMBIOSAssetTag, ChassisTypes, Manufacturer FROM Win32_SystemEnclosure"))
             {
                 string type = null;
                 if (Wmi.Raw(c, "ChassisTypes") is ushort[] t && t.Length > 0) type = t[0].ToString(CultureInfo.InvariantCulture);
                 inv.Add("chassis", "Chassis", "SMBIOS (WMI Win32_SystemEnclosure)")
-                   .Set("chassis_type_code", type).Set("chassis_type", sys?.ChassisType)
+                   .Set("chassis_type_code", type).Set("chassis_type", d?.System?.ChassisType)
                    .SetId("chassis_serial", Wmi.Str(c, "SerialNumber")).SetId("asset_tag", Wmi.Str(c, "SMBIOSAssetTag"));
             }
 
-            foreach (var b in Wmi.Query("SELECT Manufacturer, Product, SerialNumber, Version FROM Win32_BaseBoard"))
+        }
+
+        private static void Baseboard(TechnicalInventory inv)
+        {
+            foreach (var b in QueryFor(inv, "baseboard", "SELECT Manufacturer, Product, SerialNumber, Version FROM Win32_BaseBoard"))
                 inv.Add("baseboard", (Wmi.Str(b, "Manufacturer") + " " + Wmi.Str(b, "Product")).Trim(), "SMBIOS (WMI Win32_BaseBoard)", DataConfidence.Detected, Wmi.Str(b, "SerialNumber"))
                    .SetId("manufacturer", Wmi.Str(b, "Manufacturer")).SetId("product", Wmi.Str(b, "Product"))
                    .SetId("serial_number", Wmi.Str(b, "SerialNumber")).SetId("version", Wmi.Str(b, "Version"));
@@ -137,7 +175,9 @@ namespace BBTech.LaptopTool.Detect
             // hypervisor itself proves virtualization is supported and enabled.
             bool hypervisor = false;
             foreach (var c in Wmi.Query("SELECT HypervisorPresent FROM Win32_ComputerSystem")) hypervisor = Convert.ToBoolean(Wmi.Raw(c, "HypervisorPresent") ?? false);
-            foreach (var p in Wmi.Query("SELECT Name, Manufacturer, Architecture, AddressWidth, SocketDesignation, NumberOfCores, NumberOfLogicalProcessors, " +
+            long l1 = 0;
+            foreach (var c in Wmi.Query("SELECT Level, InstalledSize FROM Win32_CacheMemory")) if (Wmi.Int(c, "Level") == 3) l1 += Wmi.Long(c, "InstalledSize"); // 3 = primary (L1)
+            foreach (var p in QueryFor(inv, "cpu", "SELECT Name, Manufacturer, Architecture, AddressWidth, SocketDesignation, NumberOfCores, NumberOfLogicalProcessors, " +
                                         "MaxClockSpeed, CurrentClockSpeed, L2CacheSize, L3CacheSize, VirtualizationFirmwareEnabled, VMMonitorModeExtensions, " +
                                         "SecondLevelAddressTranslationExtensions, ProcessorId, Family, Caption FROM Win32_Processor"))
             {
@@ -155,7 +195,7 @@ namespace BBTech.LaptopTool.Detect
                    .SetFrom("base_clock_mhz_from_name", nameClock.Success ? (object)(int)Math.Round(double.Parse(nameClock.Groups[1].Value, CultureInfo.InvariantCulture) * 1000) : null, "processor name string", DataConfidence.Detected)
                    .SetUnknown("max_turbo_clock_mhz", UnknownReason.NotExposed)
                    .SetFrom("current_clock_mhz", Wmi.Raw(p, "CurrentClockSpeed"), "WMI Win32_Processor", DataConfidence.Measured)
-                   .Set("l2_cache_kb", Wmi.Raw(p, "L2CacheSize")).Set("l3_cache_kb", Wmi.Raw(p, "L3CacheSize"))
+                   .Set("l1_cache_kb", l1 > 0 ? (object)l1 : null).Set("l2_cache_kb", Wmi.Raw(p, "L2CacheSize")).Set("l3_cache_kb", Wmi.Raw(p, "L3CacheSize"))
                    .Set("hypervisor_running", hypervisor ? "true" : "false")
                    .Set("virtualization_supported", hypervisor ? "true" : YesNo(Wmi.Raw(p, "VMMonitorModeExtensions")))
                    .Set("virtualization_enabled_in_firmware", hypervisor ? "true" : YesNo(Wmi.Raw(p, "VirtualizationFirmwareEnabled")))
@@ -174,8 +214,8 @@ namespace BBTech.LaptopTool.Detect
 
         private static void Memory(TechnicalInventory inv)
         {
-            var modules = Wmi.Query("SELECT Manufacturer, PartNumber, SerialNumber, Capacity, SMBIOSMemoryType, Speed, ConfiguredClockSpeed, ConfiguredVoltage, " +
-                                    "FormFactor, DeviceLocator, BankLabel FROM Win32_PhysicalMemory");
+            var modules = QueryFor(inv, "ram_module", "SELECT Manufacturer, PartNumber, SerialNumber, Capacity, SMBIOSMemoryType, Speed, ConfiguredClockSpeed, ConfiguredVoltage, " +
+                                    "FormFactor, DeviceLocator, BankLabel, DataWidth, TotalWidth FROM Win32_PhysicalMemory");
             long total = 0;
             foreach (var m in modules)
             {
@@ -192,7 +232,9 @@ namespace BBTech.LaptopTool.Detect
                    .Set("rated_speed_mts", Wmi.Int(m, "Speed") > 0 ? (object)Wmi.Int(m, "Speed") : null)
                    .Set("configured_speed_mts", Wmi.Int(m, "ConfiguredClockSpeed") > 0 ? (object)Wmi.Int(m, "ConfiguredClockSpeed") : null)
                    .Set("configured_voltage_mv", volt > 0 ? (object)volt : null)
-                   .Set("form_factor", FormFactor(Wmi.Int(m, "FormFactor")));
+                   .Set("form_factor", FormFactor(Wmi.Int(m, "FormFactor")))
+                   // ECC modules carry extra check bits: total width is larger than data width (e.g. 72 and 64).
+                   .SetCalculated("ecc", Wmi.Int(m, "DataWidth") > 0 && Wmi.Int(m, "TotalWidth") > 0 ? (Wmi.Int(m, "TotalWidth") > Wmi.Int(m, "DataWidth") ? "true" : "false") : null, "total_width_bits > data_width_bits");
             }
 
             int slots = 0;
@@ -211,7 +253,14 @@ namespace BBTech.LaptopTool.Detect
         {
             var byIndex = new Dictionary<string, ManagementBaseObject>(StringComparer.OrdinalIgnoreCase);
             var bySerial = new Dictionary<string, ManagementBaseObject>(StringComparer.OrdinalIgnoreCase);
-            foreach (var w in Wmi.Query("SELECT SerialNumber, FirmwareRevision, InterfaceType, Index, Model, PNPDeviceID FROM Win32_DiskDrive"))
+            var disks = Wmi.Query("SELECT SerialNumber, FirmwareRevision, InterfaceType, Index, Model, PNPDeviceID FROM Win32_DiskDrive", out var diskFailure);
+            if (!(d?.StorageDevices ?? new List<StorageDevice>()).Any(x => !x.IsExternal))
+            {
+                // Detection listed no internal drive. That is only a fact when Windows answered and listed none either.
+                if (diskFailure != null) inv.SetCollection("storage", diskFailure.Status, diskFailure.Detail);
+                else if (disks.Any(x => !Wmi.Str(x, "InterfaceType").Equals("USB", StringComparison.OrdinalIgnoreCase))) inv.SetCollection("storage", CollectionStatus.CollectionError, "drives present but not identified");
+            }
+            foreach (var w in disks)
             {
                 byIndex[Wmi.Int(w, "Index").ToString(CultureInfo.InvariantCulture)] = w;
                 string sn = Wmi.Str(w, "SerialNumber");
@@ -282,6 +331,9 @@ namespace BBTech.LaptopTool.Detect
                 item.Set("windows_health_status", s.WindowsHealth);
 
                 // 4) derived values, clearly marked (never replacing the original metric)
+                foreach (var dir in new[] { "read", "written" })
+                    if (raw.TryGetValue("data_units_" + dir, out var units) && decimal.TryParse(units, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) && n >= 0 && n < decimal.MaxValue / 512000)
+                        item.SetCalculated("total_" + dir + "_bytes", n * 512000, "data_units_" + dir + " x 512,000 bytes (NVMe specification)", "bytes");
                 long? used = null;
                 if (raw.TryGetValue("percentage_used", out var pu) && long.TryParse(pu, out var pul)) used = pul;
                 else if (s.WearPercentUsed.HasValue) used = s.WearPercentUsed;
@@ -291,18 +343,55 @@ namespace BBTech.LaptopTool.Detect
                 var verdict = StorageHealthRules.Evaluate(raw, s.WearPercentUsed, s.TemperatureC);
                 item.SetCalculated("health_status", verdict.Status, "StorageHealthRules: " + string.Join("; ", verdict.Reasons));
                 if (verdict.Status == "UNKNOWN") item.Values[item.Values.Count - 1].Reason = hasRaw ? null : UnknownReason.NotExposed;
+                if (MeasuredEarlier(inv, d))
+                    item.MarkStale(item.Values.Where(v => v.Key.StartsWith("raw.", StringComparison.Ordinal)).Select(v => v.Key)
+                                   .Concat(new[] { "percentage_used", "power_on_hours", "temperature_c", "engine_health_percent", "windows_health_status", "derived_remaining_life_percent",
+                                                   "health_status", "total_read_bytes", "total_written_bytes" }).ToArray());
             }
+        }
+
+        /// <summary>Health and charge come from the detection; when that ran more than 30 minutes ago they are marked STALE.</summary>
+        private static bool MeasuredEarlier(TechnicalInventory inv, DetectionResult d) =>
+            d != null && inv.CapturedAt - d.DetectedAt.ToUniversalTime() > TimeSpan.FromMinutes(30);
+
+        // ------------------------------------------------------------------ partitions and volumes (apart from the drives; no names or contents)
+        private static void Partitions(TechnicalInventory inv)
+        {
+            foreach (var p in QueryFor(inv, "partition", "SELECT DiskIndex, Index, Size, Type, BootPartition FROM Win32_DiskPartition"))
+                inv.Add("partition", "Disk " + Wmi.Int(p, "DiskIndex") + ", partition " + Wmi.Int(p, "Index"), "WMI Win32_DiskPartition")
+                   .Set("disk_number", Wmi.Raw(p, "DiskIndex")).Set("partition_number", Wmi.Raw(p, "Index")).Set("capacity_bytes", Wmi.Raw(p, "Size"))
+                   .Set("partition_type", Wmi.Str(p, "Type")).Set("boot_partition", YesNo(Wmi.Raw(p, "BootPartition")));
+        }
+
+        private static void Volumes(TechnicalInventory inv)
+        {
+            // The volume label is left out on purpose: people type names into it.
+            foreach (var v in QueryFor(inv, "volume", "SELECT DeviceID, FileSystem, Size, FreeSpace FROM Win32_LogicalDisk WHERE DriveType = 3"))
+                inv.Add("volume", Wmi.Str(v, "DeviceID"), "WMI Win32_LogicalDisk")
+                   .Set("file_system", Wmi.Str(v, "FileSystem")).Set("capacity_bytes", Wmi.Raw(v, "Size")).Set("free_bytes", Wmi.Raw(v, "FreeSpace"));
         }
 
         // ------------------------------------------------------------------ battery (real capacities)
         private static void Battery(TechnicalInventory inv, DetectionResult d)
         {
             var b = d?.Battery;
-            if (b == null) { inv.Add("battery", "Battery", "Battery providers", DataConfidence.Unknown).SetUnknown("present", UnknownReason.ReadFailed); return; }
+            // "Not present" is only recorded when Windows itself reports that there is no battery.
+            if (b == null || (!b.Present && !PowerStatus.Read().NoSystemBattery))
+            {
+                inv.SetCollection("battery", CollectionStatus.CollectionError, "battery data could not be read");
+                inv.Add("battery", "Battery", "Battery providers", DataConfidence.Unknown).SetUnknown("present", UnknownReason.ReadFailed);
+                return;
+            }
             if (!b.Present) { inv.Add("battery", "Battery", "Battery providers", DataConfidence.Detected).Set("present", "false").SetUnknown("details", UnknownReason.NotPresent); return; }
-            string serial = null, maker = null;
-            foreach (var s in Wmi.Query("SELECT SerialNumber, ManufactureName, DeviceName FROM BatteryStaticData", @"root\wmi"))
-            { serial = Wmi.Str(s, "SerialNumber"); maker = Wmi.Str(s, "ManufactureName"); break; }
+            string serial = null, maker = null, made = null;
+            var staticRows = Wmi.Query("SELECT * FROM BatteryStaticData", out var staticFailure, @"root\wmi");
+            foreach (var s in staticRows)
+            { serial = Wmi.Str(s, "SerialNumber"); maker = Wmi.Str(s, "ManufactureName"); made = Date(Wmi.Str(s, "ManufactureDate")); break; }
+            long voltage = 0;
+            var statusRows = Wmi.Query("SELECT * FROM BatteryStatus", out var statusFailure, @"root\wmi");
+            foreach (var s in statusRows) { voltage = Wmi.Long(s, "Voltage"); break; }
+            long designVoltage = 0;
+            foreach (var s in Wmi.Query("SELECT DesignVoltage FROM Win32_Battery")) { designVoltage = Wmi.Long(s, "DesignVoltage"); break; }
             double? health = b.DesignCapacityMWh > 0 && b.FullChargeCapacityMWh > 0 ? Math.Round(b.FullChargeCapacityMWh.Value * 100.0 / b.DesignCapacityMWh.Value, 2) : (double?)null;
             inv.Add("battery", string.IsNullOrWhiteSpace(b.Name) ? "Battery" : b.Name, string.IsNullOrEmpty(b.Source) ? "WMI battery classes" : b.Source, DataConfidence.Measured, serial)
                .SetId("manufacturer", string.IsNullOrWhiteSpace(b.Manufacturer) ? maker : b.Manufacturer).SetId("model", b.Name).SetId("serial_number", serial)
@@ -311,13 +400,19 @@ namespace BBTech.LaptopTool.Detect
                .Set("charge_percent", b.ChargePercent).Set("cycle_count", b.CycleCount)
                // Health is calculated from the two measured capacities, never typed in by a person.
                .SetCalculated("health_percent", health, "full_charge_capacity_mwh / design_capacity_mwh x 100", "percent")
+               .SetCalculated("wear_percent", health.HasValue ? (object)Math.Max(0, Math.Round(100 - health.Value, 2)) : null, "100 - health_percent (0 when the battery holds more than its design capacity)", "percent")
+               .Set("manufacture_date", made).Set("voltage_mv", voltage > 0 ? (object)voltage : null).Set("design_voltage_mv", designVoltage > 0 ? (object)designVoltage : null)
+               .Reason(ReasonFor(staticFailure), "serial_number", "manufacture_date").Reason(ReasonFor(statusFailure), "voltage_mv")
                .Set("ac_adapter_connected", YesNo(b.AcAdapterConnected)).Set("charging_status", b.ChargingStatus);
+            if (MeasuredEarlier(inv, d))
+                inv.Items[inv.Items.Count - 1].MarkStale("full_charge_capacity_mwh", "current_capacity_mwh", "charge_percent", "cycle_count", "health_percent", "wear_percent", "ac_adapter_connected", "charging_status");
         }
 
         // ------------------------------------------------------------------ GPU / display
         private static void Gpu(TechnicalInventory inv)
         {
-            foreach (var g in Wmi.Query("SELECT Name, AdapterCompatibility, AdapterRAM, DriverVersion, DriverDate, Status, PNPDeviceID, VideoProcessor, " +
+            var dedicated = DedicatedMemory();
+            foreach (var g in QueryFor(inv, "gpu", "SELECT Name, AdapterCompatibility, AdapterRAM, DriverVersion, DriverDate, Status, PNPDeviceID, VideoProcessor, " +
                                         "CurrentHorizontalResolution, CurrentVerticalResolution, CurrentRefreshRate FROM Win32_VideoController"))
             {
                 string name = Wmi.Str(g, "Name"), maker = Wmi.Str(g, "AdapterCompatibility");
@@ -330,9 +425,28 @@ namespace BBTech.LaptopTool.Detect
                    .SetId("manufacturer", maker).SetId("model", name).SetId("video_processor", Wmi.Str(g, "VideoProcessor"))
                    .Set("type", name.Length == 0 ? null : external ? "external (USB dock / adapter)" : integrated ? "integrated" : "discrete")
                    .Set("adapter_ram_bytes_reported", ram > 0 ? (object)ram : null)   // WMI caps this at 4 GB; reported as-is
+                   .SetFrom("dedicated_memory_bytes", dedicated.TryGetValue(name, out long vram) ? (object)vram : null, "Registry (display driver)", DataConfidence.Detected)
                    .Set("driver_version", Wmi.Str(g, "DriverVersion")).Set("driver_date", Date(Wmi.Str(g, "DriverDate")))
                    .Set("status", Wmi.Str(g, "Status")).Set("pnp_device_id", Wmi.Str(g, "PNPDeviceID"));
             }
+        }
+
+        /// <summary>The memory size the display driver itself writes to the registry (not capped at 4 GB like WMI), by adapter name.</summary>
+        internal static Dictionary<string, long> DedicatedMemory()
+        {
+            var map = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                using (var cls = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"))
+                    foreach (var sub in cls?.GetSubKeyNames() ?? new string[0])
+                    {
+                        if (sub.Length != 4 || !sub.All(char.IsDigit)) continue;   // "Properties" needs SYSTEM rights
+                        using (var k = cls.OpenSubKey(sub))
+                            if (k?.GetValue("DriverDesc") is string name && k.GetValue("HardwareInformation.qwMemorySize") is long size && size > 0) map[name] = size;
+                    }
+            }
+            catch (Exception ex) { AppLog.Warn("Display memory not readable from the registry: " + ex.Message); }
+            return map;
         }
 
         private static string Ascii(object arr)
@@ -344,7 +458,7 @@ namespace BBTech.LaptopTool.Detect
 
         private static void Display(TechnicalInventory inv, DetectionResult d)
         {
-            var ids = Wmi.Query("SELECT InstanceName, ManufacturerName, ProductCodeID, SerialNumberID, UserFriendlyName, YearOfManufacture, Active FROM WmiMonitorID", @"root\wmi");
+            var ids = QueryFor(inv, "display", "SELECT InstanceName, ManufacturerName, ProductCodeID, SerialNumberID, UserFriendlyName, YearOfManufacture, Active FROM WmiMonitorID", @"root\wmi");
             var disp = d?.Display;
             if (ids.Count == 0)
                 inv.Add("display", string.IsNullOrEmpty(disp?.PanelModel) ? "Display" : disp.PanelModel, "Windows API")
@@ -396,7 +510,7 @@ namespace BBTech.LaptopTool.Detect
             foreach (var c in Wmi.Query("SELECT Index, IPAddress FROM Win32_NetworkAdapterConfiguration WHERE IPEnabled = TRUE"))
                 if (Wmi.Raw(c, "IPAddress") is string[] addrs) ip[Wmi.Int(c, "Index")] = addrs;
 
-            foreach (var a in Wmi.Query("SELECT Name, Manufacturer, MACAddress, AdapterType, Speed, NetConnectionStatus, PNPDeviceID, NetConnectionID, Index FROM Win32_NetworkAdapter WHERE PhysicalAdapter = TRUE"))
+            foreach (var a in QueryFor(inv, "network", "SELECT Name, Manufacturer, MACAddress, AdapterType, Speed, NetConnectionStatus, PNPDeviceID, NetConnectionID, Index FROM Win32_NetworkAdapter WHERE PhysicalAdapter = TRUE"))
             {
                 string name = Wmi.Str(a, "Name"), pnp = Wmi.Str(a, "PNPDeviceID"), mac = Wmi.Str(a, "MACAddress");
                 if (pnp.StartsWith("ROOT\\", StringComparison.OrdinalIgnoreCase) || pnp.StartsWith("SWD\\", StringComparison.OrdinalIgnoreCase)) continue; // virtual: listed below
@@ -431,7 +545,7 @@ namespace BBTech.LaptopTool.Detect
         private static void Usb(TechnicalInventory inv)
         {
             // A controller existing is NOT proof that a physical port works: port tests are separate records.
-            foreach (var c in Wmi.Query("SELECT Name, Manufacturer, PNPDeviceID, Status FROM Win32_USBController"))
+            foreach (var c in QueryFor(inv, "usb_controller", "SELECT Name, Manufacturer, PNPDeviceID, Status FROM Win32_USBController"))
                 inv.Add("usb_controller", Wmi.Str(c, "Name"), "WMI Win32_USBController")
                    .SetId("manufacturer", Wmi.Str(c, "Manufacturer")).Set("status", Wmi.Str(c, "Status")).Set("pnp_device_id", Wmi.Str(c, "PNPDeviceID"))
                    .Set("meaning", "USB controller detected (physical ports are proven only by the USB port test)");
@@ -441,14 +555,21 @@ namespace BBTech.LaptopTool.Detect
         private static void Devices(TechnicalInventory inv)
         {
             var drivers = SignedDrivers("DeviceClass = 'MEDIA' OR DeviceClass = 'CAMERA' OR DeviceClass = 'IMAGE' OR DeviceClass = 'BLUETOOTH' OR DeviceClass = 'AUDIOENDPOINT'");
-            foreach (var e in Wmi.Query("SELECT Name, Manufacturer, PNPClass, PNPDeviceID, Status, ConfigManagerErrorCode FROM Win32_PnPEntity WHERE " +
-                                        "PNPClass = 'MEDIA' OR PNPClass = 'Camera' OR PNPClass = 'Image' OR PNPClass = 'Bluetooth' OR PNPClass = 'AudioEndpoint'", timeoutSeconds: 15))
+            var found = Wmi.Query("SELECT Name, Manufacturer, PNPClass, PNPDeviceID, Status, ConfigManagerErrorCode FROM Win32_PnPEntity WHERE " +
+                                        "PNPClass = 'MEDIA' OR PNPClass = 'Camera' OR PNPClass = 'Image' OR PNPClass = 'Bluetooth' OR PNPClass = 'AudioEndpoint'", out var failure, timeoutSeconds: 15);
+            if (failure != null) foreach (var c in new[] { "audio", "audio_endpoint", "camera", "bluetooth" }) inv.SetCollection(c, failure.Status, failure.Detail);
+            // Paired phones and headsets are not laptop parts, and their names often contain a person's name.
+            var paired = found.Where(e => Wmi.Str(e, "PNPDeviceID").StartsWith("BTH", StringComparison.OrdinalIgnoreCase)).Select(e => Wmi.Str(e, "Name")).Where(n => n.Length > 2).ToList();
+            foreach (var e in found)
             {
+                string id = Wmi.Str(e, "PNPDeviceID"), shown = Wmi.Str(e, "Name"), kind = Wmi.Str(e, "PNPClass");
+                if (id.StartsWith("BTH", StringComparison.OrdinalIgnoreCase)) continue;
+                if (kind.Equals("AudioEndpoint", StringComparison.OrdinalIgnoreCase) && paired.Any(n => shown.IndexOf(n, StringComparison.OrdinalIgnoreCase) >= 0)) continue;
+                if (kind.Equals("Camera", StringComparison.OrdinalIgnoreCase) && id.StartsWith("SWD", StringComparison.OrdinalIgnoreCase)) continue;   // a phone used as a camera
                 string cls = Wmi.Str(e, "PNPClass"), pnp = Wmi.Str(e, "PNPDeviceID"), name = Wmi.Str(e, "Name");
                 string category = cls.Equals("MEDIA", StringComparison.OrdinalIgnoreCase) ? "audio"
                                 : cls.Equals("AudioEndpoint", StringComparison.OrdinalIgnoreCase) ? "audio_endpoint"
                                 : cls.Equals("Bluetooth", StringComparison.OrdinalIgnoreCase) ? "bluetooth" : "camera";
-                if (category == "bluetooth" && pnp.StartsWith("BTH", StringComparison.OrdinalIgnoreCase)) continue; // paired devices, not the adapter
                 drivers.TryGetValue(pnp, out var dr);
                 int err = Wmi.Int(e, "ConfigManagerErrorCode");
                 string direction = category != "audio_endpoint" ? null : pnp.IndexOf("{0.0.0.", StringComparison.OrdinalIgnoreCase) >= 0 ? "playback"
@@ -460,6 +581,65 @@ namespace BBTech.LaptopTool.Detect
                    .Set("driver_version", dr == null ? null : Wmi.Str(dr, "DriverVersion")).Set("driver_date", dr == null ? null : Date(Wmi.Str(dr, "DriverDate")))
                    .Set("driver_provider", dr == null ? null : Wmi.Str(dr, "DriverProviderName")).Set("hardware_id", pnp);
             }
+        }
+
+        // ------------------------------------------------------------------ keyboard / touchpad (hardware ids)
+        private static void InputDevices(TechnicalInventory inv)
+        {
+            var found = Wmi.Query("SELECT Name, Manufacturer, PNPClass, PNPDeviceID, HardwareID, CompatibleID, Service, ConfigManagerErrorCode FROM Win32_PnPEntity WHERE " +
+                                  "PNPClass = 'Keyboard' OR PNPClass = 'Mouse' OR PNPClass = 'HIDClass'", out var failure, timeoutSeconds: 15);
+            if (failure != null) { inv.SetCollection("keyboard", failure.Status, failure.Detail); inv.SetCollection("pointing_device", failure.Status, failure.Detail); return; }
+            foreach (var e in found)
+            {
+                string cls = Wmi.Str(e, "PNPClass");
+                var ids = (Wmi.Raw(e, "HardwareID") as string[] ?? new string[0]).Concat(Wmi.Raw(e, "CompatibleID") as string[] ?? new string[0]).ToList();
+                // Usage page 0x0D, usage 0x05 is the HID touchpad collection (Precision Touchpad).
+                bool hidTouchpad = ids.Any(i => i.IndexOf("UP:000D_U:0005", StringComparison.OrdinalIgnoreCase) >= 0);
+                if (cls.Equals("HIDClass", StringComparison.OrdinalIgnoreCase) && !hidTouchpad) continue;
+                int err = Wmi.Int(e, "ConfigManagerErrorCode");
+                inv.Add(cls.Equals("Keyboard", StringComparison.OrdinalIgnoreCase) ? "keyboard" : "pointing_device", Wmi.Str(e, "Name"), "WMI Win32_PnPEntity")
+                   .SetId("manufacturer", Wmi.Str(e, "Manufacturer")).Set("pnp_device_id", Wmi.Str(e, "PNPDeviceID")).Set("hardware_ids", string.Join("; ", ids))
+                   .Set("driver_service", Wmi.Str(e, "Service")).Set("hid_touchpad_collection", hidTouchpad ? "true" : "false")
+                   .Set("device_status", err == 0 ? "working" : BBTech.Core.Testing.DriverHealth.Describe(err));
+            }
+        }
+
+        // ------------------------------------------------------------------ antivirus and installed software
+        private static void Antivirus(TechnicalInventory inv)
+        {
+            foreach (var a in QueryFor(inv, "antivirus", "SELECT displayName, productState FROM AntiVirusProduct", @"root\SecurityCenter2"))
+            {
+                long state = Wmi.Long(a, "productState");
+                var upToDate = CollectedSoftware.AntivirusUpToDate(state);
+                inv.Add("antivirus", Wmi.Str(a, "displayName"), "Windows Security Center")
+                   .Set("product_state_code", state > 0 ? (object)state : null)
+                   .SetCalculated("protection", CollectedSoftware.AntivirusState(state), "bits 12-15 of product_state_code")
+                   .SetCalculated("definitions_up_to_date", upToDate == null ? null : upToDate.Value ? "true" : "false", "bit 4 of product_state_code");
+            }
+        }
+
+        private static void Software(TechnicalInventory inv)
+        {
+            const string path = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
+            var raw = new List<InstalledProgram>();
+            foreach (var src in new[] { (Hive: RegistryHive.LocalMachine, View: RegistryView.Registry64), (Hive: RegistryHive.LocalMachine, View: RegistryView.Registry32), (Hive: RegistryHive.CurrentUser, View: RegistryView.Default) })
+                using (var root = RegistryKey.OpenBaseKey(src.Hive, src.View))
+                using (var list = root.OpenSubKey(path))
+                    foreach (var name in list?.GetSubKeyNames() ?? new string[0])
+                        try
+                        {
+                            using (var k = list.OpenSubKey(name))
+                                if (k != null) raw.Add(new InstalledProgram
+                                {
+                                    Name = k.GetValue("DisplayName") as string, Version = k.GetValue("DisplayVersion") as string, Publisher = k.GetValue("Publisher") as string,
+                                    Hidden = (k.GetValue("SystemComponent") is int sc && sc == 1) || k.GetValue("ParentKeyName") != null || k.GetValue("ReleaseType") != null,
+                                });
+                        }
+                        catch (Exception ex) when (ex is System.Security.SecurityException || ex is UnauthorizedAccessException || ex is System.IO.IOException) { }
+            var programs = CollectedSoftware.Normalize(raw);
+            if (programs.Count > CollectedSoftware.MaxPrograms) inv.SetCollection("software", CollectionStatus.Collected, "first " + CollectedSoftware.MaxPrograms + " of " + programs.Count + " programs");
+            foreach (var p in programs.Take(CollectedSoftware.MaxPrograms))
+                inv.Add("software", p.Name, "Windows Registry (installed programs)").Set("version", p.Version).Set("publisher", p.Publisher);
         }
 
         // ------------------------------------------------------------------ TPM (metadata only, never secrets)
@@ -488,8 +668,8 @@ namespace BBTech.LaptopTool.Detect
         private static void WindowsAndOffice(TechnicalInventory inv)
         {
             var w = UI.Views.WindowsInstallPanel.ReadWindows();
-            string display = null;
-            using (var k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion")) display = k?.GetValue("DisplayVersion")?.ToString();
+            string display = null; object revision = null;
+            using (var k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion")) { display = k?.GetValue("DisplayVersion")?.ToString(); revision = k?.GetValue("UBR"); }
             var software = new SoftwareExecutionService();
             // Microsoft licensing service (the same source slmgr uses). It can take a while; if it does not answer the
             // status stays UNKNOWN: activation is never assumed.
@@ -504,7 +684,7 @@ namespace BBTech.LaptopTool.Detect
                 if (ls == 1) break;
             }
             inv.Add("windows", w.Readable ? w.Edition : "Windows", "WMI Win32_OperatingSystem + SoftwareLicensingProduct", w.Readable ? DataConfidence.Detected : DataConfidence.Unknown)
-               .Set("edition", w.Edition).Set("display_version", display).Set("version", w.Version).Set("build", w.Build).Set("architecture", w.Architecture)
+               .Set("edition", w.Edition).Set("display_version", display).Set("version", w.Version).Set("build", w.Build).Set("build_revision", revision).Set("architecture", w.Architecture)
                .Set("install_date", w.InstallDate?.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture))
                .Set("activation_status", activation).Set("activation_detail", activationDetail).Set("activation_channel", channel);
 

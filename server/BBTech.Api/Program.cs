@@ -235,7 +235,7 @@ var admin = v1.MapGroup("/admin").AddEndpointFilter<AdminAuth>();
 admin.MapPost("/users", async (HttpContext ctx, UserUpsertRequest req, Database db) =>
 {
     await using var conn = await db.OpenAsync();
-    string error = await AdminOps.UpsertUserAsync(conn, req, AdminAuth.Actor(ctx).UserId);
+    string error = await AdminOps.RoleProblemAsync(conn, AdminAuth.Actor(ctx), req?.UserId, req?.Role) ?? await AdminOps.UpsertUserAsync(conn, req, AdminAuth.Actor(ctx).UserId);
     return error == null ? Results.Ok(await MasterData.OperatorsAsync(conn)) : Results.BadRequest(error);
 });
 
@@ -889,13 +889,13 @@ web.MapPost("/employees", (HttpContext ctx, Database db) => Posted(ctx, db, asyn
         Departments = f["dept"].Where(d => !string.IsNullOrWhiteSpace(d)).Select(d => d!.Trim()).Distinct().ToList(),
     };
     bool registering = string.IsNullOrWhiteSpace(req.UserId);
-    string problem = await AdminOps.UpsertUserAsync(c, req, u.UserId);
+    string problem = await AdminOps.RoleProblemAsync(c, u, req.UserId, req.Role) ?? await AdminOps.UpsertUserAsync(c, req, u.UserId);
     return Back("/dashboard/employees", problem == null ? ApiReply.Ok(new()) : ApiReply.Error(400, "INVALID", problem),
         registering ? "Registered " + req.Name + " with employee ID " + req.EmployeeNumber + ". USBs receive it at their next sync."
                     : "Saved " + req.Name + " (" + req.UserId + "). USBs receive it at their next sync.");
 }));
 web.MapPost("/employees/{id}/active", (HttpContext ctx, string id, Database db) => Posted(ctx, db, async (u, c, f) =>
-    Back("/dashboard/employees", await StaffDirectoryStore.SetEmployeeActiveAsync(c, id, f["active"] == "true", u.UserId),
+    Back("/dashboard/employees", await AdminOps.RoleProblemAsync(c, u, id, null) is { } refused ? ApiReply.Error(403, "NOT_ALLOWED", refused) : await StaffDirectoryStore.SetEmployeeActiveAsync(c, id, f["active"] == "true", u.UserId),
         f["active"] == "true" ? "Enabled " + id + "." : "Disabled " + id + ". It is no longer offered for new inspections after the next sync.")));
 
 web.MapGet("/departments", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>

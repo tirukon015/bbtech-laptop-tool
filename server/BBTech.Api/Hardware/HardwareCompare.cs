@@ -31,6 +31,13 @@ public static class HardwareCompare
             var old = before.Of(category).Where(Present).ToList();
             var now = after.Of(category).Where(Present).ToList();
             if (old.Count == 0 && now.Count == 0) continue;
+            // A category whose reading failed may list some parts and miss others, so nothing can be concluded from it.
+            if (CollectionStatus.PreventsComparison(before.CollectionOf(category))) continue;
+            if (CollectionStatus.PreventsComparison(after.CollectionOf(category)))
+            {
+                if (old.Count > 0) result.Add(new(label, "UNAVAILABLE", string.Join("; ", old.Select(Show)), "", "LOW", "Could not be read completely in the newer scan. This does not mean that a part is missing or was replaced."));
+                continue;
+            }
             if (now.Count == 0 && !SaysAbsent(after, category))
             {
                 // A closed lid or a dock hides the panel; a failed read hides anything. Neither is a missing part.

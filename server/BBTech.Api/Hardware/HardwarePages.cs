@@ -248,7 +248,8 @@ public static class HardwarePages
             "percent" => v.Value + "%", "count" or null or "" => v.Value is "True" or "true" ? "Yes" : v.Value is "False" or "false" ? "No" : v.Value,
             _ => (number ? n.ToString("#,0.##", CultureInfo.InvariantCulture) : v.Value) + " " + v.Unit,
         };
-        return E(text) + (v.Confidence == DataConfidence.Calculated ? " <span class=\"muted\" title=\"" + E(v.Calculation) + "\">calculated</span>" : "");
+        return E(text) + (v.Confidence == DataConfidence.Calculated ? " <span class=\"muted\" title=\"" + E(v.Calculation) + "\">calculated</span>" : "")
+             + (v.Status == CollectionStatus.Stale ? " <span class=\"muted\" title=\"Measured before this scan, not during it\">older measurement</span>" : "");
     }
 
     // ------------------------------------------------------------------ returns

@@ -15,6 +15,16 @@ public static class DashboardAuth
     public const int MaxFailures = 5;
     public static readonly TimeSpan Lockout = TimeSpan.FromMinutes(15);
     private const string ItemKey = "bbtech.dashboard.user";
+    public const string Generic = "Sign-in failed. Check your email or user ID and your password. After 5 wrong passwords, sign-in pauses for 15 minutes.";
+    public const string Locked = "Too many failed attempts. Try again in 15 minutes.";
+    /// <summary>Hashing is slow on purpose; this keeps a burst of sign-ins from taking every processor core.</summary>
+    private static readonly SemaphoreSlim Hashing = new(4);
+
+    private static async Task<string> HashAsync(string password, byte[] salt, int iterations)
+    {
+        await Hashing.WaitAsync();
+        try { return await Task.Run(() => Hash(password, salt, iterations)); } finally { Hashing.Release(); }
+    }
 
     public static string Hash(string password, byte[] salt, int iterations) =>
         Convert.ToHexString(Rfc2898DeriveBytes.Pbkdf2(Encoding.UTF8.GetBytes(password), salt, iterations, HashAlgorithmName.SHA256, 32)).ToLowerInvariant();
@@ -38,6 +48,8 @@ public static class DashboardAuth
                   failed_count = 0, locked_until = NULL, updated_at = now()",
             ("u", userId), ("h", Hash(password, salt, Iterations)), ("s", Convert.ToBase64String(salt)), ("n", Iterations));
         await Sql.ExecAsync(conn, null, "UPDATE dashboard_sessions SET revoked = true WHERE user_id = @u", ("u", userId));
+        // Links sent before this password was chosen (perhaps to a wrong address) must not be able to replace it.
+        await Sql.ExecAsync(conn, null, "UPDATE auth_tokens SET used_at = now() WHERE user_id = @u AND purpose IN ('RESET_PASSWORD', 'INVITE') AND used_at IS NULL", ("u", userId));
         await ServerAudit.WriteAsync(conn, null, by, by, "DASHBOARD_PASSWORD_SET", userId, "", "", "", null);
     }
 
@@ -51,28 +63,27 @@ public static class DashboardAuth
     /// <summary>The administrator this user ID and password belong to, or null with a reason that does not say which part was wrong.</summary>
     public static async Task<(ServerUser User, string Problem)> CheckPasswordAsync(NpgsqlConnection conn, string userId, string password)
     {
-        const string generic = "Sign-in failed. Check your email or user ID and your password.";
-        if (string.IsNullOrWhiteSpace(userId) || string.IsNullOrEmpty(password) || password.Length > 200) return (null, generic);
+        if (string.IsNullOrWhiteSpace(userId) || userId.Length > 254 || string.IsNullOrEmpty(password) || password.Length > 200) return (null, Generic);
         var rows = await Sql.RowsAsync(conn, null, "SELECT password_hash, salt, iterations, failed_count, locked_until > now() AS locked FROM dashboard_credentials WHERE user_id = @u", ("u", userId.Trim()));
         var user = await HubAccounts.AllowedAsync(conn, userId.Trim());
         if (rows.Count == 0 || user == null)
         {
-            Hash(password, new byte[16], Iterations); // same work either way, so timing does not reveal which ids exist
+            await HashAsync(password, new byte[16], Iterations); // same work either way, so timing does not reveal which ids exist
             await ServerAudit.WriteAsync(conn, null, userId, "unknown", "DASHBOARD_SIGNIN_FAILED", "dashboard", "", "", "unknown or not allowed", null);
-            return (null, generic);
+            return (null, Generic);
         }
         var r = rows[0];
-        if (r["locked"] is true) return (null, "Too many failed attempts. Try again later.");
+        if (r["locked"] is true) { await HashAsync(password, new byte[16], Iterations); return (null, Locked); }
         string expected = (string)r["password_hash"];
-        string actual = Hash(password, Convert.FromBase64String((string)r["salt"]), (int)(long)r["iterations"]);
+        string actual = await HashAsync(password, Convert.FromBase64String((string)r["salt"]), (int)(long)r["iterations"]);
         if (!CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(expected), Encoding.ASCII.GetBytes(actual)))
         {
             await Sql.ExecAsync(conn, null,
-                @"UPDATE dashboard_credentials SET failed_count = failed_count + 1,
-                         locked_until = CASE WHEN failed_count + 1 >= @max THEN now() + @lock ELSE locked_until END WHERE user_id = @u",
+                @"UPDATE dashboard_credentials SET failed_count = CASE WHEN locked_until <= now() THEN 1 ELSE failed_count + 1 END,   -- a finished pause starts a new count
+                         locked_until = CASE WHEN locked_until <= now() THEN NULL WHEN failed_count + 1 >= @max THEN now() + @lock ELSE locked_until END WHERE user_id = @u",
                 ("max", MaxFailures), ("lock", Lockout), ("u", user.UserId));
             await ServerAudit.WriteAsync(conn, null, user.UserId, user.Name, "DASHBOARD_SIGNIN_FAILED", "dashboard", "", "", "wrong password", null);
-            return (null, generic);
+            return (null, Generic);
         }
         await Sql.ExecAsync(conn, null, "UPDATE dashboard_credentials SET failed_count = 0, locked_until = NULL WHERE user_id = @u", ("u", user.UserId));
         if ((long)r["iterations"] < Iterations)
