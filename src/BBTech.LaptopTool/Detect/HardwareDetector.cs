@@ -300,6 +300,7 @@ namespace BBTech.LaptopTool.Detect
     {
         // SMBIOS chassis types that indicate a portable computer.
         private static readonly int[] PortableChassis = { 8, 9, 10, 11, 12, 14, 18, 21, 30, 31, 32 };
+        internal static bool IsPortableChassis(int type) => PortableChassis.Contains(type);
 
         public static void Fill(DetectionResult r)
         {

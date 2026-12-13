@@ -181,10 +181,13 @@ namespace BBTech.Core.Touchpad
         /// <summary>The technician reports that something does not work. Only a person can say this; it is never set automatically.</summary>
         public void ReportProblem(TouchpadCheck c, string detail) => Record(c, CheckState.Problem, detail);
 
+        /// <summary>An attempt that was finished but not good enough to count. The check stays open and can be tried again.</summary>
+        public void NotClean(TouchpadCheck c, string detail) => Record(c, CheckState.NotDone, detail);
+
         private void Record(TouchpadCheck c, CheckState s, string detail)
         {
             if (Support(c) == CheckSupport.NotSupported) return;
-            _state[c] = s;
+            if (s == CheckState.NotDone) _state.Remove(c); else _state[c] = s;
             Attempts.Add(new CheckAttempt { Check = c, At = _clock(), Result = s, Detail = detail ?? "" });
         }
 

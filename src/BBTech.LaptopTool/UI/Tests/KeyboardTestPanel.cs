@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Interop;
 using System.Windows.Media;
 
 namespace BBTech.LaptopTool.UI.Tests
@@ -31,13 +30,12 @@ namespace BBTech.LaptopTool.UI.Tests
         private readonly TextBlock _extraText = new TextBlock { FontSize = 13, TextWrapping = TextWrapping.Wrap };
         private readonly TextBlock _lastKey = new TextBlock { FontSize = 13 };
         private readonly StackPanel _numpad;
-        private HwndSource _source;
-
+        
         public override string Instructions =>
-            "Press every key once. Tested keys turn green; a key held down shows blue. " +
-            "Fn and brightness keys are handled by the laptop firmware and may not appear. Use the mouse for the buttons below.";
+            "Press every key once. Tested keys turn green; a key held down is blue. Use the touchpad or a mouse for the buttons. " +
+            "Fn and brightness keys are handled by the laptop itself and may not appear.";
         public override bool PreferMaximized => true;
-        public override bool AllowComment => false;
+        public override bool CapturesKeys => true;
 
         public KeyboardTestPanel()
         {
@@ -45,7 +43,7 @@ namespace BBTech.LaptopTool.UI.Tests
             foreach (var row in MainRows()) main.Children.Add(BuildRow(row));
 
             var optional = new StackPanel { Margin = new Thickness(0, 14, 0, 0), HorizontalAlignment = HorizontalAlignment.Center };
-            optional.Children.Add(T("Extra keys (only if this keyboard has them - not required):", 12, false, "TextMuted"));
+            optional.Children.Add(T("Extra keys (not required)", 12, false, "TextMuted"));
             optional.Children.Add(BuildRow(new[]
             {
                 new KeyDef("VK2D", "Ins", 1, true), new KeyDef("VK24", "Home", 1, true), new KeyDef("VK23", "End", 1, true),
@@ -54,7 +52,7 @@ namespace BBTech.LaptopTool.UI.Tests
             }));
 
             _numpad = new StackPanel { Margin = new Thickness(0, 10, 0, 0), HorizontalAlignment = HorizontalAlignment.Center, Visibility = Visibility.Collapsed };
-            _numpad.Children.Add(T("Numeric keypad:", 12, false, "TextMuted"));
+            _numpad.Children.Add(T("Numeric keypad", 12, false, "TextMuted"));
             _numpad.Children.Add(BuildRow(new[] { O("NP_DIV", "/"), O("NP_MUL", "*"), O("NP_SUB", "-"), O("NP_ADD", "+"), O("NumEnter", "Enter", 1.5), O("NP_DEC", ".") }));
             _numpad.Children.Add(BuildRow(Enumerable.Range(0, 10).Select(i => O("NP" + i, i.ToString())).ToArray()));
 
@@ -144,7 +142,7 @@ namespace BBTech.LaptopTool.UI.Tests
                     Width = d.Width * Unit - 6,
                     Height = Unit - 6,
                     Margin = new Thickness(3, 0, 3, 0),
-                    CornerRadius = new CornerRadius(6),
+                    CornerRadius = new CornerRadius(4),
                     BorderThickness = new Thickness(1),
                     Child = new TextBlock { Text = d.Label, FontSize = d.Label.Length > 3 ? 12 : 16, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
                 };
@@ -168,19 +166,24 @@ namespace BBTech.LaptopTool.UI.Tests
         public override void Attach(TestHostWindow host)
         {
             base.Attach(host);
-            _source = HwndSource.FromHwnd(new WindowInteropHelper(host).Handle);
-            _source?.AddHook(WndProc);
-            host.SetSuggestion("Waiting for key presses...", SuggestionKind.Info);
+            // When Windows takes over (Start menu, screenshot tool) the key-up never arrives: the key is not stuck.
+            host.Deactivated += HostDeactivated;
+            host.SetSuggestion("Waiting for key presses…", SuggestionKind.Info);
         }
 
-        public override void Detach() => _source?.RemoveHook(WndProc);
+        public override void Detach() { if (Host != null) Host.Deactivated -= HostDeactivated; }
 
-        private const int WM_KEYDOWN = 0x100, WM_KEYUP = 0x101, WM_SYSKEYDOWN = 0x104, WM_SYSKEYUP = 0x105;
-
-        private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        private void HostDeactivated(object sender, EventArgs e)
         {
-            if (msg != WM_KEYDOWN && msg != WM_KEYUP && msg != WM_SYSKEYDOWN && msg != WM_SYSKEYUP) return IntPtr.Zero;
+            var held = _down.ToList();
+            _down.Clear();
+            foreach (var id in held) Paint(id);
+        }
 
+        private const int WM_KEYDOWN = 0x100, WM_SYSKEYDOWN = 0x104;
+
+        public override void OnKeyMessage(int msg, IntPtr wParam, IntPtr lParam)
+        {
             int vk = wParam.ToInt32();
             long lp = lParam.ToInt64();
             int scan = (int)((lp >> 16) & 0xFF);
@@ -198,8 +201,6 @@ namespace BBTech.LaptopTool.UI.Tests
                 if (vk == 0x2C) OnPressed(id, vk); // Print Screen only reports key-up
                 Paint(id);
             }
-            handled = true; // swallow: no Alt menu, no Alt+F4, no Tab navigation while testing
-            return IntPtr.Zero;
         }
 
         private static readonly Dictionary<int, string> NumpadByScan = new Dictionary<int, string>
@@ -208,7 +209,7 @@ namespace BBTech.LaptopTool.UI.Tests
             { 0x4F, "NP1" }, { 0x50, "NP2" }, { 0x51, "NP3" }, { 0x52, "NP0" }, { 0x53, "NP_DEC" },
         };
 
-        private static string KeyId(int vk, int scan, bool extended)
+        internal static string KeyId(int vk, int scan, bool extended)
         {
             switch (vk)
             {
@@ -257,9 +258,9 @@ namespace BBTech.LaptopTool.UI.Tests
         {
             if (!_keys.TryGetValue(id, out var b)) return;
             var tb = (TextBlock)b.Child;
-            if (_down.Contains(id)) { b.Background = Res("Brand"); b.BorderBrush = Res("BrandDark"); tb.Foreground = Brushes.White; }
-            else if (_tested.Contains(id)) { b.Background = Res("PassBrush"); b.BorderBrush = Res("PassBrush"); tb.Foreground = Brushes.White; }
-            else { b.Background = Res("CardBackground"); b.BorderBrush = Res("CardBorder"); tb.Foreground = Res("TextPrimary"); }
+            if (_down.Contains(id)) { b.Background = Res("Brand"); b.BorderBrush = Res("Brand"); tb.Foreground = Brushes.White; }
+            else if (_tested.Contains(id)) { b.Background = Res("PassFill"); b.BorderBrush = Res("PassFill"); tb.Foreground = Brushes.White; }
+            else { b.Background = Res("CardBackground"); b.BorderBrush = Res("LineStrong"); tb.Foreground = Res("TextPrimary"); }
         }
 
         private void UpdateCounter()
@@ -284,13 +285,28 @@ namespace BBTech.LaptopTool.UI.Tests
             UpdateCounter();
         }
 
+        private List<string> Names(IEnumerable<string> ids) => ids.Select(k => _keys.TryGetValue(k, out var b) ? ((TextBlock)b.Child).Text : k).ToList();
+
+        // Some keyboards really lack a key (Print Screen, Menu), so a missing key is confirmed instead of forbidden.
+        public override string ConfirmReason(BBTech.Core.Testing.TestState state)
+        {
+            if (state != BBTech.Core.Testing.TestState.Pass) return null;
+            var missing = Names(_required.Where(k => !_tested.Contains(k)));
+            var held = Names(_down);
+            if (missing.Count == 0 && held.Count == 0) return null;
+            return (missing.Count == 0 ? "" : missing.Count + " key(s) were not pressed: " + string.Join(", ", missing.Take(20)) + (missing.Count > 20 ? " …" : "") + ".\n") +
+                   (held.Count == 0 ? "" : "Still held down, possibly stuck: " + string.Join(", ", held) + ".\n") +
+                   "Choose PASS only if this keyboard does not have these keys, or if you know that they work.";
+        }
+
         public override string Notes
         {
             get
             {
                 int done = _required.Count(k => _tested.Contains(k));
                 var missing = _required.Where(k => !_tested.Contains(k)).Select(k => ((TextBlock)_keys[k].Child).Text).Take(15).ToList();
-                return "Keys " + done + "/" + _required.Count + (missing.Count > 0 ? "; not pressed: " + string.Join(" ", missing) : "");
+                return "Keys " + done + "/" + _required.Count + (missing.Count > 0 ? "; not pressed: " + string.Join(" ", missing) : "") +
+                       (_down.Count > 0 ? "; still held down at the end: " + string.Join(" ", Names(_down)) : "");
             }
         }
     }

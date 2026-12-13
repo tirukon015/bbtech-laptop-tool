@@ -8,14 +8,12 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- E-Commerce Header Badge -->
-        <Border Grid.Row="0" Background="{StaticResource CardBackground}" BorderBrush="{StaticResource CardBorder}" BorderThickness="0,0,0,1" Padding="20,12">
-            <DockPanel>
-                <Border DockPanel.Dock="Left" Background="{StaticResource NeutralSoft}" CornerRadius="4" Padding="7,2" Margin="0,0,12,0" VerticalAlignment="Center">
-                    <TextBlock Text="E-COMMERCE" Foreground="{StaticResource TextMuted}" FontSize="10" FontWeight="Bold" />
-                </Border>
-                <TextBlock Text="Laptop Specification Intake, Full Name Listing &amp; ITMS Integration" Foreground="{StaticResource TextPrimary}" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center" />
-            </DockPanel>
+        <!-- E-Commerce header -->
+        <Border Grid.Row="0" Background="{StaticResource CardBackground}" BorderBrush="{StaticResource CardBorder}" BorderThickness="0,0,0,1" Padding="24,12">
+            <StackPanel>
+                <TextBlock Text="E-Commerce" Style="{StaticResource H1}" />
+                <TextBlock Text="Read the specification, copy the listing name, and send the laptop to ITMS." Style="{StaticResource Muted}" />
+            </StackPanel>
         </Border>
 
         <!-- Detect / Intake View -->

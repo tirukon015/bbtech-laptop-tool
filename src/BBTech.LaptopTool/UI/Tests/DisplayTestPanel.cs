@@ -11,7 +11,7 @@ namespace BBTech.LaptopTool.UI.Tests
     {
         private readonly TextBlock _status;
         private int _patternsViewed;
-        private int _patternCount;
+        private int _patternCount = DisplayPatternWindow.DefectPatterns().Length;
 
         public override string Instructions =>
             "Start the full-screen test and look for dead or stuck pixels, lines, discolouration, uneven backlight and flicker. " +
@@ -51,8 +51,11 @@ namespace BBTech.LaptopTool.UI.Tests
             _patternCount = w.PatternCount;
             _status.Text = "Viewed " + _patternsViewed + " of " + _patternCount + " patterns.";
             Host?.SetSuggestion(_patternsViewed >= _patternCount ? "All patterns shown. Confirm the checklist, then choose PASS or FAIL."
-                                                                 : "Not all patterns were shown.", _patternsViewed >= _patternCount ? SuggestionKind.Info : SuggestionKind.Bad);
+                                                                 : "Stopped early: " + _patternsViewed + " of " + _patternCount + " patterns shown. Start again to see the rest.", SuggestionKind.Info);
         }
+
+        public override string ConfirmReason(Core.Testing.TestState state) => state != Core.Testing.TestState.Pass || _patternsViewed >= _patternCount ? null
+            : "Only " + _patternsViewed + " of " + _patternCount + " patterns were shown, so some defects may not have been visible. Press Start display test to see all of them.";
 
         public override string Notes => Join("Patterns viewed " + _patternsViewed + "/" + _patternCount, ChecklistNotes());
 
@@ -71,7 +74,7 @@ namespace BBTech.LaptopTool.UI.Tests
     {
         private readonly TextBlock _status;
         private int _viewed;
-        private int _count;
+        private int _count = DisplayPatternWindow.ColourPatterns().Length;
 
         public override string Instructions =>
             "Start the full-screen colour test. Each colour must look pure and even across the whole screen, with no tint, " +
@@ -110,8 +113,11 @@ namespace BBTech.LaptopTool.UI.Tests
             _count = w.PatternCount;
             _status.Text = "Viewed " + _viewed + " of " + _count + " colours.";
             Host?.SetSuggestion(_viewed >= _count ? "All colours shown. Confirm the checklist, then choose PASS or FAIL."
-                                                  : "Not all colours were shown.", _viewed >= _count ? SuggestionKind.Info : SuggestionKind.Bad);
+                                                  : "Stopped early: " + _viewed + " of " + _count + " colours shown. Start again to see the rest.", SuggestionKind.Info);
         }
+
+        public override string ConfirmReason(Core.Testing.TestState state) => state != Core.Testing.TestState.Pass || _viewed >= _count ? null
+            : "Only " + _viewed + " of " + _count + " colours were shown. Press Start colour test to see all of them.";
 
         public override string Notes => Join("Colours viewed " + _viewed + "/" + _count, ChecklistNotes());
     }
