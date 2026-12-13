@@ -222,3 +222,24 @@ Rollback: `sudo cp -a /root/nginx-backup-20261206T031443/sites-available/inspect
    /srv/apps/bbtech-inspection-hub/current.new /srv/apps/bbtech-inspection-hub/current && sudo systemctl restart bbtech-inspection-hub`.
    The database stays as it is.
 9. Untouched: ITMS, nginx, Cloudflare Tunnel, DNS and the other sites (same answers afterwards).
+
+## v2.3.1 update (2026-12-13)
+
+1. Before: `releases/v2.3.0` (commit 6b74baf), healthy. Migration 017 was first run on a restored copy of the production backup: existing row
+   counts unchanged, and 2.3.0 starts on the migrated database. The copy was deleted.
+2. Backup as the service account: `hub-20261213T135710Z.dump` and `releases-20261213T135710Z.tar.gz`, checksums verified. Settings copied to
+   `hub.env.bak-v2.3.0`; `hub.env` itself was not changed.
+3. `bbtech-inspection-hub-v2.3.1-linux-x64.tar.gz` (SHA-256 `486c6e9e…c581fd`, commit 8ca593e) extracted to `releases/v2.3.1`, switched with the
+   health guard: healthy after 2 s. 17 migrations. Accounts, roles, password hashes and existing row counts identical.
+4. nginx: full backup in `/root/nginx-backup-20261213T215729`, then only the Hub's site file replaced, `nginx -t`, reload. The six sites behind
+   the tunnel gave the same answers before and after. Direct access over LAN and Tailscale still 403.
+5. Token check on the live site: seven requests with a made-up token (reset, invitation, confirmation, Google callback, sign-in, hardware API,
+   form) and the same token in the referrer. Found in **no** file under `/var/log/nginx`, nor in the Hub, cloudflared or system log. Requests are
+   still logged with address, path and status in `inspection-hub.access.log`, rotated daily with the other nginx logs.
+6. Google sign-in and email: still not configured. The pages behind the sign-in were checked on a local copy, not on the live site.
+7. The desktop app 2.3.1 is **not** published to USBs. After a trial on a real laptop ([HARDWARE-VALIDATION.md](../HARDWARE-VALIDATION.md)), as the service
+   account with the Hub's environment: `BBTech.Api publish-release <BBTech-Laptop-Tool-2.3.1.exe> 2.3.1 stable "notes"`.
+8. Rollback of the Hub: `sudo ln -sfn /srv/apps/bbtech-inspection-hub/releases/v2.3.0 /srv/apps/bbtech-inspection-hub/current.new && sudo mv -T
+   /srv/apps/bbtech-inspection-hub/current.new /srv/apps/bbtech-inspection-hub/current && sudo systemctl restart bbtech-inspection-hub`. The database stays.
+   Rollback of nginx: `sudo cp -a /root/nginx-backup-20261213T215729/sites-available/inspection.neksdev.tech.conf /etc/nginx/sites-available/ && sudo nginx -t &&
+   sudo systemctl reload nginx`. Email links of 2.3.0 carry the token in the address again after a Hub rollback; keep the new nginx file.
