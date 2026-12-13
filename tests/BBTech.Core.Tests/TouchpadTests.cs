@@ -311,5 +311,19 @@ namespace BBTech.Core.Tests
             s.SetDevices(s.Devices.Concat(PointerClassifier.ClassifyAll(new[] { Dev(@"\\?\HID#VID_046D&PID_C077#7&1a&0&0000" + Mouse, 3) }, true)));
             Assert.Equal(CheckState.Passed, s.State(TouchpadCheck.Movement));
         }
+
+        [Fact]
+        public void An_attempt_that_is_not_clean_is_kept_but_does_not_count()
+        {
+            var s = new TouchpadSession();
+            s.SetDevices(PointerClassifier.ClassifyAll(new[] { new PointerDeviceInfo { Handle = 7, Path = @"\\?\HID#ELAN1200&Col02#5&1&0&0001#{x}", UsagePage = 0x0D, Usage = 0x05 } }, true));
+            s.NotClean(TouchpadCheck.Tracking, "60% inside the lane");
+            Assert.Equal(CheckState.NotDone, s.State(TouchpadCheck.Tracking));
+            Assert.Contains(TouchpadCheck.Tracking, s.Open);
+            Assert.Single(s.Attempts);
+            s.Complete(TouchpadCheck.Tracking, "95% inside the lane");
+            Assert.Equal(CheckState.Passed, s.State(TouchpadCheck.Tracking));
+            Assert.Contains("follow the line x2", s.Notes());
+        }
     }
 }

@@ -30,6 +30,19 @@ jobs:
       - name: Build application (without embedded tools)
         run: dotnet build src/BBTech.LaptopTool -c Release
 
+      # Opens every screen off-screen in light and dark. Finds XAML errors that the build cannot see.
+      - name: Render check (screens as PNG)
+        timeout-minutes: 10
+        run: dotnet run --project tests/BBTech.LaptopTool.RenderCheck -c Release -- render-check
+
+      - name: Upload screens
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: render-check
+          path: render-check
+          if-no-files-found: ignore
+
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v4
