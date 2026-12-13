@@ -57,9 +57,35 @@ namespace BBTech.Core.Sync
             return string.Equals(Checksum, ComputeChecksum(), StringComparison.OrdinalIgnoreCase);
         }
 
+        // The /v1 server stores only NOT TESTED, TESTING, PASS, FAIL and SKIPPED and refuses everything else. A warning
+        // or "could not check" is therefore sent as NOT TESTED (like them, never a pass) with the real result in front
+        // of the note. The /v2 inspection record carries the real result itself.
+        private static readonly string[] NotedResults = { "WARNING", "COULD NOT CHECK" };
+
+        public static void ToServerResult(ref string result, ref string notes)
+        {
+            if (Array.IndexOf(NotedResults, result) < 0) return;
+            notes = ("[" + result + "] " + notes).Trim();
+            result = "NOT TESTED";
+        }
+
+        public static void FromServerResult(ref string result, ref string notes)
+        {
+            if (result != "NOT TESTED" || notes == null) return;
+            foreach (string r in NotedResults)
+            {
+                string tag = "[" + r + "]";
+                if (!notes.StartsWith(tag, StringComparison.Ordinal)) continue;
+                notes = notes.Substring(tag.Length).Trim();
+                result = r;
+                return;
+            }
+        }
+
         public static SyncQueueItem FromTestResult(string deviceId, string operatorId, string operatorName,
             string department, string testId, string testName, string result, string notes, string appVersion, string recordId = null)
         {
+            ToServerResult(ref result, ref notes);
             var item = new SyncQueueItem
             {
                 RecordId = !string.IsNullOrEmpty(recordId) ? recordId : Guid.NewGuid().ToString("N"),

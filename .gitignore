@@ -11,3 +11,12 @@ third_party/
 # BBTech server local secrets
 server/.env
 server/.local-test-admin.txt
+
+# Filled-in environment files and private keys. The .example files are committed.
+.env
+.env.*
+!.env.example
+*.env
+hub.env
+*.pem
+*.pfx

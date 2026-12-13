@@ -128,7 +128,7 @@ namespace BBTech.LaptopTool.UI.Views
             {
                 try
                 {
-                    tb.Text = "Scanning...";
+                    tb.Text = "Scanning…";
                     await SsdHealthEngine.InspectAsync(r, forceRefresh: true);
                     Render(r);
                 }
@@ -266,7 +266,7 @@ namespace BBTech.LaptopTool.UI.Views
         {
             bool isModelNumber = string.Equals(label, "Model Number", StringComparison.OrdinalIgnoreCase);
             bool unknown = value == DetectionResult.Unknown || string.IsNullOrEmpty(value) || value == "-" || value == "—";
-            var card = new Border { Style = (Style)FindResource("Card"), Margin = new Thickness(6), MinHeight = 108 };
+            var card = new Border { Background = Brushes.Transparent, Margin = new Thickness(0, 8, 16, 8) };
             if (!string.IsNullOrEmpty(ssdTooltip))
             {
                 card.ToolTip = ssdTooltip;
@@ -284,7 +284,7 @@ namespace BBTech.LaptopTool.UI.Views
 
             var lbl = new TextBlock
             {
-                Text = label.ToUpperInvariant(),
+                Text = label,
                 Style = (Style)FindResource("FieldLabel"),
                 VerticalAlignment = VerticalAlignment.Center
             };
@@ -311,14 +311,14 @@ namespace BBTech.LaptopTool.UI.Views
                 {
                     FontFamily = (FontFamily)FindResource("IconFont"),
                     Text = "\uE8C8", // Copy icon
-                    FontSize = 11,
+                    FontSize = 12,
                     Foreground = (Brush)FindResource("TextMuted"),
                     VerticalAlignment = VerticalAlignment.Center
                 };
                 var copyText = new TextBlock
                 {
                     Text = "Copy",
-                    FontSize = 11,
+                    FontSize = 12,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = (Brush)FindResource("TextMuted"),
                     Margin = new Thickness(4, 0, 0, 0),
@@ -405,11 +405,11 @@ namespace BBTech.LaptopTool.UI.Views
             if (isModelNumber && unknown)
             {
                 displayText = "—";
-                displayBrush = (Brush)FindResource("Muted");
+                displayBrush = (Brush)FindResource("TextMuted");
             }
             else if (unknown)
             {
-                displayText = "Unknown";
+                displayText = "Not available";
                 displayBrush = (Brush)FindResource("NeutralBrush");
             }
             else
@@ -421,12 +421,12 @@ namespace BBTech.LaptopTool.UI.Views
             var tb = new TextBlock
             {
                 Text = displayText,
-                FontSize = 24,
+                FontSize = 16,
+                TextWrapping = TextWrapping.Wrap,
                 FontWeight = FontWeights.SemiBold,
-                Margin = new Thickness(0, 8, 0, 0),
+                Margin = new Thickness(0, 2, 0, 0),
                 Foreground = displayBrush,
             };
-            if (value != null && value.Contains("\n")) tb.FontSize = 20;
             if (onSsdClick != null)
             {
                 card.MouseLeftButtonUp += (s, e) => onSsdClick(tb);
@@ -441,7 +441,7 @@ namespace BBTech.LaptopTool.UI.Views
             var validRows = rows.Where(x => x != null).ToList();
             if (validRows.Count == 0) return null;
 
-            var card = new Border { Style = (Style)FindResource("Card"), Margin = new Thickness(0, 0, 0, 14) };
+            var card = new Border { Style = (Style)FindResource("Card"), Margin = new Thickness(0, 0, 0, 12) };
             var sp = new StackPanel();
             sp.Children.Add(new TextBlock { Text = title, FontSize = 15, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8) });
             foreach (var r in validRows) sp.Children.Add(r);
@@ -689,7 +689,7 @@ namespace BBTech.LaptopTool.UI.Views
         {
             object label = button.Content;
             button.IsEnabled = false;
-            button.Content = "Loading...";
+            button.Content = "Loading…";
             string error = await System.Threading.Tasks.Task.Run(open);
             button.Content = label;
             button.IsEnabled = true;

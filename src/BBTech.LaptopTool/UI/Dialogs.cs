@@ -30,6 +30,7 @@ namespace BBTech.LaptopTool.UI
                 Foreground = Res("TextPrimary"),
                 Owner = owner,
             };
+            w.PreviewKeyDown += (s, e) => { if (e.Key == Key.Escape) { e.Handled = true; w.Close(); } };   // same as closing: nothing is chosen
             return w;
         }
 
@@ -48,7 +49,8 @@ namespace BBTech.LaptopTool.UI
             for (int i = 0; i < buttons.Length; i++)
             {
                 int idx = i;
-                var b = new Button { Content = buttons[i], Style = St(i == 0 ? "PrimaryButton" : "BaseButton"), Margin = new Thickness(8, 0, 0, 0), MinWidth = 100 };
+                // Enter confirms a plain message. With a real choice nothing is preselected, so Enter cannot decide by accident.
+                var b = new Button { Content = buttons[i], Style = St(i == 0 ? "PrimaryButton" : "BaseButton"), Margin = new Thickness(8, 8, 0, 0), MinWidth = 100, MinHeight = 36, IsDefault = buttons.Length == 1 };
                 b.Click += (s, e) => { result = idx; w.Close(); };
                 row.Children.Add(b);
             }

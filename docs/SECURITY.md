@@ -1,4 +1,4 @@
-# Security (version 2.1.1)
+# Security (version 2.3.0)
 
 Authoritative overview: [ARCHITECTURE.md §8](ARCHITECTURE.md). Vulnerability-reporting policy: root [SECURITY.md](../SECURITY.md).
 Versions before 2.0 had an admin PIN, operator logins and a Settings window; they no longer exist.
@@ -56,6 +56,25 @@ code issues are fixed in 2.1.1 with regression tests (`server/BBTech.Api.Tests/S
 | `restore.sh` database-name validation; overwrite while running | Low | Fixed |
 | Real env files not git-ignored in `deploy/inspection-hub` | Low | Fixed |
 | Unbounded growth of failed-enrollment rows | Low | Open (K27) |
+
+## 2a. Hub sign-in, email and connected systems (2.3.0)
+
+- Passwords are stored only as salted hashes; sessions, reset, confirmation and invitation tokens and integration keys only as SHA-256.
+- Google sign-in uses the authorization code flow with PKCE, state and nonce on the server. The signature, issuer, audience, expiry and
+  confirmed email are checked. It opens only an account that was connected while signed in, or by an invitation. It creates no account and
+  gives no role.
+- An invitation or reset link stops working as soon as the account gets a password any other way.
+- Only a Super Admin can give the Super Admin role or change somebody who has it (before 2.3.0 any administrator could).
+- A suspended, lost or retired USB is refused on the hardware routes, as it is for inspections.
+- Sign-in attempts are counted before the password is checked, per account and per address (an IPv6 /64 counts as one address).
+- Failed sign-ins are limited per account and per address. "Forgot password" gives the same answer whether or not the account exists.
+- Every form carries an anti-forgery token. The content policy allows only the Hub's own style sheet and script, nothing inline.
+- The Google client secret and the SMTP password are read from the environment file. They are never shown, logged or sent to a browser.
+- An integration key opens only `/api/v1/hardware`, is read-only unless chosen otherwise, and is limited to 300 requests a minute.
+- A remote request can only ask for a hardware scan. No command, file or script can be sent to a laptop.
+- nginx writes full addresses to its access log, including single-use links from emails. Treat that log as confidential.
+- An independent review of the 2.3.0 code on 2026-12-13 found no sign-in bypass, SQL injection or XSS. Nine of its ten findings are fixed
+  with tests; the tenth is the nginx log above, which needs a change to the nginx configuration.
 
 ## 3. Logs
 

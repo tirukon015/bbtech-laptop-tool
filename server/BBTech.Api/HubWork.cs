@@ -251,6 +251,20 @@ public static class HubHistory
               ORDER BY i.completed_at DESC LIMIT @l",
             ("q", q ?? ""), ("c", category ?? ""), ("m", mode ?? ""), ("l", Math.Clamp(limit, 1, 1000)));
 
+    /// <summary>Inspections that match the filter, newest first; "total" is the number of all matches. Every stored revision is listed.</summary>
+    public static Task<List<Dictionary<string, object>>> SearchAsync(NpgsqlConnection conn, InspectionFilter f, string tz, int limit, int offset) =>
+        Sql.RowsAsync(conn, null,
+            @"SELECT i.inspection_id, i.revision, i.mode, i.work_category, i.outcome, i.department, i.operator_name, i.operator_employee_id,
+                     i.performer_department, i.department_mismatch, i.department_override, i.usb_registration_id, i.manufacturer, i.model,
+                     i.serial_number, i.completed_at, i.received_at, i.receipt_id, o.state AS itms_status, count(*) OVER () AS total
+              FROM inspections i LEFT JOIN itms_outbox o ON o.inspection_id = i.inspection_id AND o.revision = i.revision
+              WHERE (@q = '' OR i.serial_number ILIKE '%' || @q || '%' OR i.model ILIKE '%' || @q || '%' OR i.operator_name ILIKE '%' || @q || '%' OR i.operator_employee_id ILIKE '%' || @q || '%'
+                     OR i.department ILIKE '%' || @q || '%' OR i.usb_registration_id ILIKE '%' || @q || '%' OR i.inspection_id::text = @q)
+                AND (@c = '' OR i.work_category = @c) AND (@m = '' OR i.mode = @m) AND (@r = '' OR i.outcome = @r)
+                AND (@from::text = '' OR i.completed_at >= (nullif(@from::text, '')::timestamp AT TIME ZONE @tz)) AND (@to::text = '' OR i.completed_at < ((nullif(@to::text, '')::date + 1)::timestamp AT TIME ZONE @tz))
+              ORDER BY i.completed_at DESC, i.inspection_id LIMIT @l OFFSET @o",
+            ("q", f.Q), ("c", f.Category), ("m", f.Mode), ("r", f.Outcome), ("from", f.From), ("to", f.To), ("tz", tz), ("l", limit), ("o", offset));
+
     public static async Task<(Dictionary<string, object> row, InspectionDocument doc)> InspectionAsync(NpgsqlConnection conn, Guid id)
     {
         var rows = await Sql.RowsAsync(conn, null,
@@ -297,5 +311,35 @@ public static class HubHistory
         }
         catch (UnauthorizedAccessException) { return (dir, new List<BackupFile>(), "The Hub may not read the backup folder."); }
         catch (IOException ex) { return (dir, new List<BackupFile>(), ex.Message); }
+    }
+}
+
+/// <summary>The filters of the inspection history; dates are local days, both included. Anything that is not a valid value is ignored.</summary>
+public sealed record InspectionFilter(string Q, string Category, string Mode, string Outcome, string From, string To)
+{
+    public static InspectionFilter Read(Func<string, string> q)
+    {
+        string One(string k, params string[] allowed) => allowed.Contains(q(k)) ? q(k) : "";
+        string Day(string k) => DateOnly.TryParseExact(q(k) ?? "", "yyyy-MM-dd", out _) ? q(k) : "";
+        return new((q("q") ?? "").Trim(), One("category", "GENERAL", "DEPARTMENTAL"), One("mode", "HARDWARE", "SOFTWARE_QC", "CHECKLIST"), One("outcome", "PASSED", "FAILED", "INCOMPLETE", "UNKNOWN"), Day("from"), Day("to"));
+    }
+    public bool Any => (Q + Category + Mode + Outcome + From + To).Length > 0;
+    public string Query => string.Join("&", new[] { ("q", Q), ("category", Category), ("mode", Mode), ("outcome", Outcome), ("from", From), ("to", To) }.Where(x => x.Item2.Length > 0).Select(x => x.Item1 + "=" + Uri.EscapeDataString(x.Item2)));
+}
+
+/// <summary>CSV downloads. Times are in the reporting time zone; text a spreadsheet would run as a formula is made harmless.</summary>
+public static class HubCsv
+{
+    public static IResult File(string name, List<Dictionary<string, object>> rows, params (string Key, string Label)[] cols)
+    {
+        static string Cell(object v)
+        {
+            string s = HubText.Times(v is DateTime d ? HubTime.Show(d, HubText.Zone) : Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture) ?? "");
+            if (s.Length > 0 && "=+-@\t\r".Contains(s[0])) s = "'" + s;
+            return "\"" + s.Replace("\"", "\"\"") + "\"";
+        }
+        var sb = new System.Text.StringBuilder("\ufeff").Append(string.Join(",", cols.Select(c => Cell(c.Label)))).Append("\r\n");
+        foreach (var r in rows) sb.Append(string.Join(",", cols.Select(c => Cell(r.GetValueOrDefault(c.Key))))).Append("\r\n");
+        return Results.File(System.Text.Encoding.UTF8.GetBytes(sb.ToString()), "text/csv; charset=utf-8", name);
     }
 }

@@ -303,7 +303,9 @@ namespace BBTech.Core.Storage
         }
 
         /// <summary>Test status labels that may be stored (see TestText.Label).</summary>
-        public static readonly string[] ResultStatuses = { "NOT TESTED", "TESTING", "PASS", "FAIL", "SKIPPED" };
+        public static readonly string[] ResultStatuses = { "NOT TESTED", "TESTING", "PASS", "FAIL", "SKIPPED", "WARNING", "COULD NOT CHECK" };
+
+        private static bool IsFinished(string status) => status != "NOT TESTED" && status != "TESTING";
 
         /// <summary>Records one test's current state; persisted immediately.</summary>
         public TestResultRecord SaveResult(string inspectionId, string testId, string testName, string status, bool required, string comment, string details = null)
@@ -317,7 +319,7 @@ namespace BBTech.Core.Storage
                 _results.TryGetValue(inspectionId, out var map);
                 TestResultRecord prev = null;
                 map?.TryGetValue(testId, out prev);
-                bool finished = status == "PASS" || status == "FAIL" || status == "SKIPPED";
+                bool finished = IsFinished(status);
                 var r = new TestResultRecord
                 {
                     TestResultId = prev?.TestResultId ?? Guid.NewGuid().ToString("N"),
@@ -354,7 +356,7 @@ namespace BBTech.Core.Storage
             lock (_sync)
             {
                 var now = _clock();
-                bool finished = status == "PASS" || status == "FAIL" || status == "SKIPPED";
+                bool finished = IsFinished(status);
                 var r = new TestResultRecord
                 {
                     TestResultId = Guid.NewGuid().ToString("N"),

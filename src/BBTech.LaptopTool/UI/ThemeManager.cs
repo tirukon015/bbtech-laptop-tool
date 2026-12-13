@@ -20,15 +20,17 @@ namespace BBTech.LaptopTool.UI
 
         public static bool IsDarkActive { get; private set; }
 
-        // Dark means black: black background, near-black cards, BBTECH navy/blue accents; contrast checked on #0D0F12.
+        // Dark values of the design tokens (docs/DESIGN-SYSTEM.md). Every literal palette colour in Theme.xaml has one.
         private static readonly Dictionary<string, string> DarkPalette = new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            ["BrandColor"] = "#5B8CFF", ["BrandDark"] = "#3B6FF0", ["BrandSoft"] = "#0E1A3A", ["Navy"] = "#0B1F44", ["TealSoft"] = "#04201F",
-            ["AppBackground"] = "#000000", ["HeaderGradient"] = "#000000", ["HeaderBackground"] = "#000000", ["SidebarBackground"] = "#000000",
-            ["CardBackground"] = "#0D0F12", ["CardBorder"] = "#262B33", ["BorderSubtle"] = "#16191E",
-            ["TextPrimary"] = "#F3F4F6", ["TextSecondary"] = "#D1D5DB", ["TextMuted"] = "#9CA3AF",
-            ["PassBrush"] = "#22C55E", ["PassSoft"] = "#052E16", ["FailBrush"] = "#F87171", ["FailSoft"] = "#3B0D0D",
-            ["WarnBrush"] = "#F59E0B", ["WarnSoft"] = "#33220A", ["NeutralBrush"] = "#9CA3AF", ["NeutralSoft"] = "#16191E", ["SkipBrush"] = "#9CA3AF",
+            ["BrandColor"] = "#2563EB", ["BrandDark"] = "#1D57D8", ["BrandSoft"] = "#16243F", ["AccentText"] = "#6EA8FE",
+            ["Navy"] = "#1E40AF", ["Cyan"] = "#6EA8FE", ["Teal"] = "#98A1AF", ["TealSoft"] = "#1B1F26",
+            ["AppBackground"] = "#0B0D10", ["HeaderGradient"] = "#0B0D10", ["HeaderBackground"] = "#0B0D10", ["SidebarBackground"] = "#0B0D10",
+            ["CardBackground"] = "#14171C", ["CardBorder"] = "#272D36", ["LineStrong"] = "#3B434F", ["BorderSubtle"] = "#1F242C",
+            ["TextPrimary"] = "#E9ECF1", ["TextSecondary"] = "#C9CFD8", ["TextMuted"] = "#98A1AF", ["PassBrush"] = "#4ADE80",
+            ["PassSoft"] = "#10261A", ["PassFill"] = "#15803D", ["PassFillHover"] = "#166534", ["FailBrush"] = "#F87171",
+            ["FailSoft"] = "#2D1416", ["FailFill"] = "#B91C1C", ["FailFillHover"] = "#991B1B", ["WarnBrush"] = "#FBBF24",
+            ["WarnSoft"] = "#2B210E", ["NeutralBrush"] = "#98A1AF", ["NeutralSoft"] = "#1B1F26", ["SkipBrush"] = "#98A1AF",
         };
 
         public static bool WindowsPrefersDark()
@@ -88,7 +90,7 @@ namespace BBTech.LaptopTool.UI
             Apply(app, choice);
             BBTech.LaptopTool.Logging.AppLog.Info("Theme switched to " + choice + (IsDarkActive ? " (dark)" : " (light)"));
             var old = app.MainWindow;
-            var fresh = new MainWindow();
+            var fresh = new MainWindow(old as MainWindow);
             app.MainWindow = fresh;
             fresh.Show();
             foreach (Window w in app.Windows) if (w != fresh && w.Owner == old) w.Close();

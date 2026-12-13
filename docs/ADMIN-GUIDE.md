@@ -1,22 +1,28 @@
-# Admin Guide (version 2.0)
+# Admin Guide (version 2.3)
 
 **The bbtech Inspection Hub website is the only administration system.** The desktop app has no administration
 screens, no admin PIN and no place to type server addresses or keys. Every change below is made in the Hub, recorded
 in its audit log with your name and the time, and reaches each USB automatically at its next sync.
 
-Sign in at `https://inspection.neksdev.tech/dashboard`. The theme (Light = white, Dark = black, or System) is chosen
-at the top right.
+Sign in at `https://inspection.neksdev.tech/dashboard`. Colour theme, sign-out and
+**Collapse menu** are at the bottom of the sidebar.
 
 ## Hub areas
 
-The navigation is grouped: **Monitor** (Overview, Inspection history, Laptops, Analytics) · **People & devices**
+The sidebar is grouped: **Monitor** (Overview, Inspection history, Laptops, Hardware history, Returns, Analytics) · **People & devices**
 (Employees, Departments, USB devices, Activations) · **Configuration** (General Testing, Remote configuration, Wi-Fi,
-Updates, Settings) · **Data & system** (Sync & backup, Server backups, Storage & recovery, ITMS, Audit, System health).
-On a narrow window it folds into a **Menu** button. Required fields are marked with a red \*.
+Updates, Settings) · **Data & system** (Sync & backup, Server backups, Storage & recovery, ITMS, Connected systems, Audit, System health) ·
+**Sign-in** (Sign-in accounts, Sign-in & email, My account). On a phone or narrow window it opens with the **Menu** button. Required fields are marked with a red \*.
 
 | Area | What you do there |
 |---|---|
-| Overview | Today's figures from real records only |
+| Overview | Figures for the chosen period, what needs attention, system status, inspections per day, the latest inspections |
+| Hardware history | Find a laptop by serial, asset number, model or part serial; see its hardware and every scan; review changes; ask for a new scan; compare scans ([HARDWARE-HISTORY.md](HARDWARE-HISTORY.md)) |
+| Returns | Compare a returned laptop with its original hardware and write down the findings. Open a return from the laptop's hardware page; print the page for a report |
+| Connected systems | Keys for ITMS and other BBTech systems. A key is shown once; revoke it here |
+| Sign-in accounts | Invite an administrator by email, suspend or allow sign-in |
+| Sign-in & email | Whether Google sign-in and email work, test email, messages sent ([AUTHENTICATION-SETUP.md](AUTHENTICATION-SETUP.md)) |
+| My account | Your email address, password, Google sign-in and signed-in devices |
 | Activations | Every computer each USB has been used on; revoke a computer; approve one when binding is on |
 | USB devices | Register a USB (label; home department optional; **no employee assignment**: a USB is a shared device), enrollment code, status (active, suspended, lost, retired), replace (re-enroll), hardware evidence, identity hold, **technician codes**, sync and backup state, history |
 | Employees | Register (name, role, status, departments: the Hub **generates the employee ID**, BBE-0001, BBE-0002, …), edit name/role/departments, enable/disable, **history** (every inspection they performed, as sealed) |
@@ -27,6 +33,10 @@ On a narrow window it folds into a **Menu** button. Required fields are marked w
 | Sync & backup · Server backups · Storage & recovery | USB uploads and receipts; nightly server backups; USB free space and records not yet backed up; formatting and recovery history |
 | Remote configuration · Wi-Fi · Updates | Settings per scope (all, department, USB); BBTECH Wi-Fi networks; desktop releases (checksum-verified) |
 | ITMS · Audit · Settings | Relay delivery state; every administrative change; policy switches |
+
+Tables with more than 8 rows have a search box, sorting by column and **Save as CSV**. Inspection history and Audit search all
+records, 100 per page, and **Save all matches as CSV** exports everything that matches (up to 50,000 rows). All times are in the reporting
+time zone.
 
 ## A new BBTECH USB (one time)
 

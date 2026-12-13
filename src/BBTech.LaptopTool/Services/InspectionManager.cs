@@ -364,6 +364,8 @@ namespace BBTech.LaptopTool.Services
                 string signature = now.HardwareSignature();
                 bool changed = last != null && BBTech.Core.Models.TechnicalInventory.StructuredChanges(last, now).Count > 0;
                 bool stale = lastRecord == null || last == null || (DateTime.Now - (lastRecord.CompletedAt ?? DateTime.MinValue)).TotalHours >= 12;
+                var gaps = BBTech.Core.Models.TechnicalInventory.ComparisonGaps(last, now);
+                if (gaps.Count > 0) AppLog.Info("Parts that could not be compared (not a hardware change): " + string.Join("; ", gaps));
                 if (!force && !changed && !stale) return last;
 
                 if (changed)
@@ -379,7 +381,9 @@ namespace BBTech.LaptopTool.Services
                          System.Text.Encoding.UTF8.GetString(Json.ToBytes(changes)), false);
                     AppLog.Info("Hardware change detected: " + text);
                 }
-                Save(op, LifecycleEvents.DeviceSnapshot, "Technical snapshot (" + stage + ")", "PASS", dept, signature, now.ToJson(), false);
+                Save(op, LifecycleEvents.DeviceSnapshot, "Technical snapshot (" + stage + ")", "PASS", dept, signature, now.Compact().ToJson(), false);
+                // The full snapshot goes to the USB's own queue and from there to the Hub; a problem there never affects the record above.
+                PlatformRecordService.SaveSnapshot(now, detection, Current?.InspectionId);
                 return now;
             }
             catch (Exception ex)

@@ -42,6 +42,19 @@ namespace BBTech.Core.Records
         public bool UpdateChecked { get; set; }
         /// <summary>The newer approved version the Hub offers (or a rollback), or null. Never installed by the sync pass.</summary>
         public ReleaseInfo UpdateOffered { get; set; }
+
+        /// <summary>Hardware snapshots the Hub confirmed in this pass.</summary>
+        public int SnapshotsUploaded { get; set; }
+        /// <summary>Hardware snapshots still waiting on the USB after this pass.</summary>
+        public int SnapshotsPending { get; set; }
+        /// <summary>Snapshots the Hub refused for good in this pass (kept on the USB, not retried).</summary>
+        public int SnapshotsRefused { get; set; }
+        /// <summary>The Hub is older than 2.3 and has no hardware snapshots: they stay queued, which is not an error.</summary>
+        public bool SnapshotsUnsupported { get; set; }
+        /// <summary>Why snapshots could not be sent. Information only: it never makes the inspection sync fail.</summary>
+        public string SnapshotMessage { get; set; }
+        /// <summary>A hardware scan the Hub asked this laptop for (the app decides what to do with it).</summary>
+        public ScanRequest ScanRequested { get; set; }
     }
 
     public sealed class EnrollmentResult
@@ -96,6 +109,8 @@ namespace BBTech.Core.Records
         public ComputerIdentity Computer { get; set; }
         /// <summary>USB hardware evidence sent with the heartbeat (keys: manufacturer, product, hardware_serial, volume_serial, ...).</summary>
         public Dictionary<string, object> UsbIdentity { get; set; }
+        /// <summary>The laptop the app runs on. When set, a sync pass also asks the Hub whether a hardware scan was requested for it.</summary>
+        public SnapshotLaptop Laptop { get; set; }
         private readonly HttpClient _http;
         private readonly string _baseUrl;
         private readonly string _apiKey;
@@ -130,6 +145,8 @@ namespace BBTech.Core.Records
             public HttpStatusCode Status;
             public string Text;
             public Dictionary<string, object> Body;
+            /// <summary>The Hub's clock when it answered (HTTP Date header).</summary>
+            public DateTimeOffset? Date;
             public bool Ok => (int)Status >= 200 && (int)Status <= 299;
             public string Error => Body != null && Body.TryGetValue("message", out object m) && m is string s ? s : "HTTP " + (int)Status;
         }
@@ -144,7 +161,7 @@ namespace BBTech.Core.Records
                 if (json != null) req.Content = new StringContent(json, new UTF8Encoding(false), "application/json");
                 using (var resp = await _http.SendAsync(req, ct).ConfigureAwait(false))
                 {
-                    var r = new Reply { Status = resp.StatusCode, Text = await resp.Content.ReadAsStringAsync().ConfigureAwait(false) };
+                    var r = new Reply { Status = resp.StatusCode, Text = await resp.Content.ReadAsStringAsync().ConfigureAwait(false), Date = resp.Headers.Date };
                     try { r.Body = string.IsNullOrWhiteSpace(r.Text) ? null : LenientJson.ParseObject(r.Text); } catch (FormatException) { r.Body = null; }
                     return r;
                 }
@@ -267,6 +284,89 @@ namespace BBTech.Core.Records
             bool ok = s.Ledger.RecordBackupReceipt(receipt, _clock());
             store.SaveLedger(s);
             return ok;
+        }
+
+        // ------------------------------------------------------------------ hardware snapshots
+
+        private static string Text(Dictionary<string, object> b, string key) =>
+            b != null && b.TryGetValue(key, out object v) && v != null ? Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture) : null;
+
+        /// <summary>
+        /// Sends the hardware snapshots that are due, oldest first. A snapshot counts as sent only when the receipt names
+        /// the same id and the same SHA-256. Problems are written to <see cref="SyncPassResult.SnapshotMessage"/> and the
+        /// snapshot's own state, never to the pass's errors, so they cannot fail the inspection sync.
+        /// </summary>
+        public async Task UploadSnapshotsAsync(HardwareSnapshotStore snapshots, SyncPassResult result, CancellationToken ct = default(CancellationToken))
+        {
+            foreach (var s in snapshots.All().Where(x => x.Due(_clock())))
+            {
+                Reply r;
+                try { r = await SendAsync(HttpMethod.Post, "/v2/hardware/snapshots", s.Snapshot.ToJson(), ct).ConfigureAwait(false); }
+                catch (Exception ex) when (ex is HttpRequestException || ex is TaskCanceledException)
+                {
+                    snapshots.MarkFailed(s, "Server not reachable: " + ex.Message, permanent: false);
+                    result.SnapshotMessage = "Server not reachable: " + ex.Message;
+                    break;   // the next ones would fail the same way
+                }
+                int status = (int)r.Status;
+                if (status == 404) { result.SnapshotsUnsupported = true; break; }                        // an older Hub: not an attempt, not an error
+                if (status == 401 || status == 403 || status == 428) { result.SnapshotMessage = "HTTP " + status + ": " + r.Error; break; } // about this USB, not about the snapshot
+                if (status == 200 || status == 201)
+                {
+                    bool matches = Guid.TryParse(Text(r.Body, "snapshot_id"), out var id) && id == s.Snapshot.SnapshotId &&
+                                   string.Equals(Text(r.Body, "sha256"), s.Snapshot.Sha256, StringComparison.Ordinal);
+                    if (matches) { snapshots.MarkSent(s, Text(r.Body, "laptop_id"), Text(r.Body, "received_at")); result.SnapshotsUploaded++; continue; }
+                    snapshots.MarkFailed(s, "The Hub's receipt does not match the snapshot.", permanent: false);
+                    result.SnapshotMessage = "The Hub's receipt does not match the snapshot; it stays queued.";
+                    continue;
+                }
+                bool permanent = status == 400 || status == 409 || status == 413 || status == 422;
+                string error = "HTTP " + status + ": " + r.Error;
+                snapshots.MarkFailed(s, error, permanent);
+                result.SnapshotMessage = error;
+                if (permanent) { result.SnapshotsRefused++; continue; }
+                break;       // 5xx, 429 or something unexpected: give the Hub time
+            }
+            result.SnapshotsPending = snapshots.All().Count(x => x.State == SnapshotState.Queued);
+        }
+
+        /// <summary>
+        /// Asks whether an administrator requested a hardware scan of this laptop. Null when there is none, when the
+        /// laptop cannot be identified, or when the Hub is older and does not know the question.
+        /// </summary>
+        public async Task<ScanRequest> ClaimScanRequestAsync(SnapshotLaptop laptop, CancellationToken ct = default(CancellationToken))
+        {
+            if (laptop == null || !laptop.IsIdentified) return null;
+            var r = await SendAsync(HttpMethod.Post, "/v2/hardware/scan-requests/claim", CanonicalJson.Write(new Dictionary<string, object>(StringComparer.Ordinal) { ["laptop"] = laptop.ToMap() }), ct).ConfigureAwait(false);
+            if (!r.Ok || r.Body == null || !(r.Body.TryGetValue("request", out object q) && q is Dictionary<string, object> m)) return null;
+            try { return ScanRequest.FromMap(m, r.Date.HasValue ? _clock() - r.Date.Value.UtcDateTime : TimeSpan.Zero); }
+            catch (FormatException) { return null; }
+        }
+
+        /// <summary>Tells the Hub that a requested scan is RUNNING or FAILED. (It is complete when its snapshot arrives.)</summary>
+        public async Task<bool> ReportScanStatusAsync(ScanRequest request, string status, string error = null, CancellationToken ct = default(CancellationToken))
+        {
+            if (status != "RUNNING" && status != "FAILED") throw new ArgumentException("Only RUNNING or FAILED can be reported.", nameof(status));
+            var body = new Dictionary<string, object>(StringComparer.Ordinal) { ["status"] = status };
+            if (!string.IsNullOrEmpty(error)) body["error"] = error.Length > 200 ? error.Substring(0, 200) : error;
+            var r = await SendAsync(HttpMethod.Post, "/v2/hardware/scan-requests/" + request.RequestId + "/status", CanonicalJson.Write(body), ct).ConfigureAwait(false);
+            return r.Ok;
+        }
+
+        /// <summary>Snapshots and scan requests: the last, optional part of a pass. Nothing here can fail the pass.</summary>
+        private async Task SyncHardwareAsync(UsbRecordStore store, SyncPassResult result, bool runCleanup, CancellationToken ct)
+        {
+            try
+            {
+                var snapshots = new HardwareSnapshotStore(store.Root, _clock);
+                await UploadSnapshotsAsync(snapshots, result, ct).ConfigureAwait(false);
+                if (runCleanup) snapshots.Cleanup(result.Heartbeat.Retention);
+                if (Laptop != null) result.ScanRequested = await ClaimScanRequestAsync(Laptop, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is HttpRequestException || ex is TaskCanceledException || ex is System.IO.IOException || ex is UnauthorizedAccessException || ex is FormatException || ex is InvalidOperationException)
+            {
+                result.SnapshotMessage = "Hardware snapshots: " + ex.Message;
+            }
         }
 
         /// <summary>Sends this record's new local events (saved, QR, JSON export, cleanup) to the server.</summary>
@@ -559,6 +659,7 @@ namespace BBTech.Core.Records
                     int n = await ReportEventsAsync(store, cleaned, ct).ConfigureAwait(false);
                     if (n > 0) result.EventsReported += n;
                 }
+                await SyncHardwareAsync(store, result, runCleanup, ct).ConfigureAwait(false);
                 if (checkUpdates)
                 {
                     // Not fatal: a failed check leaves everything else in this pass valid.

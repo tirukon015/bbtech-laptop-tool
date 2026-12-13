@@ -120,3 +120,18 @@ code and activating a physical stick, recording a real inspection. Those flows a
 | Production pages (administrator's own browser session, viewed only) | Employees: no ID field, new navigation; USB devices: no "Assigned to", last sync shown | Production |
 | Production security | `/` 302, sign-in 200, pages signed out 302, wrong password 401, APIs without key 401, foreign host 400, HTTPS 301, direct access 403, relay off, other sites unchanged | Production |
 | Not yet observed on production | registering a new employee through the live form; a 2.2.0 desktop syncing with the live Hub | Owner action |
+
+### 2.3.0 (2026-12-13): new interface, sign-in and email, hardware history, touchpad test
+
+| Check | Result | Kind |
+|---|---|---|
+| Desktop/Core tests | 1217 passed on Windows (.NET Framework 4.7.2) | Automated, GitHub Windows runner |
+| Server tests | 200 passed | Automated, PostgreSQL 18 |
+| Every desktop screen and test window, light and dark (53 each) | opened and drawn without an error; a sample reviewed by eye | Windows runner (build 26100, virtual machine without touchpad, battery, camera) |
+| The program itself | opens, answers, closes normally | Same |
+| Desktop sync client against the Hub: snapshot upload, receipt, requested scan, completion, detected change | passed | Automated, invented laptops |
+| Hub pages: 25 pages in light, dark and phone width | all 200, no WCAG 2 A/AA finding from axe, no sideways scrolling, no console error | Headless Chromium, sample data |
+| Hub workflows (find failed inspections, search, export, review a change, request a scan, return, keys) | 1 to 3 clicks each | Same |
+| Migrations 015 and 016 on a restored copy of the production backup | applied; existing row counts and roles unchanged; Hub 2.2.0 still starts on the result | Local copy, deleted afterwards |
+| Google sign-in, email | passed against stand-ins; **not** with real services | Automated |
+| Real laptops, real USB stick, real touchpads and batteries | **not done** | Needs a person |

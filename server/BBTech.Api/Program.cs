@@ -7,10 +7,21 @@ using Npgsql;
 // ---------------------------------------------------------------------------------------------
 // Command-line tools (run on the server host, never exposed over HTTP):
 //   BBTech.Api migrate
+//   BBTech.Api check-auth-config                                 (Google and SMTP settings: what is set, what is missing)
 //   BBTech.Api create-user <userId> "<Name>" "<Role>"            (bootstrap the first Super Admin)
 //   BBTech.Api create-workstation "<name>" [--admin]             (prints the API key ONCE)
 // Without arguments the API runs.
 // ---------------------------------------------------------------------------------------------
+if (args.Length > 0 && args[0] == "check-auth-config")
+{
+    // Reads the same settings as the server and names what is missing. Never prints a value; touches neither the database nor the network.
+    string envName = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT") ?? "Production";
+    var cb = new ConfigurationBuilder().SetBasePath(AppContext.BaseDirectory).AddJsonFile("appsettings.json", optional: true).AddJsonFile("appsettings." + envName + ".json", optional: true).AddEnvironmentVariables();
+    AuthOptions.AddAliases(cb);
+    var findings = AuthOptions.Read(cb.Build(), envName == "Development").Report().ToList();
+    foreach (var (good, text) in findings) Console.WriteLine((good ? "ok       " : "PROBLEM  ") + text);
+    return findings.All(f => f.Ok) ? 0 : 1;
+}
 if (args.Length > 0 && args[0] is "migrate" or "create-user" or "create-workstation" or "assign-operators" or "set-dashboard-password" or "publish-release")
 {
     var config = new ConfigurationBuilder().AddJsonFile("appsettings.json", optional: true).AddEnvironmentVariables().Build();
@@ -63,6 +74,7 @@ if (args.Length > 0 && args[0] is "migrate" or "create-user" or "create-workstat
 }
 
 var builder = WebApplication.CreateBuilder(args);
+AuthOptions.AddAliases(builder.Configuration);
 builder.Services.Configure<JsonOptions>(o => ApiJson.Configure(o.SerializerOptions));
 builder.Services.AddSingleton(sp => new Database(builder.Configuration.GetConnectionString("Postgres")));
 builder.Services.AddSingleton<SyncProcessor>();
@@ -84,7 +96,18 @@ Microsoft.AspNetCore.DataProtection.DataProtectionBuilderExtensions.SetApplicati
         builder.Services.AddDataProtection(), new DirectoryInfo(keyDir)), "bbtech-inspection-hub");
 DashboardPages.PublicBaseUrl = hubOptions.PublicBaseUrl;
 
+// ---- sign-in and email (Google and SMTP are optional; a missing or wrong setting switches only that part off)
+var authOptions = AuthOptions.Read(builder.Configuration, builder.Environment.IsDevelopment());
+builder.Services.AddSingleton(authOptions);
+builder.Services.AddSingleton<HubEmail>();
+builder.Services.AddSingleton<IEmailTransport, SmtpTransport>();
+builder.Services.AddSingleton(sp => new GoogleSignIn(authOptions, new HttpClient { Timeout = TimeSpan.FromSeconds(15) }, sp.GetRequiredService<ILogger<GoogleSignIn>>()));
+builder.Services.AddHostedService<EmailWorker>();
+HardwareApi.AddRateLimit(builder.Services);
+
 var app = builder.Build();
+foreach (var (good, text) in authOptions.Report())
+    if (good) app.Logger.LogInformation("{Setting}", text); else app.Logger.LogError("{Setting}", text);
 WifiStore.Protector = Microsoft.AspNetCore.DataProtection.DataProtectionCommonExtensions.CreateProtector(
     app.Services.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(), "bbtech.wifi-password.v1");
 await app.Services.GetRequiredService<Database>().MigrateAsync();
@@ -106,6 +129,8 @@ app.Use(async (ctx, next) =>
     if (V2.ViaHttps(ctx)) ctx.Response.Headers["Strict-Transport-Security"] = "max-age=31536000";
     await next();
 });
+
+app.UseRateLimiter();
 
 // The site root opens the Hub: /dashboard shows the overview when signed in, otherwise redirects to the sign-in page.
 app.MapGet("/", () => Results.Redirect("/dashboard"));
@@ -210,7 +235,7 @@ var admin = v1.MapGroup("/admin").AddEndpointFilter<AdminAuth>();
 admin.MapPost("/users", async (HttpContext ctx, UserUpsertRequest req, Database db) =>
 {
     await using var conn = await db.OpenAsync();
-    string error = await AdminOps.UpsertUserAsync(conn, req, AdminAuth.Actor(ctx).UserId);
+    string error = await AdminOps.RoleProblemAsync(conn, AdminAuth.Actor(ctx), req?.UserId, req?.Role) ?? await AdminOps.UpsertUserAsync(conn, req, AdminAuth.Actor(ctx).UserId);
     return error == null ? Results.Ok(await MasterData.OperatorsAsync(conn)) : Results.BadRequest(error);
 });
 
@@ -307,6 +332,7 @@ app.MapPost("/v2/usb/enroll", async (HttpContext ctx, Database db) =>
 
 var v2 = app.MapGroup("/v2").AddEndpointFilter<WorkstationAuth>().AddEndpointFilter<InstallationGate>();
 
+HardwareApi.Map(app, v2);
 v2.MapPost("/inspections", async (HttpContext ctx, Database db) =>
 {
     string body = await V2.ReadBodyAsync(ctx, InspectionStore.MaxEnvelopeBytes);
@@ -648,6 +674,7 @@ admin2.MapPut("/test-definitions", async (HttpContext ctx, Database db) =>
 var web = app.MapGroup("/dashboard").AddEndpointFilter(async (ctx, next) =>
 {
     DashboardPages.Theme = ctx.HttpContext.Request.Cookies[DashboardPages.ThemeCookie];
+    DashboardPages.MiniNav = ctx.HttpContext.Request.Cookies[DashboardPages.NavCookie] == "mini";
     DashboardPages.CurrentPath = ctx.HttpContext.Request.Path + ctx.HttpContext.Request.QueryString.Value;
     object result;
     try { result = await NextWithHeaders(ctx, next); }
@@ -662,11 +689,20 @@ var web = app.MapGroup("/dashboard").AddEndpointFilter(async (ctx, next) =>
 });
 web.MapFallback(() => DashboardPages.Error(404, "Not found", "There is no such page."));
 // Light, Dark or System theme for the administrator's browser (a cookie; no scripts). Only local dashboard paths are accepted as "back".
+static string BackPath(HttpContext ctx)
+{
+    string back = V2.Q(ctx, "back") ?? "/dashboard";
+    return back.StartsWith("/dashboard", StringComparison.Ordinal) && !back.Contains('\\') ? back : "/dashboard";
+}
+web.MapGet("/nav", (HttpContext ctx) =>
+{
+    // hub.js writes the same cookie, so it is readable by the page; it holds only "mini" or "full".
+    ctx.Response.Cookies.Append(DashboardPages.NavCookie, V2.Q(ctx, "mode") == "mini" ? "mini" : "full", new CookieOptions { Path = "/dashboard", MaxAge = TimeSpan.FromDays(365), SameSite = SameSiteMode.Lax, Secure = V2.ViaHttps(ctx) });
+    return Results.Redirect(BackPath(ctx));
+});
 web.MapGet("/theme", (HttpContext ctx) =>
 {
-    string mode = V2.Q(ctx, "mode") is "light" or "dark" ? V2.Q(ctx, "mode") : "system";
-    string back = V2.Q(ctx, "back") ?? "/dashboard";
-    if (!back.StartsWith("/dashboard", StringComparison.Ordinal) || back.StartsWith("//", StringComparison.Ordinal) || back.Contains('\\')) back = "/dashboard";
+    string mode = V2.Q(ctx, "mode") is "light" or "dark" ? V2.Q(ctx, "mode") : "system", back = BackPath(ctx);
     ctx.Response.Cookies.Append(DashboardPages.ThemeCookie, mode, new CookieOptions { Path = "/dashboard", MaxAge = TimeSpan.FromDays(365), SameSite = SameSiteMode.Lax, HttpOnly = true, Secure = V2.ViaHttps(ctx) });
     return Results.Redirect(back);
 });
@@ -674,39 +710,41 @@ web.MapGet("/theme", (HttpContext ctx) =>
 static async ValueTask<object> NextWithHeaders(EndpointFilterInvocationContext ctx, EndpointFilterDelegate next)
 {
     var h = ctx.HttpContext.Response.Headers;
-    h["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+    h["Content-Security-Policy"] = "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
     h["X-Content-Type-Options"] = "nosniff";
     h["Referrer-Policy"] = "no-referrer";
     h["Cache-Control"] = "no-store";
     return await next(ctx);
 }
-web.MapGet("/login", () => DashboardPages.Login(null));
-web.MapPost("/login", async (HttpContext ctx, Database db) =>
+AuthRoutes.Map(web);
+app.MapGet("/dashboard/assets/{name}", (HttpContext ctx, string name) => HubAssets.Serve(ctx, name));
+web.MapPost("/logout", async (HttpContext ctx, Database db) => { await DashboardAuth.SignOutAsync(ctx, db); return Results.Redirect("/dashboard/login?done=out"); });
+
+// Where to go without a valid session: back to the same page after signing in; "expired" only when there was a session before.
+static IResult ToSignIn(HttpContext ctx)
 {
-    if (!ctx.Request.HasFormContentType) return Results.BadRequest();
-    var form = await ctx.Request.ReadFormAsync();
-    await using var conn = await db.OpenAsync();
-    var (token, problem) = await DashboardAuth.SignInAsync(conn, form["user"].ToString(), form["password"].ToString());
-    if (token == null) return DashboardPages.Login(problem ?? "Sign-in failed.");
-    ctx.Response.Cookies.Append(DashboardAuth.Cookie, token, DashboardAuth.CookieOptions(ctx));
-    return Results.Redirect("/dashboard");
-});
-web.MapPost("/logout", async (HttpContext ctx, Database db) => { await DashboardAuth.SignOutAsync(ctx, db); return Results.Redirect("/dashboard/login"); });
+    string here = HubAccounts.SafeReturn(HttpMethods.IsGet(ctx.Request.Method) ? ctx.Request.Path + ctx.Request.QueryString.Value : null);
+    var q = new List<string>();
+    if (here != "/dashboard") q.Add("next=" + Uri.EscapeDataString(here));
+    if (!string.IsNullOrEmpty(ctx.Request.Cookies[DashboardAuth.Cookie])) q.Add("expired=1");
+    return Results.Redirect("/dashboard/login" + (q.Count == 0 ? "" : "?" + string.Join("&", q)));
+}
 
 async Task<IResult> Signed(HttpContext ctx, Database db, Func<ServerUser, Npgsql.NpgsqlConnection, ReportPeriod, string, Task<IResult>> page)
 {
     var user = await DashboardAuth.CurrentAsync(ctx, db);
-    if (user == null) return Results.Redirect("/dashboard/login");
+    if (user == null) return ToSignIn(ctx);
     await using var c = await db.OpenAsync();
     string tz = await Dashboard.TimeZoneAsync(c);
+    HubText.Zone = tz;
     ReportPeriod p;
     try { p = ReportPeriod.Parse(V2.Q(ctx, "period"), V2.Q(ctx, "from"), V2.Q(ctx, "to"), await Dashboard.TodayAsync(c, tz)); }
     catch (ArgumentException ex) { return DashboardPages.Page("Error", "<p class=\"bad\">" + System.Net.WebUtility.HtmlEncode(ex.Message) + "</p>", user); }
     return await page(user, c, p, tz);
 }
 
-web.MapGet("", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
-    DashboardPages.Page("Overview", DashboardPages.Overview(p, await Dashboard.SummaryAsync(c, p, tz), await Dashboard.UsbTableAsync(c, p, tz), await Dashboard.DailyAsync(c, p, tz), await Dashboard.AttentionAsync(c)), u)));
+web.MapGet("", (HttpContext ctx, Database db, IConfiguration cfg, ItmsRelayOptions itms) => Signed(ctx, db, async (u, c, p, tz) =>
+    DashboardPages.Page("Overview", DashboardPages.Overview(p, await Dashboard.SummaryAsync(c, p, tz), await Dashboard.UsbTableAsync(c, p, tz), await OverviewData.LoadAsync(c, p, tz, cfg, itms)), u)));
 web.MapGet("/usbs", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
     DashboardPages.Page("USB devices", "<h2>USB devices</h2>" + HubPages.Notice(V2.Q(ctx, "msg"), V2.Q(ctx, "ok") != "0") +
         DashboardPages.UsbTable(await Dashboard.UsbTableAsync(c, p, tz)) + HubPages.RegisterUsbForm(DashboardAuth.Csrf(ctx), await StaffDirectoryStore.DepartmentsAsync(c)), u)));
@@ -735,7 +773,7 @@ web.MapGet("/inspections/{id:guid}", (HttpContext ctx, Guid id, Database db) => 
 async Task<IResult> Posted(HttpContext ctx, Database db, Func<ServerUser, Npgsql.NpgsqlConnection, IFormCollection, Task<IResult>> act)
 {
     var user = await DashboardAuth.CurrentAsync(ctx, db);
-    if (user == null) return Results.Redirect("/dashboard/login");
+    if (user == null) return ToSignIn(ctx);
     if (!ctx.Request.HasFormContentType) return DashboardPages.Error(400, "Bad request", "The form could not be read.");
     var form = await ctx.Request.ReadFormAsync();
     if (!DashboardAuth.CsrfOk(ctx, form["csrf"])) return DashboardPages.Error(403, "Form expired", "The form was not sent from this signed-in page. Reload the page and try again.");
@@ -747,6 +785,9 @@ static bool Good(HttpContext ctx) => V2.Q(ctx, "ok") != "0";
 static IResult Back(string path, ApiReply r, string okMessage) =>
     Results.Redirect(path + (path.Contains('?') ? "&" : "?") + "ok=" + (r.Status < 300 ? "1" : "0") + "&msg=" +
         Uri.EscapeDataString(r.Status < 300 ? okMessage : (r.Body.GetValueOrDefault("message") as string ?? "The change was refused.")));
+
+AccountRoutes.Map(web, Signed, Posted);
+HardwarePages.Map(web, Signed, Posted);
 
 web.MapPost("/usbs", (HttpContext ctx, Database db) => Posted(ctx, db, async (u, c, f) =>
 {
@@ -848,13 +889,13 @@ web.MapPost("/employees", (HttpContext ctx, Database db) => Posted(ctx, db, asyn
         Departments = f["dept"].Where(d => !string.IsNullOrWhiteSpace(d)).Select(d => d!.Trim()).Distinct().ToList(),
     };
     bool registering = string.IsNullOrWhiteSpace(req.UserId);
-    string problem = await AdminOps.UpsertUserAsync(c, req, u.UserId);
+    string problem = await AdminOps.RoleProblemAsync(c, u, req.UserId, req.Role) ?? await AdminOps.UpsertUserAsync(c, req, u.UserId);
     return Back("/dashboard/employees", problem == null ? ApiReply.Ok(new()) : ApiReply.Error(400, "INVALID", problem),
         registering ? "Registered " + req.Name + " with employee ID " + req.EmployeeNumber + ". USBs receive it at their next sync."
                     : "Saved " + req.Name + " (" + req.UserId + "). USBs receive it at their next sync.");
 }));
 web.MapPost("/employees/{id}/active", (HttpContext ctx, string id, Database db) => Posted(ctx, db, async (u, c, f) =>
-    Back("/dashboard/employees", await StaffDirectoryStore.SetEmployeeActiveAsync(c, id, f["active"] == "true", u.UserId),
+    Back("/dashboard/employees", await AdminOps.RoleProblemAsync(c, u, id, null) is { } refused ? ApiReply.Error(403, "NOT_ALLOWED", refused) : await StaffDirectoryStore.SetEmployeeActiveAsync(c, id, f["active"] == "true", u.UserId),
         f["active"] == "true" ? "Enabled " + id + "." : "Disabled " + id + ". It is no longer offered for new inspections after the next sync.")));
 
 web.MapGet("/departments", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
@@ -935,8 +976,17 @@ web.MapPost("/general-testing", (HttpContext ctx, Database db) => Posted(ctx, db
     return Back("/dashboard/general-testing", r, "Published test configuration version " + r.Body.GetValueOrDefault("version") + ".");
 }));
 web.MapGet("/inspections", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
-    DashboardPages.Page("Inspection history", HubPages.InspectionHistory(
-        await HubHistory.InspectionsAsync(c, V2.Q(ctx, "q"), V2.Q(ctx, "category"), V2.Q(ctx, "mode"), 500), V2.Q(ctx, "q"), V2.Q(ctx, "category"), V2.Q(ctx, "mode")), u)));
+{
+    var f = InspectionFilter.Read(k => V2.Q(ctx, k)); int page = HardwarePages.PageNumber(ctx);
+    return DashboardPages.Page("Inspection history", HubPages.InspectionHistory(await HubHistory.SearchAsync(c, f, tz, 100, (page - 1) * 100), f, page), u);
+}));
+web.MapGet("/inspections.csv", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+{
+    var rows = await HubHistory.SearchAsync(c, InspectionFilter.Read(k => V2.Q(ctx, k)), tz, 50000, 0);
+    await ServerAudit.WriteAsync(c, null, u.UserId, u.Name, "INSPECTIONS_EXPORTED", "", "", rows.Count + " rows", "dashboard", null);
+    return HubCsv.File("inspections.csv", rows, ("completed_at", "Completed"), ("serial_number", "Serial number"), ("manufacturer", "Manufacturer"), ("model", "Model"), ("outcome", "Result"), ("mode", "Inspection"), ("work_category", "Work"),
+        ("department", "Department"), ("operator_name", "Performed by"), ("operator_employee_id", "Employee ID"), ("performer_department", "Performer's departments"), ("usb_registration_id", "USB"), ("receipt_id", "Receipt"), ("itms_status", "ITMS"), ("inspection_id", "Inspection ID"));
+}));
 web.MapGet("/backups", (HttpContext ctx, Database db, IConfiguration cfg) => Signed(ctx, db, (u, c, p, tz) =>
 {
     var (dir, files, problem) = HubHistory.Backups(cfg);
@@ -949,19 +999,19 @@ web.MapGet("/health", (HttpContext ctx, Database db, IConfiguration cfg, ItmsRel
     string version = (asm.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false).FirstOrDefault() as System.Reflection.AssemblyInformationalVersionAttribute)?.InformationalVersion ?? asm.GetName().Version?.ToString();
     facts.Add(("Hub version", (version ?? "unknown").Split('+')[0], "ok"));
     var started = System.Diagnostics.Process.GetCurrentProcess().StartTime.ToUniversalTime();
-    facts.Add(("Running since", started.ToString("yyyy-MM-dd HH:mm") + " UTC", "ok"));
+    facts.Add(("Running since", HubTime.Show(started, tz), "ok"));
     var db1 = (await Sql.RowsAsync(c, null, "SELECT version() AS v, pg_size_pretty(pg_database_size(current_database())) AS size, (SELECT count(*) FROM schema_migrations) AS migrations, (SELECT max(name) FROM schema_migrations) AS latest"))[0];
     facts.Add(("Database", ((string)db1["v"]).Split(" on ")[0] + " · " + db1["size"], "ok"));
     facts.Add(("Migrations applied", db1["migrations"] + " (latest " + db1["latest"] + ")", "ok"));
     var (bdir, bfiles, bproblem) = HubHistory.Backups(cfg);
     var last = bfiles.OrderByDescending(f => f.ModifiedUtc).FirstOrDefault();
-    facts.Add(("Last server backup", last == null ? (bproblem ?? "none found") : last.Name + " · " + last.ModifiedUtc.ToString("yyyy-MM-dd HH:mm") + " UTC" + (last.HasChecksum ? " · checksum present" : " · NO checksum"),
+    facts.Add(("Last server backup", last == null ? (bproblem ?? "none found") : last.Name + " · " + HubTime.Show(last.ModifiedUtc, tz) + (last.HasChecksum ? " · checksum present" : " · NO checksum"),
         last == null || !last.HasChecksum || last.ModifiedUtc < DateTime.UtcNow.AddHours(-36) ? "bad" : "ok"));
     string keyDir = cfg["Hub:KeyDirectory"];
     bool keys = !string.IsNullOrEmpty(keyDir) && Directory.Exists(keyDir);
     facts.Add(("Encryption key directory", keys ? "configured and present" : "not configured: Wi-Fi passwords cannot be kept after a restart", keys ? "ok" : "bad"));
     var usb = (await Sql.RowsAsync(c, null, "SELECT count(*) FILTER (WHERE status = 'ACTIVE') AS active, max(last_sync_at) AS last FROM usb_devices"))[0];
-    facts.Add(("Active USBs", usb["active"] + " · last sync " + (usb["last"] is DateTime ls ? ls.ToUniversalTime().ToString("yyyy-MM-dd HH:mm") + " UTC" : "never"), "ok"));
+    facts.Add(("Active USBs", usb["active"] + " · last sync " + (usb["last"] != null ? HubTime.Show(usb["last"], tz) : "never"), "ok"));
     long refused = Convert.ToInt64(await Sql.ScalarAsync(c, null, "SELECT count(*) FROM usb_events WHERE type = 'UPLOAD_REJECTED' AND occurred_at > now() - interval '24 hours'"));
     facts.Add(("Refused uploads (24 h)", refused.ToString(), refused == 0 ? "ok" : "warn"));
     facts.Add(("ITMS relay", string.IsNullOrWhiteSpace(itms.BaseUrl) ? "not configured (disabled until staging credentials are provided)" : "configured for " + (string.IsNullOrEmpty(itms.Environment) ? "unspecified environment" : itms.Environment), "ok"));
@@ -976,7 +1026,16 @@ web.MapPost("/wifi", (HttpContext ctx, Database db) => Posted(ctx, db, async (u,
         "Saved " + f["ssid"] + ". USBs receive it at their next sync.")));
 
 web.MapGet("/audit", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
-    DashboardPages.Page("Audit log", HubPages.Audit(await HubQueries.AuditAsync(c, V2.Q(ctx, "action"), V2.Q(ctx, "actor"), 500), V2.Q(ctx, "action"), V2.Q(ctx, "actor")), u)));
+{
+    int page = HardwarePages.PageNumber(ctx); string action = V2.Q(ctx, "action"), actor = V2.Q(ctx, "actor");
+    return DashboardPages.Page("Audit log", HubPages.Audit(await HubQueries.AuditAsync(c, action, actor, 100, (page - 1) * 100), action, actor, page), u);
+}));
+web.MapGet("/audit.csv", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+{
+    var rows = await HubQueries.AuditAsync(c, V2.Q(ctx, "action"), V2.Q(ctx, "actor"), 50000, 0);
+    await ServerAudit.WriteAsync(c, null, u.UserId, u.Name, "AUDIT_EXPORTED", "", "", rows.Count + " rows", "dashboard", null);
+    return HubCsv.File("audit.csv", rows, ("occurred_at", "When"), ("actor_name", "Who"), ("action", "Action"), ("target", "Target"), ("details", "Details"), ("source", "Source"));
+}));
 
 web.MapGet("/settings", (HttpContext ctx, Database db, ItmsRelayOptions opt, InspectionHubOptions hub) => Signed(ctx, db, async (u, c, p, tz) =>
     DashboardPages.Page("Settings", HubPages.Settings(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), await PlatformSettings.AllAsync(c), opt.Environment, opt.Problem(), hub.PublicBaseUrl), u)));

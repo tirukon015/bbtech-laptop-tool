@@ -1,0 +1,712 @@
+/* =========================================================
+   LOGIN: bbtech Inspection Hub (the BBTECH ITMS sign-in design)
+   Desktop (>=1024): navy brand panel + authentication card.
+   Tablet (640–1023): compact brand header with headline, card below.
+   Phone (<640): logo header, full-width form near the top so the
+   on-screen keyboard never covers the Sign in button.
+
+   Light, dark and system follow data-theme on <html>.
+========================================================= */
+
+.login {
+  /* Brand (from the BBTECH logo) */
+  --lg-indigo: #3d4597;
+  --lg-indigo-hover: #343b86;
+  --lg-indigo-active: #2d3375;
+  --lg-teal: #2bb0a6;
+  --lg-teal-soft: #7fd6cc;
+
+  /* Light surfaces */
+  --lg-page: #f4f6fa;
+  --lg-page-dot: rgba(61, 69, 151, 0.07);
+  --lg-card: #ffffff;
+  --lg-card-line: #e4e8f0;
+  --lg-card-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 12px 32px -8px rgba(15, 23, 42, 0.10);
+  --lg-ink: #0f172a;
+  --lg-ink-2: #334155;
+  --lg-muted: #5b6577;
+  --lg-input-bg: #ffffff;
+  --lg-input-line: #cfd6e2;
+  --lg-input-line-hover: #aab4c5;
+  --lg-input-icon: #8a94a6;
+  --lg-placeholder: #9aa3b2;
+  --lg-focus: color-mix(in srgb, var(--lg-indigo) 22%, transparent);
+  --lg-link: #3d4597;
+  --lg-danger: #c62828;
+  --lg-danger-ring: color-mix(in srgb, #c62828 18%, transparent);
+
+  --lg-err-bg: #fef2f2; --lg-err-fg: #991b1b; --lg-err-line: #fecaca;
+  --lg-info-bg: #eef2ff; --lg-info-fg: #3730a3; --lg-info-line: #c7d2fe;
+  --lg-ok-bg: #ecfdf5;   --lg-ok-fg: #047857;   --lg-ok-line: #a7f3d0;
+
+  /* Google button (Google's light theme) */
+  --lg-g-bg: #ffffff; --lg-g-line: #747775; --lg-g-fg: #1f1f1f; --lg-g-hover: #f6f8fc;
+
+  color-scheme: light;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  background: var(--lg-page);
+  color: var(--lg-ink);
+  font-family: system-ui, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+html[data-theme=dark] .login {
+  --lg-indigo: #6f78e0;
+  --lg-indigo-hover: #7f87e6;
+  --lg-indigo-active: #5f68d2;
+
+  --lg-page: #0b0e14;
+  --lg-page-dot: rgba(148, 160, 255, 0.07);
+  --lg-card: #12161f;
+  --lg-card-line: #232a37;
+  --lg-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 16px 40px -12px rgba(0, 0, 0, 0.6);
+  --lg-ink: #eef1f7;
+  --lg-ink-2: #c9cfdb;
+  --lg-muted: #98a2b3;
+  --lg-input-bg: #0d1118;
+  --lg-input-line: #2d3544;
+  --lg-input-line-hover: #414b5e;
+  --lg-input-icon: #7c879b;
+  --lg-placeholder: #6b7587;
+  --lg-focus: color-mix(in srgb, var(--lg-indigo) 35%, transparent);
+  --lg-link: #9fa6f2;
+  --lg-danger: #f87171;
+  --lg-danger-ring: color-mix(in srgb, #f87171 25%, transparent);
+
+  --lg-err-bg: #2a1215; --lg-err-fg: #fecaca; --lg-err-line: #5b2228;
+  --lg-info-bg: #161b36; --lg-info-fg: #c7d2fe; --lg-info-line: #2f3a73;
+  --lg-ok-bg: #0d2620;   --lg-ok-fg: #a7f3d0;   --lg-ok-line: #1d5446;
+
+  /* Google button (Google's dark theme) */
+  --lg-g-bg: #131314; --lg-g-line: #8e918f; --lg-g-fg: #e3e3e3; --lg-g-hover: #1d1e20;
+
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: dark) {
+html[data-theme=system] .login {
+  --lg-indigo: #6f78e0;
+  --lg-indigo-hover: #7f87e6;
+  --lg-indigo-active: #5f68d2;
+
+  --lg-page: #0b0e14;
+  --lg-page-dot: rgba(148, 160, 255, 0.07);
+  --lg-card: #12161f;
+  --lg-card-line: #232a37;
+  --lg-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 16px 40px -12px rgba(0, 0, 0, 0.6);
+  --lg-ink: #eef1f7;
+  --lg-ink-2: #c9cfdb;
+  --lg-muted: #98a2b3;
+  --lg-input-bg: #0d1118;
+  --lg-input-line: #2d3544;
+  --lg-input-line-hover: #414b5e;
+  --lg-input-icon: #7c879b;
+  --lg-placeholder: #6b7587;
+  --lg-focus: color-mix(in srgb, var(--lg-indigo) 35%, transparent);
+  --lg-link: #9fa6f2;
+  --lg-danger: #f87171;
+  --lg-danger-ring: color-mix(in srgb, #f87171 25%, transparent);
+
+  --lg-err-bg: #2a1215; --lg-err-fg: #fecaca; --lg-err-line: #5b2228;
+  --lg-info-bg: #161b36; --lg-info-fg: #c7d2fe; --lg-info-line: #2f3a73;
+  --lg-ok-bg: #0d2620;   --lg-ok-fg: #a7f3d0;   --lg-ok-line: #1d5446;
+
+  /* Google button (Google's dark theme) */
+  --lg-g-bg: #131314; --lg-g-line: #8e918f; --lg-g-fg: #e3e3e3; --lg-g-hover: #1d1e20;
+
+  color-scheme: dark;
+}
+html[data-theme=system] .login .login__submit { color: #0b0e14; }
+}
+
+/* ---------- Logo tile (shared) ---------- */
+.bbtech-logo {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  border-radius: 14px;
+  background: #fff; /* the supplied artwork is on white */
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.08), 0 6px 16px -6px rgba(15, 23, 42, 0.35);
+  overflow: hidden;
+}
+.bbtech-logo picture,
+.bbtech-logo img { display: block; width: 100%; height: 100%; object-fit: contain; }
+
+/* ---------- Identity block (logo + product name) ---------- */
+.lgn-identity { display: flex; align-items: center; gap: 14px; }
+.lgn-identity__text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.lgn-identity__name {
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  line-height: 1.1;
+}
+.lgn-identity__name b {
+  margin-left: 2px;
+  font-weight: 700;
+  color: var(--lg-teal);
+}
+.lgn-identity__sub { font-size: 12.5px; letter-spacing: 0.02em; opacity: 0.72; }
+
+/* =========================================================
+   BRAND PANEL (desktop)
+========================================================= */
+.lgn-brand { display: none; }
+
+@media (min-width: 1024px) {
+  .login { grid-template-columns: clamp(440px, 44vw, 820px) minmax(0, 1fr); }
+
+  .lgn-brand {
+    position: relative;
+    display: flex;
+    overflow: hidden;
+    color: #fff;
+    background:
+      radial-gradient(900px 520px at -10% 110%, rgba(43, 176, 166, 0.16), transparent 60%),
+      radial-gradient(700px 460px at 110% -10%, rgba(99, 108, 214, 0.22), transparent 60%),
+      linear-gradient(160deg, #111a46 0%, #0c1333 55%, #0a102a 100%);
+  }
+  /* Fine inventory-grid texture */
+  .lgn-brand::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image:
+      linear-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+    background-size: 44px 44px;
+    -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 30%, #000 70%, transparent 100%);
+    mask-image: linear-gradient(180deg, transparent 0%, #000 30%, #000 70%, transparent 100%);
+    pointer-events: none;
+  }
+
+  html[data-theme=dark] .login .lgn-brand { box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.07); }
+
+  .lgn-brand__inner {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 40px;
+    width: 100%;
+    max-width: 600px;
+    margin: 0 auto;
+    padding: clamp(36px, 4vw, 56px) clamp(36px, 4.5vw, 72px);
+  }
+
+  .lgn-brand .lgn-identity__sub { color: rgba(255, 255, 255, 0.7); opacity: 1; }
+  .lgn-brand .lgn-identity__name b { color: var(--lg-teal-soft); }
+
+  .lgn-brand__body { margin: auto 0; display: flex; flex-direction: column; }
+
+  .lgn-brand__headline {
+    margin: 0;
+    color: #fff;
+    font-size: clamp(30px, 2.6vw, 42px);
+    font-weight: 700;
+    line-height: 1.14;
+    letter-spacing: -0.025em;
+    max-width: 16ch;
+  }
+  .lgn-brand__headline span { color: var(--lg-teal-soft); }
+
+  .lgn-brand__lead {
+    margin: 18px 0 0;
+    max-width: 46ch;
+    font-size: 15.5px;
+    line-height: 1.6;
+    color: rgba(255, 255, 255, 0.74);
+  }
+
+  .lgn-features {
+    list-style: none;
+    margin: 32px 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .lgn-features li { display: flex; align-items: flex-start; gap: 14px; }
+  .lgn-features__icon {
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    width: 40px;
+    height: 40px;
+    border-radius: 11px;
+    color: var(--lg-teal-soft);
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.10);
+  }
+  .lgn-features strong { display: block; font-size: 15px; font-weight: 600; color: #fff; line-height: 1.35; }
+  .lgn-features small { display: block; margin-top: 2px; font-size: 13.5px; color: rgba(255, 255, 255, 0.62); line-height: 1.45; }
+
+  /* Device lifecycle strip */
+  .lgn-lifecycle {
+    margin-top: 36px;
+    padding: 18px 20px 16px;
+    border-radius: 16px;
+    background: rgba(255, 255, 255, 0.045);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+  }
+  .lgn-lifecycle__title {
+    display: block;
+    margin-bottom: 14px;
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: rgba(255, 255, 255, 0.55);
+  }
+  .lgn-lifecycle ol {
+    position: relative;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+  }
+  /* connector line behind the dots */
+  .lgn-lifecycle ol::before {
+    content: "";
+    position: absolute;
+    top: 17px;
+    left: 12.5%;
+    right: 12.5%;
+    height: 2px;
+    border-radius: 2px;
+    background: linear-gradient(90deg, rgba(127, 214, 204, 0.55), rgba(140, 150, 240, 0.55));
+  }
+  .lgn-lifecycle li {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+  }
+  .lgn-lifecycle__dot {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    color: #fff;
+    background: #18225a;
+    border: 1px solid rgba(127, 214, 204, 0.45);
+    box-shadow: 0 0 0 4px #0f1840;
+  }
+  .lgn-lifecycle li:last-child .lgn-lifecycle__dot { background: var(--lg-teal); border-color: transparent; }
+  .lgn-lifecycle__label { font-size: 12.5px; font-weight: 500; color: rgba(255, 255, 255, 0.8); }
+
+  .lgn-brand__foot { margin: 0; font-size: 12.5px; color: rgba(255, 255, 255, 0.5); }
+}
+
+/* =========================================================
+   MAIN COLUMN
+========================================================= */
+.login__main {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  padding: calc(28px + env(safe-area-inset-top, 0px)) 24px calc(24px + env(safe-area-inset-bottom, 0px));
+  background-color: var(--lg-page);
+  /* subtle dot field so the open space reads as intentional */
+  background-image: radial-gradient(var(--lg-page-dot) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+/* Compact brand header (phone + tablet) */
+.login__compact {
+  width: 100%;
+  max-width: 460px;
+  margin-bottom: 24px;
+  color: var(--lg-ink);
+}
+.login__compact .lgn-identity__sub { color: var(--lg-muted); opacity: 1; }
+.login__compact-hero { display: none; }
+
+/* ---------- Card ---------- */
+.login__card {
+  width: 100%;
+  max-width: 460px;
+  padding: 36px 32px 30px;
+  border-radius: 20px;
+  background: var(--lg-card);
+  border: 1px solid var(--lg-card-line);
+  box-shadow: var(--lg-card-shadow);
+}
+
+.login__title {
+  margin: 0;
+  color: var(--lg-ink);
+  font-size: 30px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+}
+.login__subtitle {
+  margin: 8px 0 0;
+  color: var(--lg-muted);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.login__messages { margin-top: 22px; }
+.login__messages:empty { margin-top: 26px; }
+.login__messages:not(:empty) { margin-bottom: 18px; }
+
+/* ---------- Form ---------- */
+.login__form { display: flex; flex-direction: column; gap: 18px; }
+
+.login__field { display: flex; flex-direction: column; gap: 7px; }
+.login__field label,
+.login__label-row label {
+  color: var(--lg-ink-2);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.login__label-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+
+.login__control { position: relative; display: flex; align-items: center; }
+.login__control-icon {
+  position: absolute;
+  left: 14px;
+  color: var(--lg-input-icon);
+  pointer-events: none;
+  transition: color 0.15s ease;
+}
+.login__control input {
+  width: 100%;
+  height: 48px;
+  padding: 0 14px 0 44px;
+  border: 1px solid var(--lg-input-line);
+  border-radius: 12px;
+  background: var(--lg-input-bg);
+  color: var(--lg-ink);
+  font: 400 15px/1 system-ui, "Segoe UI", Roboto, sans-serif;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+.login__control--password input { padding-right: 52px; }
+.login__control input::placeholder { color: var(--lg-placeholder); opacity: 1; }
+.login__control input:hover:not(:disabled) { border-color: var(--lg-input-line-hover); }
+.login__control input:focus {
+  border-color: var(--lg-indigo);
+  box-shadow: 0 0 0 4px var(--lg-focus);
+}
+.login__control:focus-within .login__control-icon { color: var(--lg-indigo); }
+.login__control input:disabled { opacity: 0.7; cursor: not-allowed; }
+.login__control.is-invalid input { border-color: var(--lg-danger); }
+.login__control.is-invalid input:focus { box-shadow: 0 0 0 4px var(--lg-danger-ring); }
+.login__control.is-invalid .login__control-icon { color: var(--lg-danger); }
+
+/* Browser autofill keeps the theme instead of a yellow/grey box */
+.login__control input:-webkit-autofill,
+.login__control input:-webkit-autofill:hover,
+.login__control input:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--lg-ink);
+  caret-color: var(--lg-ink);
+  box-shadow: 0 0 0 1000px var(--lg-input-bg) inset;
+  transition: background-color 9999s ease 0s;
+}
+.login__control input:-webkit-autofill:focus {
+  box-shadow: 0 0 0 1000px var(--lg-input-bg) inset, 0 0 0 4px var(--lg-focus);
+}
+
+.login__field-error {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--lg-danger);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.login__eye {
+  position: absolute;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 40px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--lg-input-icon);
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.login__eye:hover { color: var(--lg-ink); background: color-mix(in srgb, var(--lg-ink) 6%, transparent); }
+.login__eye:focus-visible { outline: 2px solid var(--lg-indigo); outline-offset: -2px; }
+
+.login__remember {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: -2px;
+  width: fit-content;
+  color: var(--lg-ink-2);
+  font-size: 14px;
+  cursor: pointer;
+  user-select: none;
+}
+.login__remember input { width: 18px; height: 18px; margin: 0; accent-color: var(--lg-indigo); cursor: pointer; }
+.login__remember input:focus-visible { outline: 2px solid var(--lg-indigo); outline-offset: 2px; }
+
+.login__link {
+  color: var(--lg-link);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-decoration: none;
+  border-radius: 4px;
+}
+.login__link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.login__link:focus-visible { outline: 2px solid var(--lg-indigo); outline-offset: 2px; }
+
+/* ---------- Primary button ---------- */
+.login__submit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 50px;
+  margin-top: 4px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--lg-indigo);
+  color: #fff;
+  font: 600 15.5px/1 system-ui, "Segoe UI", Roboto, sans-serif;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12), 0 8px 20px -10px color-mix(in srgb, var(--lg-indigo) 80%, transparent);
+  transition: background-color 0.15s ease, transform 0.08s ease, box-shadow 0.15s ease, opacity 0.15s ease;
+}
+html[data-theme=dark] .login .login__submit { color: #0b0e14; }
+.login__submit:hover:not(:disabled) { background: var(--lg-indigo-hover); }
+.login__submit:active:not(:disabled) { background: var(--lg-indigo-active); transform: translateY(1px); }
+.login__submit:focus-visible { outline: none; box-shadow: 0 0 0 4px var(--lg-focus); }
+.login__submit:disabled { opacity: 0.6; cursor: not-allowed; box-shadow: none; }
+.login__submit[aria-busy="true"] { opacity: 0.85; cursor: progress; }
+
+/* ---------- Divider ---------- */
+.login__divider {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 24px 0 18px;
+  color: var(--lg-muted);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.login__divider::before,
+.login__divider::after { content: ""; flex: 1; height: 1px; background: var(--lg-card-line); }
+
+/* ---------- Google button (class set by GoogleSignInButton) ---------- */
+.login__google {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  width: 100%;
+  height: 48px;
+  padding: 0 16px;
+  border: 1px solid var(--lg-g-line);
+  border-radius: 12px;
+  background: var(--lg-g-bg);
+  color: var(--lg-g-fg);
+  font: 500 15px/1 "Roboto", system-ui, "Segoe UI", Roboto, sans-serif;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  transition: background-color 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
+}
+.login__google svg { flex-shrink: 0; }
+.login__google:hover:not(:disabled) {
+  background: var(--lg-g-hover);
+  box-shadow: 0 1px 2px rgba(60, 64, 67, 0.25), 0 1px 3px 1px rgba(60, 64, 67, 0.12);
+}
+.login__google:focus-visible { outline: none; box-shadow: 0 0 0 4px var(--lg-focus); }
+.login__google:disabled { opacity: 0.5; cursor: not-allowed; }
+.login__google[aria-busy="true"] { opacity: 1; cursor: progress; }
+
+.login__google-note {
+  margin: 10px 0 0;
+  text-wrap: balance;
+  color: var(--lg-muted);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+.login__google-note svg { display: inline-block; margin-right: 5px; vertical-align: -2px; }
+
+.login__register {
+  margin: 24px 0 0;
+  padding-top: 20px;
+  border-top: 1px solid var(--lg-card-line);
+  text-align: center;
+  color: var(--lg-muted);
+  font-size: 14px;
+}
+.login__link--strong { font-size: 14px; }
+
+/* ---------- Alerts ---------- */
+.login__alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.login__alert svg { flex-shrink: 0; margin-top: 1px; }
+.login__alert--error { background: var(--lg-err-bg); color: var(--lg-err-fg); border-color: var(--lg-err-line); }
+.login__alert--info { background: var(--lg-info-bg); color: var(--lg-info-fg); border-color: var(--lg-info-line); }
+.login__alert--ok { background: var(--lg-ok-bg); color: var(--lg-ok-fg); border-color: var(--lg-ok-line); }
+
+.login__spin { animation: login-spin 0.9s linear infinite; }
+@keyframes login-spin { to { transform: rotate(360deg); } }
+
+/* ---------- Footer ---------- */
+.login__legal {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 14px;
+  width: 100%;
+  max-width: 460px;
+  margin-top: 22px;
+  color: var(--lg-muted);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+/* =========================================================
+   TABLET (640–1023): compact hero above a centred card
+========================================================= */
+@media (min-width: 640px) and (max-width: 1023px) {
+  .login__main {
+    justify-content: center;
+    padding: calc(40px + env(safe-area-inset-top, 0px)) 40px calc(32px + env(safe-area-inset-bottom, 0px));
+  }
+  .login__compact { max-width: 460px; margin-bottom: 28px; }
+  .login__compact-hero { display: block; margin-top: 22px; }
+  .login__compact-headline {
+    margin: 0;
+    color: var(--lg-ink);
+    font-size: 24px;
+    font-weight: 700;
+    line-height: 1.25;
+    letter-spacing: -0.02em;
+  }
+  .login__compact-chips {
+    list-style: none;
+    margin: 14px 0 0;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .login__compact-chips li {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 11px;
+    border-radius: 999px;
+    border: 1px solid var(--lg-card-line);
+    background: var(--lg-card);
+    color: var(--lg-ink-2);
+    font-size: 12.5px;
+    font-weight: 500;
+  }
+  .login__compact-chips svg { color: var(--lg-indigo); }
+  .login__card { padding: 40px 40px 32px; }
+}
+
+/* =========================================================
+   DESKTOP (>=1024): card centred in the right column
+========================================================= */
+@media (min-width: 1024px) {
+  .login__compact { display: none; }
+  .login__main {
+    justify-content: center;
+    padding: 48px clamp(32px, 5vw, 96px);
+  }
+  .login__card { max-width: 452px; padding: 44px 44px 34px; }
+  .login__title { font-size: 32px; }
+  .login__legal { position: absolute; bottom: 24px; left: 0; right: 0; max-width: none; margin: 0 auto; }
+  .login__legal-copy { display: none; } /* shown in the brand panel */
+}
+
+@media (min-width: 1600px) {
+  .login__card { max-width: 480px; padding: 52px 52px 40px; }
+  .login__title { font-size: 34px; }
+  .login__subtitle { font-size: 16px; }
+}
+
+/* Short desktop windows (e.g. 1366x768, 1024x768): fit without scrolling */
+@media (min-width: 1024px) and (max-height: 820px) {
+  .lgn-lifecycle { display: none; }
+  .lgn-brand__inner { gap: 28px; }
+  .lgn-features { margin-top: 26px; }
+  .login__card { padding-top: 34px; padding-bottom: 28px; }
+  .login__messages:empty { margin-top: 20px; }
+  .login__form { gap: 15px; }
+  .login__divider { margin: 18px 0 14px; }
+  .login__register { margin-top: 18px; padding-top: 16px; }
+}
+@media (min-width: 1024px) and (max-height: 640px) {
+  .login__main { justify-content: flex-start; padding-bottom: 64px; }
+}
+
+/* =========================================================
+   PHONE (<640): flat, full-width form near the top
+========================================================= */
+@media (max-width: 639px) {
+  .login__main {
+    align-items: stretch;
+    padding: calc(20px + env(safe-area-inset-top, 0px)) 20px calc(20px + env(safe-area-inset-bottom, 0px));
+    background-image: none;
+  }
+  .login__compact { max-width: none; margin-bottom: 26px; }
+  .login__card {
+    max-width: none;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+  .login__title { font-size: 26px; }
+  .login__subtitle { font-size: 15px; }
+  /* 16px inputs stop iOS from zooming on focus; 52px targets are easy to tap */
+  .login__control input { height: 52px; font-size: 16px; }
+  .login__submit,
+  .login__google { height: 52px; font-size: 16px; }
+  .login__legal { max-width: none; margin-top: 28px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .login__spin { animation: none; }
+  .login *,
+  .login *::before,
+  .login *::after { transition: none !important; }
+}
+
+/* ---------- Additions for the Hub ---------- */
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; }
+[hidden] { display: none !important; }
+a.login__google { text-decoration: none; }
+.login__text { margin: 18px 0 0; color: var(--lg-ink-2); font-size: 14.5px; line-height: 1.6; }
+.login__hint { margin: 0; color: var(--lg-muted); font-size: 12.5px; line-height: 1.45; }
+.login__back { margin: 22px 0 0; text-align: center; }
+.bbtech-logo--52 { width: 52px; height: 52px; }
+.bbtech-logo--44 { width: 44px; height: 44px; }

@@ -30,7 +30,7 @@ namespace BBTech.LaptopTool.UI.Tests
             var right = new StackPanel { Width = 250, Margin = new Thickness(12, 0, 0, 0) };
             right.Children.Add(Card("Confirm", Check("Live image visible"), Check("Image is sharp and correctly coloured"), Check("Camera indicator light works (if present)")));
 
-            var preview = new Border { Background = System.Windows.Media.Brushes.Black, CornerRadius = new CornerRadius(8), Child = _host, MinHeight = 140 };
+            var preview = new Border { Background = System.Windows.Media.Brushes.Black, CornerRadius = new CornerRadius(4), Child = _host, MinHeight = 140 };
             var dock = new DockPanel();
             var top = new StackPanel();
             top.Children.Add(bar);
@@ -55,13 +55,13 @@ namespace BBTech.LaptopTool.UI.Tests
             {
                 _status.Text = "Camera not available on this laptop (none detected). It may also be disabled in Device Manager/BIOS.";
                 _status.Foreground = Res("FailBrush");
-                host.SetSuggestion("Camera not available on this laptop.", SuggestionKind.Bad);
+                host.SetSuggestion("Windows reports no camera. If the laptop has none, record SKIP; if it should have one, check the privacy shutter, BIOS and driver first.", SuggestionKind.Info);
                 return;
             }
             // Prefer an integrated camera over IR cameras ("IR" in the name) when there are several.
             int idx = names.FindIndex(n => n.IndexOf("IR", StringComparison.Ordinal) < 0);
             _devices.SelectedIndex = idx >= 0 ? idx : 0;
-            _status.Text = "Starting camera...";
+            _status.Text = "Starting camera…";
             Dispatcher.BeginInvoke(new Action(StartPreview), System.Windows.Threading.DispatcherPriority.Loaded);
         }
 
@@ -104,7 +104,7 @@ namespace BBTech.LaptopTool.UI.Tests
     {
         private readonly UsbMonitor _monitor = new UsbMonitor();
         private readonly StackPanel _portList = new StackPanel();
-        private readonly TextBlock _portCountText = new TextBlock { FontSize = 18, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 12, 0) };
+        private readonly TextBlock _portCountText = new TextBlock { FontSize = 15, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 12, 0) };
         private readonly List<string> _ports = new List<string>(); // detected device per port ("" = waiting)
         private readonly TextBlock _events = new TextBlock { FontSize = 13, TextWrapping = TextWrapping.Wrap };
         private bool _usbStickPortCounted;
@@ -123,8 +123,8 @@ namespace BBTech.LaptopTool.UI.Tests
             }
 
             var counter = Row(B("−", (s, e) => SetPorts(_ports.Count - 1)), _portCountText, B("+", (s, e) => SetPorts(_ports.Count + 1)), B("Clear results", (s, e) => ClearPorts()));
-            var controllersText = T("Loading...", 13);
-            var devicesText = T("Loading...", 13);
+            var controllersText = T("Loading…", 13);
+            var devicesText = T("Loading…", 13);
             // WMI queries off the UI thread so the test opens instantly.
             System.Threading.Tasks.Task.Run(() => Tuple.Create(string.Join("\n", UsbMonitor.Controllers()), string.Join("\n", UsbMonitor.ConnectedDevices())))
                 .ContinueWith(t => Ui(() =>
@@ -156,7 +156,7 @@ namespace BBTech.LaptopTool.UI.Tests
             _monitor.DeviceArrived += name => Ui(() => OnArrived(name));
             _monitor.DeviceRemoved += () => Ui(() => _events.Text = DisplayFormat.Time(DateTime.Now) + "  Device removed. Plug it into the next port.\n" + _events.Text);
             _monitor.Start();
-            _events.Text = "Watching for USB devices...";
+            _events.Text = "Watching for USB devices…";
             UpdateSuggestion();
         }
 
@@ -192,12 +192,12 @@ namespace BBTech.LaptopTool.UI.Tests
             {
                 bool ok = _ports[i].Length > 0;
                 var row = new DockPanel { Margin = new Thickness(0, 4, 0, 4) };
-                var badge = new Border { CornerRadius = new CornerRadius(6), Padding = new Thickness(10, 4, 10, 4), Width = 120, Background = Res(ok ? "PassSoft" : "NeutralSoft"),
-                                         Child = T(ok ? "WORKING" : "WAITING", 13, true, ok ? "PassBrush" : "NeutralBrush") };
+                var badge = new Border { CornerRadius = new CornerRadius(4), Padding = new Thickness(10, 4, 10, 4), Width = 120, Background = Res(ok ? "PassSoft" : "NeutralSoft"),
+                                         Child = T(ok ? "✓ Working" : "○ Waiting", 13, true, ok ? "PassBrush" : "TextMuted") };
                 ((TextBlock)badge.Child).HorizontalAlignment = HorizontalAlignment.Center;
                 DockPanel.SetDock(badge, Dock.Right);
                 row.Children.Add(badge);
-                row.Children.Add(T("Port " + (i + 1) + ":  " + (ok ? _ports[i] : "plug a device in..."), 15));
+                row.Children.Add(T("Port " + (i + 1) + ":  " + (ok ? _ports[i] : "plug a device in…"), 14));
                 _portList.Children.Add(row);
             }
             UpdateSuggestion();

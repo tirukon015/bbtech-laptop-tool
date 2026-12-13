@@ -27,8 +27,8 @@ namespace BBTech.LaptopTool.UI.Views
         {
             HistoryBox.Visibility = Visibility.Visible;
             HistoryPanel.Children.Clear();
-            HistoryPanel.Children.Add(Line("QC HISTORY", 12, true, "TextMuted"));
-            var step = Line("Device identified ✓   ·   Searching local QC history...", 15, false, "TextPrimary");
+            HistoryPanel.Children.Add(Line("QC history", 15, true, "TextPrimary"));
+            var step = Line("Device identified. Searching the QC history on this laptop…", 13, false, "TextPrimary");
             HistoryPanel.Children.Add(step);
 
             var identity = IdentityFactory.From(r);
@@ -92,7 +92,7 @@ namespace BBTech.LaptopTool.UI.Views
 
         private void RenderHistory(DeviceRecord device, List<InspectionView> history, List<InspectionView> completed)
         {
-            Status(completed.Count > 0 ? "QC Inspection Found ✓" : "Unfinished QC inspection found", completed.Count > 0 ? "Pass" : "Warn");
+            Status(completed.Count > 0 ? "QC inspection found" : "Unfinished QC inspection found", completed.Count > 0 ? "Pass" : "Warn");
             HistoryPanel.Children.Add(Line(device.DisplayName + (string.IsNullOrEmpty(device.SerialNumber) ? "" : "  ·  Serial " + device.SerialNumber) +
                                            "  ·  " + history.Count + " inspection(s) on this laptop", 13, false, "TextMuted"));
 
@@ -103,17 +103,16 @@ namespace BBTech.LaptopTool.UI.Views
 
             if (history.Count > 1)
             {
-                HistoryPanel.Children.Add(Line("QC HISTORY (newest first) – click to view", 12, true, "TextMuted"));
+                HistoryPanel.Children.Add(Line("All inspections, newest first", 12, true, "TextMuted"));
                 foreach (var h in history)
                 {
                     var i = h.Inspection;
-                    var row = new Border
+                    var row = new Button
                     {
-                        Background = B("CardBackground"), BorderBrush = B("CardBorder"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8),
-                        Margin = new Thickness(0, 0, 0, 6), Padding = new Thickness(12, 8, 12, 8), Cursor = System.Windows.Input.Cursors.Hand,
+                        Style = (Style)FindResource("BaseButton"), Background = Brushes.Transparent, BorderThickness = new Thickness(0, 1, 0, 0),
+                        HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(8, 6, 8, 6),
                     };
-                    row.MouseEnter += (s, e) => row.BorderBrush = B("Brand");
-                    row.MouseLeave += (s, e) => row.BorderBrush = B("CardBorder");
+                    System.Windows.Automation.AutomationProperties.SetName(row, "Show inspection " + i.Number);
                     var g = new Grid();
                     g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(60) });
                     g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
@@ -126,9 +125,9 @@ namespace BBTech.LaptopTool.UI.Views
                     chip.HorizontalAlignment = HorizontalAlignment.Right;
                     Grid.SetColumn(chip, 3);
                     g.Children.Add(chip);
-                    row.Child = g;
+                    row.Content = g;
                     var view = h;
-                    row.MouseLeftButtonUp += (s, e) => { detail.Children.Clear(); ShowInspection(detail, device, view); };
+                    row.Click += (s, e) => { detail.Children.Clear(); ShowInspection(detail, device, view); };
                     HistoryPanel.Children.Add(row);
                 }
             }
@@ -139,7 +138,7 @@ namespace BBTech.LaptopTool.UI.Views
             var i = view.Inspection;
             var head = new WrapPanel();
             head.Children.Add(Field("Inspection", "#" + i.Number));
-            head.Children.Add(Field("Tested By", i.OperatorNameSnapshot));
+            head.Children.Add(Field("Tested by", i.OperatorNameSnapshot));
             head.Children.Add(Field("Role", i.OperatorRoleSnapshot));
             head.Children.Add(Field("Date", DisplayFormat.DateTime(i.CompletedAt ?? i.StartedAt)));
             head.Children.Add(Field("Overall", StatusLabel(i), Kind(i) + "Brush"));
@@ -150,10 +149,11 @@ namespace BBTech.LaptopTool.UI.Views
             var grid = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
             foreach (var res in BBTech.Core.Export.HistoryReport.Items(view))
             {
-                var cell = new Border { Width = 210, Margin = new Thickness(0, 0, 8, 6), Padding = new Thickness(10, 5, 10, 5), CornerRadius = new CornerRadius(6), Background = B("NeutralSoft"),
+                var cell = new Border { Width = 210, Margin = new Thickness(0, 0, 24, 0), Padding = new Thickness(0, 5, 0, 5), BorderBrush = B("CardBorder"), BorderThickness = new Thickness(0, 0, 0, 1),
                                         ToolTip = string.IsNullOrEmpty(res.Notes) ? null : res.Notes };
                 var dp = new DockPanel();
-                var st = Line(res.StateLabel, 12, true, res.State == Core.Testing.TestState.Pass ? "PassBrush" : res.State == Core.Testing.TestState.Fail ? "FailBrush" : "TextMuted");
+                var look = Core.Testing.ResultDisplay.For(res.StateLabel);
+                var st = Line(look.Mark + " " + look.Word, 12, true, look.Tone == "Neutral" || look.Tone == "Done" ? "TextMuted" : look.Tone + "Brush");
                 st.Margin = new Thickness(0);
                 DockPanel.SetDock(st, Dock.Right);
                 dp.Children.Add(st);
@@ -193,15 +193,15 @@ namespace BBTech.LaptopTool.UI.Views
         }
 
         private static string StatusLabel(InspectionRecord i) =>
-            i.Status == InspectionStatus.InProgress ? "IN PROGRESS" : i.Status == InspectionStatus.Abandoned ? "ABANDONED" : (i.OverallStatus ?? "INCOMPLETE");
+            i.Status == InspectionStatus.InProgress ? "In progress" : i.Status == InspectionStatus.Abandoned ? "Abandoned" : (i.OverallStatus ?? "Incomplete");
 
         private static string Kind(InspectionRecord i) =>
             i.Status != InspectionStatus.Completed ? "Neutral" : i.OverallStatus == "PASS" ? "Pass" : i.OverallStatus == "FAIL" ? "Fail" : "Warn";
 
         private void Status(string text, string kind)
         {
-            var b = new Border { Background = B(kind + "Soft"), CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 8, 12, 8), Margin = new Thickness(0, 4, 0, 4), HorizontalAlignment = HorizontalAlignment.Left };
-            b.Child = new TextBlock { Text = text, FontSize = 17, FontWeight = FontWeights.SemiBold, Foreground = B(kind + "Brush"), TextWrapping = TextWrapping.Wrap };
+            var b = new Border { Background = B(kind + "Soft"), CornerRadius = new CornerRadius(4), Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(0, 4, 0, 4), HorizontalAlignment = HorizontalAlignment.Left };
+            b.Child = new TextBlock { Text = text, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = B(kind + "Brush"), TextWrapping = TextWrapping.Wrap };
             HistoryPanel.Children.Add(b);
         }
 
@@ -211,15 +211,15 @@ namespace BBTech.LaptopTool.UI.Views
         private static UIElement Field(string label, string value, string brush = "TextPrimary")
         {
             var sp = new StackPanel { Margin = new Thickness(0, 0, 28, 4) };
-            sp.Children.Add(Line(label.ToUpperInvariant(), 11, true, "TextMuted"));
-            sp.Children.Add(Line(value, 17, true, brush));
+            sp.Children.Add(Line(label, 12, false, "TextMuted"));
+            sp.Children.Add(Line(value, 14, true, brush));
             return sp;
         }
 
         private static Border Chip(string text, string kind) => new Border
         {
-            CornerRadius = new CornerRadius(6), Padding = new Thickness(8, 2, 8, 2), Background = B(kind + "Soft"),
-            Child = new TextBlock { Text = text, FontSize = 12, FontWeight = FontWeights.Bold, Foreground = B(kind + "Brush") },
+            CornerRadius = new CornerRadius(4), Padding = new Thickness(8, 2, 8, 2), Background = B(kind + "Soft"),
+            Child = new TextBlock { Text = text, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = B(kind + "Brush") },
         };
 
         private static void Add(Grid g, int col, string text)

@@ -7,7 +7,7 @@ namespace BBTech.Api;
 
 /// <summary>
 /// The bbtech Inspection Hub's management pages (USB detail, analytics, sync and backup, ITMS, configuration,
-/// updates, employees, audit, settings, formatting and recovery). Server-rendered, no scripts, every value encoded.
+/// updates, employees, audit, settings, formatting and recovery). Server-rendered, every value encoded; hub.js only adds conveniences.
 /// Every form carries the session's anti-forgery token.
 /// </summary>
 public static partial class HubPages
@@ -15,52 +15,67 @@ public static partial class HubPages
     private static string E(object v) => WebUtility.HtmlEncode(v switch
     {
         null => "", bool b => b ? "yes" : "no",
-        DateTime d => d.ToUniversalTime().ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture),
-        _ => Convert.ToString(v, CultureInfo.InvariantCulture),
+        DateTime d => HubTime.Show(d, HubText.Zone),
+        _ => HubText.Times(Convert.ToString(v, CultureInfo.InvariantCulture)),
     });
     private static string U(string v) => Uri.EscapeDataString(v ?? "");
 
-    public static string Form(string action, string csrf, string inner, string button, string cls = "") =>
-        "<form method=\"post\" action=\"" + E(action) + "\" class=\"inline " + cls + "\"><input type=\"hidden\" name=\"csrf\" value=\"" + E(csrf) + "\">" + inner +
-        "<button type=\"submit\">" + E(button) + "</button></form>";
+    public static string Form(string action, string csrf, string inner, string button, string cls = "", string confirm = null) =>
+        "<form method=\"post\" action=\"" + E(action) + "\" class=\"" + (cls is "block" or "row" ? cls : ("inline " + cls).TrimEnd()) + "\"" + (confirm == null ? "" : " data-confirm=\"" + HubText.Raw(confirm) + "\"") + "><input type=\"hidden\" name=\"csrf\" value=\"" + E(csrf) + "\">" + inner +
+        "<button type=\"submit\" data-busy=\"Saving…\">" + E(button) + "</button></form>";
 
     /// <summary>A labelled input. Required fields are marked with a red asterisk; the browser and the server both validate.</summary>
     private static string Field(string name, string label, string value = "", string extra = "") =>
-        "<label>" + LabelText(label, extra) + " <input name=\"" + E(name) + "\" value=\"" + E(value) + "\" " + extra + "></label> ";
+        "<label>" + LabelText(label, extra) + " <input name=\"" + E(name) + "\" value=\"" + HubText.Raw(value) + "\" " + extra + "></label> ";
 
     private static string LabelText(string label, string extra) =>
         "<span class=\"lt\">" + E(label) + ((extra ?? "").Contains("required") ? " <span class=\"req\" aria-hidden=\"true\">*</span>" : "") + "</span>";
 
     /// <summary>An optional field, labelled as such.</summary>
     private static string Optional(string name, string label, string value = "", string extra = "") =>
-        "<label><span class=\"lt\">" + E(label) + " <span class=\"opt\">(optional)</span></span> <input name=\"" + E(name) + "\" value=\"" + E(value) + "\" " + extra + "></label> ";
+        "<label><span class=\"lt\">" + E(label) + " <span class=\"opt\">(optional)</span></span> <input name=\"" + E(name) + "\" value=\"" + HubText.Raw(value) + "\" " + extra + "></label> ";
 
     private const string RequiredNote = "<p class=\"formnote\"><span class=\"req\">*</span> required</p>";
 
     private static string Select(string name, string label, IEnumerable<string> options, string selected = "") =>
         "<label>" + E(label) + " <select name=\"" + E(name) + "\">" +
-        string.Concat(options.Select(o => "<option" + (o == selected ? " selected" : "") + ">" + E(o) + "</option>")) + "</select></label> ";
+        string.Concat(options.Select(o => "<option value=\"" + E(o) + "\"" + (o == selected ? " selected" : "") + ">" + E(OptionText(o)) + "</option>")) + "</select></label> ";
+
+    private static string OptionText(string o) => o is "active" or "inactive" ? (o == "active" ? "Active" : "Inactive") : HubText.Plain(o);
 
     public static string Notice(string message, bool good = true) =>
-        string.IsNullOrEmpty(message) ? "" : "<p class=\"" + (good ? "good" : "bad") + " notice\">" + E(message) + "</p>";
+        string.IsNullOrEmpty(message) ? "" : "<p class=\"" + (good ? "good" : "bad") + " notice\" role=\"" + (good ? "status" : "alert") + "\">" + HubIcons.Svg(good ? "ok" : "bad") + "<span>" + E(message) + "</span></p>";
 
     public static string Table(IEnumerable<Dictionary<string, object>> rows, params (string Key, string Label)[] cols) => Table(rows, null, cols);
+
+    // Counts are right-aligned so they can be compared down a column.
+    private static readonly HashSet<string> Numbers = new(StringComparer.Ordinal)
+    {
+        "recorded", "passed", "warning", "failed", "not_tested", "other", "inspections", "unique_laptops", "repeat_inspections", "hardware", "software_qc", "checklist", "incomplete",
+        "department_mismatches", "local_records", "pending_records", "storage_free_bytes", "storage_total_bytes", "free_percent", "receipts", "usbs", "attempts", "size_bytes", "employees", "sort_order", "generation", "revision", "open_changes", "snapshots",
+    };
+    // Stored codes shown as words, with the code itself in the tooltip.
+    private static readonly HashSet<string> Codes = new(StringComparer.Ordinal) { "action", "type", "state", "mode", "outcome", "itms_status", "itms_state", "work_category", "identity_method", "workflow", "scope", "kind", "stage" };
 
     public static string Table(IEnumerable<Dictionary<string, object>> rows, Func<string, Dictionary<string, object>, string> cell, params (string Key, string Label)[] cols)
     {
         var list = rows.ToList();
         if (list.Count == 0) return "<div class=\"empty\">Nothing recorded yet.</div>";
+        string Cls(string key) => key == "actions" ? " class=\"act\"" : Numbers.Contains(key) ? " class=\"num\"" : key.EndsWith("_at", StringComparison.Ordinal) || key is "model" or "serial_number" or "registration_id" or "usb_registration_id" or "at" ? " class=\"nw\"" : "";
         var sb = new StringBuilder("<div class=\"tablewrap\"><table><tr>");
-        foreach (var c in cols) sb.Append("<th>").Append(E(c.Label)).Append("</th>");
+        foreach (var c in cols) sb.Append("<th scope=\"col\"").Append(Cls(c.Key)).Append(">").Append(c.Label.Length == 0 ? "<span class=\"vh\">Actions</span>" : E(c.Label)).Append("</th>");
         sb.Append("</tr>");
         foreach (var r in list)
         {
             sb.Append("<tr>");
-            foreach (var c in cols) sb.Append("<td>").Append(cell?.Invoke(c.Key, r) ?? (c.Key == "status" ? Status(r.GetValueOrDefault(c.Key)) : E(r.GetValueOrDefault(c.Key)))).Append("</td>");
+            foreach (var c in cols) sb.Append("<td").Append(Cls(c.Key)).Append(">").Append(cell?.Invoke(c.Key, r) ?? Default(c.Key, r.GetValueOrDefault(c.Key))).Append("</td>");
             sb.Append("</tr>");
         }
         return sb.Append("</table></div>").ToString();
     }
+
+    private static string Default(string key, object v) =>
+        key is "status" or "outcome" or "state" or "itms_status" or "itms_state" ? Status(v) : Codes.Contains(key) ? HubText.PlainHtml(v) : E(v);
 
     /// <summary>A status value as a coloured badge (text stays readable in Light and Dark).</summary>
     public static string Status(object value)
@@ -68,10 +83,11 @@ public static partial class HubPages
         string v = Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture) ?? "";
         if (v.Length == 0) return "";
         string u = v.ToUpperInvariant();
-        string cls = u is "ACTIVE" or "OK" or "VERIFIED" or "ACCEPTED" or "DELIVERED" or "PASS" or "PASSED" ? "ok"
-                   : u is "LOST" or "RETIRED" or "REVOKED" or "REJECTED" or "FAILED" or "FAIL" or "WITHDRAWN" or "BLOCKED" or "INTEGRITY" ? "bad"
-                   : u is "SUSPENDED" or "PENDING" or "RETRY" or "HELD" or "WAITING" or "DISABLED" ? "warn" : "";
-        return "<span class=\"pill " + cls + "\">" + E(v) + "</span>";
+        string cls = u is "ACTIVE" or "OK" or "VERIFIED" or "ACCEPTED" or "DELIVERED" or "PASS" or "PASSED" or "SYSTEM_ACCEPTED" or "REVIEWER_APPROVED" or "COMPLETED" or "CLOSED" ? "ok"
+                   : u is "LOST" or "RETIRED" or "REVOKED" or "REJECTED" or "FAILED" or "FAIL" or "WITHDRAWN" or "BLOCKED" or "INTEGRITY" or "REVIEWER_REJECTED" ? "bad"
+                   : u is "SUSPENDED" or "PENDING" or "RETRY" or "HELD" or "WAITING" or "DISABLED" or "INCOMPLETE" or "WARNING" or "OPEN" ? "warn" : "";
+        string plain = HubText.Plain(v);
+        return "<span class=\"pill " + cls + "\"" + (plain == v ? "" : " title=\"" + HubText.Raw(v) + "\"") + ">" + (cls == "" ? "" : HubIcons.Svg(cls, 13)) + HubText.Raw(plain) + "</span>";
     }
 
     private static string Bytes(object v) => v is long b ? (b / 1048576.0).ToString("0", CultureInfo.InvariantCulture) + " MB" : "";
@@ -82,7 +98,7 @@ public static partial class HubPages
         "</p><form class=\"inline\" method=\"get\" action=\"" + path + "\"><input type=\"hidden\" name=\"period\" value=\"custom\">" +
         Field("from", "From", p.Name == "custom" ? p.From.ToString("yyyy-MM-dd") : "", "type=\"date\"") +
         Field("to", "To", p.Name == "custom" ? p.ToExclusive.AddDays(-1).ToString("yyyy-MM-dd") : "", "type=\"date\"") +
-        "<button>Show</button></form><p class=\"muted\">" + E(p.Label) + " · Asia/Kuala_Lumpur · weeks start Monday</p>";
+        "<button>Show</button></form><p class=\"muted\">" + E(p.Label) + " · " + E(HubText.Zone) + " · weeks start Monday</p>";
 
     // ---------------------------------------------------------------- USB devices
 
@@ -104,7 +120,7 @@ public static partial class HubPages
             sb.Append("<div class=\"code\"><p>One-time enrollment code (shown only now, valid until ").Append(E(codeExpires)).Append("):</p><p class=\"big\">").Append(E(code))
               .Append("</p><p class=\"muted\">Start BBTech Laptop Tools from the USB and enter this code on the activation screen. The code works once; making a new code cancels this one.</p></div>");
         sb.Append("<div class=\"tablewrap\"><table>");
-        void Row(string k, object v) => sb.Append("<tr><th>").Append(E(k)).Append("</th><td>").Append(E(v)).Append("</td></tr>");   // always encoded: values come from the database and from USB reports
+        void Row(string k, object v) => sb.Append("<tr><th scope=\"row\">").Append(E(k)).Append("</th><td>").Append(E(v)).Append("</td></tr>");   // always encoded: values come from the database and from USB reports
         Row("Status", status);
         Row("Credential generation", u["generation"]);
         Row("Home department", string.IsNullOrEmpty(u["department"] as string) ? "none (any department)" : u["department"]);
@@ -117,7 +133,7 @@ public static partial class HubPages
         Row("App version", u["app_version"]);
         Row("Configuration version (reported / current)", (u["config_version"] ?? "none") + " / " + config.Version);
         Row("Storage", u["storage_total_bytes"] == null ? "not reported" : Bytes(u["storage_free_bytes"]) + " free of " + Bytes(u["storage_total_bytes"]));
-        Row("Records on the USB / waiting for backup (reported)", (u["local_records"] ?? "?") + " / " + (u["pending_records"] ?? "?"));
+        Row("Records on the USB / waiting for backup (reported)", (u["local_records"] ?? "not reported") + " / " + (u["pending_records"] ?? "not reported"));
         Row("Inspections backed up / unique laptops", u["inspections"] + " / " + u["unique_laptops"]);
         Row("Open enrollment code", u["open_code_expires"] == null ? "none" : "valid until " + u["open_code_expires"]);
         sb.Append("</table></div><p><a href=\"/dashboard/list?period=year&figure=total_inspections&usb=").Append(U(id)).Append("\">This year's inspections from this USB</a></p>");
@@ -126,9 +142,9 @@ public static partial class HubPages
         if (status is "ACTIVE" or "SUSPENDED")
             sb.Append(Form("/dashboard/usbs/" + U(id) + "/enrollment", csrf, Field("minutes", "Valid for (minutes)", "15", "type=\"number\" min=\"1\" max=\"60\""), "Create enrollment code"));
         sb.Append(Form("/dashboard/usbs/" + U(id) + "/status", csrf,
-            Select("status", "Status", new[] { "ACTIVE", "SUSPENDED", "LOST", "RETIRED" }, status) + Field("reason", "Reason", "", "required maxlength=\"200\""), "Change status"));
+            Select("status", "Status", new[] { "ACTIVE", "SUSPENDED", "LOST", "RETIRED" }, status) + Field("reason", "Reason", "", "required maxlength=\"200\""), "Change status", "", "Change the status of " + id + "? A suspended, lost or retired USB can no longer sync."));
         sb.Append(Form("/dashboard/usbs/" + U(id) + "/revoke", csrf, Field("reason", "Reason", "", "required maxlength=\"200\""),
-            "Revoke credential", "danger"));
+            "Revoke credential", "danger", "Revoke the credential of " + id + "? The USB stops syncing at once and needs a new enrollment code."));
         sb.Append("</div><p class=\"muted\">Revoking issues a new credential generation: the key now on the USB stops working at once. " +
                   "To use the USB again, create an enrollment code. Records already backed up are kept.</p>");
 
@@ -193,7 +209,7 @@ public static partial class HubPages
             (relayProblem == null ? "" : " · <span class=\"bad\">" + E(relayProblem) + "</span>") + "</p>" +
             "<p class=\"muted\">Saved on USB → backed up here → submitted to ITMS → accepted by the ITMS system → accepted by an ITMS reviewer. A state is shown only when ITMS confirmed it.</p>" +
             "<p class=\"periods\"><a class=\"" + (state == null ? "on" : "") + "\" href=\"/dashboard/itms\">All</a>" +
-            string.Concat(counts.Select(c => "<a class=\"" + ((string)c["state"] == state ? "on" : "") + "\" href=\"/dashboard/itms?state=" + U((string)c["state"]) + "\">" + E(c["state"]) + " " + E(c["n"]) + "</a>")) + "</p>" +
+            string.Concat(counts.Select(c => "<a class=\"" + ((string)c["state"] == state ? "on" : "") + "\" href=\"/dashboard/itms?state=" + U((string)c["state"]) + "\">" + E(HubText.Plain((string)c["state"])) + " " + E(c["n"]) + "</a>")) + "</p>" +
             Table((List<Dictionary<string, object>>)data["rows"], (k, r) => k == "inspection_id" ? "<a href=\"/dashboard/inspections/" + E(r[k]) + "\">" + E(r[k]) + "</a>" : null,
                 ("inspection_id", "Inspection"), ("revision", "Rev."), ("state", "State"), ("usb_registration_id", "USB"), ("serial_number", "Serial"), ("model", "Model"),
                 ("attempts", "Attempts"), ("last_attempt_at", "Last attempt"), ("request_no", "ITMS request"), ("last_error", "Last error"));
@@ -207,16 +223,16 @@ public static partial class HubPages
         sb.Append("<p class=\"muted\">Each publish is a new version and is never edited. A USB uses: settings for everyone, then its department, then the USB itself. " +
                   "USBs pick up a new version at their next connection and keep working offline with the last one. Saved inspections are not changed.</p>");
         sb.Append("<h3>Publish settings</h3>");
-        var inner = new StringBuilder(Select("scope", "Applies to", RemoteConfigStore.Scopes) + Field("target", "Department or USB id (not for ALL)") + "<div class=\"tablewrap\"><table>");
+        var inner = new StringBuilder(Select("scope", "Applies to", RemoteConfigStore.Scopes) + Field("target", "Department or USB ID (leave empty for everyone)") + "<div class=\"tablewrap\"><table>");
         foreach (string key in RemoteSettings.Keys)
-            inner.Append("<tr><th>").Append(E(key)).Append("</th><td><input name=\"s:").Append(E(key)).Append("\" placeholder=\"").Append(E(RemoteSettings.Range(key)))
+            inner.Append("<tr><th scope=\"row\"><label for=\"s-").Append(E(key)).Append("\">").Append(E(SettingName(key))).Append("</label><br><code class=\"muted\">").Append(E(key)).Append("</code></th><td><input id=\"s-").Append(E(key)).Append("\" name=\"s:").Append(E(key)).Append("\" placeholder=\"").Append(E(RemoteSettings.Range(key)))
                  .Append("\"></td><td class=\"muted\">").Append(E(RemoteSettings.Help(key))).Append(" Default: ").Append(E(RemoteSettings.Defaults()[key])).Append("</td></tr>");
         inner.Append("</table></div>").Append(Field("note", "Note", "", "maxlength=\"200\""));
         sb.Append(Form("/dashboard/config", csrf, inner.ToString(), "Publish new version", "block"));
         sb.Append("<p class=\"muted\">Leave a setting empty to keep what applies from the wider scope.</p>");
         sb.Append("<h3>Versions</h3>").Append(Table(versions, (k, r) => k switch
         {
-            "active" => (bool)r[k] ? Form("/dashboard/config/" + E(r["version"]) + "/deactivate", csrf, "", "Deactivate") : "<span class=\"muted\">inactive</span>",
+            "active" => (bool)r[k] ? Form("/dashboard/config/" + E(r["version"]) + "/deactivate", csrf, "", "Deactivate", "danger", "Deactivate configuration version " + r["version"] + "? USBs go back to the previous settings at their next sync.") : "<span class=\"muted\">inactive</span>",
             "settings_json" => "<code>" + E(r[k]) + "</code>",
             _ => null,
         }, ("version", "Version"), ("scope", "Scope"), ("target", "Target"), ("settings_json", "Settings"), ("note", "Note"), ("published_by", "By"), ("published_at", "When"), ("active", "")));
@@ -224,7 +240,7 @@ public static partial class HubPages
         sb.Append("<h3>Test definitions (tests per department, Hardware and Software/QC)</h3>");
         sb.Append("<p>Current version <b>").Append(E(defs.Version)).Append("</b> · sha256 <code>").Append(E(defs.Sha256)).Append("</code></p>");
         sb.Append("<p class=\"muted\">Edit and publish to create the next version. Every inspection records the version it used, so history is unchanged.</p>");
-        sb.Append(Form("/dashboard/config/test-definitions", csrf, "<textarea name=\"json\" rows=\"18\" spellcheck=\"false\">" + E(PrettyJson(defs.ToJson())) + "</textarea><br>", "Publish test definitions", "block"));
+        sb.Append(Form("/dashboard/config/test-definitions", csrf, "<textarea name=\"json\" aria-label=\"Test definitions (JSON)\" rows=\"18\" spellcheck=\"false\">" + HubText.Raw(PrettyJson(defs.ToJson())) + "</textarea><br>", "Publish test definitions", "block"));
         return sb.ToString();
     }
 
@@ -243,7 +259,7 @@ public static partial class HubPages
         "<p>Publish a release on the server: <code>BBTech.Api publish-release &lt;path-to-exe&gt; &lt;x.y.z&gt; [channel] [\"notes\"]</code></p>" +
         Table(releases, (k, r) => k == "status"
             ? E(r[k]) + " " + ((string)r[k] == "ACTIVE"
-                ? Form("/dashboard/updates/" + U((string)r["version"]) + "/status", csrf, "<input type=\"hidden\" name=\"status\" value=\"WITHDRAWN\">" + Field("reason", "Reason", "", "required"), "Withdraw")
+                ? Form("/dashboard/updates/" + U((string)r["version"]) + "/status", csrf, "<input type=\"hidden\" name=\"status\" value=\"WITHDRAWN\">" + Field("reason", "Reason", "", "required"), "Withdraw", "danger", "Withdraw version " + r["version"] + "? USBs stop offering it.")
                 : Form("/dashboard/updates/" + U((string)r["version"]) + "/status", csrf, "<input type=\"hidden\" name=\"status\" value=\"ACTIVE\">", "Make active again"))
             : k == "size_bytes" ? E(Bytes(r[k])) : k == "sha256" ? "<code>" + E(r[k]) + "</code>" : null,
             ("version", "Version"), ("channel", "Channel"), ("size_bytes", "Size"), ("sha256", "SHA-256"), ("notes", "Notes"), ("published_at", "Published"), ("status_reason", "Reason"), ("status", "Status"));
@@ -262,7 +278,7 @@ public static partial class HubPages
             "active" => (bool)r[k] ? Status("ACTIVE") : Status("DISABLED"),
             "actions" => "<a href=\"/dashboard/employees?edit=" + U((string)r["user_id"]) + "\">Edit</a> · <a href=\"/dashboard/employees/" + U((string)r["user_id"]) + "/history\">History</a> " +
                          Form("/dashboard/employees/" + U((string)r["user_id"]) + "/active", csrf,
-                              "<input type=\"hidden\" name=\"active\" value=\"" + ((bool)r["active"] ? "false" : "true") + "\">", (bool)r["active"] ? "Disable" : "Enable"),
+                              "<input type=\"hidden\" name=\"active\" value=\"" + ((bool)r["active"] ? "false" : "true") + "\">", (bool)r["active"] ? "Disable" : "Enable", "", (bool)r["active"] ? "Disable " + r["name"] + "? They are no longer offered for new inspections. Past inspections stay." : null),
             _ => null,
         }, ("employee_number", "Employee ID"), ("name", "Name"), ("departments", "Departments"), ("role_code", "Role"), ("active", "Status"), ("actions", "")));
         bool edit = editing != null;
@@ -300,7 +316,7 @@ public static partial class HubPages
           .Append("Departmental Work on the desktop lists the active departments; any employee may work for any department. A department's code never changes because records refer to it.</p>");
         sb.Append(Table(rows, (k, r) => k switch
         {
-            "active" => (bool)r[k] ? "<span class=\"good\">active</span>" : "<span class=\"muted\">inactive</span>",
+            "active" => (bool)r[k] ? Status("ACTIVE") : Status("INACTIVE"),
             "actions" => "<a href=\"/dashboard/departments?edit=" + U((string)r["code"]) + "\">Edit</a> · <a href=\"/dashboard/departments/" + U((string)r["code"]) + "/checklist\">Checklist</a>",
             _ => null,
         }, ("code", "Code"), ("name", "Name"), ("workflow", "Workflow"), ("sort_order", "Order"), ("employees", "Active employees"), ("active", "Status"), ("updated_by", "Changed by"), ("actions", "")));
@@ -324,13 +340,12 @@ public static partial class HubPages
             "registration_id" => "<a href=\"/dashboard/usbs/" + U((string)r[k]) + "\">" + E(r[k]) + "</a>",
             "status" => (string)r[k] switch
             {
-                "ACTIVE" => "<span class=\"good\">active</span>", "PENDING" => "<span class=\"warn\">waiting for approval</span>",
-                _ => "<span class=\"bad\">revoked</span>",
+                var s => Status(s),
             } + (string.IsNullOrEmpty(r["status_reason"] as string) ? "" : "<br><span class=\"muted\">" + E(r["status_reason"]) + "</span>"),
             "actions" => (string)r["status"] != "ACTIVE"
                 ? Form("/dashboard/activations/" + U((string)r["installation_id"]) + "/status", csrf, "<input type=\"hidden\" name=\"status\" value=\"ACTIVE\">", "Approve")
                 : Form("/dashboard/activations/" + U((string)r["installation_id"]) + "/status", csrf,
-                       "<input type=\"hidden\" name=\"status\" value=\"REVOKED\">" + Field("reason", "Reason", "", "required maxlength=\"200\""), "Revoke"),
+                       "<input type=\"hidden\" name=\"status\" value=\"REVOKED\">" + Field("reason", "Reason", "", "required maxlength=\"200\""), "Revoke", "danger", "Revoke " + r["computer_name"] + "? The app stops working on that computer at its next connection."),
             _ => null,
         }, showUsb
             ? new[] { ("reference", "Computer"), ("registration_id", "USB"), ("computer_name", "Computer name"), ("computer_model", "Model"), ("status", "Status"), ("activated_by", "Activated by"), ("last_seen_at", "Last seen"), ("app_version", "App"), ("actions", "") }
@@ -354,7 +369,7 @@ public static partial class HubPages
             sb.Append("<h3 class=\"bad\">Held: different stick</h3><p class=\"bad notice\">This USB's credential was used from a stick that does not match the one it was enrolled on (")
               .Append(E(identityHold)).Append("). Every sync from it is refused. If the change is expected (for example the stick was replaced and its files restored), accept it; otherwise ")
               .Append("leave it held, or mark the USB lost and enroll the real stick again.</p>")
-              .Append(Form("/dashboard/usbs/" + U(id) + "/accept-identity", csrf, "", "Accept the stick now in use"));
+              .Append(Form("/dashboard/usbs/" + U(id) + "/accept-identity", csrf, "", "Accept the stick now in use", "", "Accept the stick now in use for " + id + "? Only do this if you know why the stick changed."));
         sb.Append("<h3>Computers activated for this USB</h3>");
         sb.Append(InstallationRows(installations, csrf, false));
         sb.Append("<h3>USB hardware evidence</h3>");
@@ -372,25 +387,48 @@ public static partial class HubPages
 
     // ---------------------------------------------------------------- Audit
 
-    public static string Audit(List<Dictionary<string, object>> rows, string action, string actor) =>
-        "<h2>Audit log</h2><form class=\"inline\" method=\"get\" action=\"/dashboard/audit\">" + Field("action", "Action contains", action ?? "") + Field("actor", "Who", actor ?? "") + "<button>Filter</button></form>" +
-        Table(rows, ("occurred_at", "When"), ("actor_name", "Who"), ("action", "Action"), ("target", "Target"), ("details", "Details"), ("source", "Source"));
+    public static string Audit(List<Dictionary<string, object>> rows, string action, string actor, int page)
+    {
+        string query = "action=" + U(action) + "&actor=" + U(actor);
+        return "<h2>Audit log</h2><form class=\"inline\" method=\"get\" action=\"/dashboard/audit\">" + Field("action", "Action contains", action ?? "", "type=\"search\" placeholder=\"e.g. SETTING\"") + Field("actor", "Who", actor ?? "", "type=\"search\"") + "<button>Show</button></form>" +
+            (rows.Count == 0 ? "<div class=\"empty\">No entry matches. <a href=\"/dashboard/audit\">Show everything</a></div>" :
+            "<p><a class=\"btn\" href=\"" + E("/dashboard/audit.csv?" + query) + "\">" + HubIcons.Svg("updates", 14) + "Save all matches as CSV</a></p><div class=\"served\">" +
+            Table(rows, ("occurred_at", "When"), ("actor_name", "Who"), ("action", "Action"), ("target", "Target"), ("details", "Details"), ("source", "Source")) + "</div>") +
+            HardwarePages.Pager("/dashboard/audit?" + query, page, 100, rows.Count, rows.Count == 0 ? 0 : Convert.ToInt64(rows[0]["total"], CultureInfo.InvariantCulture));
+    }
 
     // ---------------------------------------------------------------- Settings
 
     public static string Settings(string csrf, string message, bool good, Dictionary<string, string> settings, string relayEnvironment, string relayProblem, string publicUrl) =>
         "<h2>Settings</h2>" + Notice(message, good) +
-        "<div class=\"tablewrap\"><table><tr><th>Product</th><td>" + E(InspectionHub.Name) + "</td></tr><tr><th>Public address</th><td>" + E(string.IsNullOrEmpty(publicUrl) ? "not set" : publicUrl) + "</td></tr>" +
-        "<tr><th>Reporting time zone</th><td>" + E(settings.GetValueOrDefault(PlatformSettings.Timezone, "Asia/Kuala_Lumpur")) + " (weeks start Monday)</td></tr>" +
-        "<tr><th>ITMS relay target</th><td>" + E(string.IsNullOrEmpty(relayEnvironment) ? "not configured" : relayEnvironment) + (relayProblem == null ? "" : " · <span class=\"bad\">" + E(relayProblem) + "</span>") + "</td></tr></table></div>" +
+        "<div class=\"tablewrap\"><table><tr><th scope=\"row\">Product</th><td>" + E(InspectionHub.Name) + "</td></tr><tr><th scope=\"row\">Public address</th><td>" + E(string.IsNullOrEmpty(publicUrl) ? "not set" : publicUrl) + "</td></tr>" +
+        "<tr><th scope=\"row\">Reporting time zone</th><td>" + E(settings.GetValueOrDefault(PlatformSettings.Timezone, "Asia/Kuala_Lumpur")) + " (weeks start Monday)</td></tr>" +
+        "<tr><th scope=\"row\">ITMS relay target</th><td>" + E(string.IsNullOrEmpty(relayEnvironment) ? "not configured" : relayEnvironment) + (relayProblem == null ? "" : " · <span class=\"bad\">" + E(relayProblem) + "</span>") + "</td></tr></table></div>" +
         "<p class=\"muted\">The ITMS address and key are set in the server's environment file, never here and never on a USB.</p>" +
-        "<h3>Switches</h3>" + string.Concat(PlatformSettings.Editable.Select(k =>
-            Form("/dashboard/settings", csrf, "<input type=\"hidden\" name=\"key\" value=\"" + E(k) + "\"><code>" + E(k) + "</code> " + Field("value", "", settings.GetValueOrDefault(k, "")), "Save", "row") +
-            (SettingHelp.TryGetValue(k, out var help) ? "<p class=\"muted\">" + E(help) + "</p>" : "")));
+        "<h3>Policies</h3>" + string.Concat(PlatformSettings.Editable.Select(k =>
+            "<div class=\"setting\"><div><b>" + E(SettingName(k)) + "</b> <code class=\"muted\">" + E(k) + "</code>" + (SettingHelp.TryGetValue(k, out var help) ? "<p class=\"muted\">" + E(help) + "</p>" : "") + "</div>" +
+            Form("/dashboard/settings", csrf, "<input type=\"hidden\" name=\"key\" value=\"" + E(k) + "\">" + SettingInput(k, settings.GetValueOrDefault(k, "")), "Save", "row") + "</div>"));
+
+    private static string SettingInput(string key, string value) => value is "true" or "false"
+        ? "<select name=\"value\" aria-label=\"" + E(SettingName(key)) + "\"><option value=\"true\"" + (value == "true" ? " selected" : "") + ">On</option><option value=\"false\"" + (value == "false" ? " selected" : "") + ">Off</option></select>"
+        : "<input name=\"value\" value=\"" + HubText.Raw(value) + "\" aria-label=\"" + E(SettingName(key)) + "\">";
+
+    /// <summary>"update_check_hours" becomes "Update check hours".</summary>
+    private static string SettingName(string key) => SettingNames.TryGetValue(key ?? "", out var n) ? n : HubText.Plain((key ?? "").Replace('.', '_').Replace('-', '_').ToUpperInvariant());
+
+    private static readonly Dictionary<string, string> SettingNames = new(StringComparer.Ordinal)
+    {
+        ["inspection.advanced_tests_visible"] = "Show Advanced Testing", ["inspection.allow_incomplete_save"] = "Allow saving an incomplete inspection", ["retention.keep_days"] = "Days to keep backed-up records on the USB",
+        ["retention.require_itms_accepted"] = "Wait for ITMS before cleaning up", ["storage.min_free_mb"] = "Warn below this free space (MB)", ["storage.ssd_critical_below_percent"] = "Drive health: critical below (%)",
+        ["storage.ssd_warning_below_percent"] = "Drive health: warning below (%)", ["sync.interval_minutes"] = "Minutes between syncs",
+        ["itms.relay.enabled"] = "Send records to ITMS", ["itms.relay.auto"] = "Send automatically", ["itms.relay.auto_modes"] = "Inspection types sent automatically", ["retention.local.days"] = "Days to keep backed-up records on the USB",
+        ["retention.local.require_itms"] = "Wait for ITMS before cleaning up", [Installations.RequireApproval] = "Approve each computer first", [Installations.OfflineDays] = "Days the app works offline",
+        [Installations.MinimumVersion] = "Oldest app version allowed", [Installations.MaxComputers] = "Most computers per USB",
+    };
 
     private static readonly Dictionary<string, string> SettingHelp = new(StringComparer.Ordinal)
     {
-        [Installations.RequireApproval] = "false (default): a registered USB works on any compatible computer and every computer is recorded under Activations. true: binds USBs to computers an administrator approved; a new computer waits for approval, also offline.",
+        [Installations.RequireApproval] = "Off (default): a registered USB works on any compatible computer and every computer is recorded under Activations. On: binds USBs to computers an administrator approved; a new computer waits for approval, also offline.",
         [Installations.OfflineDays] = "How many days the app keeps working without reaching the Hub after its last confirmed check (0 = must be online).",
         [Installations.MinimumVersion] = "Apps older than this version must update before they are used (empty = no minimum).",
         [Installations.MaxComputers] = "Most computers one USB may be used on (0 = no limit). Extra computers wait for approval.",
@@ -412,7 +450,7 @@ public static partial class HubPages
             "pending_records" => r[k] is int n && n > 0 ? "<span class=\"warn\">" + n + "</span>" : E(r[k]),
             _ => null,
         }, ("registration_id", "USB"), ("at", "Reported"), ("storage_free_bytes", "Free"), ("storage_total_bytes", "Size"), ("free_percent", "Free %"), ("local_records", "Records on USB"), ("pending_records", "Not backed up")) +
-        "<h2>Formatting and recovery history</h2>" +
+        "<h3>Formatting and recovery history</h3>" +
         "<p class=\"muted\">Reported by the desktop app (format preparation, recovery, records restored from backup, cleanup, installs and updates) and recorded by the Hub (credential reissue, enrollment, status changes).</p>" +
         Table(events, (k, r) => k == "registration_id" ? "<a href=\"/dashboard/usbs/" + U((string)r[k]) + "\">" + E(r[k]) + "</a>" : null,
             ("occurred_at", "When"), ("registration_id", "USB"), ("generation", "Gen."), ("type", "Event"), ("actor", "By"), ("detail", "Detail"));

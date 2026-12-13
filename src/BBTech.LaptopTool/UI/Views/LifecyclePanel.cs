@@ -28,7 +28,7 @@ namespace BBTech.LaptopTool.UI.Views
         {
             _mgr = mgr; _department = department; _changed = changed;
             Style = (Style)Application.Current.FindResource("Card");
-            Padding = new Thickness(18, 14, 18, 14);
+            Padding = new Thickness(16, 12, 16, 12);
             Child = _root;
         }
 
@@ -60,23 +60,20 @@ namespace BBTech.LaptopTool.UI.Views
             string tone = s.Status == LifecycleStatus.HardwareRework || s.Status == LifecycleStatus.SoftwareRework || s.Status == LifecycleStatus.QcRework || s.Status == LifecycleStatus.DeliveryHold ? "Fail"
                         : s.ReadyForItms ? "Pass" : "Neutral";
             var status = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            status.Children.Add(new Border
-            {
-                Background = Res(tone + "Soft"), CornerRadius = new CornerRadius(6), Padding = new Thickness(12, 5, 12, 5),
-                Child = new TextBlock { Text = s.Label.ToUpperInvariant(), FontSize = 15, FontWeight = FontWeights.Bold, Foreground = Res(tone + "Brush") },
-            });
+            string mark = tone == "Pass" ? "\u2713 " : tone == "Fail" ? "\u2715 " : "";
+            status.Children.Add(new TextBlock { Text = mark + s.Label, FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Res(tone == "Neutral" ? "TextPrimary" : tone + "Brush") });
             if (_mgr.RestoredRecords > 0)
                 status.Children.Add(new TextBlock { Text = "History restored", Foreground = Res("TextMuted"), FontSize = 12, Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
                     ToolTip = _mgr.RestoredRecords + " earlier record(s) for this laptop were restored from the USB or the server." });
             top.Children.Add(status);
 
             var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            var historyBtn = new Button { Style = (Style)Application.Current.FindResource("BaseButton"), Padding = new Thickness(12, 6, 12, 6), MinHeight = 34, Margin = new Thickness(0, 0, 8, 0), ToolTip = "Everything that happened to this laptop" };
+            var historyBtn = new Button { Style = (Style)Application.Current.FindResource("LinkButton"), ToolTip = "Everything that happened to this laptop" };
             historyBtn.Content = IconText("", "History");
             historyBtn.Click += (o, e) => new TimelineWindow(_mgr) { Owner = Window.GetWindow(this) }.ShowDialog();
             actions.Children.Add(historyBtn);
-            var evidenceBtn = new Button { Style = (Style)Application.Current.FindResource("BaseButton"), Padding = new Thickness(12, 6, 12, 6), MinHeight = 34, Margin = new Thickness(0, 0, 8, 0), ToolTip = "Real hardware data and measured health of this laptop" };
-            evidenceBtn.Content = IconText("\uE9D9", "Details");
+            var evidenceBtn = new Button { Style = (Style)Application.Current.FindResource("LinkButton"), Margin = new Thickness(0, 0, 8, 0), ToolTip = "Real hardware data and measured health of this laptop" };
+            evidenceBtn.Content = IconText("\uE9D9", "Technical record");
             evidenceBtn.Click += (o, e) => new EvidenceWindow(_mgr) { Owner = Window.GetWindow(this) }.ShowDialog();
             actions.Children.Add(evidenceBtn);
 
@@ -90,7 +87,7 @@ namespace BBTech.LaptopTool.UI.Views
                 string why = alreadyDone ? "Already handed over." : LaptopLifecycle.CheckEvent(s, _department, handoverId, "PASS", MasterDataService.Requirements);
                 var handBtn = new Button
                 {
-                    Style = (Style)Application.Current.FindResource(alreadyDone ? "BaseButton" : "PassButton"), Padding = new Thickness(14, 6, 14, 6), MinHeight = 34,
+                    Style = (Style)Application.Current.FindResource(alreadyDone ? "BaseButton" : "PassButton"),
                     IsEnabled = why == null, ToolTip = why ?? "All required work is done.",
                     Content = IconText(alreadyDone ? "" : "", alreadyDone ? (hw ? "Sent to Software" : "Sent to QC") : (hw ? "Send to Software" : "Send to QC")),
                 };
@@ -153,23 +150,20 @@ namespace BBTech.LaptopTool.UI.Views
             return sp;
         }
 
-        private static Border Step(string glyph, string name, string tone, DepartmentStatus dept, BBTech.Core.Storage.TestResultRecord evt)
+        /// <summary>One stage: icon, name with mark, who and when. Plain text, because the strip itself is already a panel.</summary>
+        private static FrameworkElement Step(string glyph, string name, string tone, DepartmentStatus dept, BBTech.Core.Storage.TestResultRecord evt)
         {
-            var sp = new StackPanel { Orientation = Orientation.Horizontal };
-            sp.Children.Add(new Border
-            {
-                Width = 38, Height = 38, CornerRadius = new CornerRadius(8), Background = Res("CardBackground"), BorderBrush = Res(tone + "Brush"), BorderThickness = new Thickness(1.5), Margin = new Thickness(0, 0, 10, 0),
-                Child = new TextBlock { Text = glyph, FontFamily = Icons, FontSize = 17, Foreground = Res(tone + "Brush"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
-            });
+            var sp = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 8, 0) };
+            sp.Children.Add(new TextBlock { Text = glyph, FontFamily = Icons, FontSize = 18, Foreground = Res(tone == "Neutral" ? "TextMuted" : tone + "Brush"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) });
             var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            string mark = tone == "Pass" ? "  ✓" : tone == "Fail" ? "  ✕" : "";
-            text.Children.Add(new TextBlock { Text = name + mark, FontWeight = FontWeights.Bold, FontSize = 14, Foreground = Res(tone == "Neutral" ? "TextMuted" : "TextPrimary") });
-            string who = evt != null ? evt.OperatorName + " · " + When(evt.CompletedAt ?? evt.StartedAt)
-                       : dept != null && dept.Started ? string.Join(", ", dept.Operators) + " · " + dept.Passed.Count + "/" + dept.Required.Count
-                       : "—";
-            text.Children.Add(new TextBlock { Text = who, FontSize = 11, Foreground = Res("TextMuted"), TextTrimming = TextTrimming.CharacterEllipsis });
+            string mark = tone == "Pass" ? "  \u2713" : tone == "Fail" ? "  \u2715" : tone == "Warn" ? "  (now)" : "";
+            text.Children.Add(new TextBlock { Text = name + mark, FontWeight = FontWeights.SemiBold, FontSize = 13, Foreground = Res(tone == "Neutral" ? "TextMuted" : "TextPrimary") });
+            string who = evt != null ? evt.OperatorName + ", " + When(evt.CompletedAt ?? evt.StartedAt)
+                       : dept != null && dept.Started ? string.Join(", ", dept.Operators) + ", " + dept.Passed.Count + " of " + dept.Required.Count
+                       : "Not started";
+            text.Children.Add(new TextBlock { Text = who, FontSize = 12, Foreground = Res("TextMuted"), TextTrimming = TextTrimming.CharacterEllipsis });
             sp.Children.Add(text);
-            return new Border { Background = Res(tone + "Soft"), CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 8, 10, 8), Margin = new Thickness(0, 0, 8, 0), Child = sp };
+            return sp;
         }
 
         internal static Border Banner(string tone, string glyph, string title, string sub)
@@ -178,9 +172,9 @@ namespace BBTech.LaptopTool.UI.Views
             sp.Children.Add(new TextBlock { Text = glyph, FontFamily = Icons, FontSize = 18, Foreground = Res(tone + "Brush"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) });
             var t = new StackPanel();
             t.Children.Add(new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, FontSize = 13, TextWrapping = TextWrapping.Wrap, Foreground = Res("TextPrimary") });
-            if (!string.IsNullOrEmpty(sub)) t.Children.Add(new TextBlock { Text = sub, FontSize = 11, Foreground = Res("TextMuted") });
+            if (!string.IsNullOrEmpty(sub)) t.Children.Add(new TextBlock { Text = sub, FontSize = 12, Foreground = Res("TextMuted") });
             sp.Children.Add(t);
-            return new Border { Background = Res(tone + "Soft"), BorderBrush = Res(tone + "Brush"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 9, 12, 9), Margin = new Thickness(0, 10, 0, 0), Child = sp };
+            return new Border { Background = Res(tone + "Soft"), BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(4), Padding = new Thickness(12, 8, 12, 8), Margin = new Thickness(0, 12, 0, 0), Child = sp };
         }
 
         /// <summary>Equal-width cells that wrap to two rows on narrow / highly scaled screens.</summary>
@@ -196,6 +190,8 @@ namespace BBTech.LaptopTool.UI.Views
     {
         private static Brush Res(string k) => (Brush)Application.Current.FindResource(k);
 
+        private static string Sentence(string result) => string.IsNullOrEmpty(result) ? "" : char.ToUpperInvariant(result[0]) + result.Substring(1).ToLowerInvariant();
+
         public TimelineWindow(InspectionManager mgr)
         {
             Title = "Laptop history - BBTech Laptop Tool";
@@ -204,23 +200,24 @@ namespace BBTech.LaptopTool.UI.Views
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             ShowInTaskbar = false;
             MinWidth = 520; MinHeight = 380;
+            PreviewKeyDown += (s, e) => { if (e.Key == System.Windows.Input.Key.Escape) Close(); };
             MainWindow.FitToScreen(this, 880, 680);
 
             var state = mgr.Lifecycle();
             var entries = mgr.Timeline();
             var root = new StackPanel { Margin = new Thickness(20) };
             var d = mgr.Device;
-            root.Children.Add(new TextBlock { Text = (d?.DisplayName ?? "Laptop") + "   ·   " + state.Label, FontSize = 18, FontWeight = FontWeights.Bold, Foreground = Res("TextPrimary") });
+            root.Children.Add(new TextBlock { Text = (d?.DisplayName ?? "Laptop") + "   ·   " + state.Label, FontSize = 20, FontWeight = FontWeights.SemiBold, Foreground = Res("TextPrimary") });
             root.Children.Add(new TextBlock
             {
-                Text = "Serial " + (string.IsNullOrEmpty(d?.SerialNumber) ? "UNKNOWN" : d.SerialNumber) + "   ·   " + entries.Count + " events   ·   returned by QC " + state.ReturnCount + " time(s)",
+                Text = "Serial " + (string.IsNullOrEmpty(d?.SerialNumber) ? "not available" : d.SerialNumber) + "   ·   " + entries.Count + " events   ·   returned by QC " + state.ReturnCount + " time(s)",
                 Foreground = Res("TextMuted"), FontSize = 12, Margin = new Thickness(0, 2, 0, 14),
             });
 
             string lastDay = null;
             foreach (var e in entries)
             {
-                string day = e.At?.ToString("dd MMM yyyy") ?? "";
+                string day = e.At.HasValue ? DisplayFormat.Date(e.At.Value) : "";
                 if (day != lastDay) { root.Children.Add(new TextBlock { Text = day, FontWeight = FontWeights.SemiBold, FontSize = 12, Foreground = Res("TextMuted"), Margin = new Thickness(0, 8, 0, 4) }); lastDay = day; }
 
                 string tone = e.Result == "PASS" || e.Result == "READY" || e.Result == "READY FOR DELIVERY" || e.Result == "FIXED" ? "Pass"
@@ -236,16 +233,13 @@ namespace BBTech.LaptopTool.UI.Views
 
                 var mid = new StackPanel();
                 bool stage = e.Kind != "TEST";
-                mid.Children.Add(new TextBlock { Text = e.Title, FontSize = stage ? 13 : 12, FontWeight = stage ? FontWeights.Bold : FontWeights.Normal, Foreground = Res("TextPrimary"), TextWrapping = TextWrapping.Wrap });
+                mid.Children.Add(new TextBlock { Text = e.Title, FontSize = stage ? 13 : 12, FontWeight = stage ? FontWeights.SemiBold : FontWeights.Normal, Foreground = Res("TextPrimary"), TextWrapping = TextWrapping.Wrap });
                 string sub = string.Join("   ·   ", new[] { e.Operator, e.Notes, e.Evidence }.Where(x => !string.IsNullOrWhiteSpace(x)));
-                if (sub.Length > 0) mid.Children.Add(new TextBlock { Text = sub, FontSize = 11, Foreground = Res("TextMuted"), TextWrapping = TextWrapping.Wrap });
+                if (sub.Length > 0) mid.Children.Add(new TextBlock { Text = sub, FontSize = 12, Foreground = Res("TextMuted"), TextWrapping = TextWrapping.Wrap });
                 Grid.SetColumn(mid, 2); row.Children.Add(mid);
 
-                var badge = new Border
-                {
-                    Background = Res(tone + "Soft"), CornerRadius = new CornerRadius(4), Padding = new Thickness(7, 2, 7, 2), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
-                    Child = new TextBlock { Text = e.Result, FontSize = 10, FontWeight = FontWeights.Bold, Foreground = Res(tone + "Brush") },
-                };
+                var badge = new TextBlock { Text = (tone == "Pass" ? "\u2713 " : tone == "Fail" ? "\u2715 " : tone == "Warn" ? "! " : "") + Sentence(e.Result), FontSize = 12, FontWeight = FontWeights.SemiBold,
+                    Foreground = Res(tone == "Neutral" ? "TextMuted" : tone + "Brush"), HorizontalAlignment = HorizontalAlignment.Right };
                 Grid.SetColumn(badge, 3); row.Children.Add(badge);
                 root.Children.Add(row);
             }
@@ -256,7 +250,7 @@ namespace BBTech.LaptopTool.UI.Views
 
     /// <summary>
     /// "Laptop → Details": the technical evidence behind the results. Real identifiers and raw measured values
-    /// with their source, so QC never has to take "SSD is good" on trust. Unknown values say UNKNOWN.
+    /// with their source, so QC never has to take "SSD is good" on trust. Missing values say "Not available" and why.
     /// </summary>
     public sealed class EvidenceWindow : Window
     {
@@ -280,25 +274,26 @@ namespace BBTech.LaptopTool.UI.Views
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             ShowInTaskbar = false;
             MinWidth = 520; MinHeight = 380;
+            PreviewKeyDown += (s, e) => { if (e.Key == System.Windows.Input.Key.Escape) Close(); };
             MainWindow.FitToScreen(this, 900, 700);
 
             var inv = mgr.LatestInventory();
             var root = new StackPanel { Margin = new Thickness(20) };
-            root.Children.Add(new TextBlock { Text = mgr.Device?.DisplayName ?? "Laptop", FontSize = 18, FontWeight = FontWeights.Bold, Foreground = Res("TextPrimary") });
+            root.Children.Add(new TextBlock { Text = mgr.Device?.DisplayName ?? "Laptop", FontSize = 20, FontWeight = FontWeights.SemiBold, Foreground = Res("TextPrimary") });
             if (inv == null)
             {
                 root.Children.Add(new TextBlock { Text = "The technical details are still being read. Close this window and open it again in a moment.", Foreground = Res("TextMuted"), Margin = new Thickness(0, 8, 0, 0), TextWrapping = TextWrapping.Wrap });
                 Content = root;
                 return;
             }
-            root.Children.Add(new TextBlock { Text = "Read " + inv.CapturedAt.ToLocalTime().ToString("dd MMM yyyy HH:mm") + "   ·   values the laptop does not report are shown as UNKNOWN", Foreground = Res("TextMuted"), FontSize = 12, Margin = new Thickness(0, 2, 0, 12) });
+            root.Children.Add(new TextBlock { Text = "Read " + DisplayFormat.DateTime(inv.CapturedAt.ToLocalTime()) + "   ·   values the laptop does not report are shown as \"Not available\"", Foreground = Res("TextMuted"), FontSize = 12, Margin = new Thickness(0, 2, 0, 12) });
 
             foreach (var cat in Order.Concat(inv.Items.Select(i => i.Category).Distinct().Where(c => !Order.Contains(c))))
             {
                 var items = inv.Of(cat).ToList();
                 if (items.Count == 0) continue;
                 var card = new StackPanel();
-                card.Children.Add(new TextBlock { Text = Titles.TryGetValue(cat, out var t) ? t : cat, FontSize = 14, FontWeight = FontWeights.Bold, Foreground = Res("TextPrimary"), Margin = new Thickness(0, 0, 0, 6) });
+                card.Children.Add(new TextBlock { Text = Titles.TryGetValue(cat, out var t) ? t : cat, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = Res("TextPrimary"), Margin = new Thickness(0, 0, 0, 6) });
                 foreach (var item in items)
                 {
                     if (items.Count > 1 || cat == "storage" || cat == "ram_module")
@@ -312,13 +307,13 @@ namespace BBTech.LaptopTool.UI.Views
                         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
                         var k = new TextBlock { Text = v.Key.Replace('_', ' '), Foreground = Res("TextMuted"), FontSize = 12, Margin = new Thickness(0, 1, 8, 1) };
                         bool unknown = v.Value == BBTech.Core.Models.InventoryItem.UnknownValue;
-                        var val = new TextBlock { Text = v.Value, FontSize = 12, Foreground = Res(unknown ? "TextMuted" : "TextPrimary"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 1, 0, 1) };
+                        var val = new TextBlock { Text = unknown ? "Not available" + (string.IsNullOrEmpty(v.Reason) ? "" : " (" + v.Reason.Replace('_', ' ').ToLowerInvariant() + ")") : v.Value, FontSize = 12, Foreground = Res(unknown ? "TextMuted" : "TextPrimary"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 1, 0, 1) };
                         Grid.SetRow(k, row); Grid.SetRow(val, row); Grid.SetColumn(val, 1);
                         grid.Children.Add(k); grid.Children.Add(val);
                         row++;
                     }
                     card.Children.Add(grid);
-                    card.Children.Add(new TextBlock { Text = "Source: " + item.Source + "   ·   " + item.Confidence, FontSize = 10, Foreground = Res("TextMuted"), Margin = new Thickness(0, 2, 0, 0) });
+                    card.Children.Add(new TextBlock { Text = "Source: " + item.Source + "   ·   " + item.Confidence, FontSize = 12, Foreground = Res("TextMuted"), Margin = new Thickness(0, 2, 0, 0) });
                 }
                 root.Children.Add(new Border { Style = (Style)Application.Current.FindResource("Card"), Padding = new Thickness(16, 12, 16, 12), Margin = new Thickness(0, 0, 0, 10), Child = card });
             }

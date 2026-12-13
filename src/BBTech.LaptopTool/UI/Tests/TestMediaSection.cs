@@ -67,7 +67,7 @@ namespace BBTech.LaptopTool.UI.Tests
             _videoBox = new Border
             {
                 Background = Brushes.Black,
-                CornerRadius = new CornerRadius(8),
+                CornerRadius = new CornerRadius(4),
                 Height = 200,
                 MaxWidth = 356, // 16:9
                 HorizontalAlignment = HorizontalAlignment.Left,
@@ -137,7 +137,7 @@ namespace BBTech.LaptopTool.UI.Tests
             if (_loaded) { Resume(); return; }
 
             _start.IsEnabled = false;
-            _status.Text = "Loading test media...";
+            _status.Text = "Loading test media…";
             // Extracting the embedded clip (~19 MB) happens off the UI thread.
             string path = await Task.Run(() => ToolBundle.GetMediaFile(ToolBundle.SpeakerVideo));
             var state = await Task.Run(() => TestMediaCheck.Check(path));
@@ -169,7 +169,7 @@ namespace BBTech.LaptopTool.UI.Tests
             AudioArbiter.Acquire(Owner, Pause); // stops test tones / other audio first
             _media.Play();
             SetPlaying(true);
-            _status.Text = "Playing BBTech test media...";
+            _status.Text = "Playing BBTech test media…";
             AppLog.Info("Test media playing");
         }
 

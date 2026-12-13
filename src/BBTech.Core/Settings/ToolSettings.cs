@@ -185,6 +185,10 @@ namespace BBTech.Core.Settings
 
         /// <summary>Desktop theme: System (follow Windows), Light or Dark. Applied at the next start.</summary>
         [DataMember] public string UiTheme { get; set; }
+        /// <summary>The sidebar shows icons only. Missing in older files = full sidebar.</summary>
+        [DataMember] public bool? SidebarCollapsed { get; set; }
+        /// <summary>The specification panel is closed. Missing in older files = open.</summary>
+        [DataMember] public bool? SpecsCollapsed { get; set; }
         [DataMember] public string BbtechApiKey { get; set; }
         /// <summary>The department chosen at start (code, name and workflow from the Hub's directory).</summary>
         [DataMember] public string SessionDepartmentCode { get; set; }

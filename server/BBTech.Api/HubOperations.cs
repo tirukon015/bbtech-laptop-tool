@@ -279,11 +279,11 @@ public static class HubQueries
         return r;
     }
 
-    public static Task<List<Dictionary<string, object>>> AuditAsync(NpgsqlConnection conn, string action, string actor, int limit) =>
+    public static Task<List<Dictionary<string, object>>> AuditAsync(NpgsqlConnection conn, string action, string actor, int limit, int offset = 0) =>
         Sql.RowsAsync(conn, null, @"
-            SELECT occurred_at, actor_user_id, actor_name, action, target, details, source FROM audit_logs
+            SELECT occurred_at, actor_user_id, actor_name, action, target, details, source, count(*) OVER () AS total FROM audit_logs
             WHERE (@a::text IS NULL OR action ILIKE '%' || @a || '%') AND (@u::text IS NULL OR actor_user_id ILIKE '%' || @u || '%' OR actor_name ILIKE '%' || @u || '%')
-            ORDER BY occurred_at DESC LIMIT @l", ("a", action), ("u", actor), ("l", limit));
+            ORDER BY occurred_at DESC LIMIT @l OFFSET @o", ("a", action), ("u", actor), ("l", limit), ("o", offset));
 
     public static Task<List<Dictionary<string, object>>> UsersAsync(NpgsqlConnection conn) =>
         Sql.RowsAsync(conn, null, @"

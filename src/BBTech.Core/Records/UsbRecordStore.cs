@@ -181,6 +181,7 @@ namespace BBTech.Core.Records
                 NotBackedUp = unbacked.Count,
                 Damaged = damaged.Count,
                 LastBackupAt = backedAt.Count == 0 ? null : backedAt.OrderBy(x => x, StringComparer.Ordinal).Last(),
+                SnapshotsNotSent = new HardwareSnapshotStore(Root, _clock).PendingCount(),
                 LocalOnly = unbacked.Select(x => x.Record.InspectionId + " r" + x.Record.Revision + " (" + x.Record.Document.CompletedAt + ")").ToList(),
             };
         }
@@ -458,6 +459,8 @@ namespace BBTech.Core.Records
         public int NotBackedUp { get; set; }
         public int Damaged { get; set; }
         public string LastBackupAt { get; set; }
+        /// <summary>Hardware snapshots the Hub has not confirmed; formatting loses them, so the person is told (inspections decide SafeToFormat).</summary>
+        public int SnapshotsNotSent { get; set; }
         public List<string> LocalOnly { get; set; } = new List<string>();
         /// <summary>Records can be brought back from the server only for a registered USB.</summary>
         public bool RecoveryAvailable => Registration != null && !Registration.RegistrationId.IsEmpty;

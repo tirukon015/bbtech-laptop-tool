@@ -219,6 +219,8 @@ namespace BBTech.LaptopTool.Detect
                 ChassisType = cached.System.ChassisType,
                 IsPortable = cached.System.IsPortable,
                 OperatingSystem = cached.System.OperatingSystem,
+                WindowsVersion = cached.System.WindowsVersion,
+                WindowsBuild = cached.System.WindowsBuild,
             };
 
             r.CpuDetails = new CpuDetails
@@ -239,6 +241,8 @@ namespace BBTech.LaptopTool.Detect
                 {
                     CapacityBytes = m.CapacityBytes,
                     SpeedMhz = m.SpeedMhz,
+                    RatedMts = m.RatedMts,
+                    ConfiguredMts = m.ConfiguredMts,
                     Type = m.Type,
                     Slot = m.Slot,
                     Manufacturer = m.Manufacturer,
@@ -260,10 +264,15 @@ namespace BBTech.LaptopTool.Detect
                 Resolution = cached.Display.Resolution,
                 RefreshRateHz = cached.Display.RefreshRateHz,
                 DisplayCount = cached.Display.DisplayCount,
+                PhysicalSizeInches = cached.Display.PhysicalSizeInches,
+                PanelModel = cached.Display.PanelModel,
+                TouchscreenSupported = cached.Display.TouchscreenSupported,
+                PenSupported = cached.Display.PenSupported,
             };
 
             r.Peripherals = new PeripheralDetails
             {
+                WebcamName = cached.Peripherals.WebcamName,
                 MicrophoneName = cached.Peripherals.MicrophoneName,
                 SpeakerName = cached.Peripherals.SpeakerName,
                 WifiAdapter = cached.Peripherals.WifiAdapter,
@@ -291,6 +300,7 @@ namespace BBTech.LaptopTool.Detect
     {
         // SMBIOS chassis types that indicate a portable computer.
         private static readonly int[] PortableChassis = { 8, 9, 10, 11, 12, 14, 18, 21, 30, 31, 32 };
+        internal static bool IsPortableChassis(int type) => PortableChassis.Contains(type);
 
         public static void Fill(DetectionResult r)
         {
@@ -347,6 +357,16 @@ namespace BBTech.LaptopTool.Detect
                 }
             }
             if (os != null) s.OperatingSystem = (Wmi.Str(os, "Caption") + " " + Wmi.Str(os, "Version")).Trim();
+            try
+            {
+                using (var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion"))
+                {
+                    s.WindowsVersion = k?.GetValue("DisplayVersion") as string ?? k?.GetValue("ReleaseId") as string ?? "";
+                    string build = k?.GetValue("CurrentBuildNumber") as string ?? "";
+                    s.WindowsBuild = build.Length > 0 && k.GetValue("UBR") is int ubr ? build + "." + ubr : build;
+                }
+            }
+            catch (Exception ex) { AppLog.Warn("Windows version not readable from the registry: " + ex.Message); }
             s.ComputerName = Environment.MachineName;
 
             var parsed = ModelParser.Parse(s.RawManufacturer, s.RawModel, s.SystemFamily, s.ProductVersion);
@@ -675,13 +695,15 @@ namespace BBTech.LaptopTool.Detect
     {
         public static void Fill(DetectionResult r)
         {
+            var driverMemory = InventoryCollector.DedicatedMemory();
             var rows = Wmi.Query("SELECT Name, AdapterCompatibility, AdapterRAM, DriverVersion FROM Win32_VideoController");
             foreach (var row in rows)
             {
                 string name = Wmi.Str(row, "Name");
                 if (string.IsNullOrWhiteSpace(name)) continue;
 
-                long vram = Wmi.Long(row, "AdapterRAM");
+                // The driver's own registry value first: WMI's AdapterRAM cannot show more than 4 GB.
+                long vram = driverMemory.TryGetValue(Wmi.Str(row, "Name"), out long real) ? real : Wmi.Long(row, "AdapterRAM");
                 string vramLabel = vram > 0 ? CapacityFormatter.FormatDrive(vram) : "";
 
                 r.Gpus.Add(new GpuDetails
@@ -789,6 +811,13 @@ namespace BBTech.LaptopTool.Detect
     {
         public static void Fill(DetectionResult r)
         {
+            try
+            {
+                // Present only on UEFI systems; readable without administrator rights. Missing = not reported (stays null).
+                using (var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\SecureBoot\State"))
+                    if (k?.GetValue("UEFISecureBootEnabled") is int on) r.Firmware.SecureBoot = r.Peripherals.SecureBootEnabled = on == 1;
+            }
+            catch (Exception ex) { AppLog.Warn("Secure Boot state not readable: " + ex.Message); }
             try
             {
                 // root\CIMV2\Security\MicrosoftTpm is restricted to Windows Administrators.

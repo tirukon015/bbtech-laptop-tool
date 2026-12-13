@@ -5,6 +5,17 @@ namespace BBTech.Api;
 /// <summary>Admin changes to master data. Each change is validated, audited server-side and bumps the config version.</summary>
 public static class AdminOps
 {
+    private const string SuperAdmin = "Super Admin";
+
+    /// <summary>Only a Super Admin may give that role, or change someone who has it. Null when allowed.</summary>
+    public static async Task<string> RoleProblemAsync(NpgsqlConnection conn, ServerUser actor, string targetId, string newRole)
+    {
+        if (actor.Role == SuperAdmin) return null;
+        if (string.Equals(newRole?.Trim(), SuperAdmin, StringComparison.OrdinalIgnoreCase)) return "Only a Super Admin can give the Super Admin role.";
+        var target = string.IsNullOrWhiteSpace(targetId) ? null : await ServerUser.LoadAsync(conn, targetId.Trim());
+        return target?.Role == SuperAdmin ? "Only a Super Admin can change a Super Admin." : null;
+    }
+
     /// <summary>Format of employee IDs the Hub generates: BBE-0001, BBE-0002, ... (more digits after 9999).</summary>
     public const string EmployeeIdPrefix = "BBE-";
 
