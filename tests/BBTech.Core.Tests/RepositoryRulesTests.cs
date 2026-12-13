@@ -42,8 +42,35 @@ namespace BBTech.Core.Tests
             Assert.Throws<ArgumentException>(() => repo.SaveResult(insp.InspectionId, "Display", "Display", "pass", true, ""));
             Assert.Throws<ArgumentException>(() => repo.SaveResult(insp.InspectionId, "", "Display", "PASS", true, ""));
             Assert.Empty(repo.GetResults(insp.InspectionId));
-            foreach (var s in QcRepository.ResultStatuses) repo.SaveResult(insp.InspectionId, "Display", "Display", s, true, "");
-            Assert.Equal("SKIPPED", repo.GetResults(insp.InspectionId).Single().Status);
+            foreach (var s in QcRepository.ResultStatuses)
+            {
+                repo.SaveResult(insp.InspectionId, "Display", "Display", s, true, "");
+                Assert.Equal(s, repo.GetResults(insp.InspectionId).Single().Status);
+            }
+        }
+
+        [Theory]
+        [InlineData("WARNING", "Battery worn", "NOT TESTED", "[WARNING] Battery worn")]
+        [InlineData("COULD NOT CHECK", null, "NOT TESTED", "[COULD NOT CHECK]")]
+        [InlineData("PASS", "fine", "PASS", "fine")]
+        [InlineData("NOT TESTED", "", "NOT TESTED", "")]
+        public void Results_the_v1_server_does_not_know_are_sent_as_a_note_and_restored(string result, string note, string sent, string sentNote)
+        {
+            var item = BBTech.Core.Sync.SyncQueueItem.FromTestResult("D", "O", "Op", "Hardware", "Battery", "Battery", result, note, "2.3.0");
+            Assert.Equal(sent, item.Result);
+            Assert.Equal(sentNote, item.Notes);
+            Assert.True(item.VerifyIntegrity());
+            var back = new BBTech.Core.Sync.DeviceHistoryRecord { RecordId = "R", Status = item.Result, Notes = item.Notes, TestedAt = DateTime.UtcNow }.ToRecord();
+            Assert.Equal(result, back.Status);
+            Assert.Equal(note ?? "", back.Comment);
+            Assert.Equal(result == "NOT TESTED", back.CompletedAt == null);
+        }
+
+        [Fact]
+        public void Every_result_the_test_window_can_record_is_storable()
+        {
+            foreach (BBTech.Core.Testing.TestState state in Enum.GetValues(typeof(BBTech.Core.Testing.TestState)))
+                Assert.Contains(BBTech.Core.Testing.TestText.Label(state), QcRepository.ResultStatuses);
         }
 
         [Fact]

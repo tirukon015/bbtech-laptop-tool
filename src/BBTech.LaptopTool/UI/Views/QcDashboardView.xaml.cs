@@ -501,8 +501,7 @@ namespace BBTech.LaptopTool.UI.Views
                 var outcome = host.Outcome;
                 if (outcome != null)
                 {
-                    string status = outcome.State.ToString().ToUpper();
-                    if (status == "NOTTESTED") status = "NOT TESTED";
+                    string status = TestText.Label(outcome.State);
 
                     DashboardGuard.TrySave(this, () => _mgr.RecordDepartmentTest(def.Kind.ToString(), def.Title, status, "QC", outcome.Notes));
                     RefreshCardStatuses();

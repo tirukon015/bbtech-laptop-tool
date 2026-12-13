@@ -236,8 +236,8 @@ namespace BBTech.LaptopTool.UI.Views
             var host = new TestHostWindow(new TestItem(kind, TestText.Name(kind)), TestPanelFactory.Create(kind)) { Owner = Window.GetWindow(_view) };
             host.ShowDialog();
             if (host.Outcome == null) return;
-            string status = host.Outcome.State.ToString().ToUpper();
-            if (status == "NOTTESTED") return;
+            if (host.Outcome.State == TestState.NotTested) return;
+            string status = TestText.Label(host.Outcome.State);
             DashboardGuard.TrySave(_view, () => _mgr.RecordDepartmentTest(kind.ToString(), TestText.Name(kind), status, Departments.Qc, host.Outcome.Notes));
             _changed?.Invoke();
         }
