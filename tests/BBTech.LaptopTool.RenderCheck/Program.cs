@@ -51,8 +51,9 @@ namespace BBTech.LaptopTool.RenderCheck
             Watch(Thread.CurrentThread);
 
             Application.ResourceAssembly = typeof(App).Assembly;   // the screens' images and theme are in the app, not in this program
-            var app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            var app = new App();
             app.InitializeComponent();
+            app.ShutdownMode = ShutdownMode.OnExplicitShutdown;   // after InitializeComponent, which sets its own
             app.DispatcherUnhandledException += (s, e) => { Fail(e.Exception); e.Handled = true; };
             AppPaths.Init();
             AppLog.Init(AppPaths.LogsDir);
@@ -119,7 +120,8 @@ namespace BBTech.LaptopTool.RenderCheck
             Draw(folder, "hardware-1366x768-at-125", () => Host(new HardwareDashboardView(shell)), 1092, 580);
             Draw(folder, "about", () => new AboutWindow(), 0, 0);
             Draw(folder, "qr", () => new QrCodeWindow(new DetectionResult()), 0, 0);
-            foreach (HardwareTest kind in Enum.GetValues(typeof(HardwareTest)))
+            // The two activation results are recorded with buttons on the Software screen; they have no test window.
+            foreach (HardwareTest kind in Enum.GetValues(typeof(HardwareTest)).Cast<HardwareTest>().Where(k => k != HardwareTest.SoftwareOfficeActivation && k != HardwareTest.SoftwareWindowsActivation))
                 Draw(folder, "test-" + kind.ToString().ToLowerInvariant(), () => new TestHostWindow(new TestItem(kind, TestText.Name(kind)), TestPanelFactory.Create(kind)), 1120, 720);
             shell.Close();
         }
@@ -140,7 +142,7 @@ namespace BBTech.LaptopTool.RenderCheck
                 w.Left = -20000; w.Top = -20000;
                 if (width > 0) { w.Width = width; w.Height = height; }
                 w.Show();
-                Wait(700);
+                Wait(_current.EndsWith("/main") || _current.Contains("/hardware") || _current.EndsWith("/detect") || _current.EndsWith("/overview") ? 9000 : 700);   // these read the hardware first
                 var root = (FrameworkElement)w.Content;
                 var size = new Size(Math.Max(1, root.ActualWidth), Math.Max(1, root.ActualHeight));
                 var image = new RenderTargetBitmap((int)Math.Ceiling(size.Width), (int)Math.Ceiling(size.Height), 96, 96, PixelFormats.Pbgra32);
