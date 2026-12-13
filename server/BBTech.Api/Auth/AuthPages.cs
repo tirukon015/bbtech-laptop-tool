@@ -84,12 +84,17 @@ public static class AuthPages
     public static IResult ForgotDone(TimeSpan life) => Shell("Check your email", "If the account has a confirmed email address, a reset link is on its way.",
         "<p class=\"login__text\">The link works once and expires after " + (int)life.TotalMinutes + " minutes. Nothing arrived? Check the spam folder, or ask the person who manages the Hub server.</p>" + BackLink());
 
-    public static IResult NewPassword(string action, string token, string title, string subtitle, bool google = false, string error = null, int status = 200) => Shell(title, subtitle,
-        "<form class=\"login__form\" method=\"post\" action=\"" + E(action) + "\">" + Hidden("token", token) + Password("password", "New password", "new-password", "At least 12 characters. A few unrelated words work well.") + Password("repeat", "Repeat the new password", "new-password") + Submit("Save password", "Saving…") + "</form>" +
-        (google ? "<div class=\"login__divider\" role=\"separator\"><span>or</span></div><form method=\"post\" action=\"/dashboard/invite/google\">" + Hidden("token", token) + "<button type=\"submit\" class=\"login__google\">" + GoogleG + "<span>Continue with Google</span></button></form>" : ""), error, status: status);
+    /// <summary>Where every email link arrives. The script hands the token over and clears the address; without scripts the person pastes the link.</summary>
+    public static IResult OpenLink(string action) => Shell("Open your link", "One moment…",
+        "<form class=\"login__form\" method=\"post\" action=\"" + E(action) + "/open\" data-open-link><div class=\"login__field\"><label for=\"link\">If nothing happens, paste the link from the email here</label><div class=\"login__control\">" + Icon(Mail, 18, "login__control-icon") +
+        "<input id=\"link\" name=\"link\" type=\"text\" autocomplete=\"off\" autocapitalize=\"none\" spellcheck=\"false\" maxlength=\"600\" required></div></div>" + Submit("Continue", "Opening…") + "</form>" + BackLink());
 
-    public static IResult ConfirmEmail(string token, string email) => Shell("Confirm your email", "Confirm that " + email + " is yours.",
-        "<form class=\"login__form\" method=\"post\" action=\"/dashboard/verify\">" + Hidden("token", token) + Submit("Confirm email address", "Confirming…") + "</form>" + BackLink());
+    public static IResult NewPassword(string action, string title, string subtitle, bool google = false, string error = null, int status = 200) => Shell(title, subtitle,
+        "<form class=\"login__form\" method=\"post\" action=\"" + E(action) + "\">" + Password("password", "New password", "new-password", "At least 12 characters. A few unrelated words work well.") + Password("repeat", "Repeat the new password", "new-password") + Submit("Save password", "Saving…") + "</form>" +
+        (google ? "<div class=\"login__divider\" role=\"separator\"><span>or</span></div><form method=\"post\" action=\"/dashboard/invite/google\"><button type=\"submit\" class=\"login__google\">" + GoogleG + "<span>Continue with Google</span></button></form>" : ""), error, status: status);
+
+    public static IResult ConfirmEmail(string email) => Shell("Confirm your email", "Confirm that " + email + " is yours.",
+        "<form class=\"login__form\" method=\"post\" action=\"/dashboard/verify\">" + Submit("Confirm email address", "Confirming…") + "</form>" + BackLink());
 
     public static IResult BadLink() => Shell("This link no longer works", "It was already used, replaced by a newer one, or it expired.", "<p class=\"login__text\">Use the newest email you received, or ask for a new link.</p>" + BackLink(), status: 400);
 

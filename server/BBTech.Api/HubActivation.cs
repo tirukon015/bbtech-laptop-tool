@@ -88,6 +88,7 @@ public static class Installations
     public const string RequireApproval = "activation.require_computer_approval";
     public const string MaxComputers = "activation.max_computers_per_usb";
     public const string OfflineDays = "activation.offline_days";
+    private const long MaxNewPerDay = 300;
     public const string MinimumVersion = "updates.minimum_version";
 
     public static bool ValidComputerId(string id) => id != null && Regex.IsMatch(id, "^[0-9a-f]{64}$");
@@ -112,6 +113,8 @@ public static class Installations
         {
             bool approval = string.Equals(settings.GetValueOrDefault(RequireApproval), "true", StringComparison.OrdinalIgnoreCase);   // portable unless switched on
             long max = long.TryParse(settings.GetValueOrDefault(MaxComputers), out long m) ? m : 0;
+            if ((long)await Sql.ScalarAsync(conn, tx, "SELECT count(*) FROM installations WHERE registration_id = @r AND first_seen_at > now() - interval '1 day'", ("r", registrationId)) >= MaxNewPerDay)
+                return ApiReply.Error(429, "TOO_MANY_COMPUTERS", "This USB was used on an unusual number of new computers today. Ask an administrator.");
             long activeCount = (long)await Sql.ScalarAsync(conn, tx, "SELECT count(*) FROM installations WHERE registration_id = @r AND status = 'ACTIVE'", ("r", registrationId));
             status = approval || (max > 0 && activeCount >= max) ? "PENDING" : "ACTIVE";
             await Sql.ExecAsync(conn, tx,
@@ -253,7 +256,7 @@ public sealed class InstallationGate : IEndpointFilter
     public ValueTask<object> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next) => Gate(context, next, legacy: false);
 
     /// <summary>
-    /// /v2: USB keys get the identity-hold and computer checks below. /v1 (legacy API, still used by the desktop for master data and
+    /// /v2: USB keys must be ACTIVE (except to report in) and get the identity-hold and computer checks below. /v1 (legacy API, still used by the desktop for master data and
     /// history): a USB key gets the same identity-hold and computer checks and must also be ACTIVE, so a suspended, lost
     /// or held USB cannot use the older API to get around /v2's controls.
     /// </summary>
@@ -269,7 +272,10 @@ public sealed class InstallationGate : IEndpointFilter
             // Wi-Fi passwords go only to registered USBs (and admin keys), never to a legacy workstation key.
             if (usb == null && !legacy && !ws.IsAdmin && ctx.Request.Path.StartsWithSegments("/v2/wifi-networks"))
                 return ApiReply.Error(403, "NOT_A_USB_KEY", "Wi-Fi networks are sent only to registered BBTECH USBs.").ToResult();
-            if (usb != null && legacy && usb.Status != "ACTIVE")
+            // A USB that is not active may only report in (the reply tells it its status) and offer inspections, which are refused and
+            // recorded with the reason. Everything else, the Wi-Fi passwords above all, needs an active USB.
+            bool reportsIn = !legacy && (ctx.Request.Path.Equals("/v2/usb/heartbeat", StringComparison.OrdinalIgnoreCase) || ctx.Request.Path.Equals("/v2/inspections", StringComparison.OrdinalIgnoreCase));
+            if (usb != null && usb.Status != "ACTIVE" && !reportsIn)
                 return ApiReply.Error(403, "USB_NOT_ACTIVE", "This USB is " + usb.Status.ToLowerInvariant() + ".").ToResult();
             if (usb != null)
             {

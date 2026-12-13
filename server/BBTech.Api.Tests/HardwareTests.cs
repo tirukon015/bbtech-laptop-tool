@@ -171,9 +171,14 @@ public sealed class HardwareTests : IClassFixture<ApiFixture>
         string req = (string)O(made.Body["request"])["request_id"];
         var again = await Send("POST", url, new(), key, true);
         Assert.Equal(HttpStatusCode.OK, again.Code); Assert.Equal(req, O(again.Body["request"])["request_id"]);
+        async Task<object> Online() => O((await Send("GET", "/api/v1/hardware/devices/" + id, null, key, true)).Body["device"])["online"];
         Assert.Null((await Usb("scan-requests/claim", new() { ["laptop"] = Laptop("PF0OTHER") })).Body["request"]);
+        Assert.Equal(false, await Online());   // the request waits for the laptop
         var claim = O((await Usb("scan-requests/claim", new() { ["laptop"] = Laptop("PF0SCAN1") })).Body["request"]);
         Assert.Equal(("HARDWARE_SCAN", req, "ITMS"), ((string)claim["operation"], (string)claim["request_id"], (string)claim["requested_by"]));
+        Assert.Equal(true, await Online());
+        await using (var c = await _f.Db.OpenAsync()) await Sql.ExecAsync(c, null, "UPDATE laptops SET last_contact_at = now() - interval '6 minutes' WHERE laptop_id = @l", ("l", Guid.Parse(id)));
+        Assert.Equal(false, await Online());
         Assert.Equal(HttpStatusCode.Conflict, (await Send("POST", "/v2/hardware/scan-requests/" + req + "/status", new() { ["status"] = "RUNNING" }, _f.AdminKey)).Code);
         Assert.Equal(HttpStatusCode.BadRequest, (await Usb("scan-requests/" + req + "/status", new() { ["status"] = "COMPLETED" })).Code);
         Assert.Equal(HttpStatusCode.OK, (await Usb("scan-requests/" + req + "/status", new() { ["status"] = "RUNNING" })).Code);
@@ -205,6 +210,9 @@ public sealed class HardwareTests : IClassFixture<ApiFixture>
         await Usb("snapshots", Snap("PF0RETN1", Inv(ram: "SWAPPED"), DateTime.UtcNow.AddMinutes(1)));
         var r = O((await Send("GET", "/api/v1/hardware/returns/" + ret, null, key, true)).Body["return"]);
         Assert.Equal("REPLACED", Assert.Single(L(r["differences"]))["kind"]); Assert.Equal("OPEN", r["status"]);
+        await Send("POST", "/api/v1/hardware/devices/" + id + "/references", new() { ["kind"] = "SALE", ["reference"] = "S-77" }, key, true);
+        r = O((await Send("GET", "/api/v1/hardware/returns/" + ret, null, key, true)).Body["return"]);
+        Assert.Equal("S-77", Assert.Single(L(r["references"]))["reference"]); Assert.Null(r["original_inspection_id"]);
         await using var c = await _f.Db.OpenAsync();
         var by = await ServerUser.LoadAsync(c, "touhidul");
         Assert.Equal(400, (await HardwareStore.ReviewReturnAsync(c, Guid.Parse(ret), " ", by)).Status);
@@ -284,6 +292,9 @@ public sealed class HardwarePageTests : IClassFixture<ApiFixture>
         Assert.Contains("ok=0", (await Post(b, "/dashboard/hardware/" + id, $"/dashboard/hardware/{id}/return", ("reason", " "))).Headers.Location!.OriginalString);
         string url = (await Post(b, "/dashboard/hardware/" + id, $"/dashboard/hardware/{id}/return", ("reason", "Slow"), ("reference", "RMA-7"))).Headers.Location!.OriginalString.Split('?')[0];
         Assert.StartsWith("/dashboard/returns/", url);
+        Assert.Contains("Offline", await b.GetStringAsync(url));
+        Assert.StartsWith(url + "?ok=1", (await Post(b, url, $"/dashboard/hardware/{id}/scan", ("return", url.Split('/')[^1]))).Headers.Location!.OriginalString);
+        Assert.Equal("Customer return", await _f.ScalarAsync<string>("SELECT reason FROM hardware_scan_requests WHERE laptop_id = @l", ("l", Guid.Parse(id))));
         Task<Guid> Snap(string laptop, string order) => _f.ScalarAsync<Guid>("SELECT snapshot_id FROM hardware_snapshots WHERE laptop_id = @l ORDER BY captured_at " + order + " LIMIT 1", ("l", Guid.Parse(laptop)));
         string first = (await Snap(id, "ASC")).ToString(), last = (await Snap(id, "DESC")).ToString();
         Assert.Contains("ok=0", (await Post(b, url, url + "/evidence", ("baseline", first), ("current", (await Snap(other, "DESC")).ToString()))).Headers.Location!.OriginalString);   // another laptop's scan

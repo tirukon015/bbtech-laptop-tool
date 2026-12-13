@@ -177,6 +177,8 @@ public static class UsbClientEvents
         if (usb == null) return ApiReply.Error(404, "USB_NOT_REGISTERED", "This key does not belong to a registered USB.");
         string type = body?.GetValueOrDefault("type") as string ?? "";
         if (!Types.Contains(type)) return ApiReply.Error(400, "INVALID_EVENT", "Unknown USB event type.");
+        if ((long)await Sql.ScalarAsync(conn, null, "SELECT count(*) FROM usb_events WHERE registration_id = @r AND actor = 'usb' AND occurred_at > now() - interval '1 hour'", ("r", usb.RegistrationId)) >= 1000)
+            return ApiReply.Error(429, "TOO_MANY_EVENTS", "This USB reported too many events in the last hour.");
         string detail = body.GetValueOrDefault("detail") as string ?? "";
         if (detail.Length > 1000) detail = detail.Substring(0, 1000);
         await Sql.ExecAsync(conn, null, "INSERT INTO usb_events (registration_id, generation, type, actor, detail) VALUES (@r, @g, @t, 'usb', @d)",

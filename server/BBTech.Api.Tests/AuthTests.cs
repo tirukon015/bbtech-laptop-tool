@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
@@ -128,8 +129,11 @@ public sealed class AuthTests : IClassFixture<ApiFixture>, IDisposable
     private string LastToken()
     {
         string text = MimeKit.MimeMessage.Load(new MemoryStream(Encoding.UTF8.GetBytes(_smtp.Messages.Last()))).TextBody;
-        return Regex.Match(text, "token=([A-Za-z0-9_-]+)").Groups[1].Value;
+        return Regex.Match(text, "#([A-Za-z0-9_-]{20,})").Groups[1].Value;
     }
+
+    /// <summary>What the page's script does with a link from an email.</summary>
+    private async Task<HttpClient> Opened(string page, string token) { var b = Browser(); await Post(b, "/dashboard/" + page + "/open", ("link", token)); return b; }
 
     /// <summary>Follows the flow a browser would: start, remember what was sent to Google, come back with a code.</summary>
     private async Task<(HttpResponseMessage Reply, string State)> Google(HttpClient b, string authorizeUrl = null, HttpClient returnIn = null, Action tamper = null)
@@ -244,10 +248,10 @@ public sealed class AuthTests : IClassFixture<ApiFixture>, IDisposable
         Assert.Contains("not confirmed yet", await (await SignIn(Browser(), "owner@example.com")).Content.ReadAsStringAsync());
         await Deliver();
         string token = LastToken();
-        Assert.Contains("owner@example.com", await Browser().GetStringAsync("/dashboard/verify?token=" + token));
+        Assert.Contains("owner@example.com", await (await Opened("verify", token)).GetStringAsync("/dashboard/verify"));
         Assert.Null(await One("SELECT email FROM hub_accounts WHERE user_id = 'touhidul'"));   // opening the link alone confirms nothing
-        Assert.Equal(HttpStatusCode.OK, (await Post(Browser(), "/dashboard/verify", ("token", token))).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await Post(Browser(), "/dashboard/verify", ("token", token))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Post(await Opened("verify", token), "/dashboard/verify")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Post(await Opened("verify", token), "/dashboard/verify")).StatusCode);
         Assert.Equal(HttpStatusCode.Redirect, (await SignIn(Browser(), "OWNER@example.com")).StatusCode);
 
         string known = await (await Post(Browser(), "/dashboard/forgot", ("user", "owner@example.com"))).Content.ReadAsStringAsync();
@@ -255,9 +259,9 @@ public sealed class AuthTests : IClassFixture<ApiFixture>, IDisposable
         Assert.Equal(known, unknown);
         await Deliver();
         token = LastToken();
-        Assert.Equal(HttpStatusCode.BadRequest, (await Post(Browser(), "/dashboard/reset", ("token", token), ("password", "short"), ("repeat", "short"))).StatusCode);
-        Assert.Equal(HttpStatusCode.Redirect, (await Post(Browser(), "/dashboard/reset", ("token", token), ("password", "a brand new password"), ("repeat", "a brand new password"))).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await Post(Browser(), "/dashboard/reset", ("token", token), ("password", "another new password"), ("repeat", "another new password"))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Post(await Opened("reset", token), "/dashboard/reset", ("password", "short"), ("repeat", "short"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Redirect, (await Post(await Opened("reset", token), "/dashboard/reset", ("password", "a brand new password"), ("repeat", "a brand new password"))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Post(await Opened("reset", token), "/dashboard/reset", ("password", "another new password"), ("repeat", "another new password"))).StatusCode);
         Assert.Equal(HttpStatusCode.Redirect, (await b.GetAsync("/dashboard")).StatusCode);   // every old session ended
         Assert.Equal(HttpStatusCode.Unauthorized, (await SignIn(Browser())).StatusCode);
         Assert.Equal(HttpStatusCode.Redirect, (await SignIn(Browser(), "owner@example.com", "a brand new password")).StatusCode);
@@ -269,13 +273,13 @@ public sealed class AuthTests : IClassFixture<ApiFixture>, IDisposable
         await Do("INSERT INTO hub_accounts (user_id, email, email_verified_at) VALUES ('touhidul', 'owner@example.com', now())");
         await Post(Browser(), "/dashboard/forgot", ("user", "touhidul"));
         string stored = (string)await One("SELECT body_protected FROM email_messages WHERE kind = 'RESET_PASSWORD'");
-        Assert.DoesNotContain("token=", stored);
+        Assert.DoesNotContain("#", stored);
         await Deliver();
         string token = LastToken();
         Assert.Equal(0L, await One("SELECT count(*) FROM auth_tokens WHERE token_hash = '" + token + "'"));
         Assert.Null(await One("SELECT body_protected FROM email_messages WHERE kind = 'RESET_PASSWORD'"));
         await Do("UPDATE auth_tokens SET expires_at = now() - interval '1 second'");
-        Assert.Equal(HttpStatusCode.BadRequest, (await Post(Browser(), "/dashboard/reset", ("token", token), ("password", "a brand new password"), ("repeat", "a brand new password"))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Post(await Opened("reset", token), "/dashboard/reset", ("password", "a brand new password"), ("repeat", "a brand new password"))).StatusCode);
         Assert.Equal(HttpStatusCode.Redirect, (await SignIn(Browser())).StatusCode);
     }
 
@@ -307,6 +311,97 @@ public sealed class AuthTests : IClassFixture<ApiFixture>, IDisposable
         Assert.Empty(_smtp.Messages);
     }
 
+    /// <summary>Keeps every log line of the Hub, framework included, at the most talkative level.</summary>
+    private sealed class LogLines : ILoggerProvider, ILogger
+    {
+        public readonly System.Collections.Concurrent.ConcurrentQueue<string> All = new();
+        public ILogger CreateLogger(string category) => this;
+        public IDisposable BeginScope<T>(T state) where T : notnull { All.Enqueue(state.ToString()); return null; }
+        public bool IsEnabled(LogLevel level) => true;
+        public void Log<T>(LogLevel level, EventId id, T state, Exception ex, Func<T, Exception, string> format) => All.Enqueue(format(state, ex) + " " + ex);
+        public void Dispose() { }
+    }
+
+    [Fact]
+    public async Task SecretsOfSigningIn_AreNeverInAnAddress_ALogLine_OrAPage()
+    {
+        var log = new LogLines();
+        using var app = _app.WithWebHostBuilder(b => b.ConfigureLogging(l => l.ClearProviders().SetMinimumLevel(LogLevel.Trace).AddFilter(null, LogLevel.Trace).AddProvider(log)));
+        HttpClient New() => app.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = true });
+        await Do("INSERT INTO hub_accounts (user_id, email, email_verified_at) VALUES ('touhidul', 'owner@example.com', now())");
+        await Post(New(), "/dashboard/forgot", ("user", "touhidul"));
+        var worker = app.Services.GetRequiredService<EmailWorker>(); while (await worker.SendNextAsync(default)) { }
+        string mail = MimeKit.MimeMessage.Load(new MemoryStream(Encoding.UTF8.GetBytes(_smtp.Messages.Last()))).TextBody, token = LastToken();
+        Assert.Contains("https://hub.test/dashboard/reset#" + token, mail);   // behind "#": browsers do not send it to any server
+
+        const string secret = "a brand new password";
+        var b = New();
+        Assert.Contains("data-open-link", await b.GetStringAsync("/dashboard/reset"));
+        var opened = await Post(b, "/dashboard/reset/open", ("link", token));
+        Assert.Equal("/dashboard/reset", opened.Headers.Location!.OriginalString);
+        string cookie = opened.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith("bbtech_link="));
+        Assert.Contains("httponly", cookie, StringComparison.OrdinalIgnoreCase); Assert.Contains("samesite=strict", cookie, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(token, cookie);
+        var page = await b.GetAsync("/dashboard/reset");
+        Assert.DoesNotContain(token, await page.Content.ReadAsStringAsync());
+        Assert.True(page.Headers.CacheControl!.NoStore); Assert.Equal("no-referrer", page.Headers.GetValues("Referrer-Policy").Single());
+        Assert.DoesNotContain(token, await (await Post(b, "/dashboard/reset", ("password", secret), ("repeat", "different"))).Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.Redirect, (await Post(b, "/dashboard/reset", ("password", secret), ("repeat", secret))).StatusCode);
+        Assert.Contains("data-open-link", await b.GetStringAsync("/dashboard/reset"));   // the opened link is gone from this browser
+        Assert.Equal(HttpStatusCode.Redirect, (await SignIn(b, "touhidul", secret)).StatusCode);
+
+        Assert.Contains(log.All, l => l.Contains("/dashboard/reset"));   // the logger did see these requests
+        foreach (string s in new[] { token, secret, MockGoogle.Secret }) Assert.DoesNotContain(log.All, l => l.Contains(s));
+        await using var c = await _f.Db.OpenAsync();
+        Assert.Equal(0L, await Sql.ScalarAsync(c, null, "SELECT count(*) FROM audit_logs a WHERE a::text LIKE @t OR a::text LIKE @s", ("t", "%" + token + "%"), ("s", "%" + secret + "%")));
+    }
+
+    [Fact]
+    public async Task AnOpenedLink_WorksOnlyForItsPurpose_AndAPastedLinkWorksWithoutScripts()
+    {
+        await Do("INSERT INTO hub_accounts (user_id, email, email_verified_at) VALUES ('touhidul', 'owner@example.com', now())");
+        await Post(Browser(), "/dashboard/forgot", ("user", "touhidul")); await Deliver();
+        string token = LastToken();
+        Assert.Equal(HttpStatusCode.BadRequest, (await Post(Browser(), "/dashboard/invite/open", ("link", token))).StatusCode);
+        var b = await Opened("reset", "  https://hub.test/dashboard/reset#" + token + " ");
+        Assert.Contains("data-open-link", await b.GetStringAsync("/dashboard/invite"));
+        Assert.Equal(HttpStatusCode.BadRequest, (await Post(b, "/dashboard/verify")).StatusCode);
+        Assert.Contains("Choose a new password", await b.GetStringAsync("/dashboard/reset"));
+        Assert.Equal(HttpStatusCode.BadRequest, (await Post(Browser(), "/dashboard/reset", ("password", Password), ("repeat", Password))).StatusCode);   // another browser has no link
+        // Trying links is limited per address.
+        HttpStatusCode last = default;
+        for (int i = 0; i < 61; i++) last = (await Post(Browser(), "/dashboard/reset/open", ("link", "guess" + i))).StatusCode;
+        Assert.Equal(HttpStatusCode.TooManyRequests, last);
+    }
+
+    [Fact]
+    public async Task MailServerThatCannotBeReached_IsRecorded_AndTriedAgain_WithoutTheLink()
+    {
+        await Do("INSERT INTO hub_accounts (user_id, email, email_verified_at) VALUES ('touhidul', 'owner@example.com', now())");
+        _smtp.Dispose();
+        Assert.Equal(HttpStatusCode.OK, (await Post(Browser(), "/dashboard/forgot", ("user", "touhidul"))).StatusCode);   // the page does not tell
+        await Deliver();
+        Assert.Equal("QUEUED", await One("SELECT status FROM email_messages WHERE kind = 'RESET_PASSWORD'"));
+        string error = (string)await One("SELECT last_error FROM email_messages WHERE kind = 'RESET_PASSWORD'");
+        Assert.NotEqual("", error); Assert.DoesNotContain("#", error);
+    }
+
+    [Fact]
+    public async Task Google_ThatAnswersNonsenseOrRefuses_LeavesNobodySignedIn()
+    {
+        await Link();
+        foreach (string query in new[] { "error=access_denied", "code=", "code=" + new string('x', 3000) })
+        {
+            var b = Browser();
+            var q = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery((await b.GetAsync("/dashboard/auth/google/start")).Headers.Location!.Query);
+            var r = await b.GetAsync("/dashboard/auth/google/callback?" + query + "&state=" + q["state"]);
+            string html = await r.Content.ReadAsStringAsync();
+            Assert.DoesNotContain(q["state"].ToString(), html); Assert.DoesNotContain("xxxxxx", html);
+            Assert.Equal(HttpStatusCode.Redirect, (await b.GetAsync("/dashboard")).StatusCode);
+        }
+        Assert.Equal(0L, await One("SELECT count(*) FROM dashboard_sessions"));
+    }
+
     [Fact]
     public async Task Invitation_SetsUpAnAccount_ButNeverOneThatCanAlreadySignIn_OrSomeoneWhoIsNotAnAdministrator()
     {
@@ -318,7 +413,7 @@ public sealed class AuthTests : IClassFixture<ApiFixture>, IDisposable
         Assert.Contains("ok=1", (await Post(b, "/dashboard/accounts/invitee/invite", ("csrf", csrf), ("email", "new@example.com"))).Headers.Location!.OriginalString);
         await Deliver();
         string token = LastToken();
-        Assert.Equal(HttpStatusCode.Redirect, (await Post(Browser(), "/dashboard/invite", ("token", token), ("password", Password), ("repeat", Password))).StatusCode);
+        Assert.Equal(HttpStatusCode.Redirect, (await Post(await Opened("invite", token), "/dashboard/invite", ("password", Password), ("repeat", Password))).StatusCode);
         var n = Browser();
         Assert.Equal(HttpStatusCode.Redirect, (await SignIn(n, "new@example.com")).StatusCode);
         Assert.Equal("Admin", await One("SELECT role_code FROM users WHERE user_id = 'invitee'"));
@@ -336,12 +431,12 @@ public sealed class AuthTests : IClassFixture<ApiFixture>, IDisposable
         async Task<string> Invite() { await Post(b, "/dashboard/accounts/latecomer/invite", ("csrf", csrf), ("email", "wrong.person@example.com")); await Deliver(); return LastToken(); }
         string old = await Invite();
         await using (var c = await _f.Db.OpenAsync()) await DashboardAuth.SetPasswordAsync(c, "latecomer", Password, "cli");
-        Assert.NotEqual(HttpStatusCode.Redirect, (await Post(Browser(), "/dashboard/invite", ("token", old), ("password", "another good password"), ("repeat", "another good password"))).StatusCode);
+        Assert.NotEqual(HttpStatusCode.Redirect, (await Post(await Opened("invite", old), "/dashboard/invite", ("password", "another good password"), ("repeat", "another good password"))).StatusCode);
         Assert.Equal(HttpStatusCode.Redirect, (await SignIn(Browser(), "latecomer")).StatusCode);
 
         // Even a link that was somehow left open is refused once the person can sign in.
         await Do("UPDATE auth_tokens SET used_at = NULL WHERE user_id = 'latecomer'");
-        Assert.NotEqual(HttpStatusCode.Redirect, (await Post(Browser(), "/dashboard/invite", ("token", old), ("password", "another good password"), ("repeat", "another good password"))).StatusCode);
+        Assert.NotEqual(HttpStatusCode.Redirect, (await Post(await Opened("invite", old), "/dashboard/invite", ("password", "another good password"), ("repeat", "another good password"))).StatusCode);
         Assert.Null(await One("SELECT email FROM hub_accounts WHERE user_id = 'latecomer'") as string);
     }
 

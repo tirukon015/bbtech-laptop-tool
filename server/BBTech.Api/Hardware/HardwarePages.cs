@@ -54,8 +54,9 @@ public static class HardwarePages
         }));
         web.MapPost("/hardware/{id:guid}/scan", (HttpContext ctx, Guid id, Database db) => posted(ctx, db, async (u, c, f) =>
         {
-            var r = await HardwareStore.RequestScanAsync(c, id, u.Name, u.UserId, f["reason"]);
-            return Go(Root + "/" + id, r, r.Status == 201 ? "Scan requested. It runs the next time BBTech Laptop Tools is open on this laptop and online; the person there is told." : "A scan was already requested and is still waiting.");
+            bool fromReturn = Guid.TryParse(f["return"], out var back);
+            var r = await HardwareStore.RequestScanAsync(c, id, u.Name, u.UserId, fromReturn ? "Customer return" : f["reason"]);
+            return Go(fromReturn ? Returns + "/" + back : Root + "/" + id, r, r.Status == 201 ? "Scan requested. It runs the next time BBTech Laptop Tools is open on this laptop and online; the person there is told." : "A scan was already requested and is still waiting.");
         }));
         web.MapPost("/hardware/{id:guid}/scan/{request:guid}/cancel", (HttpContext ctx, Guid id, Guid request, Database db) => posted(ctx, db, async (u, c, f) => Go(Root + "/" + id, await HardwareStore.CancelScanAsync(c, request, u), "Scan request cancelled.")));
         web.MapPost("/hardware/{id:guid}/changes/{change:long}/review", (HttpContext ctx, Guid id, long change, Database db) => posted(ctx, db, async (u, c, f) => Go(Root + "/" + id, await HardwareStore.ReviewAsync(c, id, change, f["note"], u), "Marked as reviewed.")));
@@ -74,7 +75,7 @@ public static class HardwarePages
             if (r == null) return Results.NotFound();
             var laptop = Guid.Parse(S(r, "laptop_id"));
             var inspections = await Sql.RowsAsync(c, null, "SELECT inspection_id, completed_at, mode, outcome FROM inspections WHERE laptop_id = @l AND is_latest ORDER BY completed_at DESC LIMIT 200", ("l", laptop));
-            return DashboardPages.Page("Return", Return(ctx, r, await HardwareStore.SnapshotsAsync(c, laptop), inspections), u);
+            return DashboardPages.Page("Return", Return(ctx, r, await HardwareStore.LaptopAsync(c, laptop), await HardwareStore.SnapshotsAsync(c, laptop), inspections), u);
         }));
         web.MapPost("/returns/{id:guid}/evidence", (HttpContext ctx, Guid id, Database db) => posted(ctx, db, async (u, c, f) => Go(Returns + "/" + id, await HardwareStore.SetReturnEvidenceAsync(c, id, f["baseline"], f["current"], f["inspection"], u), "Comparison updated.")));
         web.MapPost("/returns/{id:guid}/review", (HttpContext ctx, Guid id, Database db) => posted(ctx, db, async (u, c, f) => Go(Returns + "/" + id, await HardwareStore.ReviewReturnAsync(c, id, f["findings"], u), "Findings saved and return closed.")));
@@ -131,7 +132,7 @@ public static class HardwarePages
         var refs = (List<Dictionary<string, object>>)l["references"];
         var open = scans.FirstOrDefault(s => S(s, "status") is "PENDING" or "ASSIGNED" or "RUNNING");
         var sb = new StringBuilder("<h2>").Append(E(Name(l))).Append(" <span class=\"muted\">").Append(E(l["serial_number"])).Append("</span></h2>").Append(Told(ctx))
-            .Append("<p><a href=\"/dashboard/laptops/").Append(id).Append("\">Inspections of this laptop</a> · first seen ").Append(E(l["first_seen_at"])).Append(" · last seen ").Append(E(l["last_seen_at"])).Append(" · identified by ").Append(E(HubText.Plain(S(l, "identity_method")).ToLowerInvariant())).Append("</p>");
+            .Append("<p><a href=\"/dashboard/laptops/").Append(id).Append("\">Inspections of this laptop</a> · first seen ").Append(E(l["first_seen_at"])).Append(" · last seen ").Append(E(l["last_seen_at"])).Append(" · identified by ").Append(E(HubText.Plain(S(l, "identity_method")).ToLowerInvariant())).Append("</p><p>").Append(Contact(l)).Append("</p>");
 
         var todo = changes.Where(c => c["reviewed_at"] == null && S(c, "kind") is "REPLACED" or "ADDED" or "REMOVED" or "DETERIORATED" && c["reviewed_at"] == null).ToList();
         if (todo.Count > 0)
@@ -170,6 +171,10 @@ public static class HardwarePages
         if (scans.Count > 0) sb.Append("<h3>Scan requests</h3>").Append(HubPages.Table(scans, ("created_at", "Requested"), ("requested_by", "By"), ("reason", "Reason"), ("status", "Status"), ("finished_at", "Finished"), ("error", "Problem")));
         return sb.ToString();
     }
+
+    /// <summary>Whether a requested scan can run now. The app asks the Hub for work every two minutes while it is open.</summary>
+    private static string Contact(Dictionary<string, object> l) => l["online"] is true ? "<span class=\"pill ok\">" + HubIcons.Svg("ok", 13) + "Online now</span> BBTech Laptop Tools is open on this laptop."
+        : "<span class=\"pill\">Offline</span> " + (l["last_contact_at"] == null ? "This laptop has not asked the Hub for work yet." : "Last online " + E(l["last_contact_at"]) + ".") + " A requested scan waits until the app is open there.";
 
     private static string ChangeCell(string k, Dictionary<string, object> r, string csrf, string here) => k switch
     {
@@ -264,7 +269,7 @@ public static class HardwarePages
         "<label>" + E(label) + " <select name=\"" + name + "\">" + (empty ? "<option value=\"\">None</option>" : "") + string.Concat(rows.Select(r => "<option value=\"" + E(r[key]) + "\"" + (S(r, key) == selected ? " selected" : "") + ">" +
             E(text?.Invoke(r) ?? HubTime.Show(r["captured_at"], HubText.Zone) + (S(r, "stage").Length == 0 ? "" : " · " + HubText.Plain(S(r, "stage")))) + "</option>")) + "</select></label>";
 
-    private static string Return(HttpContext ctx, Dictionary<string, object> r, List<Dictionary<string, object>> snapshots, List<Dictionary<string, object>> inspections)
+    private static string Return(HttpContext ctx, Dictionary<string, object> r, Dictionary<string, object> laptop, List<Dictionary<string, object>> snapshots, List<Dictionary<string, object>> inspections)
     {
         string id = S(r, "return_id"), csrf = DashboardAuth.Csrf(ctx); bool open = S(r, "status") == "OPEN";
         string When(string snapshot) => snapshots.FirstOrDefault(s => S(s, "snapshot_id") == snapshot) is { } s ? E(s["captured_at"]) : "<span class=\"muted\">not chosen</span>";
@@ -272,8 +277,13 @@ public static class HardwarePages
             .Append("<p>").Append(HubPages.Status(r["status"])).Append(" <a href=\"").Append(Root).Append('/').Append(E(r["laptop_id"])).Append("\">Hardware history of this laptop</a></p>")
             .Append("<div class=\"tablewrap\"><table><tr><th scope=\"row\">Return or claim number</th><td>").Append(S(r, "reference").Length == 0 ? "<span class=\"muted\">none</span>" : E(r["reference"]))
             .Append("</td></tr><tr><th scope=\"row\">Why it came back</th><td>").Append(E(r["reason"])).Append("</td></tr><tr><th scope=\"row\">Opened</th><td>").Append(E(r["opened_at"])).Append(" by ").Append(E(r["opened_by"]))
+            .Append(string.Concat(((List<Dictionary<string, object>>)r["references"]).Select(x => "</td></tr><tr><th scope=\"row\">" + E(HubText.Plain(S(x, "kind"))) + " in ITMS</th><td>" + E(x["reference"]))))
+            .Append("</td></tr><tr><th scope=\"row\">Original inspection</th><td>").Append(S(r, "original_inspection_id").Length == 0 ? "<span class=\"muted\">none before the return</span>" : "<a href=\"/dashboard/inspections/" + E(r["original_inspection_id"]) + "\">Open the inspection</a>")
             .Append("</td></tr><tr><th scope=\"row\">Original hardware</th><td>").Append(When(S(r, "baseline_snapshot_id"))).Append("</td></tr><tr><th scope=\"row\">Hardware at return</th><td>").Append(When(S(r, "return_snapshot_id")))
             .Append("</td></tr><tr><th scope=\"row\">Inspection at return</th><td>").Append(S(r, "inspection_id").Length == 0 ? "<span class=\"muted\">not chosen</span>" : "<a href=\"/dashboard/inspections/" + E(r["inspection_id"]) + "\">Open the inspection</a>").Append("</td></tr></table></div>");
+        if (open && S(r, "return_snapshot_id").Length == 0)
+            sb.Append("<h3>Scan the returned laptop</h3><p>").Append(Contact(laptop)).Append("</p>").Append(HubPages.Form(Root + "/" + E(r["laptop_id"]) + "/scan", csrf, "<input type=\"hidden\" name=\"return\" value=\"" + id + "\">", "Request a scan"))
+              .Append("<p class=\"muted\">The first scan made after this return was opened is used for the comparison.</p>");
         if (open)
             sb.Append("<h3>What to compare</h3>").Append(snapshots.Count == 0 ? "<p>This laptop has no hardware scan yet. <a href=\"" + Root + "/" + E(r["laptop_id"]) + "\">Request a scan</a> first.</p>"
                 : "<p class=\"muted\">Choose the scan from before the sale and the one made when the laptop came back.</p>" + HubPages.Form(Returns + "/" + id + "/evidence", csrf,

@@ -7,10 +7,13 @@ public static class AdminOps
 {
     private const string SuperAdmin = "Super Admin";
 
-    /// <summary>Only a Super Admin may give that role, or change someone who has it. Null when allowed.</summary>
-    public static async Task<string> RoleProblemAsync(NpgsqlConnection conn, ServerUser actor, string targetId, string newRole)
+    /// <summary>
+    /// Only a Super Admin who signed in may give that role, or change someone who has it. Null when allowed. The admin API passes
+    /// <paramref name="signedIn"/> = false: its caller only states who it is (X-BBTech-Actor), which is not enough for this.
+    /// </summary>
+    public static async Task<string> RoleProblemAsync(NpgsqlConnection conn, ServerUser actor, string targetId, string newRole, bool signedIn = true)
     {
-        if (actor.Role == SuperAdmin) return null;
+        if (actor.Role == SuperAdmin && signedIn) return null;
         if (string.Equals(newRole?.Trim(), SuperAdmin, StringComparison.OrdinalIgnoreCase)) return "Only a Super Admin can give the Super Admin role.";
         var target = string.IsNullOrWhiteSpace(targetId) ? null : await ServerUser.LoadAsync(conn, targetId.Trim());
         return target?.Role == SuperAdmin ? "Only a Super Admin can change a Super Admin." : null;

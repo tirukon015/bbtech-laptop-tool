@@ -12,6 +12,14 @@
       b.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
     });
   });
+  // A link from an email: hand the token over in a form and take it out of the address and the history at once.
+  function openLink() {
+    var link = document.querySelector('form[data-open-link]'), token = window.location.hash.slice(1);
+    if (!link || !token) return;
+    window.history.replaceState(null, '', window.location.pathname);
+    link.elements.link.value = token;
+    link.requestSubmit ? link.requestSubmit() : link.submit();
+  }
   // One submit per click; the button says what is happening.
   document.addEventListener('submit', function (e) {
     var f = e.target;
@@ -29,6 +37,8 @@
       setTimeout(function () { b.disabled = true; }, 0);
     }
   });
+  openLink();
+  window.addEventListener('hashchange', openLink);   // a second link opened in the same tab
   // Coming back with the Back button restores the page as it was left.
   window.addEventListener('pageshow', function (e) {
     if (!e.persisted) return;

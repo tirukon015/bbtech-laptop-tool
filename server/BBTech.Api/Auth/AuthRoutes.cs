@@ -22,30 +22,64 @@ public static class AuthRoutes
         web.MapPost("/login", SignIn);
         web.MapGet("/forgot", (AuthOptions o) => AuthPages.Forgot(o));
         web.MapPost("/forgot", Forgot);
-        web.MapGet("/reset", async (HttpContext ctx, Database db) => await Peek(ctx, db, AuthTokens.Reset, (t, _) => ResetPage(t)));
+        web.MapGet("/reset", async (HttpContext ctx, Database db) => await Peek(ctx, db, AuthTokens.Reset, _ => ResetPage()));
         web.MapPost("/reset", (HttpContext ctx, Database db, HubEmail mail) => SavePassword(ctx, db, mail, AuthTokens.Reset));
-        web.MapGet("/invite", async (HttpContext ctx, Database db, AuthOptions o) => await Peek(ctx, db, AuthTokens.Invite, (t, e) => InvitePage(t, e, o)));
+        web.MapGet("/invite", async (HttpContext ctx, Database db, AuthOptions o) => await Peek(ctx, db, AuthTokens.Invite, e => InvitePage(e, o)));
         web.MapPost("/invite", (HttpContext ctx, Database db, HubEmail mail) => SavePassword(ctx, db, mail, AuthTokens.Invite));
         web.MapPost("/invite/google", InviteGoogle);
         web.MapGet("/verify", async (HttpContext ctx, Database db) => await Peek(ctx, db, AuthTokens.Verify, AuthPages.ConfirmEmail));
         web.MapPost("/verify", Verify);
+        foreach (string purpose in new[] { AuthTokens.Reset, AuthTokens.Invite, AuthTokens.Verify })
+            web.MapPost(LinkPath(purpose).Substring("/dashboard".Length) + "/open", (HttpContext ctx, Database db) => Open(ctx, db, purpose));
         web.MapGet("/auth/google/start", GoogleStart);
         web.MapGet("/auth/google/callback", GoogleCallback);
     }
 
     private static string Cookie(HttpContext ctx) => ctx.Request.Cookies[RememberCookie] is { Length: <= 254 } v ? v : "";
-    private static IResult ResetPage(string token, string error = null) => AuthPages.NewPassword("/dashboard/reset", token, "Choose a new password", "You will be signed out on all devices.", error: error, status: error == null ? 200 : 400);
-    private static IResult InvitePage(string token, string email, AuthOptions o, string error = null) =>
-        AuthPages.NewPassword("/dashboard/invite", token, "Set up your account", "Choose a password for " + email + ".", o.Google.Available, error, error == null ? 200 : 400);
+    private static IResult ResetPage(string error = null) => AuthPages.NewPassword("/dashboard/reset", "Choose a new password", "You will be signed out on all devices.", error: error, status: error == null ? 200 : 400);
+    private static IResult InvitePage(string email, AuthOptions o, string error = null) =>
+        AuthPages.NewPassword("/dashboard/invite", "Set up your account", "Choose a password for " + email + ".", o.Google.Available, error, error == null ? 200 : 400);
 
     private static async Task<IFormCollection> Form(HttpContext ctx) => ForeignForm(ctx) || !ctx.Request.HasFormContentType ? null : await ctx.Request.ReadFormAsync();
     private static IResult Refused() => AuthPages.Message("Please try again", "The form was not sent from the Hub's own page.", status: 400);
 
-    private static async Task<IResult> Peek(HttpContext ctx, Database db, string purpose, Func<string, string, IResult> page)
+    // ---- links from emails. The address of the page never holds the token: the page sends it once in a form, and from then on it
+    // is in an encrypted cookie that scripts cannot read and that ends after 15 minutes.
+    private const string LinkCookie = "bbtech_link";
+    private static readonly TimeSpan LinkStep = TimeSpan.FromMinutes(15);
+    private static string LinkPath(string purpose) => purpose == AuthTokens.Reset ? "/dashboard/reset" : purpose == AuthTokens.Invite ? "/dashboard/invite" : "/dashboard/verify";
+    private static Microsoft.AspNetCore.DataProtection.ITimeLimitedDataProtector LinkProtector(HttpContext ctx, string purpose) =>
+        Microsoft.AspNetCore.DataProtection.DataProtectionAdvancedExtensions.ToTimeLimitedDataProtector(Microsoft.AspNetCore.DataProtection.DataProtectionCommonExtensions.CreateProtector(ctx.RequestServices.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(), "bbtech.link.v1", purpose));
+
+    private static async Task<IResult> Open(HttpContext ctx, Database db, string purpose)
     {
-        string token = ctx.Request.Query["token"];
+        if (await Form(ctx) is not { } form) return Refused();
+        string link = form["link"].ToString().Trim();
+        string token = link.Substring(link.LastIndexOf('#') + 1);   // the token alone (from the script) or the whole link (pasted)
         await using var conn = await db.OpenAsync();
-        return await AuthTokens.PeekAsync(conn, purpose, token) is { } t ? page(token, t.Email) : AuthPages.BadLink();
+        if (!await AuthThrottle.AllowAsync(conn, "link", AuthThrottle.Address(ctx), 60, Window)) return AuthPages.Message("Please wait", "Nothing was changed.", Busy, 429);
+        if (await AuthTokens.PeekAsync(conn, purpose, token) == null) return AuthPages.BadLink();
+        string value = Microsoft.AspNetCore.WebUtilities.WebEncoders.Base64UrlEncode(LinkProtector(ctx, purpose).Protect(System.Text.Encoding.ASCII.GetBytes(token), DateTimeOffset.UtcNow + LinkStep));
+        ctx.Response.Cookies.Append(LinkCookie, value, new CookieOptions { Path = "/dashboard", HttpOnly = true, SameSite = SameSiteMode.Strict, Secure = V2.ViaHttps(ctx), MaxAge = LinkStep });
+        return Results.Redirect(LinkPath(purpose));
+    }
+
+    /// <summary>The token of the link opened in this browser, or null.</summary>
+    private static string OpenedLink(HttpContext ctx, string purpose)
+    {
+        if (ctx.Request.Cookies[LinkCookie] is not { Length: > 0 and < 2000 } v) return null;
+        try { return System.Text.Encoding.ASCII.GetString(LinkProtector(ctx, purpose).Unprotect(Microsoft.AspNetCore.WebUtilities.WebEncoders.Base64UrlDecode(v), out _)); }
+        catch (Exception ex) when (ex is System.Security.Cryptography.CryptographicException or FormatException) { return null; }
+    }
+    private static void CloseLink(HttpContext ctx) => ctx.Response.Cookies.Delete(LinkCookie, new CookieOptions { Path = "/dashboard" });
+
+    private static async Task<IResult> Peek(HttpContext ctx, Database db, string purpose, Func<string, IResult> page)
+    {
+        if (OpenedLink(ctx, purpose) is not { } token) return AuthPages.OpenLink(LinkPath(purpose));
+        await using var conn = await db.OpenAsync();
+        if (await AuthTokens.PeekAsync(conn, purpose, token) is { } t) return page(t.Email);
+        CloseLink(ctx);   // used or expired meanwhile; a newer link must be able to open
+        return AuthPages.OpenLink(LinkPath(purpose));
     }
 
     private static async Task OpenSession(HttpContext ctx, NpgsqlConnection conn, ServerUser user, string method, AuthOptions o, HubEmail mail)
@@ -123,11 +157,11 @@ public static class AuthRoutes
     {
         if (await Form(ctx) is not { } form) return Refused();
         var o = ctx.RequestServices.GetRequiredService<AuthOptions>();
-        string token = form["token"], password = form["password"];
+        string token = OpenedLink(ctx, purpose), password = form["password"];
         await using var conn = await db.OpenAsync();
         if (await AuthTokens.PeekAsync(conn, purpose, token) is not { } link) return AuthPages.BadLink();
         string problem = password != form["repeat"].ToString() ? "The two passwords are not the same." : DashboardAuth.PasswordProblem(password);
-        if (problem != null) return purpose == AuthTokens.Reset ? ResetPage(token, problem) : InvitePage(token, link.Email, o, problem);
+        if (problem != null) return purpose == AuthTokens.Reset ? ResetPage(problem) : InvitePage(link.Email, o, problem);
         var user = await HubAccounts.AllowedAsync(conn, link.UserId);
         if (user == null) return AuthPages.BadLink();
         await using (var tx = await conn.BeginTransactionAsync())
@@ -141,16 +175,17 @@ public static class AuthRoutes
             await ServerAudit.WriteAsync(conn, tx, user.UserId, user.Name, purpose == AuthTokens.Reset ? "PASSWORD_RESET" : "INVITATION_ACCEPTED", user.UserId, "", "", "", null);
             await tx.CommitAsync();
         }
+        CloseLink(ctx);
         if (purpose == AuthTokens.Reset) await Notice(conn, mail, user, "PASSWORD_NOTICE", "Your password was changed", "The password of your Inspection Hub account was just changed with a reset link.");
         return Results.Redirect("/dashboard/login?done=password");
     }
 
     private static async Task<IResult> Verify(HttpContext ctx, Database db, HubEmail mail)
     {
-        if (await Form(ctx) is not { } form) return Refused();
+        if (await Form(ctx) is null) return Refused();
         await using var conn = await db.OpenAsync();
         await using var tx = await conn.BeginTransactionAsync();
-        if (await AuthTokens.UseAsync(conn, tx, AuthTokens.Verify, form["token"]) is not { } link) return AuthPages.BadLink();
+        if (await AuthTokens.UseAsync(conn, tx, AuthTokens.Verify, OpenedLink(ctx, AuthTokens.Verify)) is not { } link) return AuthPages.BadLink();
         var user = await HubAccounts.AllowedAsync(conn, link.UserId);
         string old = user == null ? null : await HubAccounts.VerifiedEmailAsync(conn, user.UserId);
         // The address must still be the one waiting for confirmation.
@@ -158,6 +193,7 @@ public static class AuthRoutes
         if (!waiting || !await HubAccounts.ConfirmEmailAsync(conn, tx, user.UserId, link.Email)) return AuthPages.BadLink();
         await ServerAudit.WriteAsync(conn, tx, user.UserId, user.Name, "EMAIL_VERIFIED", user.UserId, old ?? "", link.Email, "", null);
         await tx.CommitAsync();
+        CloseLink(ctx);
         if (old != null && !string.Equals(old, link.Email, StringComparison.OrdinalIgnoreCase))
             await Notice(conn, mail, user, "EMAIL_NOTICE", "Your email address was changed", "The email address of your Inspection Hub account was changed. This old address no longer works for signing in.", old);
         return AuthPages.Message("Email confirmed", link.Email + " can now be used to sign in and to reset your password.");
@@ -184,8 +220,8 @@ public static class AuthRoutes
 
     private static async Task<IResult> InviteGoogle(HttpContext ctx, Database db, GoogleSignIn google)
     {
-        if (await Form(ctx) is not { } form) return Refused();
-        string token = form["token"];
+        if (await Form(ctx) is null) return Refused();
+        string token = OpenedLink(ctx, AuthTokens.Invite);
         await using var conn = await db.OpenAsync();
         if (await AuthTokens.PeekAsync(conn, AuthTokens.Invite, token) is not { } link) return AuthPages.BadLink();
         try
@@ -244,7 +280,7 @@ public static class AuthRoutes
                 await ServerAudit.WriteAsync(conn, tx, target.UserId, target.Name, "GOOGLE_LINKED", target.UserId, "", who.Email, purpose, null);
                 await tx.CommitAsync();
             }
-            if (purpose == "INVITE") { await OpenSession(ctx, conn, target, "google", o, mail); return AuthPages.MoveOn("/dashboard", "Your account is ready"); }
+            if (purpose == "INVITE") { CloseLink(ctx); await OpenSession(ctx, conn, target, "google", o, mail); return AuthPages.MoveOn("/dashboard", "Your account is ready"); }
             await Notice(conn, mail, target, "GOOGLE_NOTICE", "Google sign-in was connected", "The Google account " + who.Email + " can now sign in to your Inspection Hub account.");
             return AuthPages.MoveOn("/dashboard/account?ok=1&msg=" + Uri.EscapeDataString("Google account connected."), "Google connected");
         }
