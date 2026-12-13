@@ -197,7 +197,8 @@ public sealed class RegistrationAndLayoutTests : IClassFixture<ApiFixture>, IDis
         "/dashboard", "/dashboard/inspections", "/dashboard/list?figure=unique_laptops", "/dashboard/analytics", "/dashboard/employees",
         "/dashboard/departments", "/dashboard/usbs", "/dashboard/activations", "/dashboard/general-testing", "/dashboard/config",
         "/dashboard/wifi", "/dashboard/updates", "/dashboard/settings", "/dashboard/sync", "/dashboard/backups", "/dashboard/recovery",
-        "/dashboard/itms", "/dashboard/audit", "/dashboard/health",
+        "/dashboard/itms", "/dashboard/audit", "/dashboard/health", "/dashboard/hardware", "/dashboard/returns", "/dashboard/connections",
+        "/dashboard/accounts", "/dashboard/signin-settings", "/dashboard/account",
     };
 
     [Theory]
@@ -214,9 +215,13 @@ public sealed class RegistrationAndLayoutTests : IClassFixture<ApiFixture>, IDis
             string html = await r.Content.ReadAsStringAsync();
             Assert.True(r.StatusCode == HttpStatusCode.OK, page + " → " + (int)r.StatusCode);
             Assert.Contains("data-theme=\"" + theme + "\"", html);
-            Assert.DoesNotContain("<script", html);
+            // Only the Hub's own script file; nothing inline, so the strict content policy holds.
+            Assert.Single(Regex.Matches(html, "<script"));
+            Assert.Contains("<script src=\"/dashboard/assets/hub.js?v=", html);
+            Assert.DoesNotContain(" style=", html);
+            Assert.DoesNotContain("<style", html);
             // Grouped navigation, with the current page marked, and the small-screen menu toggle.
-            foreach (var g in new[] { "Monitor", "People &amp; devices", "Configuration", "Data &amp; system" }) Assert.Contains("<span class=\"gl\">" + g + "</span>", html);
+            foreach (var g in new[] { "Monitor", "People &amp; devices", "Configuration", "Data &amp; system", "Sign-in" }) Assert.Contains("<span class=\"gl\">" + g + "</span>", html);
             Assert.Contains("aria-current=\"page\"", html);
             Assert.Contains("<label class=\"menubtn\" for=\"menu\">Menu</label>", html);
             Assert.Contains("class=\"crumb\"", html);
@@ -232,13 +237,23 @@ public sealed class RegistrationAndLayoutTests : IClassFixture<ApiFixture>, IDis
     {
         var b = await SignedIn();
         string html = await b.GetStringAsync("/dashboard");
-        Assert.Contains("overflow-x:hidden", html);
-        Assert.Contains("nav.main{display:flex;flex-wrap:wrap", html);
-        Assert.Contains("@media (max-width:860px)", html);
-        Assert.Contains(".tablewrap{max-width:100%;overflow-x:auto", html);
-        Assert.Contains("html[data-theme=dark]{--bg:#000000", html);
-        Assert.Contains("input:user-invalid", html);                                      // inline validation
-        Assert.Contains("--accent-text:#000000", html);                                   // dark: dark text on the light-blue button
+        string css = await b.GetStringAsync(Regex.Match(html, "/dashboard/assets/hub\\.css\\?v=[0-9a-f]+").Value);
+        Assert.Contains("overflow-x:hidden", css);
+        Assert.Contains("@media (max-width:899px)", css);                                // the sidebar becomes a drawer
+        Assert.Contains(".tablewrap{max-width:100%;overflow-x:auto", css);
+        Assert.Contains("html[data-theme=dark]{--bg:#0b0d10", css);
+        Assert.Contains("input:user-invalid", css);                                       // inline validation
+        Assert.Contains(":focus-visible{outline:2px", css);
+    }
+
+    [Fact]
+    public async Task TheSidebarChoice_IsRemembered()
+    {
+        var b = await SignedIn();
+        Assert.Contains("data-nav=\"full\"", await b.GetStringAsync("/dashboard"));
+        Assert.Equal(HttpStatusCode.Redirect, (await b.GetAsync("/dashboard/nav?mode=mini&back=/dashboard/usbs")).StatusCode);
+        Assert.Contains("data-nav=\"mini\"", await b.GetStringAsync("/dashboard/usbs"));
+        Assert.Equal("/dashboard", (await b.GetAsync("/dashboard/nav?mode=full&back=https://example.com")).Headers.Location!.OriginalString);
     }
 
     [Fact]

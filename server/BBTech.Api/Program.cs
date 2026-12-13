@@ -674,6 +674,7 @@ admin2.MapPut("/test-definitions", async (HttpContext ctx, Database db) =>
 var web = app.MapGroup("/dashboard").AddEndpointFilter(async (ctx, next) =>
 {
     DashboardPages.Theme = ctx.HttpContext.Request.Cookies[DashboardPages.ThemeCookie];
+    DashboardPages.MiniNav = ctx.HttpContext.Request.Cookies[DashboardPages.NavCookie] == "mini";
     DashboardPages.CurrentPath = ctx.HttpContext.Request.Path + ctx.HttpContext.Request.QueryString.Value;
     object result;
     try { result = await NextWithHeaders(ctx, next); }
@@ -688,11 +689,20 @@ var web = app.MapGroup("/dashboard").AddEndpointFilter(async (ctx, next) =>
 });
 web.MapFallback(() => DashboardPages.Error(404, "Not found", "There is no such page."));
 // Light, Dark or System theme for the administrator's browser (a cookie; no scripts). Only local dashboard paths are accepted as "back".
+static string BackPath(HttpContext ctx)
+{
+    string back = V2.Q(ctx, "back") ?? "/dashboard";
+    return back.StartsWith("/dashboard", StringComparison.Ordinal) && !back.Contains('\\') ? back : "/dashboard";
+}
+web.MapGet("/nav", (HttpContext ctx) =>
+{
+    // hub.js writes the same cookie, so it is readable by the page; it holds only "mini" or "full".
+    ctx.Response.Cookies.Append(DashboardPages.NavCookie, V2.Q(ctx, "mode") == "mini" ? "mini" : "full", new CookieOptions { Path = "/dashboard", MaxAge = TimeSpan.FromDays(365), SameSite = SameSiteMode.Lax, Secure = V2.ViaHttps(ctx) });
+    return Results.Redirect(BackPath(ctx));
+});
 web.MapGet("/theme", (HttpContext ctx) =>
 {
-    string mode = V2.Q(ctx, "mode") is "light" or "dark" ? V2.Q(ctx, "mode") : "system";
-    string back = V2.Q(ctx, "back") ?? "/dashboard";
-    if (!back.StartsWith("/dashboard", StringComparison.Ordinal) || back.StartsWith("//", StringComparison.Ordinal) || back.Contains('\\')) back = "/dashboard";
+    string mode = V2.Q(ctx, "mode") is "light" or "dark" ? V2.Q(ctx, "mode") : "system", back = BackPath(ctx);
     ctx.Response.Cookies.Append(DashboardPages.ThemeCookie, mode, new CookieOptions { Path = "/dashboard", MaxAge = TimeSpan.FromDays(365), SameSite = SameSiteMode.Lax, HttpOnly = true, Secure = V2.ViaHttps(ctx) });
     return Results.Redirect(back);
 });
@@ -700,7 +710,7 @@ web.MapGet("/theme", (HttpContext ctx) =>
 static async ValueTask<object> NextWithHeaders(EndpointFilterInvocationContext ctx, EndpointFilterDelegate next)
 {
     var h = ctx.HttpContext.Response.Headers;
-    h["Content-Security-Policy"] = "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+    h["Content-Security-Policy"] = "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
     h["X-Content-Type-Options"] = "nosniff";
     h["Referrer-Policy"] = "no-referrer";
     h["Cache-Control"] = "no-store";
@@ -726,14 +736,15 @@ async Task<IResult> Signed(HttpContext ctx, Database db, Func<ServerUser, Npgsql
     if (user == null) return ToSignIn(ctx);
     await using var c = await db.OpenAsync();
     string tz = await Dashboard.TimeZoneAsync(c);
+    HubText.Zone = tz;
     ReportPeriod p;
     try { p = ReportPeriod.Parse(V2.Q(ctx, "period"), V2.Q(ctx, "from"), V2.Q(ctx, "to"), await Dashboard.TodayAsync(c, tz)); }
     catch (ArgumentException ex) { return DashboardPages.Page("Error", "<p class=\"bad\">" + System.Net.WebUtility.HtmlEncode(ex.Message) + "</p>", user); }
     return await page(user, c, p, tz);
 }
 
-web.MapGet("", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
-    DashboardPages.Page("Overview", DashboardPages.Overview(p, await Dashboard.SummaryAsync(c, p, tz), await Dashboard.UsbTableAsync(c, p, tz), await Dashboard.DailyAsync(c, p, tz), await Dashboard.AttentionAsync(c)), u)));
+web.MapGet("", (HttpContext ctx, Database db, IConfiguration cfg, ItmsRelayOptions itms) => Signed(ctx, db, async (u, c, p, tz) =>
+    DashboardPages.Page("Overview", DashboardPages.Overview(p, await Dashboard.SummaryAsync(c, p, tz), await Dashboard.UsbTableAsync(c, p, tz), await OverviewData.LoadAsync(c, p, tz, cfg, itms)), u)));
 web.MapGet("/usbs", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
     DashboardPages.Page("USB devices", "<h2>USB devices</h2>" + HubPages.Notice(V2.Q(ctx, "msg"), V2.Q(ctx, "ok") != "0") +
         DashboardPages.UsbTable(await Dashboard.UsbTableAsync(c, p, tz)) + HubPages.RegisterUsbForm(DashboardAuth.Csrf(ctx), await StaffDirectoryStore.DepartmentsAsync(c)), u)));
@@ -776,6 +787,7 @@ static IResult Back(string path, ApiReply r, string okMessage) =>
         Uri.EscapeDataString(r.Status < 300 ? okMessage : (r.Body.GetValueOrDefault("message") as string ?? "The change was refused.")));
 
 AccountRoutes.Map(web, Signed, Posted);
+HardwarePages.Map(web, Signed, Posted);
 
 web.MapPost("/usbs", (HttpContext ctx, Database db) => Posted(ctx, db, async (u, c, f) =>
 {
@@ -964,8 +976,17 @@ web.MapPost("/general-testing", (HttpContext ctx, Database db) => Posted(ctx, db
     return Back("/dashboard/general-testing", r, "Published test configuration version " + r.Body.GetValueOrDefault("version") + ".");
 }));
 web.MapGet("/inspections", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
-    DashboardPages.Page("Inspection history", HubPages.InspectionHistory(
-        await HubHistory.InspectionsAsync(c, V2.Q(ctx, "q"), V2.Q(ctx, "category"), V2.Q(ctx, "mode"), 500), V2.Q(ctx, "q"), V2.Q(ctx, "category"), V2.Q(ctx, "mode")), u)));
+{
+    var f = InspectionFilter.Read(k => V2.Q(ctx, k)); int page = HardwarePages.PageNumber(ctx);
+    return DashboardPages.Page("Inspection history", HubPages.InspectionHistory(await HubHistory.SearchAsync(c, f, tz, 100, (page - 1) * 100), f, page), u);
+}));
+web.MapGet("/inspections.csv", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+{
+    var rows = await HubHistory.SearchAsync(c, InspectionFilter.Read(k => V2.Q(ctx, k)), tz, 50000, 0);
+    await ServerAudit.WriteAsync(c, null, u.UserId, u.Name, "INSPECTIONS_EXPORTED", "", "", rows.Count + " rows", "dashboard", null);
+    return HubCsv.File("inspections.csv", rows, ("completed_at", "Completed"), ("serial_number", "Serial number"), ("manufacturer", "Manufacturer"), ("model", "Model"), ("outcome", "Result"), ("mode", "Inspection"), ("work_category", "Work"),
+        ("department", "Department"), ("operator_name", "Performed by"), ("operator_employee_id", "Employee ID"), ("performer_department", "Performer's departments"), ("usb_registration_id", "USB"), ("receipt_id", "Receipt"), ("itms_status", "ITMS"), ("inspection_id", "Inspection ID"));
+}));
 web.MapGet("/backups", (HttpContext ctx, Database db, IConfiguration cfg) => Signed(ctx, db, (u, c, p, tz) =>
 {
     var (dir, files, problem) = HubHistory.Backups(cfg);
@@ -978,19 +999,19 @@ web.MapGet("/health", (HttpContext ctx, Database db, IConfiguration cfg, ItmsRel
     string version = (asm.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false).FirstOrDefault() as System.Reflection.AssemblyInformationalVersionAttribute)?.InformationalVersion ?? asm.GetName().Version?.ToString();
     facts.Add(("Hub version", (version ?? "unknown").Split('+')[0], "ok"));
     var started = System.Diagnostics.Process.GetCurrentProcess().StartTime.ToUniversalTime();
-    facts.Add(("Running since", started.ToString("yyyy-MM-dd HH:mm") + " UTC", "ok"));
+    facts.Add(("Running since", HubTime.Show(started, tz), "ok"));
     var db1 = (await Sql.RowsAsync(c, null, "SELECT version() AS v, pg_size_pretty(pg_database_size(current_database())) AS size, (SELECT count(*) FROM schema_migrations) AS migrations, (SELECT max(name) FROM schema_migrations) AS latest"))[0];
     facts.Add(("Database", ((string)db1["v"]).Split(" on ")[0] + " · " + db1["size"], "ok"));
     facts.Add(("Migrations applied", db1["migrations"] + " (latest " + db1["latest"] + ")", "ok"));
     var (bdir, bfiles, bproblem) = HubHistory.Backups(cfg);
     var last = bfiles.OrderByDescending(f => f.ModifiedUtc).FirstOrDefault();
-    facts.Add(("Last server backup", last == null ? (bproblem ?? "none found") : last.Name + " · " + last.ModifiedUtc.ToString("yyyy-MM-dd HH:mm") + " UTC" + (last.HasChecksum ? " · checksum present" : " · NO checksum"),
+    facts.Add(("Last server backup", last == null ? (bproblem ?? "none found") : last.Name + " · " + HubTime.Show(last.ModifiedUtc, tz) + (last.HasChecksum ? " · checksum present" : " · NO checksum"),
         last == null || !last.HasChecksum || last.ModifiedUtc < DateTime.UtcNow.AddHours(-36) ? "bad" : "ok"));
     string keyDir = cfg["Hub:KeyDirectory"];
     bool keys = !string.IsNullOrEmpty(keyDir) && Directory.Exists(keyDir);
     facts.Add(("Encryption key directory", keys ? "configured and present" : "not configured: Wi-Fi passwords cannot be kept after a restart", keys ? "ok" : "bad"));
     var usb = (await Sql.RowsAsync(c, null, "SELECT count(*) FILTER (WHERE status = 'ACTIVE') AS active, max(last_sync_at) AS last FROM usb_devices"))[0];
-    facts.Add(("Active USBs", usb["active"] + " · last sync " + (usb["last"] is DateTime ls ? ls.ToUniversalTime().ToString("yyyy-MM-dd HH:mm") + " UTC" : "never"), "ok"));
+    facts.Add(("Active USBs", usb["active"] + " · last sync " + (usb["last"] != null ? HubTime.Show(usb["last"], tz) : "never"), "ok"));
     long refused = Convert.ToInt64(await Sql.ScalarAsync(c, null, "SELECT count(*) FROM usb_events WHERE type = 'UPLOAD_REJECTED' AND occurred_at > now() - interval '24 hours'"));
     facts.Add(("Refused uploads (24 h)", refused.ToString(), refused == 0 ? "ok" : "warn"));
     facts.Add(("ITMS relay", string.IsNullOrWhiteSpace(itms.BaseUrl) ? "not configured (disabled until staging credentials are provided)" : "configured for " + (string.IsNullOrEmpty(itms.Environment) ? "unspecified environment" : itms.Environment), "ok"));
@@ -1005,7 +1026,16 @@ web.MapPost("/wifi", (HttpContext ctx, Database db) => Posted(ctx, db, async (u,
         "Saved " + f["ssid"] + ". USBs receive it at their next sync.")));
 
 web.MapGet("/audit", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
-    DashboardPages.Page("Audit log", HubPages.Audit(await HubQueries.AuditAsync(c, V2.Q(ctx, "action"), V2.Q(ctx, "actor"), 500), V2.Q(ctx, "action"), V2.Q(ctx, "actor")), u)));
+{
+    int page = HardwarePages.PageNumber(ctx); string action = V2.Q(ctx, "action"), actor = V2.Q(ctx, "actor");
+    return DashboardPages.Page("Audit log", HubPages.Audit(await HubQueries.AuditAsync(c, action, actor, 100, (page - 1) * 100), action, actor, page), u);
+}));
+web.MapGet("/audit.csv", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+{
+    var rows = await HubQueries.AuditAsync(c, V2.Q(ctx, "action"), V2.Q(ctx, "actor"), 50000, 0);
+    await ServerAudit.WriteAsync(c, null, u.UserId, u.Name, "AUDIT_EXPORTED", "", "", rows.Count + " rows", "dashboard", null);
+    return HubCsv.File("audit.csv", rows, ("occurred_at", "When"), ("actor_name", "Who"), ("action", "Action"), ("target", "Target"), ("details", "Details"), ("source", "Source"));
+}));
 
 web.MapGet("/settings", (HttpContext ctx, Database db, ItmsRelayOptions opt, InspectionHubOptions hub) => Signed(ctx, db, async (u, c, p, tz) =>
     DashboardPages.Page("Settings", HubPages.Settings(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), await PlatformSettings.AllAsync(c), opt.Environment, opt.Problem(), hub.PublicBaseUrl), u)));

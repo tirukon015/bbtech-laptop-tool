@@ -162,7 +162,7 @@ public static class Dashboard
     public static Task<List<Dictionary<string, object>>> AttentionAsync(NpgsqlConnection conn) => Sql.RowsAsync(conn, null, @"
         SELECT * FROM (
         SELECT d.registration_id, d.label, 'Backup waiting' AS reason,
-               d.pending_records || ' record(s) not backed up; last sync ' || coalesce(to_char(d.last_sync_at, 'YYYY-MM-DD HH24:MI'), 'never') AS detail
+               d.pending_records || ' record(s) not backed up; last sync ' || coalesce(to_char(d.last_sync_at AT TIME ZONE 'UTC', 'YYYY-MM-DD""T""HH24:MI:SS""Z""'), 'never') AS detail
           FROM usb_devices d WHERE d.status = 'ACTIVE' AND coalesce(d.pending_records, 0) > 0 AND (d.last_sync_at IS NULL OR d.last_sync_at < now() - interval '1 day')
         UNION ALL
         SELECT e.registration_id, d.label, 'Uploads refused',

@@ -158,3 +158,108 @@ public sealed class HardwareTests : IClassFixture<ApiFixture>
         Assert.NotNull(O(d["latest_snapshot"])["inventory"]);
     }
 }
+
+/// <summary>The staff pages for hardware history, returns and connected systems, as an administrator uses them.</summary>
+public sealed class HardwarePageTests : IClassFixture<ApiFixture>
+{
+    private readonly ApiFixture _f;
+    public HardwarePageTests(ApiFixture f) => _f = f;
+
+    private async Task<HttpClient> SignedIn()
+    {
+        await using (var c = await _f.Db.OpenAsync()) await DashboardAuth.SetPasswordAsync(c, "touhidul", "hardware pages test", "test");
+        var b = _f.Factory.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        await b.PostAsync("/dashboard/login", new FormUrlEncodedContent(new Dictionary<string, string> { ["user"] = "touhidul", ["password"] = "hardware pages test" }));
+        return b;
+    }
+    private static string Csrf(string html) => System.Text.RegularExpressions.Regex.Match(html, "name=\"csrf\" value=\"([^\"]+)\"").Groups[1].Value;
+    private static async Task<HttpResponseMessage> Post(HttpClient b, string page, string url, params (string, string)[] fields) =>
+        await b.PostAsync(url, new FormUrlEncodedContent(fields.Append(("csrf", Csrf(await b.GetStringAsync(page)))).ToDictionary(x => x.Item1, x => x.Item2)));
+
+    private async Task<string> Laptop(string serial, string note = "")
+    {
+        foreach (var (ram, day) in new[] { ("R1", 1), ("R2", 5) })
+        {
+            var inv = new TechnicalInventory { CapturedAt = DateTime.UtcNow };
+            inv.Add("ram_module", "Samsung " + note, "t", identityKey: ram).SetId("slot", "DIMM0").SetId("serial_number", ram).Set("capacity_bytes", 8589934592);
+            inv.Add("battery", "LNV", "t").SetUnknown("cycle_count", UnknownReason.NotExposed);
+            string json = inv.ToJson();
+            var r = new HttpRequestMessage(HttpMethod.Post, "/v2/hardware/snapshots") { Content = new StringContent(CanonicalJson.Write(new Dictionary<string, object> {
+                ["schema"] = HardwareStore.Schema, ["snapshot_id"] = Guid.NewGuid().ToString(), ["captured_at"] = RecordTime.Utc(new DateTime(2026, 12, day, 8, 0, 0, DateTimeKind.Utc)), ["stage"] = "PERIODIC", ["collector_version"] = "2.3.0", ["inspection_id"] = null, ["scan_request_id"] = null,
+                ["laptop"] = new Dictionary<string, object> { ["manufacturer"] = "LENOVO", ["model"] = "T14", ["serial_number"] = serial }, ["inventory_json"] = json, ["sha256"] = Database.Sha256Hex(json) }), Encoding.UTF8, "application/json") };
+            r.Headers.Add("X-BBTech-Api-Key", _f.WorkstationKey);
+            Assert.Equal(HttpStatusCode.Created, (await _f.Factory.CreateClient().SendAsync(r)).StatusCode);
+        }
+        return (await _f.ScalarAsync<Guid>("SELECT laptop_id FROM laptops WHERE serial_number = @s", ("s", serial))).ToString();
+    }
+
+    [Fact]
+    public async Task AChange_IsFound_Reviewed_AndLeavesTheList()
+    {
+        string id = await Laptop("PF0PAGE1", "<script>alert(1)</script>"); var b = await SignedIn();
+        Assert.Contains("PF0PAGE1", await b.GetStringAsync("/dashboard/hardware?changed=1&q=PF0PAGE1"));
+        string page = await b.GetStringAsync("/dashboard/hardware/" + id);
+        Assert.Contains("Changes to review", page); Assert.Contains("title=\"REPLACED\"", page); Assert.Contains("8 GB", page); Assert.Contains("Not reported by this laptop", page);
+        Assert.DoesNotContain("<script>alert", page);
+        long change = await _f.ScalarAsync<long>("SELECT change_id FROM hardware_changes WHERE laptop_id = @l AND kind = 'REPLACED'", ("l", Guid.Parse(id)));
+        Assert.Contains("ok=1", (await Post(b, "/dashboard/hardware/" + id, $"/dashboard/hardware/{id}/changes/{change}/review", ("note", "by us"))).Headers.Location!.OriginalString);
+        Assert.Contains("No laptop matches", await b.GetStringAsync("/dashboard/hardware?changed=1&q=PF0PAGE1"));
+        Assert.Contains("ok=0", (await Post(b, "/dashboard/hardware/" + id, $"/dashboard/hardware/{id}/changes/{change}/review", ("note", "again"))).Headers.Location!.OriginalString);
+    }
+
+    [Fact]
+    public async Task AReturn_IsCompared_AndClosedWithFindings()
+    {
+        string id = await Laptop("PF0PAGE2"), other = await Laptop("PF0PAGE3"); var b = await SignedIn();
+        Assert.Contains("ok=0", (await Post(b, "/dashboard/hardware/" + id, $"/dashboard/hardware/{id}/return", ("reason", " "))).Headers.Location!.OriginalString);
+        string url = (await Post(b, "/dashboard/hardware/" + id, $"/dashboard/hardware/{id}/return", ("reason", "Slow"), ("reference", "RMA-7"))).Headers.Location!.OriginalString.Split('?')[0];
+        Assert.StartsWith("/dashboard/returns/", url);
+        Task<Guid> Snap(string laptop, string order) => _f.ScalarAsync<Guid>("SELECT snapshot_id FROM hardware_snapshots WHERE laptop_id = @l ORDER BY captured_at " + order + " LIMIT 1", ("l", Guid.Parse(laptop)));
+        string first = (await Snap(id, "ASC")).ToString(), last = (await Snap(id, "DESC")).ToString();
+        Assert.Contains("ok=0", (await Post(b, url, url + "/evidence", ("baseline", first), ("current", (await Snap(other, "DESC")).ToString()))).Headers.Location!.OriginalString);   // another laptop's scan
+        Assert.Contains("ok=1", (await Post(b, url, url + "/evidence", ("baseline", first), ("current", last))).Headers.Location!.OriginalString);
+        string page = await b.GetStringAsync(url); Assert.Contains("RMA-7", page); Assert.Contains("title=\"REPLACED\"", page);
+        Assert.Contains("ok=1", (await Post(b, url, url + "/review", ("findings", "Memory replaced by us"))).Headers.Location!.OriginalString);
+        page = await b.GetStringAsync(url); Assert.Contains("Memory replaced by us", page); Assert.DoesNotContain("name=\"findings\"", page);
+    }
+
+    [Fact]
+    public async Task AnIntegrationKey_IsShownOnce_AndStopsWhenRevoked()
+    {
+        var b = await SignedIn();
+        string made = await (await Post(b, "/dashboard/connections", "/dashboard/connections", ("name", "ITMS page test"), ("access", "read"))).Content.ReadAsStringAsync();
+        string key = System.Text.RegularExpressions.Regex.Match(made, "bbi_[A-Za-z0-9_-]+").Value; Assert.True(key.Length > 30);
+        Assert.DoesNotContain(key, await b.GetStringAsync("/dashboard/connections")); Assert.DoesNotContain(key, await b.GetStringAsync("/dashboard/audit"));
+        async Task<HttpStatusCode> Use() { var r = new HttpRequestMessage(HttpMethod.Get, "/api/v1/hardware/devices"); r.Headers.Authorization = new("Bearer", key); return (await _f.Factory.CreateClient().SendAsync(r)).StatusCode; }
+        Assert.Equal(HttpStatusCode.OK, await Use());
+        var id = await _f.ScalarAsync<Guid>("SELECT key_id FROM integration_keys WHERE name = 'ITMS page test'");
+        await Post(b, "/dashboard/connections", $"/dashboard/connections/{id}/revoke");
+        Assert.Equal(HttpStatusCode.Unauthorized, await Use());
+    }
+
+    [Fact]
+    public async Task HardwarePages_NeedASession_AndAFormToken()
+    {
+        string id = await Laptop("PF0PAGE4"); var anyone = _f.Factory.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        foreach (var p in new[] { "/dashboard/hardware", "/dashboard/hardware/" + id, "/dashboard/returns", "/dashboard/connections", "/dashboard/inspections.csv", "/dashboard/audit.csv" })
+            Assert.StartsWith("/dashboard/login", (await anyone.GetAsync(p)).Headers.Location!.OriginalString);
+        var b = await SignedIn();
+        await b.PostAsync($"/dashboard/hardware/{id}/scan", new FormUrlEncodedContent(new Dictionary<string, string> { ["reason"] = "no token" }));
+        Assert.Equal(0L, await _f.ScalarAsync<long>("SELECT count(*) FROM hardware_scan_requests WHERE laptop_id = @l", ("l", Guid.Parse(id))));
+    }
+
+    [Fact]
+    public async Task InspectionHistory_FiltersByLocalDate_Pages_AndExports()
+    {
+        var usb = await _f.NewUsb("Export");
+        // 17:30 UTC on 1 March is already 2 March in Kuala Lumpur.
+        Assert.Equal(HttpStatusCode.Created, (await usb.Http.Upload(SealedInspection.Seal(PlatformTestKit.Document(serial: "CSV0001", usb: usb.Id, completed: new DateTime(2026, 3, 1, 17, 30, 0, DateTimeKind.Utc), op: "=HYPERLINK(1)")))).Status);
+        var b = await SignedIn();
+        Assert.Contains("CSV0001", await b.GetStringAsync("/dashboard/inspections?from=2026-03-02&to=2026-03-02"));
+        Assert.DoesNotContain("CSV0001", await b.GetStringAsync("/dashboard/inspections?from=2026-03-01&to=2026-03-01"));
+        Assert.Contains("No inspection matches", await b.GetStringAsync("/dashboard/inspections?q=CSV0001&outcome=FAILED"));
+        Assert.Equal(HttpStatusCode.OK, (await b.GetAsync("/dashboard/inspections?from=nonsense&mode=x&page=99999999999")).StatusCode);
+        string csv = await b.GetStringAsync("/dashboard/inspections.csv?q=CSV0001");
+        Assert.Contains("\"2 Mar 2026, 01:30\"", csv); Assert.Contains("\"'=HYPERLINK(1)\"", csv);
+    }
+}

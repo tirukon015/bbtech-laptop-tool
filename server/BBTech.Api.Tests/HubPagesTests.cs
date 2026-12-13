@@ -44,7 +44,7 @@ public sealed class HubPagesTests : IClassFixture<ApiFixture>
             string html = await r.Content.ReadAsStringAsync();
             Assert.True(r.StatusCode == HttpStatusCode.OK, page + " → " + (int)r.StatusCode);
             Assert.Contains("bbtech Inspection Hub", html);
-            Assert.DoesNotContain("<script", html);
+            Assert.DoesNotContain("<script>", html);
         }
         Assert.Equal(HttpStatusCode.NotFound, (await b.GetAsync("/dashboard/usbs/BBT-USB-9999")).StatusCode);
     }
@@ -132,7 +132,7 @@ public sealed class HubPagesTests : IClassFixture<ApiFixture>
             var r = await b.GetAsync(page);
             string html = await r.Content.ReadAsStringAsync();
             Assert.True(r.StatusCode == HttpStatusCode.OK, page + " → " + (int)r.StatusCode);
-            Assert.DoesNotContain("<script", html);
+            Assert.DoesNotContain("<script>", html);
         }
         // Every navigation link leads to a page that opens.
         string home = await b.GetStringAsync("/dashboard");
