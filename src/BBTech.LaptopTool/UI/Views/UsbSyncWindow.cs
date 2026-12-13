@@ -46,6 +46,7 @@ namespace BBTech.LaptopTool.UI.Views
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             ShowInTaskbar = false;
             MinWidth = 600; MinHeight = 420;
+            PreviewKeyDown += (s, e) => { if (e.Key == System.Windows.Input.Key.Escape) Close(); };
             MainWindow.FitToScreen(this, 900, 720);
 
             var tabs = new TabControl { Margin = new Thickness(12) };
@@ -61,11 +62,11 @@ namespace BBTech.LaptopTool.UI.Views
 
         private static ScrollViewer Scroll(UIElement e) => new ScrollViewer { Content = e, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(16) };
 
-        private static TextBlock H(string t) => new TextBlock { Text = t, FontSize = 16, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 4, 0, 8), Foreground = Res("TextPrimary") };
+        private static TextBlock H(string t) => new TextBlock { Text = t, FontSize = 15, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8), Foreground = Res("TextPrimary") };
         private static TextBlock P(string t, string brush = "TextMuted") => new TextBlock { Text = t, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8), Foreground = Res(brush) };
         private static Button B(string t, RoutedEventHandler click, string style = "BaseButton")
         {
-            var b = new Button { Content = t, Style = St(style), Padding = new Thickness(14, 6, 14, 6), Margin = new Thickness(0, 4, 8, 4), HorizontalAlignment = HorizontalAlignment.Left };
+            var b = new Button { Content = t, Style = St(style), Margin = new Thickness(0, 4, 8, 4), HorizontalAlignment = HorizontalAlignment.Left };
             b.Click += click;
             return b;
         }
@@ -131,6 +132,7 @@ namespace BBTech.LaptopTool.UI.Views
                     ("Waiting for backup", ready.NotBackedUp.ToString(), ready.NotBackedUp > 0 ? "WarnBrush" : null),
                     ("Backup states", string.Join(" · ", store.All(out _).GroupBy(x => x.Status.UploadState(PlatformRecordService.Status.Uploading && x.Status.Backup != BackupState.Verified))
                         .OrderBy(g => Array.IndexOf(UploadState.All, g.Key)).Select(g => g.Key + ": " + g.Count()).DefaultIfEmpty("no records")), null),
+                    ("Hardware snapshots", SnapshotText(), SnapshotsRefused() > 0 ? "WarnBrush" : null),
                     ("Damaged files (quarantined)", ready.Damaged.ToString(), ready.Damaged > 0 ? "FailBrush" : null),
                     ("Last backup confirmed", LocalTime(ready.LastBackupAt) ?? "never", null),
                     ("Free space", space.HasValue ? Mb(space.Value.Free) + " of " + Mb(space.Value.Total) + (low ? " — below the " + Mb(minFree) + " minimum" : "") : "unknown", low ? "WarnBrush" : null),
@@ -145,12 +147,23 @@ namespace BBTech.LaptopTool.UI.Views
             }
         }
 
+        private static int SnapshotsRefused() => PlatformRecordService.Snapshots.All().Count(s => s.State == SnapshotState.Refused);
+
+        /// <summary>What was read from laptops and is waiting for the Hub (sent automatically after the inspections).</summary>
+        private static string SnapshotText()
+        {
+            var all = PlatformRecordService.Snapshots.All();
+            int sent = all.Count(s => s.State == SnapshotState.Sent), refused = all.Count(s => s.State == SnapshotState.Refused), waiting = all.Count - sent - refused;
+            if (all.Count == 0) return "none yet";
+            return sent + " sent, " + waiting + " waiting" + (refused > 0 ? ", " + refused + " refused by the Hub (kept on the USB)" : "");
+        }
+
         private async Task SyncNow(Button b)
         {
             var client = PlatformRecordService.CreateClient();
             if (!client.IsConfigured) { _syncResult.Text = "The bbtech Inspection Hub is not set up on this USB. Records stay on the USB."; _syncResult.Foreground = Res("WarnBrush"); return; }
             b.IsEnabled = false;
-            _syncResult.Text = "Syncing...";
+            _syncResult.Text = "Syncing…";
             _syncResult.Foreground = Res("TextMuted");
             try
             {
@@ -161,6 +174,8 @@ namespace BBTech.LaptopTool.UI.Views
                 {
                     _syncResult.Text = "Backed up now: " + r.Uploaded + (r.Failed > 0 ? " · failed: " + r.Failed : "") + (r.Deferred > 0 ? " · waiting to retry: " + r.Deferred : "") + " · events reported: " + r.EventsReported +
                                        " · ITMS updates: " + r.ItmsUpdates + (r.Cleanup != null && r.Cleanup.Removed.Count > 0 ? " · local copies cleaned (backed up, past retention): " + r.Cleanup.Removed.Count : "") +
+                                       (r.SnapshotsUploaded > 0 || r.SnapshotsPending > 0 ? " · hardware snapshots sent: " + r.SnapshotsUploaded + (r.SnapshotsPending > 0 ? ", waiting: " + r.SnapshotsPending : "") : "") +
+                                       (string.IsNullOrEmpty(r.SnapshotMessage) ? "" : "\n" + r.SnapshotMessage) +
                                        (r.ConfigApplied != null ? " · new configuration version " + r.ConfigApplied.Version : "") +
                                        (r.Errors.Count > 0 ? "\n" + string.Join("\n", r.Errors) : "");
                     _syncResult.Foreground = Res(r.Success ? "PassBrush" : "WarnBrush");
@@ -193,9 +208,10 @@ namespace BBTech.LaptopTool.UI.Views
                     ("USB id", r.Registration?.RegistrationId.ToString() ?? "not registered", r.Registration == null ? "WarnBrush" : null),
                     ("Total inspection records", r.TotalRecords.ToString(), null),
                     ("Backed up (can be restored)", r.BackedUp.ToString(), "PassBrush"),
-                    ("NOT backed up (would be lost)", r.NotBackedUp.ToString(), r.NotBackedUp > 0 ? "FailBrush" : "PassBrush"),
+                    ("Not backed up (would be lost)", r.NotBackedUp.ToString(), r.NotBackedUp > 0 ? "FailBrush" : "PassBrush"),
+                    ("Hardware snapshots not sent", r.SnapshotsNotSent.ToString(), r.SnapshotsNotSent > 0 ? "WarnBrush" : null),
                     ("Damaged files", r.Damaged.ToString(), r.Damaged > 0 ? "FailBrush" : null),
-                    ("Last backup", r.LastBackupAt ?? "never", null),
+                    ("Last backup", LocalTime(r.LastBackupAt) ?? "never", null),
                     ("Recovery after formatting", r.RecoveryAvailable ? "available: enroll again with a code and restore from the Hub" : "not available: this USB was never registered", r.RecoveryAvailable ? null : "WarnBrush")));
                 if (r.NotBackedUp > 0)
                 {
@@ -203,7 +219,8 @@ namespace BBTech.LaptopTool.UI.Views
                     foreach (var line in r.LocalOnly.Take(50)) _format.Children.Add(P("  • " + line, "TextPrimary"));
                     if (r.LocalOnly.Count > 50) _format.Children.Add(P("  … and " + (r.LocalOnly.Count - 50) + " more"));
                 }
-                else _format.Children.Add(P("Every record is backed up. Formatting will not lose inspection history.", "PassBrush"));
+                else _format.Children.Add(P("Every inspection is backed up. Formatting will not lose inspection history." +
+                    (r.SnapshotsNotSent > 0 ? " " + r.SnapshotsNotSent + " hardware snapshot(s) are not sent yet and would be lost; press Sync now first." : ""), r.SnapshotsNotSent > 0 ? "WarnBrush" : "PassBrush"));
             }
             catch (Exception ex) { _format.Children.Add(P("Could not read the records: " + ex.Message, "FailBrush")); }
         }
@@ -246,9 +263,9 @@ namespace BBTech.LaptopTool.UI.Views
             _recoveryResult.Foreground = Res("TextMuted");
             try
             {
-                _recoveryResult.Text = "Enrolling...";
+                _recoveryResult.Text = "Enrolling…";
                 string enrolled = await PlatformRecordService.EnrollAsync(url, code);
-                _recoveryResult.Text = enrolled + "\nRestoring history...";
+                _recoveryResult.Text = enrolled + "\nRestoring history…";
                 var client = PlatformRecordService.CreateClient();
                 var report = await UsbRecovery.RestoreHistoryAsync(client, PlatformRecordService.Store);
                 await client.ReportUsbEventAsync("RECOVERED", "enrolled with a code; app " + AppPaths.Version);
@@ -293,7 +310,7 @@ namespace BBTech.LaptopTool.UI.Views
                 _updateResult.Text = _offer == null ? "This USB runs " + AppPaths.Version + "; no other version is offered."
                     : (_offer.CurrentWithdrawn ? "Version " + AppPaths.Version + " was withdrawn by an administrator. Offered: " : "Offered: ") +
                       _offer.Version + " (" + (_offer.SizeBytes / 1048576.0).ToString("N1") + " MB)" + (string.IsNullOrEmpty(_offer.Notes) ? "" : "\n" + _offer.Notes);
-                _updateResult.Foreground = Res(_offer == null ? "TextMuted" : "Brand");
+                _updateResult.Foreground = Res(_offer == null ? "TextMuted" : "AccentText");
             }
             catch (Exception ex) { _updateResult.Text = "Could not check: " + ex.Message; _updateResult.Foreground = Res("FailBrush"); }
             finally { b.IsEnabled = true; }
@@ -309,7 +326,7 @@ namespace BBTech.LaptopTool.UI.Views
             var updater = Updater();
             try
             {
-                _updateResult.Text = "Downloading and verifying " + _offer.Version + "...";
+                _updateResult.Text = "Downloading and verifying " + _offer.Version + "…";
                 await client.DownloadUpdateAsync(_offer, updater);
                 updater.Install(_offer);
                 await client.ReportUsbEventAsync("UPDATE_INSTALLED", AppPaths.Version + " -> " + _offer.Version);
@@ -395,7 +412,7 @@ namespace BBTech.LaptopTool.UI.Views
                 _audit.Children.Add(P(chain.Total + " entries · " + (chain.Intact ? "chain intact" : "CHAIN DAMAGED: " + (chain.TamperedIds.Count + chain.BrokenLinkIds.Count) + " entries do not verify"),
                                       chain.Intact ? "PassBrush" : "FailBrush"));
                 foreach (var a in store.GetRecords(TechnicianGate.Principal).Take(300))
-                    _audit.Children.Add(P(a.Timestamp.ToLocalTime().ToString("yyyy-MM-dd HH:mm") + "  " + a.Action + "  " + (a.ActorName ?? "") + "  " + (a.Target ?? "") +
+                    _audit.Children.Add(P(a.Timestamp.ToLocalTime().ToString("dd MMM yyyy, HH:mm", System.Globalization.CultureInfo.InvariantCulture) + "  " + a.Action + "  " + (a.ActorName ?? "") + "  " + (a.Target ?? "") +
                                           (string.IsNullOrEmpty(a.Details) ? "" : " — " + a.Details), "TextPrimary"));
             }
             catch (Exception ex) { _audit.Children.Add(P("The audit log could not be read: " + ex.Message, "FailBrush")); }
@@ -404,6 +421,6 @@ namespace BBTech.LaptopTool.UI.Views
         /// <summary>A stored UTC time shown in this computer's local time; null stays null.</summary>
         private static string LocalTime(string utc) =>
             utc != null && DateTime.TryParse(utc, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var t)
-                ? t.ToLocalTime().ToString("yyyy-MM-dd HH:mm") : utc;
+                ? DisplayFormat.DateTime(t.ToLocalTime()) : utc;
     }
 }

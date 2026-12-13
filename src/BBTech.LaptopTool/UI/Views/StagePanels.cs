@@ -29,7 +29,7 @@ namespace BBTech.LaptopTool.UI.Views
         {
             _mgr = mgr; _view = view; _shell = shell; _blocked = blocked; _changed = changed;
             Style = (Style)Application.Current.FindResource("Card");
-            Padding = new Thickness(20, 16, 20, 16);
+            Padding = new Thickness(16, 12, 16, 12);
         }
 
         public static WindowsInfo ReadWindows()
@@ -70,12 +70,12 @@ namespace BBTech.LaptopTool.UI.Views
 
             var left = new StackPanel();
             var head = new StackPanel { Orientation = Orientation.Horizontal };
-            head.Children.Add(new TextBlock { Text = "", FontFamily = (FontFamily)Application.Current.FindResource("IconFont"), FontSize = 20, Foreground = Res("Navy"), Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center });
-            head.Children.Add(new TextBlock { Text = "Windows", FontSize = 16, FontWeight = FontWeights.Bold, Foreground = Res("TextPrimary"), VerticalAlignment = VerticalAlignment.Center });
-            head.Children.Add(new Border
+            head.Children.Add(new TextBlock { Text = "", FontFamily = (FontFamily)Application.Current.FindResource("IconFont"), FontSize = 20, Foreground = Res("TextMuted"), Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center });
+            head.Children.Add(new TextBlock { Text = "Windows", FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Res("TextPrimary"), VerticalAlignment = VerticalAlignment.Center });
+            head.Children.Add(new TextBlock
             {
-                Background = Res(tone + "Soft"), CornerRadius = new CornerRadius(4), Padding = new Thickness(7, 2, 7, 2), Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
-                Child = new TextBlock { Text = state, FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = Res(tone + "Brush") },
+                Text = (tone == "Pass" ? "\u2713 " : tone == "Fail" ? "\u2715 " : "") + state, FontSize = 13, FontWeight = FontWeights.SemiBold, Margin = new Thickness(12, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center, Foreground = Res(tone == "Neutral" ? "TextMuted" : tone + "Brush"),
             });
             left.Children.Add(head);
             left.Children.Add(new TextBlock { Text = win.Describe(), Foreground = Res("TextMuted"), FontSize = 12, Margin = new Thickness(0, 4, 0, 0), TextWrapping = TextWrapping.Wrap });
@@ -83,7 +83,7 @@ namespace BBTech.LaptopTool.UI.Views
                 left.Children.Add(new TextBlock
                 {
                     Text = latest.OperatorName + " · " + (latest.CompletedAt ?? latest.StartedAt)?.ToString("dd MMM HH:mm") + (string.IsNullOrEmpty(latest.Comment) ? "" : " · " + latest.Comment),
-                    Foreground = Res("TextMuted"), FontSize = 11, Margin = new Thickness(0, 2, 0, 0), TextWrapping = TextWrapping.Wrap,
+                    Foreground = Res("TextMuted"), FontSize = 12, Margin = new Thickness(0, 2, 0, 0), TextWrapping = TextWrapping.Wrap,
                 });
             grid.Children.Add(left);
 
@@ -104,7 +104,7 @@ namespace BBTech.LaptopTool.UI.Views
 
         private Button Btn(string text, string style, string tip, Action click)
         {
-            var b = new Button { Content = text, Style = (Style)Application.Current.FindResource(style), Padding = new Thickness(14, 6, 14, 6), MinHeight = 34, Margin = new Thickness(8, 0, 0, 0), ToolTip = tip };
+            var b = new Button { Content = text, Style = (Style)Application.Current.FindResource(style), Margin = new Thickness(8, 0, 0, 0), ToolTip = tip };
             b.Click += (o, e) => click();
             return b;
         }
@@ -147,7 +147,7 @@ namespace BBTech.LaptopTool.UI.Views
         {
             _mgr = mgr; _view = view; _shell = shell; _blocked = blocked; _changed = changed;
             Style = (Style)Application.Current.FindResource("Card");
-            Padding = new Thickness(20, 16, 20, 16);
+            Padding = new Thickness(16, 12, 16, 12);
         }
 
         private bool _checking;
@@ -161,20 +161,16 @@ namespace BBTech.LaptopTool.UI.Views
             var root = new StackPanel();
             string tone = s.Status == LifecycleStatus.ReadyForDelivery ? "Pass" : s.Status == LifecycleStatus.DeliveryHold ? "Fail" : "Neutral";
             var head = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
-            head.Children.Add(new TextBlock { Text = "", FontFamily = Icons, FontSize = 20, Foreground = Res("Navy"), Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center });
-            head.Children.Add(new TextBlock { Text = "Final check before delivery", FontSize = 16, FontWeight = FontWeights.Bold, Foreground = Res("TextPrimary"), VerticalAlignment = VerticalAlignment.Center });
-            head.Children.Add(new Border
+            head.Children.Add(new TextBlock { Text = "", FontFamily = Icons, FontSize = 20, Foreground = Res("TextMuted"), Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center });
+            head.Children.Add(new TextBlock { Text = "Final check before delivery", FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Res("TextPrimary"), VerticalAlignment = VerticalAlignment.Center });
+            head.Children.Add(new TextBlock
             {
-                Background = Res(tone + "Soft"), CornerRadius = new CornerRadius(4), Padding = new Thickness(8, 2, 8, 2), Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
-                Child = new TextBlock
-                {
-                    FontSize = 11, FontWeight = FontWeights.Bold, Foreground = Res(tone + "Brush"),
-                    Text = s.Status == LifecycleStatus.ReadyForDelivery ? "READY FOR DELIVERY" : s.Status == LifecycleStatus.DeliveryHold ? "HOLD" : "NOT DONE",
-                },
+                Text = s.Status == LifecycleStatus.ReadyForDelivery ? "\u2713 Ready for delivery" : s.Status == LifecycleStatus.DeliveryHold ? "\u2715 On hold" : "\u25CB Not done",
+                FontSize = 13, FontWeight = FontWeights.SemiBold, Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, Foreground = Res(tone == "Neutral" ? "TextMuted" : tone + "Brush"),
             });
             root.Children.Add(head);
             if (s.DeliverySnapshot == null)
-                root.Children.Add(new TextBlock { Text = "Checking the hardware again...", Foreground = Res("TextMuted"), FontSize = 12, Margin = new Thickness(0, 0, 0, 8) });
+                root.Children.Add(new TextBlock { Text = "Checking the hardware again…", Foreground = Res("TextMuted"), FontSize = 12, Margin = new Thickness(0, 0, 0, 8) });
             if (s.DeliveryDecision != null)
                 root.Children.Add(new TextBlock
                 {
@@ -191,11 +187,11 @@ namespace BBTech.LaptopTool.UI.Views
             {
                 if (!Enum.TryParse(id, out HardwareTest kind)) continue;
                 latest.TryGetValue(id, out var r);
-                string t = r == null ? "Neutral" : r.Status == "PASS" ? "Pass" : r.Status == "FAIL" ? "Fail" : "Warn";
+                string t = r == null ? "Neutral" : ResultDisplay.For(r.Status).Tone;
                 var sp = new StackPanel { Orientation = Orientation.Horizontal };
-                sp.Children.Add(new TextBlock { Text = Glyphs.TryGetValue(id, out var g) ? g : "", FontFamily = Icons, FontSize = 16, Foreground = Res(t + "Brush"), Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center });
-                sp.Children.Add(new TextBlock { Text = TestText.Name(kind) + (t == "Pass" ? "  ✓" : t == "Fail" ? "  ✕" : ""), FontWeight = FontWeights.SemiBold, FontSize = 13, VerticalAlignment = VerticalAlignment.Center });
-                var b = new Button { Content = sp, Style = (Style)Application.Current.FindResource("BaseButton"), Background = Res(t + "Soft"), BorderBrush = Res(t == "Neutral" ? "CardBorder" : t + "Brush"), Padding = new Thickness(12, 8, 12, 8), Margin = new Thickness(4), MinHeight = 40 };
+                sp.Children.Add(new TextBlock { Text = Glyphs.TryGetValue(id, out var g) ? g : "", FontFamily = Icons, FontSize = 16, Foreground = Res(t == "Neutral" ? "TextMuted" : t + "Brush"), Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center });
+                sp.Children.Add(new TextBlock { Text = TestText.Name(kind) + (r == null ? "" : "  " + ResultDisplay.For(r.Status).Text), FontWeight = FontWeights.SemiBold, FontSize = 13, VerticalAlignment = VerticalAlignment.Center });
+                var b = new Button { Content = sp, Style = (Style)Application.Current.FindResource("BaseButton"), Margin = new Thickness(4), MinHeight = 36 };
                 b.Click += (o, e) => RunItem(kind);
                 items.Children.Add(b);
             }
@@ -207,9 +203,9 @@ namespace BBTech.LaptopTool.UI.Views
             bottom.Children.Add(Wrap(_order));
             bottom.Children.Add(new TextBlock { Text = "Hold reason", Foreground = Res("TextMuted"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 0, 6, 0) });
             bottom.Children.Add(Wrap(_reason));
-            var hold = new Button { Content = "HOLD", Style = (Style)Application.Current.FindResource("FailButton"), MinWidth = 100, Height = 38, Margin = new Thickness(14, 4, 8, 4), FontWeight = FontWeights.Bold };
+            var hold = new Button { Content = "Hold", Style = (Style)Application.Current.FindResource("FailButton"), MinWidth = 100, MinHeight = 36, Margin = new Thickness(14, 4, 8, 4) };
             hold.Click += (o, e) => Decide(false, s);
-            var ready = new Button { Content = "READY FOR DELIVERY", Style = (Style)Application.Current.FindResource("PassButton"), MinWidth = 180, Height = 38, Margin = new Thickness(0, 4, 0, 4), FontWeight = FontWeights.Bold };
+            var ready = new Button { Content = "Ready for delivery", Style = (Style)Application.Current.FindResource("PassButton"), MinWidth = 180, MinHeight = 36, Margin = new Thickness(0, 4, 0, 4) };
             string why = LaptopLifecycle.CheckEvent(s, Departments.Qc, LifecycleEvents.DeliveryDecision, "PASS", MasterDataService.Requirements);
             ready.IsEnabled = why == null; ready.ToolTip = why;
             ToolTipService.SetShowOnDisabled(ready, true);
