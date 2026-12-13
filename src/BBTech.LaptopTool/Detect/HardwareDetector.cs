@@ -812,6 +812,13 @@ namespace BBTech.LaptopTool.Detect
         {
             try
             {
+                // Present only on UEFI systems; readable without administrator rights. Missing = not reported (stays null).
+                using (var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\SecureBoot\State"))
+                    if (k?.GetValue("UEFISecureBootEnabled") is int on) r.Firmware.SecureBoot = r.Peripherals.SecureBootEnabled = on == 1;
+            }
+            catch (Exception ex) { AppLog.Warn("Secure Boot state not readable: " + ex.Message); }
+            try
+            {
                 // root\CIMV2\Security\MicrosoftTpm is restricted to Windows Administrators.
                 // Standard user tokens trigger a 5+ second DCOM RPC authentication retry that always returns Access Denied.
                 if (!ElevationHelper.IsAdministrator) return;
