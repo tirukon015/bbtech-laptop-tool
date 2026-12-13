@@ -2,6 +2,28 @@
 
 All notable changes to BBTech Laptop Tool. Dates are in YYYY-MM-DD format.
 
+## [2.3.1] — 2026-12-13 — Security and remote scans
+
+Desktop and Hub. Older desktop versions keep working with Hub 2.3.1. Migration 017 adds one column. The same limit as 2.3.0: the
+desktop app has **not yet been run on a real laptop** ([hardware validation](docs/HARDWARE-VALIDATION.md)).
+
+### Hub
+- Links in emails no longer send their token to the server in an address, so it cannot reach a log. Links from older emails do not open any more.
+- nginx: own log files for the Hub, without queries.
+- The admin API can no longer give, change or switch off a Super Admin.
+- A suspended, lost or retired USB can only report its state and hand in finished inspections. Its open activation code expires.
+- Limits on new computers per USB, on USB events and on requests per key.
+- Hardware pages and API show whether a laptop is online. A return shows its references and the original inspection, and can request the scan.
+
+### Desktop
+- When started as administrator, included tools run from a folder only administrators can change. A file planted there before is never used.
+- An installer stays locked between its check and its start, so it cannot be swapped.
+- An update is checked again after it was copied; when that fails, the old version is put back.
+- Connecting to another Hub address needs a technician's authorisation.
+
+### CI
+- The Hub tests, a check for vulnerable packages and the nginx log test now run on every change.
+
 ## [2.3.0] — 2026-12-13 — New interface for both, touchpad test, Google sign-in and email, hardware history
 
 Desktop and Hub. Desktop 2.2.0 and 2.1.x keep working with Hub 2.3.0. Hub 2.3.0 adds migrations 015 and 016 (new tables only).

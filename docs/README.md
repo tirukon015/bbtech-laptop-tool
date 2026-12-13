@@ -17,6 +17,8 @@ other document differs from it, ARCHITECTURE.md is right.
 | Security | [SECURITY.md](SECURITY.md) |
 | Google sign-in and email setup | [AUTHENTICATION-SETUP.md](AUTHENTICATION-SETUP.md) |
 | Hardware history, returns, API for ITMS | [HARDWARE-HISTORY.md](HARDWARE-HISTORY.md) |
+| What to check on real laptops | [HARDWARE-VALIDATION.md](HARDWARE-VALIDATION.md) |
+| Security findings and their state | [SECURITY-FINDINGS.md](SECURITY-FINDINGS.md) |
 | Interface design rules | [DESIGN-SYSTEM.md](DESIGN-SYSTEM.md) |
 | Hub deployment, backup, restore | [platform/INSPECTION_HUB_DEPLOYMENT.md](platform/INSPECTION_HUB_DEPLOYMENT.md), [platform/DISASTER_RECOVERY.md](platform/DISASTER_RECOVERY.md) |
 | ITMS interface (relay is off) | [ITMS-LAPTOP-TOOL-CONTRACT.md](ITMS-LAPTOP-TOOL-CONTRACT.md) |

@@ -135,3 +135,14 @@ code and activating a physical stick, recording a real inspection. Those flows a
 | Migrations 015 and 016 on a restored copy of the production backup | applied; existing row counts and roles unchanged; Hub 2.2.0 still starts on the result | Local copy, deleted afterwards |
 | Google sign-in, email | passed against stand-ins; **not** with real services | Automated |
 | Real laptops, real USB stick, real touchpads and batteries | **not done** | Needs a person |
+
+### 2.3.1 (2026-12-13): security and remote scans
+
+| Check | Result | Kind |
+|---|---|---|
+| Desktop/Core tests | 1220 passed on Windows (.NET Framework 4.7.2), as administrator | GitHub Windows runner |
+| Server tests | 207 passed | PostgreSQL 18, locally and on GitHub |
+| nginx site file: no token or query in any log, referrer and upstream errors included | 5 of 5; the old file fails the same test | Private nginx, also in CI |
+| Reset and confirm an email address: real Hub, SMTP receiver, nginx and browser | 10 of 10; no log contains a token or password | Local staging |
+| ITMS sync against a real Hub: link, scan request twice, return twice, wrong key | one request, one return, key refused; key not in the Hub's log | Local, invented laptop |
+| Real laptops, real Google sign-in, real email delivery, live ITMS | **not done** | Needs a person, credentials or a release |

@@ -53,6 +53,12 @@ Set SPF and DKIM for the sender's domain at the mail provider, or messages may l
 password reset, confirming an address and security notices. "Accepted by SMTP server" means the mail server took the
 message. The Hub cannot see whether it reached the inbox.
 
+### What the live server is missing
+
+None of the settings above are in `hub.env` yet. Required for Google: `GOOGLE_AUTH_ENABLED`, `GOOGLE_CLIENT_ID`,
+`GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`. Required for email: `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USERNAME`,
+`SMTP_PASSWORD`, `SMTP_FROM_EMAIL`, `SMTP_FROM_NAME`.
+
 ## 3. Switch it on and check
 
 ```
@@ -101,7 +107,10 @@ sessions are random values, stored only as hashes.
 
 ## Good to know
 
-- Reset, confirmation and invitation links carry a token in the address. It works once and expires, but nginx writes addresses
-  to its access log, so treat that log as confidential.
+- Reset, confirmation and invitation links carry their token behind a `#`. A browser never sends that part, so it reaches no server,
+  proxy or log. The page passes it on in a form, the Hub keeps it in an encrypted cookie for 15 minutes and goes on at a clean address.
+  Without JavaScript the page asks to paste the link. Links from emails sent before 2.3.1 no longer open; ask for a new one.
+- The Hub's nginx site has its own log format without queries (`deploy/inspection-hub/inspection.neksdev.tech.conf`).
+  `deploy/inspection-hub/test-logging.sh` proves it with a private nginx and also runs in CI.
 - Real Google sign-in and real email delivery can only be verified with the real credentials. The automated tests use a
   stand-in for both.
