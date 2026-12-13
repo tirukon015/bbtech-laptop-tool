@@ -53,6 +53,14 @@ jobs:
           if (-not $p.HasExited) { $p.Kill() }
           if ($ok -lt 10 -or -not $closed) { throw "The application did not open and close normally." }
 
+      # The file that was just started: a release publishes this one.
+      - name: Keep the application
+        uses: actions/upload-artifact@v4
+        with:
+          name: application
+          path: src/BBTech.LaptopTool/bin/Release/**/BBTech Laptop Tool.exe
+          if-no-files-found: error
+
       - name: Upload screens
         if: always()
         uses: actions/upload-artifact@v4

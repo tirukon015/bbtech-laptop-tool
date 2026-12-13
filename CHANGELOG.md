@@ -7,8 +7,8 @@ All notable changes to BBTech Laptop Tool. Dates are in YYYY-MM-DD format.
 Desktop and Hub. Desktop 2.2.0 and 2.1.x keep working with Hub 2.3.0. Hub 2.3.0 adds migrations 015 and 016 (new tables only).
 
 ### Desktop
-Not yet run on Windows or on real laptops: compiled and unit tested only. See docs/TOUCHPAD-TESTING.md and docs/TEST-QC.md
-for what has to be checked by hand.
+Started, and every screen opened in light and dark, on a Windows test machine without a touchpad, battery or camera. **Not yet run
+on a real laptop.** See docs/TOUCHPAD-TESTING.md and docs/TEST-QC.md for what has to be checked by hand.
 
 **Screens**
 - Permanent sidebar with the work of the session, tools, USB & Sync, theme and About. It can show icons only, does so by
@@ -47,7 +47,7 @@ for what has to be checked by hand.
 
 **Tests of the code**
 - New unit tests for snapshots, overview, touchpad rules, resource keys, text size and contrast; a Windows check in CI
-  that opens every screen in light and dark and saves pictures (added, not yet run).
+  that opens every screen in light and dark and saves pictures and another that starts the real program.
 
 ### Hub: interface
 - Permanent sidebar (icons only if wanted, a drawer on phones), light and dark theme, one compact style for every page.
