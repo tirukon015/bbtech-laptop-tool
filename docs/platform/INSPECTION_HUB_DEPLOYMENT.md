@@ -202,3 +202,23 @@ was rejected because nginx would then stop serving the other `listen 80` sites t
    publicly and directly. nginx and cloudflared active. DNS, Cloudflare Tunnel and Tailscale unchanged.
 
 Rollback: `sudo cp -a /root/nginx-backup-20261206T031443/sites-available/inspection.neksdev.tech.conf /etc/nginx/sites-available/ && sudo nginx -t && sudo systemctl reload nginx`.
+
+## v2.3.0 update (2026-12-13)
+
+1. Before: `releases/v2.2.0` (commit 42132e9), healthy. Migrations 015 and 016 were first run on a restored copy of the nightly backup:
+   row counts and roles unchanged, and 2.2.0 starts on the migrated database.
+2. Backup as the service account: `hub-20261213T122659Z.dump` and `releases-20261213T122659Z.tar.gz`, checksums verified. Settings copied to
+   `/etc/bbtech-inspection-hub/hub.env.bak-v2.2.0` (same permissions); `hub.env` itself was not changed.
+3. `bbtech-inspection-hub-v2.3.0-linux-x64.tar.gz` (SHA-256 `da2785c5…18e631`, commit 6b74baf) extracted to `releases/v2.3.0`, switched with the
+   health guard: healthy after 2 s.
+4. 16 migrations. Accounts, roles and password hashes identical before and after; every existing table kept its row count.
+5. Outside checks: `/health` and sign-in 200; every Hub page and CSV export without a session goes to sign-in; hardware API and USB routes
+   without a key or with a wrong key 401; HTTP to HTTPS 301; HSTS and content policy present; no warning in the service journal. The pages behind
+   the sign-in were checked on a local copy of the data, not on the live site.
+6. Google sign-in and email: not configured ([AUTHENTICATION-SETUP.md](../AUTHENTICATION-SETUP.md)).
+7. The desktop app 2.3.0 is **not** published to USBs yet. After a trial on a real laptop, as the service account with the Hub's environment:
+   `BBTech.Api publish-release <BBTech-Laptop-Tool-2.3.0.exe> 2.3.0 stable "notes"`.
+8. Rollback: `sudo ln -sfn /srv/apps/bbtech-inspection-hub/releases/v2.2.0 /srv/apps/bbtech-inspection-hub/current.new && sudo mv -T
+   /srv/apps/bbtech-inspection-hub/current.new /srv/apps/bbtech-inspection-hub/current && sudo systemctl restart bbtech-inspection-hub`.
+   The database stays as it is.
+9. Untouched: ITMS, nginx, Cloudflare Tunnel, DNS and the other sites (same answers afterwards).

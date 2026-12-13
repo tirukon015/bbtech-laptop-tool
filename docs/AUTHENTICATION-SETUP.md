@@ -92,7 +92,7 @@ sessions are random values, stored only as hashes.
 
 | What you see | Reason |
 |---|---|
-| Google button is missing | Settings incomplete. **Sign-in & email** names the missing one. |
+| Google button is grey | Settings incomplete. **Sign-in & email** names the missing one. |
 | `redirect_uri_mismatch` at Google | The address in the Google client differs, even by one character. |
 | "This Google account is not connected" | Connect it in **My account** first. |
 | Test email fails with an authentication error | Wrong user name, or the provider wants an app password. |
