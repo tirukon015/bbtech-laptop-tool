@@ -103,6 +103,7 @@ builder.Services.AddSingleton<HubEmail>();
 builder.Services.AddSingleton<IEmailTransport, SmtpTransport>();
 builder.Services.AddSingleton(sp => new GoogleSignIn(authOptions, new HttpClient { Timeout = TimeSpan.FromSeconds(15) }, sp.GetRequiredService<ILogger<GoogleSignIn>>()));
 builder.Services.AddHostedService<EmailWorker>();
+HardwareApi.AddRateLimit(builder.Services);
 
 var app = builder.Build();
 foreach (var (good, text) in authOptions.Report())
@@ -128,6 +129,8 @@ app.Use(async (ctx, next) =>
     if (V2.ViaHttps(ctx)) ctx.Response.Headers["Strict-Transport-Security"] = "max-age=31536000";
     await next();
 });
+
+app.UseRateLimiter();
 
 // The site root opens the Hub: /dashboard shows the overview when signed in, otherwise redirects to the sign-in page.
 app.MapGet("/", () => Results.Redirect("/dashboard"));
@@ -329,6 +332,7 @@ app.MapPost("/v2/usb/enroll", async (HttpContext ctx, Database db) =>
 
 var v2 = app.MapGroup("/v2").AddEndpointFilter<WorkstationAuth>().AddEndpointFilter<InstallationGate>();
 
+HardwareApi.Map(app, v2);
 v2.MapPost("/inspections", async (HttpContext ctx, Database db) =>
 {
     string body = await V2.ReadBodyAsync(ctx, InspectionStore.MaxEnvelopeBytes);
