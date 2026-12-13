@@ -1,0 +1,141 @@
+using System.Security.Cryptography;
+using BBTech.Api.Data;
+using Npgsql;
+
+namespace BBTech.Api;
+
+/// <summary>Counts attempts in the database, so limits survive a restart. Buckets are stored as hashes.</summary>
+public static class AuthThrottle
+{
+    /// <summary>Records one attempt; false when the bucket already holds <paramref name="max"/> attempts in the window.</summary>
+    public static async Task<bool> AllowAsync(NpgsqlConnection conn, string kind, string value, int max, TimeSpan window)
+    {
+        string bucket = Bucket(kind, value);
+        await using var tx = await conn.BeginTransactionAsync();
+        // One attempt at a time per bucket, so parallel requests cannot all pass the same count.
+        await Sql.ExecAsync(conn, tx, "SELECT pg_advisory_xact_lock(hashtextextended(@b, 0))", ("b", bucket));
+        await Sql.ExecAsync(conn, tx, "DELETE FROM auth_throttle WHERE at < now() - interval '1 day'");
+        long n = Convert.ToInt64(await Sql.ScalarAsync(conn, tx, "SELECT count(*) FROM auth_throttle WHERE bucket = @b AND at > now() - @w", ("b", bucket), ("w", window)));
+        if (n < max) await Sql.ExecAsync(conn, tx, "INSERT INTO auth_throttle (bucket) VALUES (@b)", ("b", bucket));
+        await tx.CommitAsync();
+        return n < max;
+    }
+
+    /// <summary>Whether the limit is already reached, without counting this look (used where only failures count).</summary>
+    public static async Task<bool> IsFullAsync(NpgsqlConnection conn, string kind, string value, int max, TimeSpan window) =>
+        Convert.ToInt64(await Sql.ScalarAsync(conn, null, "SELECT count(*) FROM auth_throttle WHERE bucket = @b AND at > now() - @w", ("b", Bucket(kind, value)), ("w", window))) >= max;
+
+    private static string Bucket(string kind, string value) => Database.Sha256Hex("bbtech-throttle/1:" + kind + ":" + (value ?? "").Trim().ToLowerInvariant());
+}
+
+/// <summary>One-time links. The token is only ever in the email; the database holds its SHA-256.</summary>
+public static class AuthTokens
+{
+    public const string Reset = "RESET_PASSWORD", Verify = "VERIFY_EMAIL", Invite = "INVITE";
+
+    public static string NewSecret() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).Replace('+', '-').Replace('/', '_').TrimEnd('=');
+
+    /// <summary>Creates a token and cancels earlier unused ones for the same purpose, so only the newest link works.</summary>
+    public static async Task<string> CreateAsync(NpgsqlConnection conn, NpgsqlTransaction tx, string purpose, string userId, string email, TimeSpan life)
+    {
+        string token = NewSecret();
+        await Sql.ExecAsync(conn, tx, "UPDATE auth_tokens SET used_at = now() WHERE user_id = @u AND purpose = @p AND used_at IS NULL", ("u", userId), ("p", purpose));
+        await Sql.ExecAsync(conn, tx, "INSERT INTO auth_tokens (token_hash, purpose, user_id, email, expires_at) VALUES (@h, @p, @u, @e, now() + @l)",
+            ("h", Database.Sha256Hex(token)), ("p", purpose), ("u", userId), ("e", email), ("l", life));
+        return token;
+    }
+
+    /// <summary>Looks at a link without using it up (mail scanners open links, so a GET never consumes one).</summary>
+    public static async Task<(string UserId, string Email)?> PeekAsync(NpgsqlConnection conn, string purpose, string token)
+    {
+        if (string.IsNullOrEmpty(token) || token.Length > 100) return null;
+        var r = await Sql.RowsAsync(conn, null, "SELECT user_id, email FROM auth_tokens WHERE token_hash = @h AND purpose = @p AND used_at IS NULL AND expires_at > now()",
+            ("h", Database.Sha256Hex(token)), ("p", purpose));
+        return r.Count == 0 ? null : ((string)r[0]["user_id"], (string)r[0]["email"]);
+    }
+
+    public static async Task<(string UserId, string Email)?> UseAsync(NpgsqlConnection conn, NpgsqlTransaction tx, string purpose, string token)
+    {
+        if (string.IsNullOrEmpty(token) || token.Length > 100) return null;
+        var r = await Sql.RowsAsync(conn, tx, "UPDATE auth_tokens SET used_at = now() WHERE token_hash = @h AND purpose = @p AND used_at IS NULL AND expires_at > now() RETURNING user_id, email",
+            ("h", Database.Sha256Hex(token)), ("p", purpose));
+        return r.Count == 0 ? null : ((string)r[0]["user_id"], (string)r[0]["email"]);
+    }
+}
+
+/// <summary>
+/// Hub sign-in accounts. An account decides HOW a person signs in; their role stays in users and is never set here.
+/// A user without a hub_accounts row is an account from before 2.3.0 and keeps working.
+/// </summary>
+public static class HubAccounts
+{
+    /// <summary>The active administrator behind an id, or null. Every way of signing in goes through this check.</summary>
+    public static async Task<ServerUser> AllowedAsync(NpgsqlConnection conn, string userId)
+    {
+        var user = userId == null ? null : await ServerUser.LoadAsync(conn, userId);
+        if (user == null || !user.Active || !user.IsAdmin) return null;
+        return await Sql.ScalarAsync(conn, null, "SELECT sign_in_enabled FROM hub_accounts WHERE user_id = @u", ("u", user.UserId)) is false ? null : user;
+    }
+
+    /// <summary>A user ID as typed, or the owner of a verified email address.</summary>
+    public static async Task<string> ResolveAsync(NpgsqlConnection conn, string typed)
+    {
+        typed = (typed ?? "").Trim();
+        if (typed.Length is 0 or > 254) return null;
+        if (await Sql.ScalarAsync(conn, null, "SELECT user_id FROM users WHERE user_id = @u", ("u", typed)) is string id) return id;
+        return typed.Contains('@') ? await Sql.ScalarAsync(conn, null, "SELECT user_id FROM hub_accounts WHERE lower(email) = lower(@e)", ("e", typed)) as string : null;
+    }
+
+    /// <summary>The account waiting to confirm this address, when exactly one is. Only used to explain, after a correct password, why the address does not work yet.</summary>
+    public static async Task<string> PendingOwnerAsync(NpgsqlConnection conn, string email)
+    {
+        var r = await Sql.RowsAsync(conn, null, "SELECT user_id FROM hub_accounts WHERE lower(pending_email) = lower(@e) LIMIT 2", ("e", email));
+        return r.Count == 1 ? (string)r[0]["user_id"] : null;
+    }
+
+    public static Task EnsureAsync(NpgsqlConnection conn, NpgsqlTransaction tx, string userId) =>
+        Sql.ExecAsync(conn, tx, "INSERT INTO hub_accounts (user_id) VALUES (@u) ON CONFLICT (user_id) DO NOTHING", ("u", userId));
+
+    /// <summary>Makes an address the account's verified email. False when another account already has it.</summary>
+    public static async Task<bool> ConfirmEmailAsync(NpgsqlConnection conn, NpgsqlTransaction tx, string userId, string email)
+    {
+        await EnsureAsync(conn, tx, userId);
+        if (await Sql.ScalarAsync(conn, tx, "SELECT 1 FROM hub_accounts WHERE lower(email) = lower(@e) AND user_id <> @u", ("e", email), ("u", userId)) != null) return false;
+        await Sql.ExecAsync(conn, tx, "UPDATE hub_accounts SET email = @e, email_verified_at = now(), pending_email = NULL, updated_at = now() WHERE user_id = @u", ("e", email), ("u", userId));
+        return true;
+    }
+
+    public static async Task<string> VerifiedEmailAsync(NpgsqlConnection conn, string userId) =>
+        await Sql.ScalarAsync(conn, null, "SELECT email FROM hub_accounts WHERE user_id = @u", ("u", userId)) as string;
+
+    /// <summary>Opens a session. <paramref name="userAgent"/> is kept only as a short description such as "Chrome on Windows".</summary>
+    public static async Task<(string Token, bool NewDevice)> OpenSessionAsync(NpgsqlConnection conn, ServerUser user, string method, string userAgent, TimeSpan life, string replaces)
+    {
+        string device = Device(userAgent), token = AuthTokens.NewSecret();
+        bool any = await Sql.ScalarAsync(conn, null, "SELECT 1 FROM dashboard_sessions WHERE user_id = @u AND device <> '' LIMIT 1", ("u", user.UserId)) != null;
+        bool known = await Sql.ScalarAsync(conn, null, "SELECT 1 FROM dashboard_sessions WHERE user_id = @u AND device = @d LIMIT 1", ("u", user.UserId), ("d", device)) != null;
+        if (!string.IsNullOrEmpty(replaces) && replaces.Length <= 100)
+            await Sql.ExecAsync(conn, null, "UPDATE dashboard_sessions SET revoked = true WHERE token_hash = @h", ("h", Database.Sha256Hex(replaces)));
+        await Sql.ExecAsync(conn, null, "INSERT INTO dashboard_sessions (token_hash, user_id, expires_at, method, device) VALUES (@h, @u, now() + @l, @m, @d)",
+            ("h", Database.Sha256Hex(token)), ("u", user.UserId), ("l", life), ("m", method), ("d", device));
+        await EnsureAsync(conn, null, user.UserId);
+        await Sql.ExecAsync(conn, null, "UPDATE hub_accounts SET last_sign_in_at = now() WHERE user_id = @u", ("u", user.UserId));
+        await ServerAudit.WriteAsync(conn, null, user.UserId, user.Name, "DASHBOARD_SIGNIN", "dashboard", "", "", method, null);
+        return (token, any && !known);
+    }
+
+    public static string Device(string ua)
+    {
+        ua ??= "";
+        string browser = ua.Contains("Edg/") ? "Edge" : ua.Contains("OPR/") ? "Opera" : ua.Contains("Firefox/") ? "Firefox" : ua.Contains("Chrome/") ? "Chrome" : ua.Contains("Safari/") ? "Safari" : "Unknown browser";
+        string os = ua.Contains("Android") ? "Android" : ua.Contains("iPhone") || ua.Contains("iPad") ? "iOS" : ua.Contains("Windows") ? "Windows" : ua.Contains("Mac OS X") ? "macOS" : ua.Contains("Linux") ? "Linux" : "unknown system";
+        return browser + " on " + os;
+    }
+
+    /// <summary>A path inside the dashboard to return to after signing in; anything else becomes the overview.</summary>
+    public static string SafeReturn(string path) =>
+        !string.IsNullOrEmpty(path) && path.Length <= 500 && (path == "/dashboard" || path.StartsWith("/dashboard/", StringComparison.Ordinal) || path.StartsWith("/dashboard?", StringComparison.Ordinal))
+        && !path.Contains('\\') && !path.Contains("//") && !path.Contains("..") && !path.Any(char.IsControl)
+        && !path.StartsWith("/dashboard/login", StringComparison.Ordinal) && !path.StartsWith("/dashboard/logout", StringComparison.Ordinal) && !path.StartsWith("/dashboard/auth/", StringComparison.Ordinal)
+            ? path : "/dashboard";
+}

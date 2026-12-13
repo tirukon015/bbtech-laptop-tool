@@ -1,0 +1,379 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using BBTech.Api.Data;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Tokens;
+using Xunit;
+
+namespace BBTech.Api.Tests;
+
+/// <summary>Stands in for Google: discovery, keys and the token endpoint, with properly signed ID tokens. No real Google account is involved.</summary>
+public sealed class MockGoogle : HttpMessageHandler
+{
+    public const string ClientId = "client-1.apps.googleusercontent.com", Secret = "s3cret-never-shown";
+    private readonly RsaSecurityKey _key = new(RSA.Create(2048)) { KeyId = "k1" };
+    public SecurityKey SigningKey { get; set; }
+    public Dictionary<string, object> Claims { get; set; } = new() { ["sub"] = "g-100", ["email"] = "Touhidul@Example.com", ["email_verified"] = true };
+    public string Issuer { get; set; } = "https://accounts.google.com";
+    public string Audience { get; set; } = ClientId;
+    public DateTime Expires { get; set; } = DateTime.UtcNow.AddMinutes(10);
+    public string Nonce { get; set; }
+    public string Challenge { get; set; }
+    public string Error { get; set; }
+    public int Exchanges { get; private set; }
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage r, CancellationToken ct)
+    {
+        static HttpResponseMessage J(object o, HttpStatusCode s = HttpStatusCode.OK) => new(s) { Content = new StringContent(System.Text.Json.JsonSerializer.Serialize(o), Encoding.UTF8, "application/json") };
+        switch (r.RequestUri!.AbsolutePath)
+        {
+            case "/.well-known/openid-configuration":
+                return J(new { issuer = "https://accounts.google.com", authorization_endpoint = "https://accounts.google.com/o/oauth2/v2/auth", token_endpoint = "https://oauth2.googleapis.com/token", jwks_uri = "https://www.googleapis.com/oauth2/v3/certs" });
+            case "/oauth2/v3/certs":
+                var p = _key.Rsa.ExportParameters(false);
+                return J(new { keys = new[] { new { kty = "RSA", use = "sig", alg = "RS256", kid = "k1", n = Base64UrlEncoder.Encode(p.Modulus), e = Base64UrlEncoder.Encode(p.Exponent) } } });
+            case "/token":
+                Exchanges++;
+                if (Error != null) return J(new { error = Error }, HttpStatusCode.BadRequest);
+                var f = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(await r.Content!.ReadAsStringAsync(ct));
+                Assert.Equal(Secret, f["client_secret"]);
+                // Real Google checks PKCE as well.
+                if (Base64UrlEncoder.Encode(SHA256.HashData(Encoding.ASCII.GetBytes(f["code_verifier"].ToString()))) != Challenge) return J(new { error = "invalid_grant" }, HttpStatusCode.BadRequest);
+                var claims = new Dictionary<string, object>(Claims) { ["nonce"] = Nonce };
+                string token = new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor { Issuer = Issuer, Audience = Audience, Claims = claims, NotBefore = Expires.AddHours(-2), IssuedAt = Expires.AddHours(-1), Expires = Expires, SigningCredentials = new SigningCredentials(SigningKey ?? _key, SecurityAlgorithms.RsaSha256) });
+                return J(new { access_token = "unused", id_token = token });
+        }
+        return new HttpResponseMessage(HttpStatusCode.NotFound);
+    }
+}
+
+/// <summary>A small SMTP server on this machine that keeps what it accepts.</summary>
+public sealed class MockSmtp : IDisposable
+{
+    private readonly TcpListener _l = new(IPAddress.Loopback, 0);
+    public int Port { get; }
+    public List<string> Messages { get; } = new();
+    public string RcptReply { get; set; } = "250 ok";
+    public MockSmtp() { _l.Start(); Port = ((IPEndPoint)_l.LocalEndpoint).Port; _ = Loop(); }
+    private async Task Loop() { try { while (true) _ = Serve(await _l.AcceptTcpClientAsync()); } catch (Exception) { } }
+    private async Task Serve(TcpClient c)
+    {
+        using (c)
+        {
+            var s = c.GetStream(); using var rd = new StreamReader(s, Encoding.UTF8); using var w = new StreamWriter(s, new UTF8Encoding(false)) { NewLine = "\r\n", AutoFlush = true };
+            await w.WriteLineAsync("220 mock");
+            while (await rd.ReadLineAsync() is { } line)
+            {
+                string cmd = line.Split(' ')[0].ToUpperInvariant();
+                if (cmd == "DATA")
+                {
+                    await w.WriteLineAsync("354 go"); var sb = new StringBuilder();
+                    while (await rd.ReadLineAsync() is { } d && d != ".") sb.AppendLine(d);
+                    lock (Messages) Messages.Add(sb.ToString());
+                    await w.WriteLineAsync("250 queued");
+                }
+                else if (cmd == "QUIT") { await w.WriteLineAsync("221 bye"); return; }
+                else await w.WriteLineAsync(cmd == "RCPT" ? RcptReply : "250 ok");
+            }
+        }
+    }
+    public void Dispose() => _l.Stop();
+}
+
+public sealed class AuthTests : IClassFixture<ApiFixture>, IDisposable
+{
+    private const string Password = "correct horse battery";
+    private readonly ApiFixture _f;
+    private readonly MockGoogle _google = new();
+    private readonly MockSmtp _smtp = new();
+    private readonly WebApplicationFactory<Program> _app;
+
+    public AuthTests(ApiFixture f)
+    {
+        _f = f;
+        _app = f.Factory.WithWebHostBuilder(b =>
+        {
+            foreach (var (k, v) in new[] { ("Hub:PublicBaseUrl", "https://hub.test"), ("Google:ClientId", MockGoogle.ClientId), ("Google:ClientSecret", MockGoogle.Secret),
+                ("Smtp:Host", "127.0.0.1"), ("Smtp:Port", _smtp.Port.ToString()), ("Smtp:Secure", "none"), ("Smtp:FromEmail", "hub@example.com") }) b.UseSetting(k, v);
+            b.ConfigureTestServices(s =>
+            {
+                s.AddSingleton(sp => new GoogleSignIn(sp.GetRequiredService<AuthOptions>(), new HttpClient(_google), NullLogger<GoogleSignIn>.Instance));
+                s.Remove(s.Single(d => d.ServiceType == typeof(IHostedService) && d.ImplementationType == typeof(EmailWorker)));   // tests send explicitly
+                s.AddSingleton<EmailWorker>();
+            });
+        });
+        using var c = _f.Db.OpenAsync().Result;
+        Sql.ExecAsync(c, null, "DELETE FROM auth_throttle; DELETE FROM auth_identities; DELETE FROM auth_tokens; DELETE FROM oauth_states; DELETE FROM email_messages; DELETE FROM hub_accounts; DELETE FROM dashboard_sessions; DELETE FROM dashboard_credentials").Wait();
+        DashboardAuth.SetPasswordAsync(c, "touhidul", Password, "test").Wait();
+    }
+    public void Dispose() { _app.Dispose(); _smtp.Dispose(); }
+
+    private HttpClient Browser() => _app.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = true });
+    private static Task<HttpResponseMessage> Post(HttpClient b, string url, params (string, string)[] f) => b.PostAsync(url, new FormUrlEncodedContent(f.Select(x => new KeyValuePair<string, string>(x.Item1, x.Item2))));
+    private static Task<HttpResponseMessage> SignIn(HttpClient b, string user = "touhidul", string password = Password) => Post(b, "/dashboard/login", ("user", user), ("password", password));
+    private static async Task<string> Csrf(HttpClient b, string page = "/dashboard/account") => Regex.Match(await b.GetStringAsync(page), "name=\"csrf\" value=\"([0-9a-f]+)\"").Groups[1].Value;
+    private async Task<object> One(string sql) { await using var c = await _f.Db.OpenAsync(); return await Sql.ScalarAsync(c, null, sql); }
+    private async Task Do(string sql) { await using var c = await _f.Db.OpenAsync(); await Sql.ExecAsync(c, null, sql); }
+    private async Task Deliver() { var w = _app.Services.GetRequiredService<EmailWorker>(); while (await w.SendNextAsync(default)) { } }
+    private string LastToken()
+    {
+        string text = MimeKit.MimeMessage.Load(new MemoryStream(Encoding.UTF8.GetBytes(_smtp.Messages.Last()))).TextBody;
+        return Regex.Match(text, "token=([A-Za-z0-9_-]+)").Groups[1].Value;
+    }
+
+    /// <summary>Follows the flow a browser would: start, remember what was sent to Google, come back with a code.</summary>
+    private async Task<(HttpResponseMessage Reply, string State)> Google(HttpClient b, string authorizeUrl = null, HttpClient returnIn = null, Action tamper = null)
+    {
+        authorizeUrl ??= (await b.GetAsync("/dashboard/auth/google/start?next=%2Fdashboard%2Faudit")).Headers.Location!.OriginalString;
+        var q = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(new Uri(authorizeUrl).Query);
+        Assert.Equal("S256", q["code_challenge_method"]); Assert.Equal("https://hub.test/dashboard/auth/google/callback", q["redirect_uri"]);
+        Assert.DoesNotContain(MockGoogle.Secret, authorizeUrl);
+        _google.Nonce = q["nonce"]; _google.Challenge = q["code_challenge"]; tamper?.Invoke();
+        return (await (returnIn ?? b).GetAsync("/dashboard/auth/google/callback?code=abc&state=" + q["state"]), q["state"]);
+    }
+    private Task Link() => Do("INSERT INTO auth_identities (provider, subject, user_id, email) VALUES ('google', 'g-100', 'touhidul', 'touhidul@example.com')");
+
+    [Fact]
+    public async Task Google_SignsInAConnectedAdministrator_AndReturnsToTheRequestedPage()
+    {
+        await Link();
+        var b = Browser();
+        var (r, _) = await Google(b);
+        Assert.Equal(HttpStatusCode.OK, r.StatusCode);   // a page, not a redirect: the strict cookie must be sent on the next request
+        Assert.Contains("url=/dashboard/audit", await r.Content.ReadAsStringAsync());
+        Assert.Contains(r.Headers.GetValues("Set-Cookie"), c => c.StartsWith("bbtech_dash=") && c.Contains("samesite=strict", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(HttpStatusCode.OK, (await b.GetAsync("/dashboard")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Google_UnknownAccount_IsRefused_AndNothingIsCreated_EvenWhenTheEmailMatches()
+    {
+        await Do("INSERT INTO hub_accounts (user_id, email, email_verified_at) VALUES ('touhidul', 'touhidul@example.com', now())");
+        long users = (long)await One("SELECT count(*) FROM users");
+        var (r, _) = await Google(Browser());
+        Assert.Equal(HttpStatusCode.Unauthorized, r.StatusCode);
+        Assert.Contains("has no access", await r.Content.ReadAsStringAsync());
+        Assert.Equal(0L, await One("SELECT count(*) FROM auth_identities"));
+        Assert.Equal(users, await One("SELECT count(*) FROM users"));
+    }
+
+    [Fact]
+    public async Task Google_SuspendedOrDemotedAdministrator_IsRefused()
+    {
+        await Link();
+        await Do("INSERT INTO hub_accounts (user_id, sign_in_enabled) VALUES ('touhidul', false)");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Google(Browser())).Reply.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await SignIn(Browser())).StatusCode);
+    }
+
+    public static TheoryData<string> BadTokens => new() { "issuer", "audience", "expired", "nonce", "signature", "unverified", "pkce" };
+    [Theory, MemberData(nameof(BadTokens))]
+    public async Task Google_RefusesATamperedToken(string what)
+    {
+        await Link();
+        var (r, _) = await Google(Browser(), tamper: () =>
+        {
+            switch (what)
+            {
+                case "issuer": _google.Issuer = "https://evil.example"; break;
+                case "audience": _google.Audience = "another-client"; break;
+                case "expired": _google.Expires = DateTime.UtcNow.AddMinutes(-10); break;
+                case "nonce": _google.Nonce = "other"; break;
+                case "signature": _google.SigningKey = new RsaSecurityKey(RSA.Create(2048)) { KeyId = "k1" }; break;
+                case "unverified": _google.Claims["email_verified"] = false; break;
+                case "pkce": _google.Challenge = "other"; break;
+            }
+        });
+        Assert.Equal(HttpStatusCode.Unauthorized, r.StatusCode);
+        Assert.Equal(0L, await One("SELECT count(*) FROM dashboard_sessions"));
+    }
+
+    [Fact]
+    public async Task Google_StateWorksOnce_AndOnlyInTheBrowserThatStarted()
+    {
+        await Link();
+        var (stolen, _) = await Google(Browser(), returnIn: Browser());
+        Assert.Equal(HttpStatusCode.Unauthorized, stolen.StatusCode);
+        Assert.Equal(0, _google.Exchanges);
+        var b = Browser();
+        var (ok, state) = await Google(b);
+        Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await b.GetAsync("/dashboard/auth/google/callback?code=abc&state=" + state)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Google_IsConnectedFromTheAccountPage_OnlyWithThePassword_AndCanBeDisconnected()
+    {
+        var b = Browser(); await SignIn(b);
+        string csrf = await Csrf(b);
+        Assert.Contains("ok=0", (await Post(b, "/dashboard/account/google", ("csrf", csrf), ("current", "wrong password!"))).Headers.Location!.OriginalString);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Post(b, "/dashboard/account/google", ("csrf", "0"), ("current", Password))).StatusCode);
+        string go = WebUtility.HtmlDecode(Regex.Match(await (await Post(b, "/dashboard/account/google", ("csrf", csrf), ("current", Password))).Content.ReadAsStringAsync(), "http-equiv=\"refresh\" content=\"0;url=([^\"]+)\"").Groups[1].Value);
+        var (r, _) = await Google(b, go);
+        Assert.Contains("Google%20account%20connected", await r.Content.ReadAsStringAsync());
+        Assert.Equal("touhidul", await One("SELECT user_id FROM auth_identities WHERE subject = 'g-100'"));
+        Assert.Equal(HttpStatusCode.OK, (await Google(Browser())).Reply.StatusCode);
+        await Post(b, "/dashboard/account/google/disconnect", ("csrf", csrf), ("current", Password));
+        Assert.Equal(0L, await One("SELECT count(*) FROM auth_identities"));
+    }
+
+    [Fact]
+    public async Task Google_WrongClientSecret_IsExplained_WithoutShowingIt()
+    {
+        _google.Error = "invalid_client";
+        string html = await (await Google(Browser())).Reply.Content.ReadAsStringAsync();
+        Assert.Contains("not set up correctly", html);
+        Assert.DoesNotContain(MockGoogle.Secret, html);
+    }
+
+    [Fact]
+    public async Task Email_IsConfirmed_ThenUsedToSignIn_AndToResetThePassword()
+    {
+        var b = Browser(); await SignIn(b);
+        await Post(b, "/dashboard/account/email", ("csrf", await Csrf(b)), ("email", "owner@example.com"), ("current", Password));
+        Assert.Contains("not confirmed yet", await (await SignIn(Browser(), "owner@example.com")).Content.ReadAsStringAsync());
+        await Deliver();
+        string token = LastToken();
+        Assert.Contains("owner@example.com", await Browser().GetStringAsync("/dashboard/verify?token=" + token));
+        Assert.Null(await One("SELECT email FROM hub_accounts WHERE user_id = 'touhidul'"));   // opening the link alone confirms nothing
+        Assert.Equal(HttpStatusCode.OK, (await Post(Browser(), "/dashboard/verify", ("token", token))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Post(Browser(), "/dashboard/verify", ("token", token))).StatusCode);
+        Assert.Equal(HttpStatusCode.Redirect, (await SignIn(Browser(), "OWNER@example.com")).StatusCode);
+
+        string known = await (await Post(Browser(), "/dashboard/forgot", ("user", "owner@example.com"))).Content.ReadAsStringAsync();
+        string unknown = await (await Post(Browser(), "/dashboard/forgot", ("user", "nobody@example.com"))).Content.ReadAsStringAsync();
+        Assert.Equal(known, unknown);
+        await Deliver();
+        token = LastToken();
+        Assert.Equal(HttpStatusCode.BadRequest, (await Post(Browser(), "/dashboard/reset", ("token", token), ("password", "short"), ("repeat", "short"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Redirect, (await Post(Browser(), "/dashboard/reset", ("token", token), ("password", "a brand new password"), ("repeat", "a brand new password"))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Post(Browser(), "/dashboard/reset", ("token", token), ("password", "another new password"), ("repeat", "another new password"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Redirect, (await b.GetAsync("/dashboard")).StatusCode);   // every old session ended
+        Assert.Equal(HttpStatusCode.Unauthorized, (await SignIn(Browser())).StatusCode);
+        Assert.Equal(HttpStatusCode.Redirect, (await SignIn(Browser(), "owner@example.com", "a brand new password")).StatusCode);
+    }
+
+    [Fact]
+    public async Task ExpiredResetLink_DoesNothing_AndTokensAreStoredOnlyAsHashes()
+    {
+        await Do("INSERT INTO hub_accounts (user_id, email, email_verified_at) VALUES ('touhidul', 'owner@example.com', now())");
+        await Post(Browser(), "/dashboard/forgot", ("user", "touhidul"));
+        string stored = (string)await One("SELECT body_protected FROM email_messages WHERE kind = 'RESET_PASSWORD'");
+        Assert.DoesNotContain("token=", stored);
+        await Deliver();
+        string token = LastToken();
+        Assert.Equal(0L, await One("SELECT count(*) FROM auth_tokens WHERE token_hash = '" + token + "'"));
+        Assert.Null(await One("SELECT body_protected FROM email_messages WHERE kind = 'RESET_PASSWORD'"));
+        await Do("UPDATE auth_tokens SET expires_at = now() - interval '1 second'");
+        Assert.Equal(HttpStatusCode.BadRequest, (await Post(Browser(), "/dashboard/reset", ("token", token), ("password", "a brand new password"), ("repeat", "a brand new password"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Redirect, (await SignIn(Browser())).StatusCode);
+    }
+
+    [Fact]
+    public async Task Email_StatusSaysWhatIsKnown_AndRefusalsAreRecorded()
+    {
+        var b = Browser(); await SignIn(b);
+        string csrf = await Csrf(b);
+        await Post(b, "/dashboard/signin-settings/test-email", ("csrf", csrf), ("to", "a@example.com"));
+        Assert.Contains("Queued", await b.GetStringAsync("/dashboard/signin-settings"));
+        await Deliver();
+        Assert.Contains("Accepted by SMTP server (delivery confirmation unavailable)", await b.GetStringAsync("/dashboard/signin-settings"));
+        _smtp.RcptReply = "550 no such user";
+        await Post(b, "/dashboard/signin-settings/test-email", ("csrf", csrf), ("to", "b@example.com"));
+        await Deliver();
+        Assert.Equal("FAILED", await One("SELECT status FROM email_messages WHERE recipient = 'b@example.com'"));
+        _smtp.RcptReply = "451 try later";
+        await Post(b, "/dashboard/signin-settings/test-email", ("csrf", csrf), ("to", "c@example.com"));
+        await Deliver();
+        Assert.Equal("QUEUED", await One("SELECT status FROM email_messages WHERE recipient = 'c@example.com'"));
+        Assert.DoesNotContain(MockGoogle.Secret, await b.GetStringAsync("/dashboard/signin-settings"));
+    }
+
+    [Fact]
+    public async Task StartTls_IsNeverDowngraded()
+    {
+        var o = AuthOptions.Read(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string> { ["Hub:PublicBaseUrl"] = "https://hub.test", ["Smtp:Host"] = "127.0.0.1", ["Smtp:Port"] = _smtp.Port.ToString(), ["Smtp:FromEmail"] = "hub@example.com" }).Build(), false);
+        await Assert.ThrowsAsync<EmailSendException>(() => new SmtpTransport(o).SendAsync("a@example.com", "s", "t", "<p>t</p>", default));
+        Assert.Empty(_smtp.Messages);
+    }
+
+    [Fact]
+    public async Task Invitation_SetsUpAnAccount_ButNeverOneThatCanAlreadySignIn_OrSomeoneWhoIsNotAnAdministrator()
+    {
+        await Do("INSERT INTO users (user_id, name, role_code, employee_number) VALUES ('invitee', 'New Admin', 'Admin', 'BBE-90001') ON CONFLICT DO NOTHING");
+        var b = Browser(); await SignIn(b);
+        string csrf = await Csrf(b);
+        Assert.Contains("ok=0", (await Post(b, "/dashboard/accounts/kamal/invite", ("csrf", csrf), ("email", "kamal@example.com"))).Headers.Location!.OriginalString);
+        Assert.Contains("ok=0", (await Post(b, "/dashboard/accounts/touhidul/invite", ("csrf", csrf), ("email", "thief@example.com"))).Headers.Location!.OriginalString);
+        Assert.Contains("ok=1", (await Post(b, "/dashboard/accounts/invitee/invite", ("csrf", csrf), ("email", "new@example.com"))).Headers.Location!.OriginalString);
+        await Deliver();
+        string token = LastToken();
+        Assert.Equal(HttpStatusCode.Redirect, (await Post(Browser(), "/dashboard/invite", ("token", token), ("password", Password), ("repeat", Password))).StatusCode);
+        var n = Browser();
+        Assert.Equal(HttpStatusCode.Redirect, (await SignIn(n, "new@example.com")).StatusCode);
+        Assert.Equal("Admin", await One("SELECT role_code FROM users WHERE user_id = 'invitee'"));
+
+        Assert.Contains("ok=0", (await Post(b, "/dashboard/accounts/touhidul/access", ("csrf", csrf), ("enabled", "0"))).Headers.Location!.OriginalString);
+        await Post(b, "/dashboard/accounts/invitee/access", ("csrf", csrf), ("enabled", "0"));
+        Assert.Equal(HttpStatusCode.Redirect, (await n.GetAsync("/dashboard")).StatusCode);
+    }
+
+    [Theory]
+    [InlineData("//evil.example")] [InlineData("https://evil.example")] [InlineData("/dashboard/../x")] [InlineData("/dashboard\\evil")] [InlineData("/dashboardevil")] [InlineData("/dashboard/auth/google/start")] [InlineData("/dashboard/\r\nX: y")]
+    public void ReturnAddress_StaysInsideTheHub(string path) => Assert.Equal("/dashboard", HubAccounts.SafeReturn(path));
+
+    [Fact]
+    public async Task SessionEnd_IsExplained_AndReturnsToThePage_AndForeignFormsAreRefused()
+    {
+        var b = Browser(); await SignIn(b);
+        await Do("UPDATE dashboard_sessions SET expires_at = now()");
+        string to = (await b.GetAsync("/dashboard/audit")).Headers.Location!.OriginalString;
+        Assert.Equal("/dashboard/login?next=%2Fdashboard%2Faudit&expired=1", to);
+        Assert.Contains("session ended", await b.GetStringAsync(to));
+        Assert.Equal("/dashboard/audit", (await Post(b, "/dashboard/login", ("user", "touhidul"), ("password", Password), ("next", "/dashboard/audit"))).Headers.Location!.OriginalString);
+        var foreign = new HttpRequestMessage(HttpMethod.Post, "/dashboard/login") { Content = new FormUrlEncodedContent(new Dictionary<string, string> { ["user"] = "touhidul", ["password"] = Password }) };
+        foreign.Headers.Add("Sec-Fetch-Site", "cross-site");
+        Assert.Equal(HttpStatusCode.BadRequest, (await Browser().SendAsync(foreign)).StatusCode);
+    }
+
+    [Fact]
+    public async Task WithoutCredentials_TheHubWorks_AndSaysWhatIsMissing()
+    {
+        var b = _f.Factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = true });
+        string login = await b.GetStringAsync("/dashboard/login");
+        Assert.Contains("Google sign-in isn&#39;t set up yet", login.Replace("isn't", "isn&#39;t"));
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await b.GetAsync("/dashboard/auth/google/start")).StatusCode);
+        Assert.Contains("not set up yet", await b.GetStringAsync("/dashboard/forgot"));
+        await SignIn(b);
+        string s = await b.GetStringAsync("/dashboard/signin-settings");
+        Assert.Contains("Not set up", s); Assert.Contains("so not proven to work", s);
+    }
+
+    [Fact]
+    public void Configuration_AcceptsThePlainNames_AndNamesEachProblemWithoutValues()
+    {
+        static AuthOptions Read(Dictionary<string, string> env, bool dev = false)
+        {
+            var b = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string> { ["Hub:PublicBaseUrl"] = "https://hub.test" });
+            AuthOptions.AddAliases(b, k => env.GetValueOrDefault(k));
+            return AuthOptions.Read(b.Build(), dev);
+        }
+        var good = Read(new() { ["GOOGLE_CLIENT_ID"] = "id", ["GOOGLE_CLIENT_SECRET"] = "hush", ["SMTP_HOST"] = "smtp.example.com", ["SMTP_USERNAME"] = "u", ["SMTP_PASSWORD"] = "hush", ["SMTP_FROM_EMAIL"] = "hub@example.com", ["SMTP_PORT"] = "465", ["SESSION_TTL"] = "60" });
+        Assert.True(good.Google.Available); Assert.True(good.Smtp.Available); Assert.Equal(SmtpSecurity.Implicit, good.Smtp.Security); Assert.Equal(60, good.Session.TotalMinutes);
+        var bad = Read(new() { ["GOOGLE_CLIENT_ID"] = "id", ["SMTP_HOST"] = "https://smtp.example.com", ["SMTP_PASSWORD"] = "hush", ["SMTP_SECURE"] = "none", ["EMAIL_PASSWORD_AUTH_ENABLED"] = "false" });
+        Assert.False(bad.Google.Available); Assert.False(bad.Smtp.Available); Assert.True(bad.PasswordEnabled);
+        string report = string.Join("\n", bad.Report().Select(x => x.Text));
+        Assert.Contains("GOOGLE_CLIENT_SECRET is missing", report); Assert.Contains("SMTP_USERNAME is missing", report); Assert.DoesNotContain("hush", report);
+        Assert.False(Read(new() { ["GOOGLE_CLIENT_ID"] = "id", ["GOOGLE_CLIENT_SECRET"] = "s", ["GOOGLE_REDIRECT_URI"] = "http://hub.test/dashboard/auth/google/callback" }).Google.Available);
+    }
+}

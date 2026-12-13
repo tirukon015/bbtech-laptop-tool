@@ -14,7 +14,6 @@ public static class DashboardAuth
     public const int Iterations = 600_000;   // OWASP 2023+ for PBKDF2-HMAC-SHA256; older hashes are upgraded at sign-in
     public const int MaxFailures = 5;
     public static readonly TimeSpan Lockout = TimeSpan.FromMinutes(15);
-    public static readonly TimeSpan SessionLength = TimeSpan.FromHours(8);
     private const string ItemKey = "bbtech.dashboard.user";
 
     public static string Hash(string password, byte[] salt, int iterations) =>
@@ -23,7 +22,8 @@ public static class DashboardAuth
     /// <summary>Password rule: at least 12 characters. Returns the problem, or null.</summary>
     public static string PasswordProblem(string password) =>
         string.IsNullOrEmpty(password) || password.Length < 12 ? "The password must have at least 12 characters." :
-        password.Length > 200 ? "The password is too long." : null;
+        password.Length > 200 ? "The password is too long." :
+        password.Distinct().Count() < 5 ? "The password is too easy to guess. Use more different characters." : null;
 
     public static async Task SetPasswordAsync(NpgsqlConnection conn, string userId, string password, string by)
     {
@@ -44,11 +44,18 @@ public static class DashboardAuth
     /// <summary>Checks a password and opens a session. Returns the session token, or null with a reason.</summary>
     public static async Task<(string Token, string Problem)> SignInAsync(NpgsqlConnection conn, string userId, string password)
     {
-        const string generic = "Sign-in failed. Check the user id and password.";
+        var (user, problem) = await CheckPasswordAsync(conn, userId, password);
+        return user == null ? (null, problem) : ((await HubAccounts.OpenSessionAsync(conn, user, "password", null, TimeSpan.FromHours(8), null)).Token, null);
+    }
+
+    /// <summary>The administrator this user ID and password belong to, or null with a reason that does not say which part was wrong.</summary>
+    public static async Task<(ServerUser User, string Problem)> CheckPasswordAsync(NpgsqlConnection conn, string userId, string password)
+    {
+        const string generic = "Sign-in failed. Check your email or user ID and your password.";
         if (string.IsNullOrWhiteSpace(userId) || string.IsNullOrEmpty(password) || password.Length > 200) return (null, generic);
         var rows = await Sql.RowsAsync(conn, null, "SELECT password_hash, salt, iterations, failed_count, locked_until > now() AS locked FROM dashboard_credentials WHERE user_id = @u", ("u", userId.Trim()));
-        var user = await ServerUser.LoadAsync(conn, userId.Trim());
-        if (rows.Count == 0 || user == null || !user.Active || !user.IsAdmin)
+        var user = await HubAccounts.AllowedAsync(conn, userId.Trim());
+        if (rows.Count == 0 || user == null)
         {
             Hash(password, new byte[16], Iterations); // same work either way, so timing does not reveal which ids exist
             await ServerAudit.WriteAsync(conn, null, userId, "unknown", "DASHBOARD_SIGNIN_FAILED", "dashboard", "", "", "unknown or not allowed", null);
@@ -75,11 +82,7 @@ public static class DashboardAuth
             await Sql.ExecAsync(conn, null, "UPDATE dashboard_credentials SET password_hash = @h, salt = @s, iterations = @n WHERE user_id = @u",
                 ("h", Hash(password, salt, Iterations)), ("s", Convert.ToBase64String(salt)), ("n", Iterations), ("u", user.UserId));
         }
-        string token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).Replace('+', '-').Replace('/', '_').TrimEnd('=');
-        await Sql.ExecAsync(conn, null, "INSERT INTO dashboard_sessions (token_hash, user_id, expires_at) VALUES (@h, @u, now() + @len)",
-            ("h", Database.Sha256Hex(token)), ("u", user.UserId), ("len", SessionLength));
-        await ServerAudit.WriteAsync(conn, null, user.UserId, user.Name, "DASHBOARD_SIGNIN", "dashboard", "", "", "", null);
-        return (token, null);
+        return (user, null);
     }
 
     public static async Task<ServerUser> CurrentAsync(HttpContext ctx, Database db)
@@ -92,8 +95,8 @@ public static class DashboardAuth
             @"UPDATE dashboard_sessions SET last_seen_at = now() WHERE token_hash = @h AND NOT revoked AND expires_at > now() RETURNING user_id",
             ("h", Database.Sha256Hex(token)));
         if (userId == null) return null;
-        var user = await ServerUser.LoadAsync(conn, userId);
-        if (user == null || !user.Active || !user.IsAdmin) return null;
+        var user = await HubAccounts.AllowedAsync(conn, userId);
+        if (user == null) return null;
         ctx.Items[ItemKey] = user;
         return user;
     }
@@ -117,12 +120,12 @@ public static class DashboardAuth
             await using var conn = await db.OpenAsync();
             await Sql.ExecAsync(conn, null, "UPDATE dashboard_sessions SET revoked = true WHERE token_hash = @h", ("h", Database.Sha256Hex(token)));
         }
-        ctx.Response.Cookies.Delete(Cookie);
+        ctx.Response.Cookies.Delete(Cookie, new CookieOptions { Path = "/dashboard" });
     }
 
     public static CookieOptions CookieOptions(HttpContext ctx) => new()
     {
-        HttpOnly = true, SameSite = SameSiteMode.Strict, Path = "/dashboard", MaxAge = SessionLength,
+        HttpOnly = true, SameSite = SameSiteMode.Strict, Path = "/dashboard", MaxAge = ctx.RequestServices.GetRequiredService<AuthOptions>().Session,
         // Secure everywhere except plain HTTP on this machine (development).
         Secure = ctx.Request.IsHttps || string.Equals(ctx.Request.Headers["X-Forwarded-Proto"], "https", StringComparison.OrdinalIgnoreCase)
                  || !(ctx.Connection.RemoteIpAddress == null || IPAddress.IsLoopback(ctx.Connection.RemoteIpAddress)),
@@ -236,6 +239,11 @@ pre{background:var(--card);border:1px solid var(--line);padding:12px;overflow:au
             ("/dashboard/audit", "Audit", "Every administrative change and refused request."),
             ("/dashboard/health", "System health", ""),
         }),
+        ("Account", new[] {
+            ("/dashboard/account", "My account", "Your email address, password, Google sign-in and signed-in devices."),
+            ("/dashboard/accounts", "Sign-in accounts", "Administrators who may sign in to the Hub. Roles are not changed here."),
+            ("/dashboard/signin-settings", "Sign-in & email", "Whether Google sign-in and email are set up on this server, and what was sent."),
+        }),
     };
 
     private static bool IsCurrent(string href)
@@ -296,14 +304,6 @@ pre{background:var(--card);border:1px solid var(--line);padding:12px;overflow:au
           .Append(" · separate from ITMS · times in the reporting time zone</footer></body></html>");
         return Results.Content(sb.ToString(), "text/html; charset=utf-8", Encoding.UTF8, status);
     }
-
-    public static IResult Login(string problem) => Page("Sign in",
-        "<form class=\"login\" method=\"post\" action=\"/dashboard/login\"><h2>" + E(InspectionHub.Name) + "</h2>" +
-        "<p class=\"muted\">Administrator sign-in</p>" +
-        (problem == null ? "" : "<p class=\"bad\">" + E(problem) + "</p>") +
-        "<label>User id<input name=\"user\" autocomplete=\"username\" required></label>" +
-        "<label>Password<input name=\"password\" type=\"password\" autocomplete=\"current-password\" required></label>" +
-        "<button type=\"submit\">Sign in</button></form>", status: problem == null ? 200 : 401);
 
     /// <summary>Branded error page: a plain explanation, never exception details.</summary>
     public static IResult Error(int status, string heading, string message) => Page(heading,

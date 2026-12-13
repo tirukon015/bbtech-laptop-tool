@@ -7,10 +7,21 @@ using Npgsql;
 // ---------------------------------------------------------------------------------------------
 // Command-line tools (run on the server host, never exposed over HTTP):
 //   BBTech.Api migrate
+//   BBTech.Api check-auth-config                                 (Google and SMTP settings: what is set, what is missing)
 //   BBTech.Api create-user <userId> "<Name>" "<Role>"            (bootstrap the first Super Admin)
 //   BBTech.Api create-workstation "<name>" [--admin]             (prints the API key ONCE)
 // Without arguments the API runs.
 // ---------------------------------------------------------------------------------------------
+if (args.Length > 0 && args[0] == "check-auth-config")
+{
+    // Reads the same settings as the server and names what is missing. Never prints a value; touches neither the database nor the network.
+    string envName = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT") ?? "Production";
+    var cb = new ConfigurationBuilder().SetBasePath(AppContext.BaseDirectory).AddJsonFile("appsettings.json", optional: true).AddJsonFile("appsettings." + envName + ".json", optional: true).AddEnvironmentVariables();
+    AuthOptions.AddAliases(cb);
+    var findings = AuthOptions.Read(cb.Build(), envName == "Development").Report().ToList();
+    foreach (var (good, text) in findings) Console.WriteLine((good ? "ok       " : "PROBLEM  ") + text);
+    return findings.All(f => f.Ok) ? 0 : 1;
+}
 if (args.Length > 0 && args[0] is "migrate" or "create-user" or "create-workstation" or "assign-operators" or "set-dashboard-password" or "publish-release")
 {
     var config = new ConfigurationBuilder().AddJsonFile("appsettings.json", optional: true).AddEnvironmentVariables().Build();
@@ -63,6 +74,7 @@ if (args.Length > 0 && args[0] is "migrate" or "create-user" or "create-workstat
 }
 
 var builder = WebApplication.CreateBuilder(args);
+AuthOptions.AddAliases(builder.Configuration);
 builder.Services.Configure<JsonOptions>(o => ApiJson.Configure(o.SerializerOptions));
 builder.Services.AddSingleton(sp => new Database(builder.Configuration.GetConnectionString("Postgres")));
 builder.Services.AddSingleton<SyncProcessor>();
@@ -84,7 +96,17 @@ Microsoft.AspNetCore.DataProtection.DataProtectionBuilderExtensions.SetApplicati
         builder.Services.AddDataProtection(), new DirectoryInfo(keyDir)), "bbtech-inspection-hub");
 DashboardPages.PublicBaseUrl = hubOptions.PublicBaseUrl;
 
+// ---- sign-in and email (Google and SMTP are optional; a missing or wrong setting switches only that part off)
+var authOptions = AuthOptions.Read(builder.Configuration, builder.Environment.IsDevelopment());
+builder.Services.AddSingleton(authOptions);
+builder.Services.AddSingleton<HubEmail>();
+builder.Services.AddSingleton<IEmailTransport, SmtpTransport>();
+builder.Services.AddSingleton(sp => new GoogleSignIn(authOptions, new HttpClient { Timeout = TimeSpan.FromSeconds(15) }, sp.GetRequiredService<ILogger<GoogleSignIn>>()));
+builder.Services.AddHostedService<EmailWorker>();
+
 var app = builder.Build();
+foreach (var (good, text) in authOptions.Report())
+    if (good) app.Logger.LogInformation("{Setting}", text); else app.Logger.LogError("{Setting}", text);
 WifiStore.Protector = Microsoft.AspNetCore.DataProtection.DataProtectionCommonExtensions.CreateProtector(
     app.Services.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(), "bbtech.wifi-password.v1");
 await app.Services.GetRequiredService<Database>().MigrateAsync();
@@ -674,29 +696,30 @@ web.MapGet("/theme", (HttpContext ctx) =>
 static async ValueTask<object> NextWithHeaders(EndpointFilterInvocationContext ctx, EndpointFilterDelegate next)
 {
     var h = ctx.HttpContext.Response.Headers;
-    h["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+    h["Content-Security-Policy"] = "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
     h["X-Content-Type-Options"] = "nosniff";
     h["Referrer-Policy"] = "no-referrer";
     h["Cache-Control"] = "no-store";
     return await next(ctx);
 }
-web.MapGet("/login", () => DashboardPages.Login(null));
-web.MapPost("/login", async (HttpContext ctx, Database db) =>
+AuthRoutes.Map(web);
+app.MapGet("/dashboard/assets/{name}", (HttpContext ctx, string name) => HubAssets.Serve(ctx, name));
+web.MapPost("/logout", async (HttpContext ctx, Database db) => { await DashboardAuth.SignOutAsync(ctx, db); return Results.Redirect("/dashboard/login?done=out"); });
+
+// Where to go without a valid session: back to the same page after signing in; "expired" only when there was a session before.
+static IResult ToSignIn(HttpContext ctx)
 {
-    if (!ctx.Request.HasFormContentType) return Results.BadRequest();
-    var form = await ctx.Request.ReadFormAsync();
-    await using var conn = await db.OpenAsync();
-    var (token, problem) = await DashboardAuth.SignInAsync(conn, form["user"].ToString(), form["password"].ToString());
-    if (token == null) return DashboardPages.Login(problem ?? "Sign-in failed.");
-    ctx.Response.Cookies.Append(DashboardAuth.Cookie, token, DashboardAuth.CookieOptions(ctx));
-    return Results.Redirect("/dashboard");
-});
-web.MapPost("/logout", async (HttpContext ctx, Database db) => { await DashboardAuth.SignOutAsync(ctx, db); return Results.Redirect("/dashboard/login"); });
+    string here = HubAccounts.SafeReturn(HttpMethods.IsGet(ctx.Request.Method) ? ctx.Request.Path + ctx.Request.QueryString.Value : null);
+    var q = new List<string>();
+    if (here != "/dashboard") q.Add("next=" + Uri.EscapeDataString(here));
+    if (!string.IsNullOrEmpty(ctx.Request.Cookies[DashboardAuth.Cookie])) q.Add("expired=1");
+    return Results.Redirect("/dashboard/login" + (q.Count == 0 ? "" : "?" + string.Join("&", q)));
+}
 
 async Task<IResult> Signed(HttpContext ctx, Database db, Func<ServerUser, Npgsql.NpgsqlConnection, ReportPeriod, string, Task<IResult>> page)
 {
     var user = await DashboardAuth.CurrentAsync(ctx, db);
-    if (user == null) return Results.Redirect("/dashboard/login");
+    if (user == null) return ToSignIn(ctx);
     await using var c = await db.OpenAsync();
     string tz = await Dashboard.TimeZoneAsync(c);
     ReportPeriod p;
@@ -735,7 +758,7 @@ web.MapGet("/inspections/{id:guid}", (HttpContext ctx, Guid id, Database db) => 
 async Task<IResult> Posted(HttpContext ctx, Database db, Func<ServerUser, Npgsql.NpgsqlConnection, IFormCollection, Task<IResult>> act)
 {
     var user = await DashboardAuth.CurrentAsync(ctx, db);
-    if (user == null) return Results.Redirect("/dashboard/login");
+    if (user == null) return ToSignIn(ctx);
     if (!ctx.Request.HasFormContentType) return DashboardPages.Error(400, "Bad request", "The form could not be read.");
     var form = await ctx.Request.ReadFormAsync();
     if (!DashboardAuth.CsrfOk(ctx, form["csrf"])) return DashboardPages.Error(403, "Form expired", "The form was not sent from this signed-in page. Reload the page and try again.");
@@ -747,6 +770,8 @@ static bool Good(HttpContext ctx) => V2.Q(ctx, "ok") != "0";
 static IResult Back(string path, ApiReply r, string okMessage) =>
     Results.Redirect(path + (path.Contains('?') ? "&" : "?") + "ok=" + (r.Status < 300 ? "1" : "0") + "&msg=" +
         Uri.EscapeDataString(r.Status < 300 ? okMessage : (r.Body.GetValueOrDefault("message") as string ?? "The change was refused.")));
+
+AccountRoutes.Map(web, Signed, Posted);
 
 web.MapPost("/usbs", (HttpContext ctx, Database db) => Posted(ctx, db, async (u, c, f) =>
 {

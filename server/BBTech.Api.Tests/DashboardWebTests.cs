@@ -126,7 +126,7 @@ public sealed class DashboardWebTests : IClassFixture<ApiFixture>
         string login = await b.GetStringAsync("/dashboard/login");
         Assert.Contains("<title>Sign in · bbtech Inspection Hub</title>", login);
         Assert.Contains("<meta name=\"application-name\" content=\"bbtech Inspection Hub\">", login);
-        Assert.Contains("<h2>bbtech Inspection Hub</h2>", login);
+        Assert.Contains("<span class=\"lgn-identity__name\">bbtech Inspection Hub</span>", login);
         Assert.Contains("<footer", login);
 
         await SetPassword();
