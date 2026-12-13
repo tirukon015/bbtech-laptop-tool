@@ -33,7 +33,19 @@ namespace BBTech.LaptopTool.RenderCheck
         [STAThread]
         private static int Main(string[] args)
         {
-            string output = Path.GetFullPath(args.Length > 0 ? args[0] : "render-check");
+            // .NET Framework fixes Application.ResourceAssembly to the program that was started (this one). A domain that
+            // was not started from a program leaves it open, so the app's own images and theme can be found.
+            var domain = AppDomain.CreateDomain("screens", null, AppDomain.CurrentDomain.SetupInformation);
+            domain.SetData("output", Path.GetFullPath(args.Length > 0 ? args[0] : "render-check"));
+            domain.SetData("exit", 1);
+            domain.DoCallBack(InDomain);
+            return (int)domain.GetData("exit");
+        }
+
+        private static void InDomain() => AppDomain.CurrentDomain.SetData("exit", Run((string)AppDomain.CurrentDomain.GetData("output")));
+
+        private static int Run(string output)
+        {
             Directory.CreateDirectory(output);
 
             Application.ResourceAssembly = typeof(App).Assembly;   // the screens' images and theme are in the app, not in this program
