@@ -66,7 +66,12 @@ namespace BBTech.LaptopTool.Services
                     }
                 }
                 else return;   // the Hub was not reached: keep what is known; its age is checked at each sending
-                await ProcessQueueAsync(client, ct).ConfigureAwait(false);
+                // Waiting laptops go out in the background: a slow or unreachable ITMS must never hold up the start of the program or a sync.
+                _ = Task.Run(async () =>
+                {
+                    try { await ProcessQueueAsync(client, CancellationToken.None).ConfigureAwait(false); }
+                    catch (Exception ex) { AppLog.Warn("Laptops waiting for ITMS were not sent this time: " + ex.GetType().Name + ": " + ex.Message); }
+                });
             }
             catch (Exception ex) when (ex is System.Net.Http.HttpRequestException || ex is TaskCanceledException || ex is SyncRefusedException)
             {
@@ -202,6 +207,7 @@ namespace BBTech.LaptopTool.Services
                         var after = await sender.SendAsync(e, auth).ConfigureAwait(false);
                         AppLog.Info("Waiting laptop " + after.RequestId + " sent to ITMS: " + after.State + (after.LastCategory.Length > 0 ? " (" + after.LastCategory + ")" : "") + ".");
                         if (after.LastCategory == "UNAUTHORIZED") break;   // the key is wrong for all of them
+                        if (after.IsPending && (after.LastCategory == "TIMEOUT" || after.LastCategory == "NETWORK_ERROR")) break;   // ITMS is not reachable now: the rest wait for the next pass
                     }
                 }
                 foreach (var e in box.All().Where(x => !x.Reported && (x.Attempts > 0 || !x.IsPending))) await ReportAsync(e, ct).ConfigureAwait(false);
