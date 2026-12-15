@@ -140,6 +140,7 @@ namespace BBTech.LaptopTool.RenderCheck
                 try { shell.Preview(v.Key, v.Title, v.View()); } catch (Exception ex) { _current = Path.GetFileName(folder) + "/screen-" + v.Name; Fail(ex); continue; }
                 Draw(folder, "screen-" + v.Name, () => shell, 1366, v.Name.StartsWith("7") ? 1500 : 860);
             }
+            Draw(folder, "screen-8-inspection-history", () => SampleHistory(), 0, 0);
             shell.Preview("start", "Home", new StartView(shell));
             Draw(folder, "screen-1-home-1366x768-at-125", () => shell, 1092, 580);
             shell.Preview("hardware", "Hardware Testing", new HardwareDashboardView(shell));
@@ -153,6 +154,32 @@ namespace BBTech.LaptopTool.RenderCheck
             foreach (HardwareTest kind in Enum.GetValues(typeof(HardwareTest)).Cast<HardwareTest>().Where(k => k != HardwareTest.SoftwareOfficeActivation && k != HardwareTest.SoftwareWindowsActivation))
                 Draw(folder, "test-" + kind.ToString().ToLowerInvariant(), () => new TestHostWindow(new TestItem(kind, TestText.Name(kind)), TestPanelFactory.Create(kind)), 1120, 720);
             shell.Close();
+        }
+
+        /// <summary>A made-up history: inspection 1 completed by three employees, inspection 2 started later with Hardware done.</summary>
+        private static Window SampleHistory()
+        {
+            var t = new DateTime(2026, 12, 10, 9, 0, 0); int n = 0;
+            var h = new List<BBTech.Core.Storage.TestResultRecord>();
+            void Add(string dept, string id, string status, string by, string details = null, string comment = null) => h.Add(new BBTech.Core.Storage.TestResultRecord
+            {
+                TestResultId = "s" + n, DeviceId = "sample", Department = dept, TestId = id, TestName = QcGate.Label(id), Status = status, Comment = comment, CompletedAt = t.AddMinutes(7 * n++), OperatorName = by,
+                Details = by == null ? details : InspectionSessions.WithEmployee(details, by, "BBE-0001", dept),
+            });
+            var req = QcRequirements.Default();
+            foreach (var id in req.Required(Departments.Hardware)) Add(Departments.Hardware, id, "PASS", null);
+            Add(Departments.Hardware, LifecycleEvents.HardwareInspectionSaved, "PASS", "Sample Employee A", "All default tests recorded");
+            foreach (var id in req.Required(Departments.Software)) Add(Departments.Software, id, "PASS", null);
+            Add(Departments.Software, InspectionSessions.SoftwareInspectionSaved, "PASS", "Sample Employee B", "All required checks passed");
+            Add(Departments.Qc, LifecycleEvents.QcDecision, "PASS", "Sample Employee C");
+            t = t.AddDays(4);
+            Add(Departments.Qc, InspectionSessions.NewInspection, "PASS", "Sample Employee D", InspectionSessions.MarkerDetails("7d0c2f4e-3b1a-4c8e-9f21-5a6b7c8d9e10", "first-s0"), "Returned by customer");
+            foreach (var id in req.Required(Departments.Hardware)) Add(Departments.Hardware, id, "PASS", null);
+            Add(Departments.Hardware, LifecycleEvents.HardwareInspectionSaved, "PASS", "Sample Employee A", "All default tests recorded");
+            Add(Departments.Software, req.Required(Departments.Software)[0], "PASS", null);
+            var w = new TimelineWindow("Lenovo ThinkPad T14 Gen 3 (sample)", "SAMPLE0001", InspectionSessions.Split(h, req), LaptopLifecycle.Timeline(h));
+            w.Width = 900; w.Height = 860;
+            return w;
         }
 
         /// <summary>A made-up laptop for the screen check. No value here was read from a machine.</summary>

@@ -318,7 +318,7 @@ namespace BBTech.LaptopTool.UI.Views
             };
             if (!string.IsNullOrEmpty(hint))
             {
-                lbl.Inlines.Add(new System.Windows.Documents.Run("  (" + hint + ")") { FontWeight = FontWeights.Normal, Foreground = (Brush)FindResource("TextMuted") });
+                lbl.ToolTip = hint;   // the ITMS name of the field: said on request, not printed on every tile
                 System.Windows.Automation.AutomationProperties.SetName(lbl, label);
             }
             Grid.SetColumn(lbl, 0);
