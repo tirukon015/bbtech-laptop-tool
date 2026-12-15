@@ -92,6 +92,8 @@ namespace BBTech.Core.Records
         public string WifiSha256 { get; set; }
         /// <summary>Whether this USB may send to ITMS (separate from activation). Null from a Hub older than 2.4.0. Never carries the key.</summary>
         public BBTech.Core.Integration.ItmsAuthorization Itms { get; set; }
+        /// <summary>The permanent references of the employees who may record a Departmental QC PASS. Null from a Hub older than 2.4.0.</summary>
+        public List<string> QcApprovers { get; set; }
     }
 
     /// <summary>
@@ -250,6 +252,7 @@ namespace BBTech.Core.Records
                 ComputerApprovalRequired = b.TryGetValue("computer_approval_required", out object car) && car is bool cab && cab,
                 WifiSha256 = b.TryGetValue("wifi_sha256", out object ws) ? ws as string : null,
                 Itms = b.TryGetValue("itms", out object im) && im is Dictionary<string, object> imd ? BBTech.Core.Integration.ItmsAuthorization.FromHub(imd, _clock()) : null,
+                QcApprovers = b.TryGetValue("qc_approvers", out object qa) && qa is List<object> qal ? qal.OfType<string>().ToList() : null,
             };
         }
 

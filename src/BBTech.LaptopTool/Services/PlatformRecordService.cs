@@ -51,6 +51,9 @@ namespace BBTech.LaptopTool.Services
             return new PlatformSyncClient(s.EffectiveBbtechApiUrl, s.EffectiveBbtechApiKey) { UsbIdentity = MachineIdentity.Usb, KnownWifiSha256 = s.Settings.HubWifiSha256 };
         }
 
+        /// <summary>Who may record a Departmental QC PASS (the Hub's list; the QC department's employees until a 2.4.0 Hub has answered).</summary>
+        public static BBTech.Core.Records.QcApprovers QcApprovers => BBTech.Core.Records.QcApprovers.Load(Root);
+
         /// <summary>The departments and employees from the Hub (the built-in departments until the first sync).</summary>
         public static StaffDirectory Staff => Store.ReadDirectory() ?? StaffDirectory.BuiltIn();
 
@@ -301,6 +304,11 @@ namespace BBTech.LaptopTool.Services
                 }
                 if (result.SnapshotsUploaded > 0 || result.SnapshotMessage != null)
                     AppLog.Info("Hardware snapshots: " + result.SnapshotsUploaded + " sent, " + result.SnapshotsPending + " waiting" + (result.SnapshotMessage == null ? "" : " (" + result.SnapshotMessage + ")"));
+                if (result.Heartbeat?.QcApprovers != null)
+                {
+                    try { BBTech.Core.Records.QcApprovers.FromHubList(result.Heartbeat.QcApprovers).Save(Root); }
+                    catch (Exception ex) { AppLog.Warn("The list of QC approvers from the Hub could not be stored: " + ex.Message); }
+                }
                 await ItmsService.ApplySyncAsync(client, result, ct).ConfigureAwait(false);
                 Publish(result);
                 if (result.ScanRequested != null) RemoteScanService.Accept(result.ScanRequested);

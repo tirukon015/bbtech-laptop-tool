@@ -249,7 +249,7 @@ namespace BBTech.LaptopTool.UI.Views
             var row = new StackPanel { Orientation = Orientation.Horizontal };
             // Not colour alone: every state has its own mark and its own words.
             string glyph = tone == "Pass" ? "" : tone == "Fail" ? "" : tone == "Warn" ? "" : null;
-            if (glyph != null) row.Children.Add(new TextBlock { Text = glyph, FontFamily = icons, FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0),
+            if (glyph != null) row.Children.Add(new TextBlock { Text = glyph, FontFamily = icons, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0),
                 Foreground = Ui.Res(tone == "Pass" ? "PassBrush" : tone == "Fail" ? "FailBrush" : "WarnBrush") });
             row.Children.Add(new TextBlock { Text = label + ": ", FontSize = 12, Foreground = Ui.Res("TextMuted"), VerticalAlignment = VerticalAlignment.Center });
             row.Children.Add(new TextBlock { Text = value, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Ui.Res("TextPrimary"), VerticalAlignment = VerticalAlignment.Center });
@@ -276,7 +276,7 @@ namespace BBTech.LaptopTool.UI.Views
             body.Children.Add(new TextBlock { Text = text, FontSize = 13, FontWeight = FontWeights.Normal, TextWrapping = TextWrapping.Wrap, Foreground = Ui.Res("TextSecondary"), Margin = new Thickness(0, 6, 0, 0), MinHeight = 56 });
             var go = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 0) };
             go.Children.Add(new TextBlock { Text = action, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Ui.Res("AccentText") });
-            go.Children.Add(new TextBlock { Text = "", FontFamily = icons, FontSize = 11, Foreground = Ui.Res("AccentText"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 1, 0, 0) });
+            go.Children.Add(new TextBlock { Text = "", FontFamily = icons, FontSize = 12, Foreground = Ui.Res("AccentText"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 1, 0, 0) });
             body.Children.Add(go);
             var b = new Button
             {
@@ -411,7 +411,8 @@ namespace BBTech.LaptopTool.UI.Views
     public static class FinishInspection
     {
         /// <summary>The attribution, or null when the employee went back (nothing is saved then).</summary>
-        public static FinishAttribution Ask(Window owner)
+        /// <param name="qcPass">True when the work being finished is a Departmental QC PASS: only a QC approver may be chosen, with no override.</param>
+        public static FinishAttribution Ask(Window owner, bool qcPass = false)
         {
             var store = SettingsService.Store;
             if (PlatformRecordService.SessionDepartmentWithdrawn)
@@ -433,6 +434,20 @@ namespace BBTech.LaptopTool.UI.Views
             {
                 var chosen = Pick(owner, dir, dept);
                 if (chosen == null) return null;
+                if (qcPass && !WorkCategory.IsGeneral(dept.Code))
+                {
+                    var approvers = PlatformRecordService.QcApprovers;
+                    if (!approvers.MayPass(dir, chosen))
+                    {
+                        var names = approvers.Names(dir);
+                        AppLog.Warn("QC PASS refused: " + chosen.EmployeeId + " is not a QC approver.");
+                        Dialogs.Info(owner, "QC PASS", chosen.Name + " is not authorised to record QC PASS, so nothing was saved.\n\n" +
+                            (names.Count == 0 ? "No QC approver is set up. An administrator marks QC approvers in the Inspection Hub (QC approvals)."
+                                              : "QC PASS may be recorded by: " + string.Join(", ", names) + ".") +
+                            "\n\nQC FAIL may be recorded by anyone.");
+                        continue;
+                    }
+                }
                 bool mismatch = !WorkCategory.IsGeneral(dept.Code) && !chosen.BelongsTo(dept.Code);
                 if (!mismatch) return FinishAttribution.Create(dir, dept, chosen, false, DateTime.UtcNow);
                 string registered = dir.RegisteredDepartmentsText(chosen);

@@ -20,6 +20,16 @@ public static partial class HubPages
     private static string Outcome(object outcome, object at, object by) =>
         outcome == null ? "<span class=\"muted\">—</span>" : Status(outcome) + " <span class=\"muted\">" + E(by) + " · " + E(at) + "</span>";
 
+    /// <summary>The backlog on the Overview: how many laptops stand at each step, all time, each linked to its list.</summary>
+    public static string WorkSummary(Dictionary<string, long> counts)
+    {
+        var sb = new StringBuilder("<h3>Laptops by status <span class=\"muted\">all laptops, now</span></h3><div class=\"grid\">");
+        foreach (var s in LaptopWork.Statuses.Where(s => s.Code != "RECEIVED"))
+            sb.Append("<a class=\"fig\" href=\"/dashboard/work?status=").Append(U(s.Code)).Append("\" title=\"").Append(HubText.Raw(s.Meaning)).Append("\"><div class=\"n\">")
+              .Append(counts.GetValueOrDefault(s.Code)).Append("</div><div class=\"l\">").Append(E(s.Label)).Append("</div></a>");
+        return sb.Append("</div><p><a href=\"/dashboard/work\">Laptop status</a> · <a href=\"/dashboard/final-qc\">E-commerce Final QC</a> · <a href=\"/dashboard/changes\">Change approvals</a></p>").ToString();
+    }
+
     public static string LaptopStatus(Dictionary<string, long> counts, List<Dictionary<string, object>> rows, string status, string search)
     {
         var sb = new StringBuilder("<h2>Laptop status</h2>");
