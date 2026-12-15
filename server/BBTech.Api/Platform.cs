@@ -272,6 +272,8 @@ public static class UsbRegistry
             ["computer_approval_required"] = string.Equals(settings.GetValueOrDefault(Installations.RequireApproval), "true", StringComparison.OrdinalIgnoreCase),
             ["wifi_sha256"] = (await WifiStore.BuildAsync(conn)).Sha256,
             ["itms"] = ItmsPermission.Public(await ItmsPermission.StateAsync(conn, usb)),
+            // 2.4.0: who may record a Departmental QC PASS (permanent employee references). Older USBs ignore it.
+            ["qc_approvers"] = (await LaptopWork.QcApproverRefsAsync(conn)).Cast<object>().ToList(),
         });
     }
 
@@ -481,10 +483,10 @@ public static class InspectionStore
                   department_mismatch, usb_registration_id, usb_generation, workstation_id, laptop_id, identity_method, manufacturer, model, serial_number,
                   started_at, completed_at, local_date, clock_suspect, tool_version, test_definitions_version, itms_request_id, record_json, record, received_at,
                   performer_department, department_override, work_category, operator_employee_ref,
-                  department_code, test_definitions_sha256, mismatch_reason, config_version)
+                  department_code, test_definitions_sha256, mismatch_reason, config_version, qc_authorized)
               VALUES (@i, @r, @sha, @rc, @mode, @out, @dep, @op, @emp, @mm, @usb, @gen, @ws, @lap, @im, @mf, @mo, @sn,
                   @st, @ct, (@ct AT TIME ZONE @tz)::date, @cs, @tv, @tdv, @rid, @json, @json::jsonb, @now, @pd, @ov, @wc, @eref,
-                  @dcode, @tdsha, @mreason, @cfgv)",
+                  @dcode, @tdsha, @mreason, @cfgv, @qcauth)",
             ("i", id), ("r", s.Revision), ("sha", s.Sha256), ("rc", receiptId), ("mode", doc.Mode), ("out", doc.Outcome),
             ("dep", doc.Operator.Department ?? ""), ("op", doc.Operator.Name ?? ""), ("emp", doc.Operator.EmployeeId ?? ""), ("mm", doc.Operator.DepartmentMismatch),
             ("usb", usbId), ("gen", (object)usbGeneration), ("ws", ws.Id), ("lap", (object)laptopId), ("im", identity.Method),
@@ -494,7 +496,10 @@ public static class InspectionStore
             ("pd", doc.Operator.ExpectedDepartment ?? ""), ("ov", doc.Operator.MismatchOverride),
             ("wc", doc.Operator.WorkCategory ?? (doc.Mode == InspectionMode.Checklist ? WorkCategory.Departmental : "")), ("eref", doc.Operator.EmployeeRef ?? ""),
             ("dcode", doc.Operator.DepartmentCode ?? ""), ("tdsha", doc.TestDefinitionsSha256 ?? ""), ("mreason", doc.Operator.MismatchReason ?? ""),
-            ("cfgv", doc.ConfigVersion.HasValue ? (object)doc.ConfigVersion.Value : DBNull.Value));
+            ("cfgv", doc.ConfigVersion.HasValue ? (object)doc.ConfigVersion.Value : DBNull.Value),
+            // Fixed now and never judged again: was the named employee a QC approver when this Departmental QC decision arrived?
+            ("qcauth", doc.Mode == InspectionMode.SoftwareQc && doc.Operator.WorkCategory != WorkCategory.General
+                ? await LaptopWork.IsQcApproverAsync(conn, tx, doc.Operator.EmployeeRef) : DBNull.Value));
 
         foreach (var t in doc.Tests)
             await Sql.ExecAsync(conn, tx, "INSERT INTO inspection_tests (inspection_id, revision, test_id, name, status, mandatory) VALUES (@i, @r, @t, @n, @s, @m)",

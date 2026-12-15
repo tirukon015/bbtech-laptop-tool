@@ -788,8 +788,56 @@ web.MapGet("/list", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, 
 web.MapGet("/laptops/{id:guid}", (HttpContext ctx, Guid id, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
 {
     var l = await Dashboard.LaptopAsync(c, id, tz);
-    return l == null ? Results.NotFound() : DashboardPages.Page("Laptop", DashboardPages.Laptop(l), u);
+    return l == null ? Results.NotFound() : DashboardPages.Page("Laptop", HubPages.Notice(Msg(ctx), Good(ctx)) + DashboardPages.Laptop(l) +
+        HubPages.LaptopWorkBlock(DashboardAuth.Csrf(ctx), await LaptopWork.StateAsync(c, id), await LaptopWork.TimelineAsync(c, id), await LaptopWork.ChangesAsync(c, id, false),
+            await ActiveEmployeesAsync(c), u.UserId), u);
 }));
+
+// ---- 2.4.0: laptop status, QC approvals, Final QC, hardware change approvals
+web.MapGet("/work", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+{
+    string status = V2.Q(ctx, "status") ?? "", q = V2.Q(ctx, "q") ?? "";
+    if (!LaptopWork.Statuses.Any(s => s.Code == status)) status = "";
+    return DashboardPages.Page("Laptop status", HubPages.LaptopStatus(await LaptopWork.CountsAsync(c), await LaptopWork.ListAsync(c, status, q), status, q), u);
+}));
+web.MapGet("/qc-approvals", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+{
+    var employees = await Sql.RowsAsync(c, null,
+        @"SELECT u.user_id, u.employee_number, u.name, u.qc_approver,
+                 coalesce((SELECT string_agg(d.name, ', ' ORDER BY d.name) FROM user_departments ud JOIN departments d ON d.code = ud.department_code WHERE ud.user_id = u.user_id), '') AS departments
+          FROM users u WHERE u.active AND u.deleted_at IS NULL AND u.employee_kind = 'EMPLOYEE' ORDER BY u.name");
+    return DashboardPages.Page("QC approvals", HubPages.QcApprovals(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), employees,
+        (await LaptopWork.QcApproverRefsAsync(c)).ToHashSet(StringComparer.Ordinal), employees.Any(e => (bool)e["qc_approver"]), await LaptopWork.QcDecisionsAsync(c, false)), u);
+}));
+web.MapPost("/qc-approvals/{id}", (HttpContext ctx, string id, Database db) => Posted(ctx, db, async (u, c, f) =>
+    Back("/dashboard/qc-approvals", await LaptopWork.SetQcApproverAsync(c, id, f["approver"] == "true", u), "Saved. USBs receive the list at their next sync.")));
+web.MapGet("/final-qc", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+    DashboardPages.Page("E-commerce Final QC", HubPages.FinalQcQueue(Msg(ctx), Good(ctx), await LaptopWork.ListAsync(c, "READY_FOR_FINAL_QC", ""),
+        await LaptopWork.ListAsync(c, "FINAL_QC_REWORK", ""), await LaptopWork.FinalQcHistoryAsync(c, null)), u)));
+web.MapGet("/laptops/{id:guid}/final-qc", (HttpContext ctx, Guid id, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+{
+    var state = await LaptopWork.StateAsync(c, id);
+    return state == null ? Results.NotFound() : DashboardPages.Page("Final QC", HubPages.FinalQcForm(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), state,
+        await ActiveEmployeesAsync(c), await LaptopWork.FinalQcHistoryAsync(c, id)), u);
+}));
+web.MapPost("/laptops/{id:guid}/final-qc", (HttpContext ctx, Guid id, Database db) => Posted(ctx, db, async (u, c, f) =>
+{
+    var results = LaptopWork.FinalItems.ToDictionary(i => i.Id, i => f["r_" + i.Id].ToString());
+    var notes = LaptopWork.FinalItems.ToDictionary(i => i.Id, i => f["n_" + i.Id].ToString());
+    var r = await LaptopWork.RecordFinalQcAsync(c, id, f["employee"], results, notes, f["notes"], f["order"], u);
+    return Back(r.Status < 300 ? "/dashboard/laptops/" + id : "/dashboard/laptops/" + id + "/final-qc", r, "Final QC recorded.");
+}));
+web.MapGet("/changes", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+    DashboardPages.Page("Change approvals", HubPages.ChangeApprovals(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), await LaptopWork.ChangesAsync(c, null, true),
+        await LaptopWork.ChangesAsync(c, null, false), await LaptopWork.RequiredApprovalsAsync(c), IntegrationStore.MayManage(u), u.UserId), u)));
+web.MapPost("/changes/required", (HttpContext ctx, Database db) => Posted(ctx, db, async (u, c, f) =>
+    Back("/dashboard/changes", await LaptopWork.SetRequiredApprovalsAsync(c, f["required"], u), "Saved. It applies to changes recorded from now on.")));
+web.MapPost("/laptops/{id:guid}/changes", (HttpContext ctx, Guid id, Database db) => Posted(ctx, db, async (u, c, f) =>
+    Back("/dashboard/laptops/" + id, await LaptopWork.RecordChangeAsync(c, id, f["component"], f["description"], f["reason"], f["old_part"], f["new_part"], f["performed_by"], u),
+        "Change recorded. Another administrator must approve it.")));
+web.MapPost("/changes/{id:guid}/decide", (HttpContext ctx, Guid id, Database db) => Posted(ctx, db, async (u, c, f) =>
+    Back(f["back"].ToString().StartsWith("/dashboard/laptops/", StringComparison.Ordinal) && !f["back"].ToString().Contains("//") ? f["back"].ToString() : "/dashboard/changes",
+        await LaptopWork.DecideChangeAsync(c, id, f["decision"] == "approve", f["note"], u), f["decision"] == "approve" ? "Approval recorded." : "Change rejected.")));
 web.MapGet("/inspections/{id:guid}", (HttpContext ctx, Guid id, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
 {
     var i = await Dashboard.InspectionAsync(c, id);
@@ -809,6 +857,8 @@ async Task<IResult> Posted(HttpContext ctx, Database db, Func<ServerUser, Npgsql
 }
 static string Msg(HttpContext ctx) => V2.Q(ctx, "msg");
 static bool Good(HttpContext ctx) => V2.Q(ctx, "ok") != "0";
+static Task<List<Dictionary<string, object>>> ActiveEmployeesAsync(Npgsql.NpgsqlConnection c) =>
+    Sql.RowsAsync(c, null, "SELECT user_id, employee_number, name FROM users WHERE active AND deleted_at IS NULL AND employee_kind = 'EMPLOYEE' ORDER BY name");
 static IResult Back(string path, ApiReply r, string okMessage) =>
     Results.Redirect(path + (path.Contains('?') ? "&" : "?") + "ok=" + (r.Status < 300 ? "1" : "0") + "&msg=" +
         Uri.EscapeDataString(r.Status < 300 ? okMessage : (r.Body.GetValueOrDefault("message") as string ?? "The change was refused.")));

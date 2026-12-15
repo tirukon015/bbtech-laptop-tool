@@ -160,6 +160,10 @@ public static partial class DashboardPages
         ("Monitor", new[] {
             ("/dashboard", "Overview", "overview", ""),
             ("/dashboard/inspections", "Inspection history", "inspections", "Every inspection the Hub has received, with who performed it and the result."),
+            ("/dashboard/work", "Laptop status", "laptops", ""),
+            ("/dashboard/qc-approvals", "QC approvals", "inspections", ""),
+            ("/dashboard/final-qc", "E-commerce Final QC", "inspections", ""),
+            ("/dashboard/changes", "Change approvals", "hardware", ""),
             ("/dashboard/list?figure=unique_laptops", "Laptops", "laptops", "Laptops inspected in the chosen period."),
             ("/dashboard/hardware", "Hardware history", "hardware", "What is inside each laptop, and what changed since it was first scanned."),
             ("/dashboard/returns", "Returns", "returns", "Laptops that came back: original hardware, hardware now, and what staff found."),
