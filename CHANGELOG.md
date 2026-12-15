@@ -18,6 +18,8 @@ unchanged. There is no 2.4.1. Full notes, limits, test and install steps: [docs/
 - General Testing saved by 2.4.0 or older no longer counts for a department.
 - QC PASS by someone who is not a QC approver is also refused at save, not only in the dialog.
 - A Hardware save after rework of one test carries the other tests' latest results of the same inspection.
+- Scrolling (rc2): two-finger and smooth-wheel scrolling moved a full step for every small wheel message and raced
+  through the page. The distance now follows the size of the message; one notch of an ordinary wheel moves as before.
 
 ### Hub
 - Departments table on Overview and Laptop status; department columns and filter in the list; inspection number,
