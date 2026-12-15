@@ -20,21 +20,52 @@ public static partial class HubPages
     private static string Outcome(object outcome, object at, object by) =>
         outcome == null ? "<span class=\"muted\">—</span>" : Status(outcome) + " <span class=\"muted\">" + E(by) + " · " + E(at) + "</span>";
 
+    private static string State(object code)
+    {
+        string c = code as string ?? "PENDING";
+        string cls = c == "COMPLETED" ? "ok" : c == "FAILED" ? "bad" : c == "IN_PROGRESS" ? "warn" : "";
+        return "<span class=\"pill " + cls + "\">" + (cls == "" ? "" : HubIcons.Svg(cls, 13)) + E(LaptopWork.StateLabel(c)) + "</span>";
+    }
+
+    private static string StateBy(object state, object by, object at) =>
+        State(state) + (at == null ? "" : " <span class=\"muted\">" + E(by) + " · " + E(at) + "</span>");
+
+    /// <summary>Laptops per department and state, from each laptop's latest inspection. Every figure opens its list.</summary>
+    public static string DepartmentTable(Dictionary<string, long> counts)
+    {
+        var sb = new StringBuilder("<h3>Departments <span class=\"muted\">latest inspection of every laptop</span></h3><div class=\"tablewrap\"><table><tr><th scope=\"col\">Department</th>");
+        foreach (var st in LaptopWork.DepartmentStates) sb.Append("<th scope=\"col\">").Append(E(st.Label)).Append("</th>");
+        sb.Append("</tr>");
+        foreach (string d in LaptopWork.DepartmentColumns)
+        {
+            sb.Append("<tr><th scope=\"row\">").Append(E(LaptopWork.DepartmentLabel(d))).Append("</th>");
+            foreach (var st in LaptopWork.DepartmentStates)
+                sb.Append("<td><a href=\"/dashboard/work?department=").Append(U(d)).Append("&amp;state=").Append(U(st.Code)).Append("\">")
+                  .Append(counts.GetValueOrDefault(d + ":" + st.Code)).Append("</a></td>");
+            sb.Append("</tr>");
+        }
+        return sb.Append("</table></div>").ToString();
+    }
+
     /// <summary>The backlog on the Overview: how many laptops stand at each step, all time, each linked to its list.</summary>
-    public static string WorkSummary(Dictionary<string, long> counts)
+    public static string WorkSummary(Dictionary<string, long> counts, Dictionary<string, long> departments = null)
     {
         var sb = new StringBuilder("<h3>Laptops by status <span class=\"muted\">all laptops, now</span></h3><div class=\"grid\">");
         foreach (var s in LaptopWork.Statuses.Where(s => s.Code != "RECEIVED"))
             sb.Append("<a class=\"fig\" href=\"/dashboard/work?status=").Append(U(s.Code)).Append("\" title=\"").Append(HubText.Raw(s.Meaning)).Append("\"><div class=\"n\">")
               .Append(counts.GetValueOrDefault(s.Code)).Append("</div><div class=\"l\">").Append(E(s.Label)).Append("</div></a>");
-        return sb.Append("</div><p><a href=\"/dashboard/work\">Laptop status</a> · <a href=\"/dashboard/final-qc\">E-commerce Final QC</a> · <a href=\"/dashboard/changes\">Change approvals</a></p>").ToString();
+        sb.Append("</div>");
+        if (departments != null) sb.Append(DepartmentTable(departments));
+        return sb.Append("<p><a href=\"/dashboard/work\">Laptop status</a> · <a href=\"/dashboard/final-qc\">E-commerce Final QC</a> · <a href=\"/dashboard/changes\">Change approvals</a></p>").ToString();
     }
 
-    public static string LaptopStatus(Dictionary<string, long> counts, List<Dictionary<string, object>> rows, string status, string search)
+    public static string LaptopStatus(Dictionary<string, long> counts, List<Dictionary<string, object>> rows, string status, string search,
+        Dictionary<string, long> departments = null, string department = "", string state = "")
     {
         var sb = new StringBuilder("<h2>Laptop status</h2>");
         sb.Append("<p class=\"muted\">Where every laptop stands, worked out from the inspections, QC decisions, Final QC checks and hardware changes the Hub holds. ")
-          .Append("Nobody types a status. General Testing never counts. Software work is recorded together with the QC decision.</p>");
+          .Append("Nobody types a status. General Testing never counts. Each department is counted on its own, from the laptop's latest inspection: ")
+          .Append("Hardware and Software by their saved inspection, QC by the decision of a QC approver, E-Commerce by the final check. Only work that was saved and synced is counted.</p>");
         sb.Append("<div class=\"grid\">");
         foreach (var s in LaptopWork.Statuses)
             sb.Append("<a class=\"fig\" href=\"/dashboard/work?status=").Append(U(s.Code)).Append("\" title=\"").Append(HubText.Raw(s.Meaning)).Append("\"><div class=\"n\">")
@@ -43,31 +74,54 @@ public static partial class HubPages
         sb.Append("<form method=\"get\" action=\"/dashboard/work\" class=\"row\"><label>Status <select name=\"status\"><option value=\"\">All</option>")
           .Append(string.Concat(LaptopWork.Statuses.Select(s => "<option value=\"" + E(s.Code) + "\"" + (s.Code == status ? " selected" : "") + ">" + E(s.Label) + "</option>")))
           .Append("</select></label> <label>Serial or model <input name=\"q\" value=\"").Append(HubText.Raw(search)).Append("\" maxlength=\"60\"></label> <button type=\"submit\">Show</button></form>");
+        if (departments != null) sb.Append(DepartmentTable(departments));
+        if (!string.IsNullOrEmpty(department) && !string.IsNullOrEmpty(state))
+            sb.Append("<p>Showing: ").Append(E(LaptopWork.DepartmentLabel(department))).Append(' ').Append(State(state)).Append(" <a href=\"/dashboard/work\">Show all</a></p>");
         if (!string.IsNullOrEmpty(status)) sb.Append("<p>").Append(WorkStatus(status)).Append(' ').Append(E(LaptopWork.Statuses.FirstOrDefault(s => s.Code == status).Meaning)).Append("</p>");
         sb.Append(Table(rows, (k, r) => k switch
         {
             "laptop" => LaptopLink(r),
             "status" => WorkStatus(r[k]),
-            "hardware" => Outcome(r["hardware_outcome"], r["hardware_at"], r["hardware_by"]),
-            "qc" => Outcome(r["qc_outcome"], r["qc_at"], r["qc_by"]) + (r["qc_authorized"] is false && (r["qc_outcome"] as string) == "PASSED" ? " <span class=\"bad\">not an approver</span>" : ""),
+            "inspection_number" => E(r[k]),
+            "hardware" => StateBy(r["hardware_state"], r["hardware_by"], r["hardware_at"]),
+            "software" => StateBy(r["software_state"], r["software_by"], r["software_at"] ?? ((r["software_state"] as string) == "COMPLETED" ? r["qc_at"] : null)),
+            "qc" => StateBy(r["qc_state"], r["qc_by"], r["qc_at"]) + (r["qc_authorized"] is false && (r["qc_outcome"] as string) == "PASSED" ? " <span class=\"bad\">not an approver</span>" : ""),
+            "ecommerce" => StateBy(r["ecommerce_state"], r["ecommerce_by"], (r["ecommerce_state"] as string) == "PENDING" ? null : r["ecommerce_at"]),
             "final" => Outcome(r["final_outcome"], r["final_at"], r["final_by"]),
             _ => null,
-        }, ("laptop", "Laptop"), ("serial_number", "Serial number"), ("status", "Status"), ("since", "Since"), ("hardware", "Hardware"), ("qc", "Software / QC"), ("final", "Final QC")));
+        }, ("laptop", "Laptop"), ("serial_number", "Serial number"), ("inspection_number", "Inspection"), ("status", "Status"), ("since", "Since"), ("hardware", "Hardware"),
+           ("software", "Software"), ("qc", "QC"), ("ecommerce", "E-Commerce"), ("final", "Final QC")));
         if (rows.Count == 0) sb.Append("<p class=\"muted\">No laptop matches.</p>");
         return sb.ToString();
     }
 
     /// <summary>The block added to a laptop's page: status, what may be done next, and the whole history.</summary>
     public static string LaptopWorkBlock(string csrf, Dictionary<string, object> state, List<Dictionary<string, object>> timeline, List<Dictionary<string, object>> changes,
-        List<Dictionary<string, object>> employees, string viewerId)
+        List<Dictionary<string, object>> employees, string viewerId, List<Dictionary<string, object>> inspections = null)
     {
         if (state == null) return "";
         string id = (string)state["laptop_id"], status = (string)state["status"];
         var sb = new StringBuilder("<h3>Status</h3><p>").Append(WorkStatus(status)).Append(' ').Append(E(LaptopWork.Statuses.FirstOrDefault(s => s.Code == status).Meaning)).Append("</p>");
-        sb.Append("<div class=\"tablewrap\"><table><tr><th scope=\"col\">Stage</th><th scope=\"col\">Latest result</th></tr>")
-          .Append("<tr><th scope=\"row\">Hardware</th><td>").Append(Outcome(state["hardware_outcome"], state["hardware_at"], state["hardware_by"])).Append("</td></tr>")
-          .Append("<tr><th scope=\"row\">Software / QC</th><td>").Append(Outcome(state["qc_outcome"], state["qc_at"], state["qc_by"])).Append("</td></tr>")
-          .Append("<tr><th scope=\"row\">Final QC</th><td>").Append(Outcome(state["final_outcome"], state["final_at"], state["final_by"])).Append("</td></tr></table></div>");
+        sb.Append("<h3>Inspection ").Append(E(state["inspection_number"])).Append(" <span class=\"pill ok\">Latest</span> ").Append(State(state["overall_state"])).Append("</h3>");
+        if (state["inspection_started_at"] != null)
+            sb.Append("<p class=\"muted\">Started ").Append(E(state["inspection_started_at"])).Append(" by ").Append(E(state["inspection_started_by"]))
+              .Append((state["inspection_reason"] as string ?? "") == "" ? "" : " · " + E(state["inspection_reason"])).Append(". Records made before it belong to earlier inspections and are listed under History.</p>");
+        sb.Append("<div class=\"tablewrap\"><table><tr><th scope=\"col\">Department</th><th scope=\"col\">State</th><th scope=\"col\">Record</th></tr>")
+          .Append("<tr><th scope=\"row\">Hardware</th><td>").Append(State(state["hardware_state"])).Append("</td><td>").Append(Outcome(state["hardware_outcome"], state["hardware_at"], state["hardware_by"])).Append("</td></tr>")
+          .Append("<tr><th scope=\"row\">Software</th><td>").Append(State(state["software_state"])).Append("</td><td>")
+          .Append(state["software_at"] != null ? Outcome(state["software_result"], state["software_at"], state["software_by"])
+                  : (state["software_state"] as string) == "COMPLETED" ? "<span class=\"muted\">confirmed by the QC PASS</span>" : "<span class=\"muted\">—</span>").Append("</td></tr>")
+          .Append("<tr><th scope=\"row\">QC</th><td>").Append(State(state["qc_state"])).Append("</td><td>").Append(Outcome(state["qc_outcome"], state["qc_at"], state["qc_by"]))
+          .Append(state["qc_authorized"] is false && (state["qc_outcome"] as string) == "PASSED" ? " <span class=\"bad\">not a QC approver: does not count</span>" : "").Append("</td></tr>")
+          .Append("<tr><th scope=\"row\">E-Commerce</th><td>").Append(State(state["ecommerce_state"])).Append("</td><td>")
+          .Append((state["ecommerce_state"] as string) == "PENDING" ? "<span class=\"muted\">—</span>" : Outcome(state["ecommerce_result"], state["ecommerce_at"], state["ecommerce_by"])).Append("</td></tr>")
+          .Append("<tr><th scope=\"row\">Final QC (Hub)</th><td></td><td>").Append(Outcome(state["final_outcome"], state["final_at"], state["final_by"])).Append("</td></tr></table></div>");
+        if (inspections != null && inspections.Count > 0)
+        {
+            sb.Append("<details><summary>All inspections of this laptop (").Append(inspections.Count + 1).Append(")</summary>");
+            sb.Append(Table(inspections, (k, r) => null, ("session_number", "Inspection"), ("started_at", "Started"), ("started_by", "By"), ("department", "Department"), ("reason", "Reason"), ("session_id", "Inspection ID")));
+            sb.Append("<p class=\"muted\">Inspection 1 has no start record: it began with the laptop's first result. Earlier inspections and all their records are kept unchanged.</p></details>");
+        }
         if (status is "READY_FOR_FINAL_QC" or "FINAL_QC_REWORK")
             sb.Append("<p><a class=\"btn\" href=\"/dashboard/laptops/").Append(E(id)).Append("/final-qc\">Record Final QC</a></p>");
 

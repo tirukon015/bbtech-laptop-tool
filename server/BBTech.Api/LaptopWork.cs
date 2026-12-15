@@ -1,3 +1,4 @@
+using BBTech.Core.Records;
 using System.Text.Json;
 using BBTech.Core.Testing;
 using Npgsql;
@@ -37,14 +38,111 @@ public static class LaptopWork
         return counts;
     }
 
-    public static Task<List<Dictionary<string, object>>> ListAsync(NpgsqlConnection conn, string status, string search) =>
+    // ------------------------------------------------------------------ departments and inspections (2.4.2)
+
+    public static readonly string[] DepartmentColumns = { "hardware", "software", "qc", "ecommerce", "overall" };
+    public static readonly (string Code, string Label)[] DepartmentStates =
+        { ("PENDING", "Pending"), ("IN_PROGRESS", "In progress"), ("COMPLETED", "Completed"), ("FAILED", "Failed: rework") };
+    public static string DepartmentLabel(string column) => column switch
+    { "hardware" => "Hardware", "software" => "Software", "qc" => "QC", "ecommerce" => "E-Commerce", _ => "All departments" };
+    public static string StateLabel(string code) => DepartmentStates.FirstOrDefault(s => s.Code == code).Label ?? HubText.Plain(code);
+
+    /// <summary>How many laptops stand in each state, per department, counted from each laptop's latest inspection. Key: "hardware:COMPLETED".</summary>
+    public static async Task<Dictionary<string, long>> DepartmentCountsAsync(NpgsqlConnection conn)
+    {
+        var counts = new Dictionary<string, long>(StringComparer.Ordinal);
+        foreach (string d in DepartmentColumns) foreach (var s in DepartmentStates) counts[d + ":" + s.Code] = 0;
+        foreach (var r in await Sql.RowsAsync(conn, null,
+            @"SELECT hardware_state, software_state, qc_state, ecommerce_state, overall_state, count(*) AS n FROM laptop_work_status
+              GROUP BY hardware_state, software_state, qc_state, ecommerce_state, overall_state"))
+            foreach (string d in DepartmentColumns)
+            {
+                string key = d + ":" + (string)r[d + "_state"];
+                counts[key] = counts.GetValueOrDefault(key) + (long)r["n"];
+            }
+        return counts;
+    }
+
+    /// <summary>The inspections of one laptop, newest first: the first one has no start record; each "Save as new inspection" starts another.</summary>
+    public static async Task<List<Dictionary<string, object>>> InspectionSessionsAsync(NpgsqlConnection conn, Guid laptopId)
+    {
+        var list = await Sql.RowsAsync(conn, null,
+            @"SELECT session_id, previous_session_id, session_number, occurred_at AS started_at, employee_name AS started_by, department, note AS reason
+              FROM laptop_work_events WHERE laptop_id = @l AND type = 'NEW_INSPECTION' ORDER BY occurred_at DESC", ("l", laptopId));
+        return list;
+    }
+
+    private static readonly string[] WorkEventTypes = { "NEW_INSPECTION", "SOFTWARE_SAVED", "DELIVERY_CHECK" };
+
+    /// <summary>
+    /// A USB reports a new inspection, a saved Software inspection or a delivery check. Stored once per event id;
+    /// reporting it again changes nothing. Nothing is ever updated or removed: earlier inspections and their records stay.
+    /// </summary>
+    public static async Task<ApiReply> RecordWorkEventAsync(NpgsqlConnection conn, UsbRow usb, Dictionary<string, object> body)
+    {
+        if (usb == null) return ApiReply.Error(404, "USB_NOT_REGISTERED", "This key does not belong to a registered USB.");
+        string S(string k, int max) { string v = (body?.GetValueOrDefault(k) as string ?? "").Trim(); return v.Length > max ? v.Substring(0, max) : v; }
+        if (!Guid.TryParse(S("event_id", 40), out var eventId)) return ApiReply.Error(400, "INVALID_EVENT_ID", "event_id must be a UUID.");
+        string type = S("type", 30).ToUpperInvariant();
+        if (!WorkEventTypes.Contains(type)) return ApiReply.Error(400, "INVALID_TYPE", "Unknown event type.");
+        string key = S("identity_key", 200), method = S("identity_method", 40);
+        if (key.Length < 5 || method.Length == 0 || method == LaptopIdentityMethod.Unverified)
+            return ApiReply.Error(422, "IDENTITY_REQUIRED", "The laptop has no verified identity, so the event cannot be attached to a laptop.");
+        if (!RecordTime.TryParse(S("occurred_at", 40), out DateTime at)) return ApiReply.Error(400, "INVALID_TIME", "occurred_at must be a UTC time.");
+        if (at > DateTime.UtcNow.AddDays(1)) return ApiReply.Error(422, "TIME_IN_FUTURE", "occurred_at is in the future.");
+        string result = S("result", 20).ToUpperInvariant();
+        if (type == "NEW_INSPECTION") result = "";
+        else if (result is not ("PASS" or "FAIL" or "INCOMPLETE")) return ApiReply.Error(400, "INVALID_RESULT", "result must be PASS, FAIL or INCOMPLETE.");
+        string session = S("session_id", 80);
+        if (type == "NEW_INSPECTION" && session.Length == 0) return ApiReply.Error(400, "SESSION_REQUIRED", "A new inspection needs its id.");
+        int number = body?.GetValueOrDefault("session_number") is long n && n is >= 1 and <= 100000 ? (int)n : 1;
+
+        await using var tx = await conn.BeginTransactionAsync();
+        var laptopId = (Guid)await Sql.ScalarAsync(conn, tx,
+            @"INSERT INTO laptops (laptop_id, identity_key, identity_method, manufacturer, model, serial_number, first_seen_at, last_seen_at)
+              VALUES (@id, @k, @m, @mf, @mo, @sn, @t, @t)
+              ON CONFLICT (identity_key) DO UPDATE SET last_seen_at = GREATEST(laptops.last_seen_at, EXCLUDED.last_seen_at)
+              RETURNING laptop_id",
+            ("id", Guid.NewGuid()), ("k", key), ("m", method), ("mf", S("manufacturer", 120)), ("mo", S("model", 200)), ("sn", S("serial_number", 80)), ("t", at));
+        int added = await Sql.ExecAsync(conn, tx,
+            @"INSERT INTO laptop_work_events (event_id, laptop_id, type, session_id, previous_session_id, session_number, occurred_at, result,
+                                              employee_ref, employee_name, department, note, registration_id)
+              VALUES (@e, @l, @ty, @s, @p, @n, @at, @r, @er, @en, @d, @no, @reg) ON CONFLICT (event_id) DO NOTHING",
+            ("e", eventId), ("l", laptopId), ("ty", type), ("s", session), ("p", S("previous_session_id", 80)), ("n", number), ("at", at), ("r", result),
+            ("er", S("employee_ref", 80)), ("en", S("employee_name", 120)), ("d", S("department", 80)), ("no", S("note", 500)), ("reg", usb.RegistrationId));
+        await tx.CommitAsync();
+        return ApiReply.Ok(new Dictionary<string, object> { ["event_id"] = eventId.ToString(), ["stored"] = added > 0, ["laptop_id"] = laptopId.ToString() });
+    }
+
+    /// <summary>What the Hub knows about one laptop, for the USB working on it: the department states and the Final QC entered in the Hub.</summary>
+    public static async Task<ApiReply> StatusForUsbAsync(NpgsqlConnection conn, UsbRow usb, string identityKey)
+    {
+        if (usb == null) return ApiReply.Error(404, "USB_NOT_REGISTERED", "This key does not belong to a registered USB.");
+        var id = await Sql.ScalarAsync(conn, null, "SELECT laptop_id FROM laptops WHERE identity_key = @k", ("k", (identityKey ?? "").Trim()));
+        if (id == null) return ApiReply.Error(404, "LAPTOP_UNKNOWN", "The Hub has no record of this laptop yet.");
+        var st = await StateAsync(conn, (Guid)id);
+        string At(string k) => st[k] as string ?? "";   // times are already written as UTC text
+        return ApiReply.Ok(new Dictionary<string, object>
+        {
+            ["status"] = st["status"], ["inspection_number"] = Convert.ToInt64(st["inspection_number"]), ["inspection_session_id"] = st["inspection_session_id"],
+            ["hardware_state"] = st["hardware_state"], ["software_state"] = st["software_state"], ["qc_state"] = st["qc_state"],
+            ["ecommerce_state"] = st["ecommerce_state"], ["overall_state"] = st["overall_state"],
+            ["final_qc_outcome"] = st["final_outcome"] as string ?? "", ["final_qc_at"] = At("final_at"), ["final_qc_by"] = st["final_by"] as string ?? "",
+        });
+    }
+
+    public static Task<List<Dictionary<string, object>>> ListAsync(NpgsqlConnection conn, string status, string search, string department = "", string state = "") =>
         Sql.RowsAsync(conn, null,
             @"SELECT laptop_id, manufacturer, model, serial_number, status, hardware_outcome, hardware_at, hardware_by, qc_outcome, qc_at, qc_by, qc_authorized,
-                     final_outcome, final_at, final_by, changes_pending, last_seen_at,
+                     final_outcome, final_at, final_by, changes_pending, last_seen_at, inspection_number,
+                     hardware_state, software_state, qc_state, ecommerce_state, overall_state, software_at, software_by, ecommerce_at, ecommerce_by, ecommerce_result,
                      greatest(hardware_at, qc_at, final_at, last_change_at, first_seen_at) AS since
               FROM laptop_work_status
               WHERE (@s = '' OR status = @s) AND (@q = '' OR upper(serial_number) LIKE '%' || upper(@q) || '%' OR upper(model) LIKE '%' || upper(@q) || '%')
-              ORDER BY since NULLS LAST LIMIT 500", ("s", status ?? ""), ("q", (search ?? "").Trim()));
+                AND (@st = '' OR CASE @d WHEN 'hardware' THEN hardware_state WHEN 'software' THEN software_state WHEN 'qc' THEN qc_state
+                                         WHEN 'ecommerce' THEN ecommerce_state WHEN 'overall' THEN overall_state ELSE '' END = @st)
+              ORDER BY since NULLS LAST LIMIT 500", ("s", status ?? ""), ("q", (search ?? "").Trim()),
+            ("d", DepartmentColumns.Contains(department) ? department : ""), ("st", DepartmentColumns.Contains(department) && DepartmentStates.Any(x => x.Code == state) ? state : ""));
 
     public static async Task<Dictionary<string, object>> StateAsync(NpgsqlConnection conn, Guid laptopId, NpgsqlTransaction tx = null) =>
         (await Sql.RowsAsync(conn, tx, "SELECT * FROM laptop_work_status WHERE laptop_id = @l", ("l", laptopId))).FirstOrDefault();
@@ -67,6 +165,13 @@ public static class LaptopWork
                 UNION ALL
                 SELECT a.decided_at, 'Hardware change ' || CASE a.decision WHEN 'APPROVE' THEN 'approved' ELSE 'rejected' END, a.decision, a.approver_name, m.component || CASE WHEN a.note = '' THEN '' ELSE ': ' || a.note END, NULL
                 FROM material_change_approvals a JOIN material_changes m ON m.change_id = a.change_id WHERE m.laptop_id = @l
+                UNION ALL
+                SELECT e.occurred_at,
+                       CASE e.type WHEN 'NEW_INSPECTION' THEN 'New inspection started (inspection ' || e.session_number || ')'
+                                   WHEN 'SOFTWARE_SAVED' THEN 'Software inspection saved' ELSE 'E-Commerce delivery check' END,
+                       CASE e.type WHEN 'NEW_INSPECTION' THEN 'STARTED' ELSE e.result END, e.employee_name,
+                       CASE WHEN e.note = '' THEN 'USB ' || e.registration_id ELSE e.note || ' (USB ' || e.registration_id || ')' END, NULL
+                FROM laptop_work_events e WHERE e.laptop_id = @l
                 UNION ALL
                 SELECT s.last_reported_at, 'Sent to ITMS by USB ' || s.registration_id, s.outcome, '', s.error_category, NULL
                 FROM itms_submissions s JOIN laptops l ON l.laptop_id = @l AND l.serial_number <> '' AND upper(s.serial_number) = upper(l.serial_number)

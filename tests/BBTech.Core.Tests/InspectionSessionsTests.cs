@@ -258,5 +258,159 @@ namespace BBTech.Core.Tests
             Assert.Equal(1, counts["QC:FAILED"]);
             Assert.Equal(1, counts["Overall:FAILED"]); Assert.False(counts.ContainsKey("Overall:COMPLETED"));
         }
+
+        // ------------------------------------------------------------------ 2.4.2
+
+        [Fact]
+        public void General_Testing_records_made_before_the_mark_existed_never_count_for_a_department()
+        {
+            // 2.4.0 and older: General Testing results carry no mark; the save is known only as a sealed General inspection.
+            Tests(H);
+            var generalSave = Rec(H, LifecycleEvents.HardwareInspectionSaved, "PASS", "All default tests recorded");
+            Assert.Equal(DepartmentState.Completed, Latest().Hardware.State);    // without the knowledge it would count: the defect
+
+            var general = InspectionSessions.LegacyGeneral(History(), new[] { Guid.Parse(generalSave.TestResultId).ToString("D") });
+            var s = InspectionSessions.Latest(History(), _req, general);
+            Assert.Equal(DepartmentState.Pending, s.Hardware.State);
+            Assert.Equal(DepartmentState.Pending, s.Overall);
+            Assert.Equal(_req.Required(H).Count() + 1, general.Count);
+
+            // Departmental work done afterwards counts as usual, and the General results are still in the history.
+            Tests(H); SaveHardware("Amina");
+            general = InspectionSessions.LegacyGeneral(History(), new[] { generalSave.TestResultId });
+            s = InspectionSessions.Latest(History(), _req, general);
+            Assert.Equal(DepartmentState.Completed, s.Hardware.State);
+            Assert.Equal("Amina", s.Hardware.CompletedBy);
+            Assert.Contains(History(), r => r.TestResultId == generalSave.TestResultId);
+
+            // A General Software/QC decision of that time is recognised the same way.
+            Tests(S); Tests(Q);
+            var generalDecision = Rec(Q, LifecycleEvents.QcDecision, "PASS", "snapshot");
+            general = InspectionSessions.LegacyGeneral(History(), new[] { generalSave.TestResultId, generalDecision.TestResultId });
+            s = InspectionSessions.Latest(History(), _req, general);
+            Assert.Equal(DepartmentState.Pending, s.Qc.State);
+            Assert.Equal(DepartmentState.Pending, s.Software.State);
+            Assert.Equal(DepartmentState.Completed, s.Hardware.State);
+        }
+
+        [Fact]
+        public void The_list_of_older_General_inspections_survives_on_the_USB_and_only_grows()
+        {
+            string root = Path.Combine(_dir, "platform");
+            Assert.Empty(GeneralInspectionIndex.Load(root));
+            GeneralInspectionIndex.Remember(root, new[] { "a-1", "a-2" });
+            GeneralInspectionIndex.Remember(root, new[] { "a-2", "a-3" });
+            GeneralInspectionIndex.Remember(root, new string[0]);       // the sealed records were cleaned up: nothing is forgotten
+            Assert.Equal(new[] { "a-1", "a-2", "a-3" }, GeneralInspectionIndex.Load(root).OrderBy(x => x).ToArray());
+        }
+
+        [Fact]
+        public void Software_without_its_own_save_is_confirmed_by_the_QC_PASS_but_not_by_a_QC_FAIL()
+        {
+            Tests(H); SaveHardware("Amina"); Tests(S); Tests(Q);
+            Decide("FAIL", "Chen");
+            Assert.Equal(DepartmentState.InProgress, Latest().Software.State);
+            Tests(Q); Decide("PASS", "Chen");
+            var s = Latest();
+            Assert.Equal(DepartmentState.Completed, s.Software.State);
+            Assert.Equal(InspectionSessions.ConfirmedByQc, s.Software.Responsibility);
+            Assert.Equal(DepartmentState.Completed, s.Overall);
+        }
+
+        [Fact]
+        public void A_Final_QC_entered_in_the_Hub_counts_for_ECommerce_only_after_this_inspections_QC_decision()
+        {
+            Tests(H); SaveHardware("Amina"); Tests(S); SaveSoftware("Bao"); Tests(Q);
+            var s = Latest();
+            InspectionSessions.ApplyHubFinalQc(s, "PASS", _now.AddMinutes(5), "Dina");
+            Assert.Equal(DepartmentState.Pending, s.Ecommerce.State);            // no QC decision yet
+            Decide("PASS", "Chen");
+            s = Latest();
+            InspectionSessions.ApplyHubFinalQc(s, "PASS", _now.AddMinutes(-30), "Dina");
+            Assert.Equal(DepartmentState.Pending, s.Ecommerce.State);            // older than the QC decision
+            InspectionSessions.ApplyHubFinalQc(s, "FAIL", _now.AddMinutes(5), "Dina");
+            Assert.Equal(DepartmentState.Failed, s.Ecommerce.State);
+            InspectionSessions.ApplyHubFinalQc(s, "PASS", _now.AddMinutes(9), "Dina");
+            Assert.Equal(DepartmentState.Completed, s.Ecommerce.State);
+            Assert.Equal("Dina", s.Ecommerce.CompletedBy);
+
+            // A new inspection starts clean: the old Final QC does not carry over.
+            NewInspection("Dina", "Returned");
+            s = Latest();
+            InspectionSessions.ApplyHubFinalQc(s, "PASS", _now.AddMinutes(-1), "Dina");
+            Assert.Equal(DepartmentState.Pending, s.Ecommerce.State);
+        }
+
+        [Fact]
+        public void Every_department_state_is_the_same_after_closing_and_reopening_the_store()
+        {
+            Tests(H); SaveHardware("Amina"); Tests(S); SaveSoftware("Bao"); Tests(Q); Decide("PASS", "Chen");
+            Rec(Q, LifecycleEvents.DeliveryDecision, "PASS");
+            string first = Latest().Id;
+            NewInspection("Dina", "Returned by customer");
+            Tests(H, "FAIL"); SaveHardware("Amina"); Tests(S);
+
+            string Picture() => string.Join(" | ", InspectionSessions.Split(History(), _req).Select(x =>
+                x.Number + ":" + x.Id + ":" + x.IsLatest + ":" + x.Overall + ":" + string.Join(",", x.Departments.Select(d => d.Department + "=" + d.State + "/" + d.Result + "/" + d.CompletedBy + "/" + d.CompletedAt))));
+            string before = Picture();
+            _repo = Open();                                                       // the program was closed and started again
+            Assert.Equal(before, Picture());
+            var all = InspectionSessions.Split(History(), _req);
+            Assert.Equal(2, all.Count);
+            Assert.Equal(first, all[0].Id);
+            Assert.Equal(DepartmentState.Completed, all[0].Overall);
+            Assert.Equal(DepartmentState.Completed, all[0].Ecommerce.State);
+            Assert.Equal(DepartmentState.Failed, all[1].Hardware.State);
+            Assert.Equal(DepartmentState.InProgress, all[1].Software.State);
+            Assert.Equal(DepartmentState.Pending, all[1].Qc.State);
+        }
+
+        // ------------------------------------------------------------------ the QC PASS refusal, as the Finish dialog runs it
+
+        private static StaffDirectory Staff() => new StaffDirectory
+        {
+            Departments = { new DirectoryDepartment { Code = "Hardware", Name = "Hardware", Workflow = DepartmentWorkflow.Hardware }, new DirectoryDepartment { Code = "QC", Name = "QC", Workflow = DepartmentWorkflow.Qc } },
+            Employees =
+            {
+                new DirectoryEmployee { EmployeeId = "E1", Ref = "u1", Name = "Hardware Person", Departments = { "Hardware" } },
+                new DirectoryEmployee { EmployeeId = "E2", Ref = "u2", Name = "Qc Person", Departments = { "QC" } },
+                new DirectoryEmployee { EmployeeId = "E3", Ref = "u3", Name = "Second Qc Person", Departments = { "QC" } },
+            },
+        };
+
+        [Fact]
+        public void The_Finish_flow_refuses_a_QC_PASS_by_someone_who_is_not_an_approver_and_offers_no_way_around_it()
+        {
+            var dir = Staff(); var qc = dir.Department("QC");
+            var approvers = QcApprovers.FromHubList(new[] { "u3" });              // the Hub marked one approver
+            var said = new List<string>(); var log = new List<string>();
+            int confirms = 0;
+
+            // Hardware Person, then Qc Person (in QC, but not marked), then gives up: refused twice, nothing attributed.
+            var picks = new Queue<DirectoryEmployee>(new[] { dir.Employee("E1"), dir.Employee("E2"), null });
+            var result = FinishFlow.Decide(dir, qc, approvers, true, () => picks.Dequeue(), (t, m) => said.Add(t + ": " + m), (t, m) => { confirms++; return true; }, (w, m) => log.Add(m));
+            Assert.Null(result);
+            Assert.Equal(2, said.Count);
+            Assert.All(said, m => { Assert.StartsWith("QC PASS: ", m); Assert.Contains("nothing was saved", m); Assert.Contains("Second Qc Person", m); });
+            Assert.Contains("Hardware Person is not authorised", said[0]);
+            Assert.Equal(0, confirms);                                            // never reaches "Proceed anyway"
+            Assert.Equal(2, log.Count(m => m.StartsWith("QC PASS refused")));
+
+            // After the refusal the approver is chosen: accepted.
+            picks = new Queue<DirectoryEmployee>(new[] { dir.Employee("E2"), dir.Employee("E3") });
+            result = FinishFlow.Decide(dir, qc, approvers, true, () => picks.Dequeue(), (t, m) => said.Add(m), (t, m) => true);
+            Assert.Equal("E3", result.Employee.EmployeeId);
+
+            // QC FAIL may be recorded by anyone in QC; General Testing has no approver rule.
+            picks = new Queue<DirectoryEmployee>(new[] { dir.Employee("E2") });
+            Assert.Equal("E2", FinishFlow.Decide(dir, qc, approvers, false, () => picks.Dequeue(), (t, m) => Assert.Fail(m), (t, m) => true).Employee.EmployeeId);
+            picks = new Queue<DirectoryEmployee>(new[] { dir.Employee("E1") });
+            Assert.Equal("E1", FinishFlow.Decide(dir, WorkCategory.GeneralContext(), approvers, true, () => picks.Dequeue(), (t, m) => Assert.Fail(m), (t, m) => true).Employee.EmployeeId);
+
+            // Nobody marked and nobody in QC: the message says how to set one up.
+            var empty = new StaffDirectory { Departments = { qc }, Employees = { dir.Employee("E1") } };
+            Assert.Contains("No QC approver is set up", QcApprovers.Unknown().PassRefusal(empty, dir.Employee("E1")));
+            Assert.Null(approvers.PassRefusal(dir, dir.Employee("E3")));
+        }
     }
 }

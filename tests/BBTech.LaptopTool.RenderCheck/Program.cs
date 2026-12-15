@@ -67,8 +67,66 @@ namespace BBTech.LaptopTool.RenderCheck
                 Screens(folder);
             }
 
+            try { QcPassRefusal(); } catch (Exception ex) { _current = "QC PASS refusal"; Fail(ex); }
+
             Console.WriteLine(Failures.Count == 0 ? "All screens were drawn: " + output : Failures.Count + " problem(s):\n" + string.Join("\n", Failures));
             return Failures.Count == 0 ? 0 : 1;
+        }
+
+        /// <summary>
+        /// The program's own QC PASS refusal, run for real on Windows: the Finish flow with the approvers and the employee
+        /// list as the program reads them from its data folder, then the save itself. An employee who is not a QC approver
+        /// is told why, cannot go on, and the save is refused even when the dialog is bypassed.
+        /// </summary>
+        private static void QcPassRefusal()
+        {
+            string root = PlatformRecordService.Root;
+            string directoryFile = Path.Combine(root, BBTech.Core.Records.UsbRecordStore.DirectoryFile), approversFile = Path.Combine(root, BBTech.Core.Records.QcApprovers.FileName);
+            if (File.Exists(directoryFile) || File.Exists(approversFile)) { Failures.Add("QC PASS refusal: not checked, this data folder already holds an employee list"); return; }
+            try
+            {
+                var qc = new BBTech.Core.Records.DirectoryDepartment { Code = "QC", Name = "QC", Workflow = BBTech.Core.Records.DepartmentWorkflow.Qc };
+                var dir = new BBTech.Core.Records.StaffDirectory
+                {
+                    Departments = { new BBTech.Core.Records.DirectoryDepartment { Code = "Hardware", Name = "Hardware", Workflow = BBTech.Core.Records.DepartmentWorkflow.Hardware }, qc },
+                    Employees =
+                    {
+                        new BBTech.Core.Records.DirectoryEmployee { EmployeeId = "S1", Ref = "sample-1", Name = "Sample Employee A", Departments = { "Hardware" } },
+                        new BBTech.Core.Records.DirectoryEmployee { EmployeeId = "S2", Ref = "sample-2", Name = "Sample Employee B", Departments = { "QC" } },
+                    },
+                };
+                PlatformRecordService.Store.WriteDirectory(dir);
+                BBTech.Core.Records.QcApprovers.FromHubList(new[] { "sample-2" }).Save(root);
+
+                var staff = PlatformRecordService.Staff; var approvers = PlatformRecordService.QcApprovers;
+                var notApprover = staff.Employee("S1"); var approver = staff.Employee("S2");
+                void Check(bool ok, string what) { if (!ok) Failures.Add("QC PASS refusal: " + what); }
+                Check(notApprover != null && approver != null, "the employee list was not read back");
+
+                var said = new List<string>();
+                var picks = new Queue<BBTech.Core.Records.DirectoryEmployee>(new[] { notApprover, null });
+                var refused = BBTech.Core.Records.FinishFlow.Decide(staff, staff.Department("QC"), approvers, true, () => picks.Dequeue(), (t, m) => said.Add(m), (t, m) => true);
+                Check(refused == null, "an employee who is not a QC approver was accepted in the Finish flow");
+                Check(said.Count == 1 && said[0].Contains("not authorised") && said[0].Contains("Sample Employee B"), "the refusal message is missing or does not name who may record QC PASS");
+
+                picks = new Queue<BBTech.Core.Records.DirectoryEmployee>(new[] { approver });
+                Check(BBTech.Core.Records.FinishFlow.Decide(staff, staff.Department("QC"), approvers, true, () => picks.Dequeue(), (t, m) => said.Add(m), (t, m) => true)?.Employee?.EmployeeId == "S2",
+                    "the QC approver was not accepted");
+
+                // The save itself refuses too, whatever the dialog did.
+                var mgr = new InspectionManager();
+                var forged = BBTech.Core.Records.FinishAttribution.Create(staff, staff.Department("QC"), notApprover, false, DateTime.UtcNow);
+                bool thrown = false;
+                try { mgr.RecordQcDecision("PASS", "", forged); }
+                catch (UnauthorizedAccessException ex) { thrown = ex.Message.Contains("not authorised"); }
+                catch (Exception ex) { Failures.Add("QC PASS refusal: the save failed in another way: " + ex.GetType().Name + ": " + ex.Message); thrown = true; }
+                Check(thrown, "the save accepted a QC PASS from an employee who is not a QC approver");
+                Console.WriteLine("QC PASS refusal: checked (Finish flow and save).");
+            }
+            finally
+            {
+                foreach (string f in new[] { directoryFile, approversFile }) { try { File.Delete(f); } catch (IOException) { } }
+            }
         }
 
         private static int _drawn;
@@ -134,6 +192,8 @@ namespace BBTech.LaptopTool.RenderCheck
                 ("5-software-testing", "software", "Software Testing", () => new SoftwareDashboardView(shell)),
                 ("6-qc", "qc", "QC", () => new QcDashboardView(shell)),
                 ("7-detect-details", "detect", "DETECT", () => { var v = new DetectView(); v.ShowSample(Sample(), true); return v; }),
+                ("9-ecommerce", "ecommerce", "E-Commerce", () => new EcommerceDashboardView(shell)),
+                ("10-general-hardware-checks", "checklist", "General Testing: hardware checks", () => new ChecklistView(shell)),
             };
             foreach (var v in shown)
             {

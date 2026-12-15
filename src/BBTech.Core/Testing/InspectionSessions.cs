@@ -138,7 +138,8 @@ namespace BBTech.Core.Testing
         }
 
         /// <summary>Every inspection of the laptop, oldest first. The last one is the latest.</summary>
-        public static List<InspectionSession> Split(IEnumerable<TestResultRecord> history, QcRequirements requirements = null)
+        /// <param name="legacyGeneral">Ids of records that are General Testing although they carry no mark (see <see cref="LegacyGeneral"/>).</param>
+        public static List<InspectionSession> Split(IEnumerable<TestResultRecord> history, QcRequirements requirements = null, ICollection<string> legacyGeneral = null)
         {
             var req = requirements != null && requirements.IsValid ? requirements : QcRequirements.Default();
             var all = (history ?? Enumerable.Empty<TestResultRecord>()).Where(r => r != null && !r.Deleted).OrderBy(T).ToList();
@@ -168,23 +169,81 @@ namespace BBTech.Core.Testing
             foreach (var s in sessions)
             {
                 if (s.StartedAt == null && s.Records.Count > 0) s.StartedAt = s.Records[0].CompletedAt ?? s.Records[0].StartedAt;
-                Evaluate(s, req);
+                Evaluate(s, req, legacyGeneral);
             }
             sessions[sessions.Count - 1].IsLatest = true;
             return sessions;
         }
 
         /// <summary>The inspection that new work belongs to.</summary>
-        public static InspectionSession Latest(IEnumerable<TestResultRecord> history, QcRequirements requirements = null)
+        public static InspectionSession Latest(IEnumerable<TestResultRecord> history, QcRequirements requirements = null, ICollection<string> legacyGeneral = null)
         {
-            var all = Split(history, requirements);
+            var all = Split(history, requirements, legacyGeneral);
             return all[all.Count - 1];
         }
 
-        private static void Evaluate(InspectionSession s, QcRequirements req)
+        /// <summary>
+        /// Records made in General Testing by 2.4.0 or older carry no mark. They are recognised by the inspection they were
+        /// saved in: when that sealed inspection is known to be General Testing, its closing record and every result it
+        /// covered (same department, since the closing record before it) are General Testing too.
+        /// </summary>
+        /// <param name="generalInspectionIds">Ids of sealed inspections with work category GENERAL (the closing record's id).</param>
+        public static HashSet<string> LegacyGeneral(IEnumerable<TestResultRecord> history, ICollection<string> generalInspectionIds)
+        {
+            var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (generalInspectionIds == null || generalInspectionIds.Count == 0) return found;
+            var known = new HashSet<string>(generalInspectionIds.Select(Canonical), StringComparer.OrdinalIgnoreCase);
+            var all = (history ?? Enumerable.Empty<TestResultRecord>()).Where(r => r != null && !r.Deleted).OrderBy(T).ToList();
+            foreach (string closingId in new[] { LifecycleEvents.HardwareInspectionSaved, LifecycleEvents.QcDecision })
+            {
+                bool hardware = closingId == LifecycleEvents.HardwareInspectionSaved;
+                DateTime previous = DateTime.MinValue;
+                foreach (var closing in all.Where(r => r.TestId == closingId))
+                {
+                    if (known.Contains(Canonical(closing.TestResultId)))
+                    {
+                        found.Add(closing.TestResultId);
+                        foreach (var r in all.Where(r => T(r) > previous && T(r) <= T(closing) && r.TestId != NewInspection &&
+                                     (hardware ? string.Equals(r.Department, Testing.Departments.Hardware, StringComparison.OrdinalIgnoreCase)
+                                               : !string.Equals(r.Department, Testing.Departments.Hardware, StringComparison.OrdinalIgnoreCase)) &&
+                                     (LifecycleEvents.IsPlainTest(r.TestId) || LifecycleEvents.IsRepair(r.TestId) || r.TestId == LifecycleEvents.QcReturn)))
+                            found.Add(r.TestResultId);
+                    }
+                    previous = T(closing);
+                }
+            }
+            return found;
+        }
+
+        public const string ConfirmedByQc = "Confirmed by the QC PASS";
+
+        /// <summary>
+        /// The Final QC entered in the Inspection Hub counts for E-Commerce like the delivery check recorded here: the later
+        /// of the two decides, and only after this inspection's QC decision.
+        /// </summary>
+        public static void ApplyHubFinalQc(InspectionSession session, string outcome, DateTime? atLocal, string by)
+        {
+            if (session == null || atLocal == null || string.IsNullOrEmpty(outcome)) return;
+            var decision = session.Records.LastOrDefault(r => r.TestId == LifecycleEvents.QcDecision && !r.Deleted);
+            if (decision == null || atLocal.Value < T(decision) || atLocal.Value < session.StartedAt) return;
+            if (session.Ecommerce.CompletedAt != null && session.Ecommerce.CompletedAt.Value >= atLocal.Value) return;
+            session.Ecommerce = new DepartmentProgress
+            {
+                Department = Testing.Departments.Ecommerce, State = outcome == "PASS" ? DepartmentState.Completed : DepartmentState.Failed,
+                Result = outcome == "PASS" ? "PASS" : "HOLD", CompletedAt = atLocal, CompletedBy = by ?? "", Responsibility = "Final QC in the Inspection Hub",
+            };
+        }
+
+        private static string Canonical(string id) => Guid.TryParse(id, out Guid g) ? g.ToString("D") : (id ?? "").Trim();
+
+        /// <summary>General Testing: by its mark, or by being one of the older records known to be General Testing.</summary>
+        public static bool IsGeneral(TestResultRecord r, ICollection<string> legacyGeneral) =>
+            IsGeneral(r) || legacyGeneral != null && r?.TestResultId != null && legacyGeneral.Contains(r.TestResultId);
+
+        private static void Evaluate(InspectionSession s, QcRequirements req, ICollection<string> legacyGeneral)
         {
             // General Testing has its own results; they never start, complete or fail a department.
-            var records = s.Records.Where(r => !IsGeneral(r)).ToList();
+            var records = s.Records.Where(r => !IsGeneral(r, legacyGeneral)).ToList();
             List<TestResultRecord> Tests(string dept) =>
                 records.Where(r => string.Equals(r.Department, dept, StringComparison.OrdinalIgnoreCase) && LifecycleEvents.IsPlainTest(r.TestId) && r.Status != "NOT TESTED").ToList();
             var hw = Tests(Testing.Departments.Hardware); var sw = Tests(Testing.Departments.Software); var qc = Tests(Testing.Departments.Qc);
@@ -208,6 +267,15 @@ namespace BBTech.Core.Testing
                 Attribute(s.Qc, decision, Testing.Departments.Qc);
             }
             else if (qc.Count > 0) s.Qc.State = DepartmentState.InProgress;
+
+            // Software without a save of its own is confirmed by the QC PASS: QC PASS is only possible when every required
+            // Software test passed. (Inspections made before 2.4.2 have no Software save at all.) The Hub applies the same rule.
+            if (s.Qc.State == DepartmentState.Completed && !records.Any(r => r.TestId == SoftwareInspectionSaved))
+            {
+                s.Software = new DepartmentProgress { Department = Testing.Departments.Software, State = DepartmentState.Completed, Result = "PASS" };
+                Attribute(s.Software, decision, Testing.Departments.Software);
+                s.Software.Responsibility = ConfirmedByQc;
+            }
 
             // E-Commerce: the final check before delivery, possible only after QC PASS.
             s.Ecommerce = new DepartmentProgress { Department = Testing.Departments.Ecommerce };

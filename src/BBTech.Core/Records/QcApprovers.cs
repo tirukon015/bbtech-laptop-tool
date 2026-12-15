@@ -24,6 +24,17 @@ namespace BBTech.Core.Records
         public static QcApprovers FromHubList(IEnumerable<string> refs) =>
             new QcApprovers { FromHub = true, Refs = (refs ?? Enumerable.Empty<string>()).Where(r => !string.IsNullOrWhiteSpace(r)).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(r => r, StringComparer.Ordinal).ToList() };
 
+        /// <summary>Null when this employee may record a Departmental QC PASS; otherwise what to tell them. There is no override.</summary>
+        public string PassRefusal(StaffDirectory directory, DirectoryEmployee employee)
+        {
+            if (MayPass(directory, employee)) return null;
+            var names = Names(directory);
+            return (employee?.Name ?? "This employee") + " is not authorised to record QC PASS, so nothing was saved.\n\n" +
+                (names.Count == 0 ? "No QC approver is set up. An administrator marks QC approvers in the Inspection Hub (QC approvals)."
+                                  : "QC PASS may be recorded by: " + string.Join(", ", names) + ".") +
+                "\n\nQC FAIL may be recorded by anyone.";
+        }
+
         public bool MayPass(StaffDirectory directory, DirectoryEmployee employee)
         {
             if (employee == null) return false;
@@ -55,6 +66,48 @@ namespace BBTech.Core.Records
                 return FromHubList((CanonicalJson.Arr(m, "refs") ?? new List<object>()).OfType<string>());
             }
             catch (Exception ex) when (ex is IOException || ex is FormatException || ex is UnauthorizedAccessException) { return Unknown(); }
+        }
+    }
+
+    /// <summary>
+    /// The Finish flow without its windows: who is chosen, whether a QC PASS is refused, whether a department mismatch
+    /// was acknowledged. The dialogs are passed in, so the program and the automated checks run the same flow.
+    /// </summary>
+    public static class FinishFlow
+    {
+        /// <param name="pick">Shows the employee list; null = went back.</param>
+        /// <param name="say">Shows a message (title, text).</param>
+        /// <param name="confirm">Asks Go back / Proceed anyway; true = proceed.</param>
+        /// <param name="log">(warning, text) for the log; may be null.</param>
+        public static FinishAttribution Decide(StaffDirectory dir, DirectoryDepartment dept, QcApprovers approvers, bool qcPass,
+            Func<DirectoryEmployee> pick, Action<string, string> say, Func<string, string, bool> confirm, Action<bool, string> log = null)
+        {
+            while (true)
+            {
+                var chosen = pick();
+                if (chosen == null) return null;
+                if (qcPass && !WorkCategory.IsGeneral(dept.Code))
+                {
+                    string refusal = approvers.PassRefusal(dir, chosen);
+                    if (refusal != null)
+                    {
+                        log?.Invoke(true, "QC PASS refused: " + chosen.EmployeeId + " is not a QC approver.");
+                        say("QC PASS", refusal);
+                        continue;   // back to the list: an approver can be chosen, or Go back
+                    }
+                }
+                bool mismatch = !WorkCategory.IsGeneral(dept.Code) && !chosen.BelongsTo(dept.Code);
+                if (!mismatch) return FinishAttribution.Create(dir, dept, chosen, false, DateTime.UtcNow);
+                string registered = dir.RegisteredDepartmentsText(chosen);
+                if (confirm("Department mismatch",
+                    "The selected employee belongs to a different department from the department selected for this inspection. Do you want to continue?\n\n" +
+                    chosen.Name + ": " + (registered.Length == 0 ? "no department" : registered) + "\nThis inspection: " + dept.Name + "\n\n" +
+                    "Proceeding records both departments and your acknowledgement on the inspection and in the bbtech Inspection Hub."))
+                {
+                    log?.Invoke(false, "Finish inspection: department mismatch acknowledged (" + chosen.EmployeeId + " registered in " + registered + ", inspection department " + dept.Code + ")");
+                    return FinishAttribution.Create(dir, dept, chosen, true, DateTime.UtcNow);
+                }
+            }
         }
     }
 }

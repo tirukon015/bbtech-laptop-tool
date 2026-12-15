@@ -421,7 +421,65 @@ namespace BBTech.LaptopTool.Services
         // ------------------------------------------------------------------ inspections of this laptop
 
         /// <summary>Every inspection of this laptop, oldest first; the last one is the latest.</summary>
-        public List<InspectionSession> Inspections() => InspectionSessions.Split(History(), MasterDataService.Requirements);
+        public List<InspectionSession> Inspections()
+        {
+            var all = InspectionSessions.Split(History(), MasterDataService.Requirements, LegacyGeneral());
+            // A Final QC entered in the Hub counts for E-Commerce here too, so the tool and the Hub show the same.
+            try
+            {
+                var hub = BBTech.Core.Records.HubLaptopStatus.Load(PlatformRecordService.Root, BBTech.Core.Records.InspectionSealer.LaptopFrom(Detection).Identity.Key);
+                if (hub != null && all.Count > 0) InspectionSessions.ApplyHubFinalQc(all.FirstOrDefault(x => x.IsLatest), hub.FinalQcOutcome, hub.FinalQcAtLocal, hub.FinalQcBy);
+            }
+            catch (Exception ex) { AppLog.Warn("The Hub's last answer about this laptop could not be read: " + ex.Message); }
+            return all;
+        }
+
+        private HashSet<string> _generalInspectionIds;
+
+        /// <summary>
+        /// Records made in General Testing by 2.4.0 or older (no mark on them): recognised from the sealed General Testing
+        /// inspections on the USB, whose ids are remembered, so they never count for a department.
+        /// </summary>
+        private HashSet<string> LegacyGeneral()
+        {
+            if (_generalInspectionIds == null)
+            {
+                try
+                {
+                    var general = PlatformRecordService.Store.All(out _)
+                        .Where(x => { try { return x.Record.Document.Operator?.WorkCategory == BBTech.Core.Records.WorkCategory.General; } catch (Exception) { return false; } })
+                        .Select(x => x.InspectionId.ToString());
+                    _generalInspectionIds = BBTech.Core.Records.GeneralInspectionIndex.Remember(PlatformRecordService.Root, general);
+                }
+                catch (Exception ex)
+                {
+                    AppLog.Warn("Older General Testing inspections could not be listed: " + ex.Message);
+                    _generalInspectionIds = BBTech.Core.Records.GeneralInspectionIndex.Load(PlatformRecordService.Root);
+                }
+            }
+            return _generalInspectionIds.Count == 0 ? null : InspectionSessions.LegacyGeneral(History(), _generalInspectionIds);
+        }
+
+        /// <summary>Queues a note for the Hub (new inspection, Software saved). It is sent at the next sync and kept until confirmed.</summary>
+        private void TellHub(string type, TestResultRecord record, InspectionSession session, BBTech.Core.Records.FinishAttribution by, string result, string note)
+        {
+            try
+            {
+                var laptop = BBTech.Core.Records.InspectionSealer.LaptopFrom(Detection);
+                if (!laptop.Identity.IsVerified) { AppLog.Info("Not reported to the Hub (" + type + "): this laptop has no verified identity."); return; }
+                new BBTech.Core.Records.WorkEventOutbox(PlatformRecordService.Root).Enqueue(new BBTech.Core.Records.WorkEvent
+                {
+                    EventId = Guid.TryParse(record.TestResultId, out Guid g) ? g.ToString("D") : Guid.NewGuid().ToString("D"), Type = type,
+                    IdentityKey = laptop.Identity.Key, IdentityMethod = laptop.Identity.Method, Manufacturer = laptop.Manufacturer ?? "", Model = laptop.Model ?? "", SerialNumber = laptop.SerialNumber ?? "",
+                    SessionId = session.Id, PreviousSessionId = session.PreviousId, SessionNumber = session.Number,
+                    OccurredAt = BBTech.Core.Records.RecordTime.Utc((record.CompletedAt ?? record.StartedAt ?? DateTime.Now).ToUniversalTime()),
+                    Result = result ?? "", EmployeeRef = by?.Employee?.EmployeeId ?? "", EmployeeName = by?.Employee?.Name ?? record.OperatorName ?? "",
+                    Department = by?.InspectionDepartment?.Name ?? record.Department ?? "", Note = note ?? "",
+                });
+                UsbSyncService.TriggerInBackground(SettingsService.Store.CurrentOperator);
+            }
+            catch (Exception ex) { AppLog.Warn("Saved, but the note for the Hub (" + type + ") could not be queued: " + ex.Message); }
+        }
 
         /// <summary>The inspection that new work belongs to.</summary>
         public InspectionSession LatestInspection() { var all = Inspections(); return all[all.Count - 1]; }
@@ -433,7 +491,8 @@ namespace BBTech.LaptopTool.Services
         public List<TestResultRecord> WorkHistory()
         {
             bool general = SettingsService.Store.InGeneralTesting;
-            return LatestInspection().Records.Where(r => InspectionSessions.IsGeneral(r) == general || LifecycleEvents.IsEvidence(r.TestId) && r.TestId != LifecycleEvents.HardwareInspectionSaved && r.TestId != InspectionSessions.SoftwareInspectionSaved).ToList();
+            var legacy = LegacyGeneral();
+            return LatestInspection().Records.Where(r => InspectionSessions.IsGeneral(r, legacy) == general || LifecycleEvents.IsEvidence(r.TestId) && r.TestId != LifecycleEvents.HardwareInspectionSaved && r.TestId != InspectionSessions.SoftwareInspectionSaved).ToList();
         }
 
         private static string Employee(BBTech.Core.Records.FinishAttribution by, string details) =>
@@ -454,9 +513,10 @@ namespace BBTech.LaptopTool.Services
             string id = Guid.NewGuid().ToString("D");
             string dept = BBTech.Core.Security.ResultAuthorization.Normalize(department);
             if (dept == null || dept == Departments.Ecommerce) dept = Departments.Qc;
-            RecordDepartmentTest(InspectionSessions.NewInspection, "New inspection started", "PASS", dept, (reason ?? "").Trim(),
+            var marker = RecordDepartmentTest(InspectionSessions.NewInspection, "New inspection started", "PASS", dept, (reason ?? "").Trim(),
                 Employee(createdBy, InspectionSessions.MarkerDetails(id, previous.Id)));
             Current = null;
+            TellHub(BBTech.Core.Records.WorkEvent.NewInspection, marker, LatestInspection(), createdBy, "", (reason ?? "").Trim());
             AppLog.Info("New inspection " + id + " of device " + Device.DeviceId + " started by " + createdBy.Employee.Name + "; previous " + previous.Id);
             SnapshotInBackground("NEW_INSPECTION");
             return LatestInspection();
@@ -481,7 +541,10 @@ namespace BBTech.LaptopTool.Services
             if (performedBy == null && SettingsService.Store.InDepartmentSession) throw new InvalidOperationException("Choose who performed this inspection.");
             if (UnsavedSoftwareTests().Count == 0) throw new InvalidOperationException("No Software check has been recorded since the last saved inspection.");
             var gate = Lifecycle().Gate.Software;
-            return RecordDepartmentTest(InspectionSessions.SoftwareInspectionSaved, "Software inspection saved", "PASS", Departments.Software, null, Employee(performedBy, gate.Summary));
+            var saved = RecordDepartmentTest(InspectionSessions.SoftwareInspectionSaved, "Software inspection saved", "PASS", Departments.Software, null, Employee(performedBy, gate.Summary));
+            // General Testing never counts for a department, so the Hub is told about departmental work only.
+            if (!SettingsService.Store.InGeneralTesting) { var session = LatestInspection(); TellHub(BBTech.Core.Records.WorkEvent.SoftwareSaved, saved, session, performedBy, session.Software.Result, ""); }
+            return saved;
         }
 
         public List<TimelineEntry> Timeline() => LaptopLifecycle.Timeline(History());
@@ -517,8 +580,10 @@ namespace BBTech.LaptopTool.Services
         public TestResultRecord RecordDeliveryDecision(bool ready, string orderReference, string reason)
         {
             if (!ready && string.IsNullOrWhiteSpace(reason)) throw new ArgumentException("Say why the laptop is on hold.");
-            return RecordDepartmentTest(LifecycleEvents.DeliveryDecision, "Final delivery check", ready ? "PASS" : "FAIL", Departments.Qc,
+            var check = RecordDepartmentTest(LifecycleEvents.DeliveryDecision, "Final delivery check", ready ? "PASS" : "FAIL", Departments.Qc,
                 ready ? "" : reason, (orderReference ?? "").Trim());
+            if (!SettingsService.Store.InGeneralTesting) TellHub(BBTech.Core.Records.WorkEvent.DeliveryCheck, check, LatestInspection(), null, ready ? "PASS" : "FAIL", ready ? "" : reason);
+            return check;
         }
 
         /// <summary>
@@ -529,6 +594,16 @@ namespace BBTech.LaptopTool.Services
         {
             if (performedBy == null && SettingsService.Store.InDepartmentSession) throw new InvalidOperationException("Choose who performed this inspection.");
             if (outcome != "PASS" && outcome != "FAIL") throw new ArgumentException("The decision must be PASS or FAIL.");
+            // Not only in the dialog: a Departmental QC PASS by someone who is not a QC approver is refused here too.
+            if (outcome == "PASS" && performedBy?.Employee != null && !SettingsService.Store.InGeneralTesting)
+            {
+                string refusal = PlatformRecordService.QcApprovers.PassRefusal(PlatformRecordService.Staff, performedBy.Employee);
+                if (refusal != null)
+                {
+                    try { new AuditStore(AppPaths.AuditLogPath).Log(SettingsService.Store.CurrentOperator, AuditActions.QcDecisionRejected, "Device:" + Device?.DeviceId, null, "PASS", "Not a QC approver: " + performedBy.Employee.EmployeeId); } catch (Exception ex) { AppLog.Warn("Audit not written: " + ex.Message); }
+                    throw new UnauthorizedAccessException(refusal);
+                }
+            }
             var report = EvaluateQcGate();
             if (outcome == "PASS" && !report.CanPass)
             {
@@ -578,7 +653,7 @@ namespace BBTech.LaptopTool.Services
             var missing = MissingDefaultHardwareTests();
             string summary = missing.Count == 0 ? "All default tests recorded" : "Not tested: " + string.Join(", ", missing);
             var saved = RecordDepartmentTest(LifecycleEvents.HardwareInspectionSaved, "Hardware inspection saved", "PASS", Departments.Hardware, null, Employee(performedBy, summary));
-            var session = BBTech.Core.Records.InspectionSealer.HardwareSession(WorkHistory(), saved, AppPaths.Version, TestCatalog.RequiredTests.Select(t => t.ToString()));
+            var session = BBTech.Core.Records.InspectionSealer.HardwareSession(WorkHistory(), saved, AppPaths.Version, TestCatalog.RequiredTests.Select(t => t.ToString()), carryForward: true);
             if (session == null) throw new InvalidOperationException("No Hardware test has been recorded since the last saved inspection.");
             var hw = session.Value;
             LastSealed = SealOrKeepPending(() => PlatformRecordService.SealAndSave(hw.Inspection, hw.Results, Detection, LatestInventory(),

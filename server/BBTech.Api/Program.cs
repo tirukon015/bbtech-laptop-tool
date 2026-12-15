@@ -452,6 +452,19 @@ v2.MapPost("/itms/submissions", async (HttpContext ctx, Database db) =>
     var usb = await UsbRegistry.ForWorkstationAsync(conn, null, WorkstationAuth.Current(ctx).Id);
     return (await ItmsPermission.ReportAsync(conn, usb, b)).ToResult();
 });
+v2.MapPost("/laptops/work-events", async (HttpContext ctx, Database db) =>
+{
+    var b = await V2.ReadObjectAsync(ctx) ?? new();
+    await using var conn = await db.OpenAsync();
+    var usb = await UsbRegistry.ForWorkstationAsync(conn, null, WorkstationAuth.Current(ctx).Id);
+    return (await LaptopWork.RecordWorkEventAsync(conn, usb, b)).ToResult();
+});
+v2.MapGet("/laptops/work-status", async (string identity_key, HttpContext ctx, Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    var usb = await UsbRegistry.ForWorkstationAsync(conn, null, WorkstationAuth.Current(ctx).Id);
+    return (await LaptopWork.StatusForUsbAsync(conn, usb, identity_key)).ToResult();
+});
 v2.MapGet("/config", async (HttpContext ctx, Database db) =>
 {
     await using var conn = await db.OpenAsync();
@@ -771,7 +784,7 @@ async Task<IResult> Signed(HttpContext ctx, Database db, Func<ServerUser, Npgsql
 }
 
 web.MapGet("", (HttpContext ctx, Database db, IConfiguration cfg, ItmsRelayOptions itms) => Signed(ctx, db, async (u, c, p, tz) =>
-    DashboardPages.Page("Overview", DashboardPages.Overview(p, await Dashboard.SummaryAsync(c, p, tz), await Dashboard.UsbTableAsync(c, p, tz), await OverviewData.LoadAsync(c, p, tz, cfg, itms)) + HubPages.WorkSummary(await LaptopWork.CountsAsync(c)), u)));
+    DashboardPages.Page("Overview", DashboardPages.Overview(p, await Dashboard.SummaryAsync(c, p, tz), await Dashboard.UsbTableAsync(c, p, tz), await OverviewData.LoadAsync(c, p, tz, cfg, itms)) + HubPages.WorkSummary(await LaptopWork.CountsAsync(c), await LaptopWork.DepartmentCountsAsync(c)), u)));
 web.MapGet("/usbs", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
     DashboardPages.Page("USB devices", "<h2>USB devices</h2>" + HubPages.Notice(V2.Q(ctx, "msg"), V2.Q(ctx, "ok") != "0") +
         DashboardPages.UsbTable(await Dashboard.UsbTableAsync(c, p, tz)) + HubPages.RegisterUsbForm(DashboardAuth.Csrf(ctx), await StaffDirectoryStore.DepartmentsAsync(c)), u)));
@@ -790,7 +803,7 @@ web.MapGet("/laptops/{id:guid}", (HttpContext ctx, Guid id, Database db) => Sign
     var l = await Dashboard.LaptopAsync(c, id, tz);
     return l == null ? Results.NotFound() : DashboardPages.Page("Laptop", HubPages.Notice(Msg(ctx), Good(ctx)) + DashboardPages.Laptop(l) +
         HubPages.LaptopWorkBlock(DashboardAuth.Csrf(ctx), await LaptopWork.StateAsync(c, id), await LaptopWork.TimelineAsync(c, id), await LaptopWork.ChangesAsync(c, id, false),
-            await ActiveEmployeesAsync(c), u.UserId), u);
+            await ActiveEmployeesAsync(c), u.UserId, await LaptopWork.InspectionSessionsAsync(c, id)), u);
 }));
 
 // ---- 2.4.0: laptop status, QC approvals, Final QC, hardware change approvals
@@ -798,7 +811,10 @@ web.MapGet("/work", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, 
 {
     string status = V2.Q(ctx, "status") ?? "", q = V2.Q(ctx, "q") ?? "";
     if (!LaptopWork.Statuses.Any(s => s.Code == status)) status = "";
-    return DashboardPages.Page("Laptop status", HubPages.LaptopStatus(await LaptopWork.CountsAsync(c), await LaptopWork.ListAsync(c, status, q), status, q), u);
+    string dept = V2.Q(ctx, "department") ?? "", state = V2.Q(ctx, "state") ?? "";
+    if (!LaptopWork.DepartmentColumns.Contains(dept) || !LaptopWork.DepartmentStates.Any(s => s.Code == state)) { dept = ""; state = ""; }
+    return DashboardPages.Page("Laptop status", HubPages.LaptopStatus(await LaptopWork.CountsAsync(c), await LaptopWork.ListAsync(c, status, q, dept, state), status, q,
+        await LaptopWork.DepartmentCountsAsync(c), dept, state), u);
 }));
 web.MapGet("/qc-approvals", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
 {

@@ -392,38 +392,10 @@ namespace BBTech.LaptopTool.UI.Views
                     "Connect to the internet and wait for the sync, or ask an administrator to register employees in the Hub.");
                 return null;
             }
-            while (true)
-            {
-                var chosen = Pick(owner, dir, dept);
-                if (chosen == null) return null;
-                if (qcPass && !WorkCategory.IsGeneral(dept.Code))
-                {
-                    var approvers = PlatformRecordService.QcApprovers;
-                    if (!approvers.MayPass(dir, chosen))
-                    {
-                        var names = approvers.Names(dir);
-                        AppLog.Warn("QC PASS refused: " + chosen.EmployeeId + " is not a QC approver.");
-                        Dialogs.Info(owner, "QC PASS", chosen.Name + " is not authorised to record QC PASS, so nothing was saved.\n\n" +
-                            (names.Count == 0 ? "No QC approver is set up. An administrator marks QC approvers in the Inspection Hub (QC approvals)."
-                                              : "QC PASS may be recorded by: " + string.Join(", ", names) + ".") +
-                            "\n\nQC FAIL may be recorded by anyone.");
-                        continue;
-                    }
-                }
-                bool mismatch = !WorkCategory.IsGeneral(dept.Code) && !chosen.BelongsTo(dept.Code);
-                if (!mismatch) return FinishAttribution.Create(dir, dept, chosen, false, DateTime.UtcNow);
-                string registered = dir.RegisteredDepartmentsText(chosen);
-                int answer = Dialogs.Choice(owner, "Department mismatch", "Department mismatch",
-                    "The selected employee belongs to a different department from the department selected for this inspection. Do you want to continue?\n\n" +
-                    chosen.Name + ": " + (registered.Length == 0 ? "no department" : registered) + "\nThis inspection: " + dept.Name + "\n\n" +
-                    "Proceeding records both departments and your acknowledgement on the inspection and in the bbtech Inspection Hub.",
-                    "Go back", "Proceed anyway");
-                if (answer == 1)
-                {
-                    AppLog.Info("Finish inspection: department mismatch acknowledged (" + chosen.EmployeeId + " registered in " + registered + ", inspection department " + dept.Code + ")");
-                    return FinishAttribution.Create(dir, dept, chosen, true, DateTime.UtcNow);
-                }
-            }
+            return FinishFlow.Decide(dir, dept, PlatformRecordService.QcApprovers, qcPass, () => Pick(owner, dir, dept),
+                (title, message) => Dialogs.Info(owner, title, message),
+                (title, message) => Dialogs.Choice(owner, title, title, message, "Go back", "Proceed anyway") == 1,
+                (warning, text) => { if (warning) AppLog.Warn(text); else AppLog.Info(text); });
         }
 
         /// <summary>What the Finish dialog says when no name is listed.</summary>

@@ -520,6 +520,26 @@ namespace BBTech.Core.Records
             return r.Ok;
         }
 
+        /// <summary>
+        /// Tells the Hub about a new inspection or a saved Software inspection. True when the Hub has it (also when it had it
+        /// already); false when it could not be delivered now. <paramref name="unsupported"/> is true when the Hub is older
+        /// than 2.4.2 and does not know the route: the event then simply waits.
+        /// </summary>
+        public async Task<bool> SendWorkEventAsync(WorkEvent e, Action<bool> unsupported = null, CancellationToken ct = default(CancellationToken))
+        {
+            var r = await SendAsync(HttpMethod.Post, "/v2/laptops/work-events", CanonicalJson.Write(e.ToMap()), ct).ConfigureAwait(false);
+            unsupported?.Invoke((int)r.Status == 404 || (int)r.Status == 405);
+            return r.Ok;
+        }
+
+        /// <summary>What the Hub knows about this laptop (department states, Final QC entered in the Hub); null when unknown there, unreachable, or the Hub is older than 2.4.2.</summary>
+        public async Task<HubLaptopStatus> GetLaptopWorkStatusAsync(string identityKey, CancellationToken ct = default(CancellationToken))
+        {
+            if (string.IsNullOrEmpty(identityKey)) return null;
+            var r = await SendAsync(HttpMethod.Get, "/v2/laptops/work-status?identity_key=" + Uri.EscapeDataString(identityKey), null, ct).ConfigureAwait(false);
+            return r.Ok ? HubLaptopStatus.FromReply(identityKey, r.Body, DateTime.UtcNow) : null;
+        }
+
         /// <summary>The hash of the Wi-Fi list the caller already has (set before a sync pass; null = none).</summary>
         public string KnownWifiSha256 { get; set; }
 

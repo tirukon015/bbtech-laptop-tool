@@ -30,6 +30,10 @@ namespace BBTech.LaptopTool.UI.Views
             Style = (Style)Application.Current.FindResource("Card");
             Padding = new Thickness(16, 10, 16, 10);
             Child = _root;
+            // A Final QC entered in the Hub arrives with a sync: show it without leaving the screen.
+            Action hubChanged = () => Dispatcher.BeginInvoke(new Action(() => { try { Refresh(); } catch (Exception ex) { BBTech.LaptopTool.Logging.AppLog.Warn("Status not refreshed: " + ex.Message); } }));
+            Loaded += (s, e) => PlatformRecordService.HubLaptopStatusChanged += hubChanged;
+            Unloaded += (s, e) => PlatformRecordService.HubLaptopStatusChanged -= hubChanged;
         }
 
         public LifecycleState State { get; private set; }
@@ -114,9 +118,9 @@ namespace BBTech.LaptopTool.UI.Views
 
             // ---- row 2: each department on its own, in any order
             var steps = new UniformGrid2 { Margin = new Thickness(0, 10, 0, 0) };
-            steps.Add(Step("\uE7F8", session.Hardware));
-            steps.Add(Step("\uE770", session.Software));
-            steps.Add(Step("\uE73E", session.Qc));
+            steps.Add(Step("\uE950", session.Hardware));
+            steps.Add(Step("\uE7F8", session.Software));
+            steps.Add(Step("\uE9D5", session.Qc));
             steps.Add(Step("\uE7BF", session.Ecommerce));
             _root.Children.Add(steps);
 
