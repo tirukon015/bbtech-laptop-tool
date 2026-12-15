@@ -120,6 +120,31 @@ namespace BBTech.LaptopTool.RenderCheck
                 ["overview"] = () => new OverviewPanel(() => System.Threading.Tasks.Task.CompletedTask),
             };
             foreach (var v in views) Draw(folder, v.Key, () => Host(v.Value()), 1240, 820);
+            // The same screens inside the real window (top bar, Back, specification strip), as the employee sees them.
+            // DETECT is shown with a made-up sample laptop, so the layout can be judged with realistic values.
+            DetectionSession.Set(Sample());
+            var shown = new List<(string Name, string Key, string Title, Func<UserControl> View)>
+            {
+                ("1-home", "start", "Home", () => new StartView(shell)),
+                ("2-detect", "detect", "DETECT", () => { var v = new DetectView(); v.ShowSample(Sample(), false); return v; }),
+                ("3-test", "start", "TEST", () => new StartView(shell, StartPage.Test)),
+                ("3b-general-testing", "start", "General Testing", () => new StartView(shell, StartPage.General)),
+                ("3c-departmental-testing", "start", "Departmental Testing", () => new StartView(shell, StartPage.Departments)),
+                ("4-hardware-testing", "hardware", "Hardware Testing", () => new HardwareDashboardView(shell)),
+                ("5-software-testing", "software", "Software Testing", () => new SoftwareDashboardView(shell)),
+                ("6-qc", "qc", "QC", () => new QcDashboardView(shell)),
+                ("7-detect-details", "detect", "DETECT", () => { var v = new DetectView(); v.ShowSample(Sample(), true); return v; }),
+            };
+            foreach (var v in shown)
+            {
+                try { shell.Preview(v.Key, v.Title, v.View()); } catch (Exception ex) { _current = Path.GetFileName(folder) + "/screen-" + v.Name; Fail(ex); continue; }
+                Draw(folder, "screen-" + v.Name, () => shell, 1366, v.Name.StartsWith("7") ? 1500 : 860);
+            }
+            shell.Preview("start", "Home", new StartView(shell));
+            Draw(folder, "screen-1-home-1366x768-at-125", () => shell, 1092, 580);
+            shell.Preview("hardware", "Hardware Testing", new HardwareDashboardView(shell));
+            Draw(folder, "screen-4-hardware-testing-1366x768-at-125", () => shell, 1092, 580);
+
             Draw(folder, "hardware-1366x768-at-125", () => Host(new HardwareDashboardView(shell)), 1092, 580);
             Draw(folder, "about", () => new AboutWindow(), 0, 0);
             Draw(folder, "qr", () => new QrCodeWindow(new DetectionResult()), 0, 0);
@@ -128,6 +153,35 @@ namespace BBTech.LaptopTool.RenderCheck
             foreach (HardwareTest kind in Enum.GetValues(typeof(HardwareTest)).Cast<HardwareTest>().Where(k => k != HardwareTest.SoftwareOfficeActivation && k != HardwareTest.SoftwareWindowsActivation))
                 Draw(folder, "test-" + kind.ToString().ToLowerInvariant(), () => new TestHostWindow(new TestItem(kind, TestText.Name(kind)), TestPanelFactory.Create(kind)), 1120, 720);
             shell.Close();
+        }
+
+        /// <summary>A made-up laptop for the screen check. No value here was read from a machine.</summary>
+        private static DetectionResult Sample()
+        {
+            var r = new DetectionResult
+            {
+                Brand = "Lenovo", Model = "ThinkPad", ModelNumber = "T14 Gen 3", Cpu = "i5", Generation = "12th Gen", Ram = "16 GB", Storage = "512 GB SSD",
+                BatteryHealth = "81%", SsdHealth = "100% (Healthy)", DetectedAt = new DateTime(2026, 12, 15, 16, 58, 0),
+            };
+            r.System.RawManufacturer = "LENOVO"; r.System.RawModel = "21AHSAMPLE"; r.System.SystemFamily = "ThinkPad T14 Gen 3"; r.System.ProductVersion = "ThinkPad T14 Gen 3";
+            r.System.SerialNumber = "SAMPLE0001"; r.System.BiosVersion = "N3MET10W (1.09)"; r.System.ChassisType = "Notebook";
+            r.System.OperatingSystem = "Microsoft Windows 11 Pro"; r.System.WindowsVersion = "23H2"; r.System.WindowsBuild = "22631";
+            r.CpuDetails.FullName = "12th Gen Intel Core i5-1245U"; r.CpuDetails.ModelCode = "1245U"; r.CpuDetails.Cores = 10; r.CpuDetails.LogicalProcessors = 12; r.CpuDetails.MaxClockMhz = 1600;
+            r.Memory.TotalBytes = 16L << 30;
+            r.Memory.Modules.Add(new MemoryModule { CapacityBytes = 16L << 30, SpeedMhz = 3200, Type = "DDR4", Slot = "ChannelA-DIMM0", Manufacturer = "Sample" });
+            r.StorageDevices.Add(new StorageDevice
+            {
+                Model = "SAMPLE NVMe SSD 512GB", CapacityBytes = 512110190592, CapacityLabel = "512 GB", MediaType = "SSD", BusType = "NVMe", SerialNumber = "SAMPLE-DRIVE-01",
+                IsSystemDisk = true, HealthPercent = 100, WearPercentUsed = 2, PowerOnTime = "109 days, 13 hours", Temperature = "46 \u00B0C", HealthAssessment = "Healthy",
+                WindowsHealth = "Healthy", HealthSource = "Hard Disk Sentinel", FirmwareVersion = "1.0",
+            });
+            r.Battery.Present = true; r.Battery.BatteryCount = 1; r.Battery.HealthPercent = 81.1; r.Battery.DesignCapacityMWh = 39300; r.Battery.FullChargeCapacityMWh = 31890;
+            r.Battery.CurrentCapacityMWh = 31710; r.Battery.ChargePercent = 99; r.Battery.CycleCount = 350; r.Battery.Chemistry = "LiP"; r.Battery.PowerState = "AC Power"; r.Battery.Source = "BatteryInfoView";
+            r.Gpus.Add(new GpuDetails { Name = "Intel Iris Xe Graphics", DriverVersion = "31.0.101.4502" });
+            r.Display.Resolution = "1920 x 1200"; r.Display.RefreshRateHz = 60; r.Display.PhysicalSizeInches = 14;
+            r.Peripherals.WifiAdapter = "Intel Wi-Fi 6E AX211"; r.Peripherals.BluetoothAdapter = "Intel Wireless Bluetooth"; r.Peripherals.EthernetAdapter = "Intel Ethernet I219-V";
+            r.Firmware.BiosVendor = "LENOVO"; r.Firmware.BiosVersion = "N3MET10W (1.09)"; r.Firmware.SecureBoot = true; r.Firmware.TpmReady = true; r.Firmware.TpmVersion = "2.0";
+            return r;
         }
 
         private static Window Host(UIElement view) => new Window { Content = view, Background = (Brush)Application.Current.FindResource("AppBackground"), Foreground = (Brush)Application.Current.FindResource("TextPrimary"), FontFamily = new FontFamily("Segoe UI") };
@@ -146,7 +200,7 @@ namespace BBTech.LaptopTool.RenderCheck
                 w.Left = -20000; w.Top = -20000;
                 if (width > 0) { w.Width = width; w.Height = height; }
                 w.Show();
-                Wait(_current.EndsWith("/main") || _current.Contains("/hardware") || _current.EndsWith("/detect") || _current.EndsWith("/overview") ? 9000 : 700);   // these read the hardware first
+                Wait(_current.EndsWith("/main") || _current.Contains("/hardware") || _current.Contains("-testing") || _current.Contains("-qc") || _current.EndsWith("/detect") || _current.EndsWith("/overview") ? 9000 : 700);   // these read the hardware first
                 var root = (FrameworkElement)w.Content;
                 var size = new Size(Math.Max(1, root.ActualWidth), Math.Max(1, root.ActualHeight));
                 var image = new RenderTargetBitmap((int)Math.Ceiling(size.Width), (int)Math.Ceiling(size.Height), 96, 96, PixelFormats.Pbgra32);

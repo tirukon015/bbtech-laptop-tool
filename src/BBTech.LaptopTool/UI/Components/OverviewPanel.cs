@@ -14,7 +14,7 @@ using BBTech.LaptopTool.UI.Views;
 namespace BBTech.LaptopTool.UI.Components
 {
     /// <summary>
-    /// This laptop's specification, above every work screen. Open by default; the choice is remembered. The rows come
+    /// This laptop's specification, above every work screen: one line, opened on request; the choice is remembered. The rows come
     /// from <see cref="HardwareOverview"/>, so a value the laptop does not report reads "Not available".
     /// </summary>
     public sealed class OverviewPanel : UserControl
@@ -28,7 +28,7 @@ namespace BBTech.LaptopTool.UI.Components
         private readonly Button _toggle, _copySerial, _copyAll, _rescan;
         private readonly Func<Task> _rescanned;
         private HardwareOverview _overview;
-        private bool _expanded = SettingsService.Store.Settings.SpecsCollapsed != true;
+        private bool _expanded = SettingsService.Store.Settings.SpecsCollapsed == false;   // one line unless the employee opened it
 
         public OverviewPanel(Func<Task> rescanned)
         {
@@ -57,7 +57,7 @@ namespace BBTech.LaptopTool.UI.Components
             var body = new StackPanel();
             body.Children.Add(head);
             body.Children.Add(_scroll);
-            Content = new Border { Background = Ui.Res("CardBackground"), BorderBrush = Ui.Res("CardBorder"), BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(24, 10, 24, 10), Child = body };
+            Content = new Border { Background = Ui.Res("CardBackground"), BorderBrush = Ui.Res("CardBorder"), BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(24, 8, 24, 8), Child = body };
 
             SizeChanged += (s, e) => { if (e.WidthChanged) Layout(); };
             // Subscribed only while on screen, so a closed window is not kept alive by the static event.

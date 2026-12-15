@@ -19,18 +19,10 @@ namespace BBTech.LaptopTool.UI
     /// </summary>
     public partial class MainWindow : Window
     {
-        private const double FullWidth = 248, IconWidth = 64, NarrowWindow = 1100;
-
-        private sealed class NavItem
-        {
-            public string Key;
-            public string Text;
-            public Button Button;
-            public TextBlock Label;
-        }
-
-        private readonly List<NavItem> _nav = new List<NavItem>();
-        private readonly TextBlock _workHeading, _toolsHeading;
+        /// <summary>The screens behind the open one, newest last: Back opens the last of them again.</summary>
+        private readonly List<Action> _back = new List<Action>();
+        private Action _reopenCurrent;
+        private bool _goingBack;
         private readonly OverviewPanel _specs;
         private DetectView _detect;
         private ChecklistView _checklist;
@@ -50,26 +42,21 @@ namespace BBTech.LaptopTool.UI
                 _reopen = previous._current;
             }
 
-            // Work: only the screens of the session chosen at the start. Tools and the bottom entries are always the same.
-            _workHeading = NavHeading("Work");
-            AddNav(WorkNav, "start", "\uE80F", "Home", "DETECT and TEST", NavHome);
-            AddNav(WorkNav, "hardware", "\uE7F8", "Hardware inspection", null, ShowHardwareDashboard);
-            AddNav(WorkNav, "qc", "\uE9D5", "Software / QC inspection", null, ShowQcDashboard);
-            AddNav(WorkNav, "software", "\uE896", "Software installs", null, ShowSoftwareDashboard);
-            AddNav(WorkNav, "ecommerce", "\uE7BF", "E-Commerce", null, ShowEcommerceDashboard);
-            AddNav(WorkNav, "checklist", "\uE9D5", "Checklist", null, ShowChecklist);
-            _toolsHeading = NavHeading("Tools");
-            AddNav(WorkNav, "detect", "\uE721", "Detect specs", "Full hardware report of this laptop", ShowDetect);
-            AddNav(WorkNav, "wifi", "\uE701", "Wi-Fi", "Add the company networks to this laptop", ShowWifi);
-            AddNav(BottomNav, "usb", "\uE895", "USB & Sync", "Backup status, sync, formatting, recovery and updates", () => UsbSyncWindow.ShowFor(this));
-            AddNav(BottomNav, "theme", "\uE793", ThemeManager.IsDarkActive ? "Light theme" : "Dark theme", null, ToggleTheme);
-            AddNav(BottomNav, "about", "\uE946", "About", null, () => new AboutWindow { Owner = this }.ShowDialog());
-            AddNav(BottomNav, "collapse", "\uE700", "Show icons only", null, ToggleSidebar);
+            // Things that are not a step of the work live in one small menu.
+            AddMore("\uE701", "Wi-Fi", ShowWifi);
+            AddMore("\uE895", "USB & Sync", () => UsbSyncWindow.ShowFor(this));
+            AddMore("\uE793", ThemeManager.IsDarkActive ? "Light theme" : "Dark theme", ToggleTheme);
+            AddMore("\uE946", "About", () => new AboutWindow { Owner = this }.ShowDialog());
+            PreviewKeyDown += (s, e) =>
+            {
+                bool altLeft = e.SystemKey == System.Windows.Input.Key.Left && (System.Windows.Input.Keyboard.Modifiers & System.Windows.Input.ModifierKeys.Alt) != 0;
+                if ((altLeft || e.Key == System.Windows.Input.Key.BrowserBack) && BackButton.Visibility == Visibility.Visible) { e.Handled = true; GoBack(); }
+            };
 
             _specs = new OverviewPanel(ReloadCurrentAsync);
             SpecsHost.Content = _specs;
             RunAdminButton.Visibility = ElevationHelper.IsAdministrator ? Visibility.Collapsed : Visibility.Visible;
-            SizeChanged += (s, e) => { if (e.WidthChanged) ShowSidebarWidth(); if (e.HeightChanged) _specs.MaxSpecsHeight = ActualHeight * 0.36; };
+            SizeChanged += (s, e) => { if (e.HeightChanged) _specs.MaxSpecsHeight = ActualHeight * 0.36; };
 
             // Employees are registered only in the bbtech Inspection Hub; a session is a department, never a person.
             // A person's session from an older version is not carried over.
@@ -93,7 +80,6 @@ namespace BBTech.LaptopTool.UI
 
             // Activation, this computer and this USB are checked first (in the background); then the department.
             Host.Content = new TextBlock { Text = "Checking activation…", FontSize = 14, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("TextMuted") };
-            UpdateSidebar();
             Loaded += async (s, e) => await StartAsync();
         }
 
@@ -118,59 +104,33 @@ namespace BBTech.LaptopTool.UI
         /// <summary>After "Rescan": the open screen reads its records for the laptop again.</summary>
         private Task ReloadCurrentAsync() => Host.Content is IReloadable view ? view.ReloadAsync() : Task.CompletedTask;
 
-        // ------------------------------------------------------------------ sidebar
+        // ------------------------------------------------------------------ top bar
 
-        private TextBlock NavHeading(string text)
+        private void AddMore(string glyph, string text, Action open)
         {
-            var t = new TextBlock { Text = text.ToUpperInvariant(), Style = (Style)FindResource("NavGroupLabel") };
-            WorkNav.Children.Add(t);
-            return t;
-        }
-
-        private void AddNav(Panel parent, string key, string glyph, string text, string tip, Action open)
-        {
-            var label = new TextBlock { Text = text, Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.NoWrap };
             var sp = new StackPanel { Orientation = Orientation.Horizontal };
-            sp.Children.Add(new TextBlock { Text = glyph, FontFamily = (FontFamily)FindResource("IconFont"), FontSize = 16, Width = 20, VerticalAlignment = VerticalAlignment.Center });
-            sp.Children.Add(label);
-            var b = new Button { Content = sp, Style = (Style)FindResource("SidebarNavButton"), ToolTip = tip };
+            sp.Children.Add(new TextBlock { Text = glyph, FontFamily = (FontFamily)FindResource("IconFont"), FontSize = 14, Width = 26, VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("TextMuted") });
+            sp.Children.Add(new TextBlock { Text = text, FontWeight = FontWeights.Normal, VerticalAlignment = VerticalAlignment.Center });
+            var b = new Button { Content = sp, Style = (Style)FindResource("BaseButton"), BorderThickness = new Thickness(0), HorizontalContentAlignment = HorizontalAlignment.Left, MinHeight = 36, Padding = new Thickness(10, 6, 16, 6) };
             AutomationProperties.SetName(b, text);
-            b.Click += (s, e) => open();
-            parent.Children.Add(b);
-            _nav.Add(new NavItem { Key = key, Text = text, Button = b, Label = label });
+            b.Click += (s, e) => { MorePopup.IsOpen = false; open(); };
+            MoreItems.Children.Add(b);
         }
 
-        private NavItem Nav(string key) => _nav.First(n => n.Key == key);
+        private void More_Click(object sender, RoutedEventArgs e) => MorePopup.IsOpen = !MorePopup.IsOpen;
+        private void Back_Click(object sender, RoutedEventArgs e) => GoBack();
 
-        private void ToggleSidebar()
+        /// <summary>Back: the screen that was open before this one. Test results are already saved; checklist answers are not, so that is asked.</summary>
+        public void GoBack()
         {
-            var settings = SettingsService.Store.Settings;
-            settings.SidebarCollapsed = settings.SidebarCollapsed != true;
-            try { SettingsService.Store.Save(); } catch (Exception ex) { Logging.AppLog.Warn("Sidebar choice not remembered: " + ex.Message); }
-            ShowSidebarWidth();
-        }
-
-        private void ShowSidebarWidth()
-        {
-            bool narrow = ActualWidth > 0 && ActualWidth < NarrowWindow;
-            bool icons = narrow || SettingsService.Store.Settings.SidebarCollapsed == true;
-            SidebarCol.Width = new GridLength(icons ? IconWidth : FullWidth);
-            AppName.Visibility = icons ? Visibility.Collapsed : Visibility.Visible;
-            SessionBox.Visibility = icons || string.IsNullOrEmpty(UserDeptText.Text) ? Visibility.Collapsed : Visibility.Visible;
-            var collapse = Nav("collapse");
-            collapse.Button.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;   // a narrow window always shows icons
-            collapse.Text = icons ? "Show names" : "Show icons only";
-            collapse.Label.Text = collapse.Text;
-            AutomationProperties.SetName(collapse.Button, collapse.Text);
-            foreach (var n in _nav)
-            {
-                n.Label.Visibility = icons ? Visibility.Collapsed : Visibility.Visible;
-                if (icons) n.Button.ToolTip = n.Text;
-                else if (Equals(n.Button.ToolTip, n.Text)) n.Button.ToolTip = null;
-            }
-            bool session = InWork;
-            _workHeading.Visibility = icons ? Visibility.Collapsed : Visibility.Visible;
-            _toolsHeading.Visibility = icons || !session ? Visibility.Collapsed : Visibility.Visible;
+            if (Host.Content is ActivationView) return;
+            if (_current == "checklist" && _checklist?.HasAnswers == true &&
+                Dialogs.Choice(this, "Leave the checklist", "Leave without finishing?", "The answers in this checklist are not saved yet and will be lost.", "Stay", "Leave without saving") != 1) return;
+            if (_back.Count == 0) { ShowDepartmentSelect(); return; }
+            var previous = _back[_back.Count - 1];
+            _back.RemoveAt(_back.Count - 1);
+            _goingBack = true;
+            try { previous(); } finally { _goingBack = false; }
         }
 
         private bool InWork => !(Host.Content is StartView || Host.Content is ActivationView) && Host.Content is UserControl;
@@ -184,14 +144,23 @@ namespace BBTech.LaptopTool.UI
         }
 
         /// <summary>Puts a screen into the window and updates everything around it.</summary>
-        private void Open(string key, string title, UserControl view)
+        /// <param name="reopen">Opens this same screen again; Back uses it after a later screen was opened from here.</param>
+        private void Open(string key, string title, UserControl view, Action reopen = null)
         {
+            bool home = view is StartView sv && sv.Page == Views.StartPage.Home;
+            if (home || view is ActivationView) _back.Clear();
+            else if (!_goingBack && _reopenCurrent != null && key + "|" + title != _current + "|" + SectionTitle.Text) _back.Add(_reopenCurrent);
+            _reopenCurrent = view is ActivationView ? null : reopen;
             _current = key;
             Host.Content = view;
-            SectionTitle.Text = title;
+            SectionTitle.Text = home ? "BBTech Laptop Tool" : title;
+            BackButton.Visibility = home || view is ActivationView ? Visibility.Collapsed : Visibility.Visible;
             UpdateUserDeptChip();
             UpdateSidebar();
         }
+
+        /// <summary>For the screen check only: shows a screen in the window exactly as the program would, without the activation check.</summary>
+        public void Preview(string key, string title, UserControl view) => Open(key, title, view, () => { });
 
         private async Task StartAsync()
         {
@@ -240,7 +209,7 @@ namespace BBTech.LaptopTool.UI
             _checklist = null;
             string title = page == Views.StartPage.Home ? "Home" : page == Views.StartPage.General ? "General Testing"
                 : page == Views.StartPage.Departments ? "Departmental Testing" : "TEST";
-            Open("start", title, new StartView(this, page));
+            Open("start", title, new StartView(this, page), () => ShowStart(page));
         }
 
         /// <summary>After an inspection was saved: back to department selection for the next one.</summary>
@@ -266,7 +235,7 @@ namespace BBTech.LaptopTool.UI
             if (!EnsureActivated()) return;
             // Kept while the session lasts, so looking at another screen does not lose answers.
             if (_checklist == null || _checklist.DepartmentCode != (SettingsService.Store.SessionDepartmentCode ?? "")) _checklist = new ChecklistView(this);
-            Open("checklist", SettingsService.Store.SessionDepartmentName, _checklist);
+            Open("checklist", SettingsService.Store.SessionDepartmentName, _checklist, ShowChecklist);
         }
 
         private void RenderStatus(PlatformStatus st)
@@ -344,12 +313,11 @@ namespace BBTech.LaptopTool.UI
 
         public void UpdateUserDeptChip()
         {
+            // The title already names the screen; the department is added only where the title does not say it.
             var store = SettingsService.Store;
-            string op = store.CurrentOperator?.Name, dept = store.CurrentDepartment;
-            UserDeptText.Text = store.InDepartmentSession ? store.SessionDepartmentName ?? ""
-                : string.IsNullOrEmpty(op) ? "" : string.IsNullOrEmpty(dept) ? op : op + ", " + dept;
-            SessionBox.ToolTip = store.InDepartmentSession ? "Who performed the inspection is chosen when it is finished." : null;
-            ShowSidebarWidth();
+            string dept = store.InDepartmentSession && InWork && !store.InGeneralTesting ? store.SessionDepartmentName ?? "" : "";
+            UserDeptText.Text = dept.Length == 0 || SectionTitle.Text.IndexOf(dept, StringComparison.OrdinalIgnoreCase) >= 0 ? "" : dept;
+            UserDeptText.ToolTip = UserDeptText.Text.Length == 0 ? null : "Who performed the inspection is chosen when it is finished.";
         }
 
         /// <summary>True while an inspection or checklist screen is open (anything but the start and activation screens).</summary>
@@ -358,37 +326,13 @@ namespace BBTech.LaptopTool.UI
         /// <summary>Updates and undo are refused while work is open, so an inspection is never interrupted by them.</summary>
         public static string UpdateBlockedReason() =>
             Application.Current?.MainWindow is MainWindow m && m.WorkInProgress
-                ? "An inspection screen is open. Finish or leave it (Home, in the sidebar) first, then install the update."
+                ? "An inspection screen is open. Finish or leave it (Back, at the top left) first, then install the update."
                 : null;
 
         public void UpdateSidebar()
         {
-            // Everyone may do any work; the sidebar offers the screens of the work chosen at the start screen.
-            var store = SettingsService.Store;
-            bool work = InWork, general = store.InGeneralTesting;
-            string wf = store.SessionWorkflow;
-            void Offer(string key, bool visible) => Nav(key).Button.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-            Offer("start", !(Host.Content is ActivationView) && Host.Content is UserControl);
-            Offer("hardware", work && (general || wf == DepartmentWorkflow.Hardware));
-            Offer("qc", work && (general || wf == DepartmentWorkflow.Qc));
-            Offer("software", work && (general || wf == DepartmentWorkflow.Software));
-            Offer("ecommerce", work && wf == DepartmentWorkflow.Ecommerce);
-            Offer("checklist", work && !general && wf == DepartmentWorkflow.Checklist);
-            Offer("detect", work);
-            Offer("wifi", work);
-            foreach (var n in _nav) n.Button.Tag = n.Key == _current ? "Active" : null;
-            // Detect shows the same values in more detail itself.
-            SpecsHost.Visibility = work && _current != "detect" && _current != "wifi" ? Visibility.Visible : Visibility.Collapsed;
-            ShowSidebarWidth();
-        }
-
-        /// <summary>"Start" leaves the current work. Test results are already saved; checklist answers are not, so that is asked.</summary>
-        private void NavHome()
-        {
-            if (Host.Content is ActivationView) return;
-            if (_checklist?.HasAnswers == true &&
-                Dialogs.Choice(this, "Leave the checklist", "Leave without finishing?", "The answers in this checklist are not saved yet and will be lost.", "Stay", "Leave without saving") != 1) return;
-            ShowDepartmentSelect();
+            // The laptop's specification strip belongs to the work screens; DETECT shows the same values in full itself.
+            SpecsHost.Visibility = InWork && _current != "detect" && _current != "wifi" ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private void NavUsbSync_Click(object sender, RoutedEventArgs e) => UsbSyncWindow.ShowFor(this);
@@ -460,7 +404,7 @@ namespace BBTech.LaptopTool.UI
                 return;
             }
 
-            Open("hardware", "Hardware inspection", new HardwareDashboardView(this));
+            Open("hardware", SettingsService.Store.InGeneralTesting ? "General Testing: hardware checks" : "Hardware Testing", new HardwareDashboardView(this), ShowHardwareDashboard);
         }
 
         public void ShowQcDashboard()
@@ -475,7 +419,7 @@ namespace BBTech.LaptopTool.UI
                 return;
             }
 
-            Open("qc", "Software / QC inspection", new QcDashboardView(this));
+            Open("qc", SettingsService.Store.InGeneralTesting ? "General Testing: software checks" : "QC", new QcDashboardView(this), ShowQcDashboard);
         }
 
         public void ShowEcommerceDashboard()
@@ -490,7 +434,7 @@ namespace BBTech.LaptopTool.UI
                 return;
             }
 
-            Open("ecommerce", "E-Commerce", new EcommerceDashboardView(this));
+            Open("ecommerce", "E-Commerce", new EcommerceDashboardView(this), ShowEcommerceDashboard);
         }
 
         public void ShowSoftwareDashboard()
@@ -505,7 +449,7 @@ namespace BBTech.LaptopTool.UI
                 return;
             }
 
-            Open("software", "Software installs", new SoftwareDashboardView(this));
+            Open("software", "Software Testing", new SoftwareDashboardView(this), ShowSoftwareDashboard);
         }
 
         /// <summary>Older entry point: there is no operator selection any more; the start is the department.</summary>
@@ -535,7 +479,7 @@ namespace BBTech.LaptopTool.UI
             if (!EnsureActivated()) return;
             bool first = _detect == null;
             if (first) _detect = new DetectView();
-            Open("detect", "Detect specs", _detect);
+            Open("detect", "DETECT", _detect, ShowDetect);
             if (first) _detect.StartDetection();
         }
 
@@ -547,7 +491,7 @@ namespace BBTech.LaptopTool.UI
         public void ShowWifi()
         {
             if (!EnsureActivated()) return;
-            Open("wifi", "Wi-Fi", new WifiView());
+            Open("wifi", "Wi-Fi", new WifiView(), ShowWifi);
         }
     }
 }

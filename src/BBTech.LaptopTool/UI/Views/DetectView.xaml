@@ -3,37 +3,57 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Grid>
         <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
-            <StackPanel x:Name="Root" Margin="24,16,24,24">
-                <!-- Toolbar -->
-                <Grid x:Name="ToolbarGrid" Margin="0,0,0,14">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
+            <StackPanel x:Name="Root" Margin="32,24,32,32" MaxWidth="1120">
+                <!-- Identity: which laptop this is -->
+                <DockPanel LastChildFill="True">
+                    <Button x:Name="CopyFullNameBtn" DockPanel.Dock="Right" Style="{StaticResource BaseButton}" VerticalAlignment="Top" Click="CopyFullName_Click"
+                            ToolTip="Copy the full laptop name" Visibility="{Binding Visibility, ElementName=FullNameBox}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock x:Name="CopyFullNameIcon" FontFamily="{StaticResource IconFont}" Text="&#xE8C8;" VerticalAlignment="Center" FontSize="13" />
+                            <TextBlock x:Name="CopyFullNameLabel" Text="Copy name" Margin="6,0,0,0" VerticalAlignment="Center" FontSize="13" />
+                        </StackPanel>
+                    </Button>
                     <StackPanel>
-                        <TextBlock Text="Laptop information" Style="{StaticResource H1}" />
-                        <TextBlock x:Name="SubTitle" Style="{StaticResource Muted}" Text="Detecting…" Margin="0,2,0,0" />
+                        <TextBlock x:Name="FullNameValue" Text="This laptop" FontSize="26" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" TextWrapping="Wrap" />
+                        <TextBlock x:Name="SubTitle" Style="{StaticResource Muted}" Text="Detecting…" Margin="0,4,0,0" />
+                        <Border x:Name="FullNameBox" Visibility="Collapsed" />
                     </StackPanel>
-                    <WrapPanel x:Name="ToolbarButtons" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button x:Name="RescanButton" Style="{StaticResource BaseButton}" Margin="0,0,8,8" Click="Rescan_Click" AutomationProperties.Name="Detect again">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE72C;" VerticalAlignment="Center" />
-                                <TextBlock Text="Detect again" Margin="8,0,0,0" />
+                </DockPanel>
+
+                <!-- Actions: one primary, the rest quiet -->
+                <WrapPanel x:Name="ToolbarButtons" Orientation="Horizontal" Margin="0,18,0,10">
+                    <Button x:Name="ItmsButton" Style="{StaticResource PrimaryButton}" Margin="0,0,8,8" Content="Send to ITMS" IsEnabled="False" MinHeight="34"
+                            ToolTip="Send this laptop's specifications directly to ITMS (needs the Inspection Hub's permission)" Click="Itms_Click" />
+                    <Button x:Name="RescanButton" Style="{StaticResource BaseButton}" Margin="0,0,8,8" Click="Rescan_Click" MinHeight="34" AutomationProperties.Name="Detect again">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE72C;" VerticalAlignment="Center" />
+                            <TextBlock Text="Detect again" Margin="8,0,0,0" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="CopyButton" Style="{StaticResource BaseButton}" Margin="0,0,8,8" Click="Copy_Click" Content="Copy" MinHeight="34" ToolTip="Copy the ITMS fields to the clipboard" />
+                    <Button x:Name="ExportButton" Style="{StaticResource BaseButton}" Margin="0,0,8,8" Click="Export_Click" MinHeight="34" AutomationProperties.Name="Export">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="Export" />
+                            <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE70D;" FontSize="12" Margin="8,1,0,0" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Popup x:Name="ExportPopup" PlacementTarget="{Binding ElementName=ExportButton}" Placement="Bottom" VerticalOffset="4" StaysOpen="False" AllowsTransparency="True">
+                        <Border Background="{StaticResource CardBackground}" BorderBrush="{StaticResource LineStrong}" BorderThickness="1" CornerRadius="6" Padding="4" MinWidth="170" Margin="0,0,8,8">
+                            <Border.Effect>
+                                <DropShadowEffect BlurRadius="12" ShadowDepth="2" Opacity="0.18" />
+                            </Border.Effect>
+                            <StackPanel>
+                                <Button x:Name="CsvButton" Style="{StaticResource BaseButton}" BorderThickness="0" HorizontalContentAlignment="Left" MinHeight="34" Click="Csv_Click" Content="CSV file" />
+                                <Button x:Name="JsonButton" Style="{StaticResource BaseButton}" BorderThickness="0" HorizontalContentAlignment="Left" MinHeight="34" Click="Json_Click" Content="JSON file" />
+                                <Button Style="{StaticResource BaseButton}" BorderThickness="0" HorizontalContentAlignment="Left" MinHeight="34" Click="OpenExports_Click" Content="Open the export folder" />
                             </StackPanel>
-                        </Button>
-                        <Button x:Name="CopyButton" Style="{StaticResource BaseButton}" Margin="0,0,8,8" Click="Copy_Click" Content="Copy" ToolTip="Copy the ITMS fields to the clipboard" />
-                        <Button x:Name="CsvButton" Style="{StaticResource BaseButton}" Margin="0,0,8,8" Click="Csv_Click" Content="Export CSV" />
-                        <Button x:Name="JsonButton" Style="{StaticResource PrimaryButton}" Margin="0,0,8,8" Click="Json_Click" Content="Export JSON" />
-                        <Button x:Name="QrButton" Style="{StaticResource BaseButton}" Margin="0,0,8,8" Content="QR code" IsEnabled="False"
-                                ToolTipService.ShowOnDisabled="True" ToolTip="Display an offline QR code containing this laptop's inspection data" Click="QrCode_Click" />
-                        <Button x:Name="ItmsButton" Style="{StaticResource BaseButton}" Margin="0,0,0,8" Content="Send to ITMS" IsEnabled="False"
-                                ToolTipService.ShowOnDisabled="True" ToolTip="Send this laptop's specifications directly to ITMS (needs the Inspection Hub's permission)" Click="Itms_Click" />
-                    </WrapPanel>
-                </Grid>
+                        </Border>
+                    </Popup>
+                    <Button x:Name="QrButton" Style="{StaticResource BaseButton}" Margin="0,0,8,8" Content="QR Code" IsEnabled="False" MinHeight="34"
+                            ToolTip="Display an offline QR Code containing this laptop's inspection data" Click="QrCode_Click" />
+                    <Button x:Name="HistoryButton" Style="{StaticResource BaseButton}" Margin="0,0,8,8" Content="History" MinHeight="34"
+                            ToolTip="Earlier inspections found for this laptop" Click="History_Click" />
+                </WrapPanel>
 
                 <!-- Saved-file notice -->
                 <Border x:Name="Notice" Visibility="Collapsed" Background="{StaticResource PassSoft}" CornerRadius="4" Padding="12,8" Margin="0,0,0,14">
@@ -43,28 +63,8 @@
                     </DockPanel>
                 </Border>
 
-                <!-- Full Laptop Name Card -->
-                <Border x:Name="FullNameBox" Visibility="Collapsed" Background="{StaticResource CardBackground}" BorderBrush="{StaticResource CardBorder}" BorderThickness="1" CornerRadius="6" Padding="16,12" Margin="0,0,0,14">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel VerticalAlignment="Center">
-                            <TextBlock Text="Full laptop name" Style="{StaticResource FieldLabel}" Margin="0,0,0,3" />
-                            <TextBlock x:Name="FullNameValue" FontSize="20" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" TextTrimming="CharacterEllipsis" />
-                        </StackPanel>
-                        <Button x:Name="CopyFullNameBtn" Grid.Column="1" Style="{StaticResource BaseButton}" VerticalAlignment="Center" Click="CopyFullName_Click" ToolTip="Copy full laptop name to clipboard">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock x:Name="CopyFullNameIcon" FontFamily="{StaticResource IconFont}" Text="&#xE8C8;" VerticalAlignment="Center" FontSize="13" />
-                                <TextBlock x:Name="CopyFullNameLabel" Text="Copy name" Margin="6,0,0,0" VerticalAlignment="Center" FontSize="13" />
-                            </StackPanel>
-                        </Button>
-                    </Grid>
-                </Border>
-
                 <!-- Primary ITMS fields (3x3 grid for the 9 core fields including Battery & SSD Health) -->
-                <Border Style="{StaticResource Card}" Padding="16,8">
+                <Border Style="{StaticResource Card}" Padding="24,12,8,12" CornerRadius="10">
                     <UniformGrid x:Name="FieldGrid" Columns="3" />
                 </Border>
 
@@ -87,33 +87,30 @@
                     </StackPanel>
                 </Border>
 
-                <!-- Details -->
-                <TextBlock Text="Details" Style="{StaticResource H2}" Margin="0,24,0,8" />
-                <Grid x:Name="DetailsGrid">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="16" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
-                    <StackPanel x:Name="DetailsLeft" />
-                    <StackPanel x:Name="DetailsRight" Grid.Column="2" />
-                </Grid>
-
-                <!-- Reused external tools -->
-                <TextBlock Text="Advanced tools" Style="{StaticResource H2}" Margin="0,24,0,8" />
-                <Border Style="{StaticResource Card}">
+                <!-- Details: one line per area, opened on request -->
+                <TextBlock Text="Details" Style="{StaticResource H2}" Margin="0,28,0,8" />
+                <Border Style="{StaticResource Card}" Padding="0" CornerRadius="10">
                     <StackPanel>
-                        <TextBlock Style="{StaticResource Muted}" Margin="0,0,0,10"
-                                   Text="Optional utilities from the BBTech toolkit for deeper inspection. Detection above does not depend on them (except battery data from BatteryInfoView, which has Windows fallbacks)." />
-                        <WrapPanel>
-                            <Button x:Name="AuditButton" Style="{StaticResource BaseButton}" Margin="0,0,8,8" Click="Audit_Click" Content="Free PC Audit (full system audit)" />
-                            <Button x:Name="BivButton" Style="{StaticResource BaseButton}" Margin="0,0,8,8" Click="Biv_Click" Content="BatteryInfoView" />
-                            <Button x:Name="HdsButton" Style="{StaticResource BaseButton}" Margin="0,0,8,8" Click="Hds_Click" Content="HD Sentinel (needs admin)" />
-                        </WrapPanel>
+                        <StackPanel x:Name="DetailsLeft" />
+                        <Border Padding="20,6,20,6">
+                            <Expander x:Name="ToolsExpander">
+                                <Expander.Header>
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="Diagnostic tools" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                        <TextBlock Text="Hard Disk Sentinel, BatteryInfoView, Free PC Audit" Style="{StaticResource Muted}" FontSize="12" Margin="12,0,0,0" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Expander.Header>
+                                <StackPanel Margin="20,6,0,10">
+                                    <TextBlock Style="{StaticResource Muted}" Margin="0,0,0,10"
+                                               Text="Optional utilities from the BBTech toolkit for deeper inspection. Detection does not depend on them (except battery data from BatteryInfoView, which has Windows fallbacks)." />
+                                    <WrapPanel>
+                                        <Button x:Name="AuditButton" Style="{StaticResource BaseButton}" Margin="0,0,8,8" Click="Audit_Click" Content="Free PC Audit (full system audit)" />
+                                        <Button x:Name="BivButton" Style="{StaticResource BaseButton}" Margin="0,0,8,8" Click="Biv_Click" Content="BatteryInfoView" />
+                                        <Button x:Name="HdsButton" Style="{StaticResource BaseButton}" Margin="0,0,8,8" Click="Hds_Click" Content="HD Sentinel (needs admin)" />
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Expander>
+                        </Border>
                     </StackPanel>
                 </Border>
             </StackPanel>

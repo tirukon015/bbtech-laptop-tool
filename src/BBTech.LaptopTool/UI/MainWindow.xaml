@@ -5,39 +5,21 @@
         WindowStartupLocation="CenterScreen" Background="{StaticResource AppBackground}"
         FontFamily="Segoe UI" Foreground="{StaticResource TextPrimary}" Icon="/Assets/bbtech.ico"
         UseLayoutRounding="True" SnapsToDevicePixels="True" TextOptions.TextFormattingMode="Display">
-    <Grid>
-        <Grid.ColumnDefinitions>
-            <ColumnDefinition x:Name="SidebarCol" Width="248" />
-            <ColumnDefinition Width="*" />
-        </Grid.ColumnDefinitions>
-
-        <!-- Sidebar: always visible, full (248) or icons only (64) -->
-        <Border Background="{StaticResource SidebarBackground}" BorderBrush="{StaticResource CardBorder}" BorderThickness="0,0,1,0">
-            <DockPanel LastChildFill="True">
-                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="18,14,12,6">
-                    <Image Source="/Assets/Branding/logo-tile-256.png" Width="28" Height="28" RenderOptions.BitmapScalingMode="HighQuality"
-                           AutomationProperties.Name="BBTech Laptop Tool" VerticalAlignment="Center" />
-                    <TextBlock x:Name="AppName" Text="BBTech Laptop Tool" FontSize="15" FontWeight="SemiBold" Margin="10,0,0,0" VerticalAlignment="Center" TextWrapping="NoWrap" />
-                </StackPanel>
-
-                <StackPanel x:Name="SessionBox" DockPanel.Dock="Top" Margin="20,6,12,4">
-                    <TextBlock Text="Current session" Style="{StaticResource FieldLabel}" />
-                    <TextBlock x:Name="UserDeptText" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
-                </StackPanel>
-
-                <StackPanel x:Name="BottomNav" DockPanel.Dock="Bottom" Margin="0,8,0,10" />
-
-                <ScrollViewer VerticalScrollBarVisibility="Auto">
-                    <StackPanel x:Name="WorkNav" />
-                </ScrollViewer>
-            </DockPanel>
-        </Border>
-
-        <DockPanel Grid.Column="1" LastChildFill="True">
+    <DockPanel LastChildFill="True">
+            <!-- Top bar: Back, logo, where you are; on the right one status line and the More menu. There is no sidebar. -->
             <Border DockPanel.Dock="Top" BorderBrush="{StaticResource CardBorder}" BorderThickness="0,0,0,1" Background="{StaticResource HeaderBackground}">
-                <DockPanel Margin="24,0,16,0" Height="52" LastChildFill="True">
+                <DockPanel Margin="16,0,16,0" Height="56" LastChildFill="True">
+                    <Button x:Name="BackButton" DockPanel.Dock="Left" Style="{StaticResource BaseButton}" Click="Back_Click" Margin="0,0,14,0" VerticalAlignment="Center"
+                            MinHeight="34" Padding="12,5,14,5" Visibility="Collapsed" ToolTip="Back to the previous screen (Alt+Left)" AutomationProperties.Name="Back">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE72B;" FontSize="12" VerticalAlignment="Center" />
+                            <TextBlock Text="Back" Margin="8,0,0,0" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Image DockPanel.Dock="Left" Source="/Assets/Branding/logo-tile-256.png" Width="30" Height="30" RenderOptions.BitmapScalingMode="HighQuality"
+                           AutomationProperties.Name="BBTech Laptop Tool" VerticalAlignment="Center" />
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button x:Name="RunAdminButton" Style="{StaticResource BaseButton}" Click="RunAdmin_Click" Margin="0,0,8,0" Content="Run as administrator"
+                        <Button x:Name="RunAdminButton" Style="{StaticResource LinkButton}" Click="RunAdmin_Click" Margin="0,0,4,0" Content="Run as administrator"
                                 ToolTip="Restart with administrator rights. Full SSD health, TPM and some sensor values need them." />
                         <!-- One summary of the last real check; the tooltip has every detail and the button opens USB & Sync. -->
                         <Button x:Name="StatusButton" Style="{StaticResource BaseButton}" BorderBrush="Transparent" Background="Transparent" Click="NavUsbSync_Click">
@@ -46,8 +28,26 @@
                                 <TextBlock x:Name="StatusText" FontSize="12" FontWeight="Normal" Margin="6,0,0,0" VerticalAlignment="Center" TextWrapping="NoWrap" />
                             </StackPanel>
                         </Button>
+                        <Button x:Name="MoreButton" Style="{StaticResource BaseButton}" Click="More_Click" Margin="6,0,0,0" MinHeight="34" AutomationProperties.Name="More">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="More" VerticalAlignment="Center" />
+                                <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE70D;" FontSize="12" Margin="8,1,0,0" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Popup x:Name="MorePopup" PlacementTarget="{Binding ElementName=MoreButton}" Placement="Bottom" HorizontalOffset="-120" VerticalOffset="6"
+                               StaysOpen="False" AllowsTransparency="True">
+                            <Border Background="{StaticResource CardBackground}" BorderBrush="{StaticResource LineStrong}" BorderThickness="1" CornerRadius="6" Padding="4" MinWidth="200" Margin="0,0,8,8">
+                                <Border.Effect>
+                                    <DropShadowEffect BlurRadius="12" ShadowDepth="2" Opacity="0.18" />
+                                </Border.Effect>
+                                <StackPanel x:Name="MoreItems" />
+                            </Border>
+                        </Popup>
                     </StackPanel>
-                    <TextBlock x:Name="SectionTitle" Style="{StaticResource H1}" VerticalAlignment="Center" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,12,0">
+                        <TextBlock x:Name="SectionTitle" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                        <TextBlock x:Name="UserDeptText" FontSize="13" Foreground="{StaticResource TextMuted}" Margin="12,1,0,0" VerticalAlignment="Center" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
                 </DockPanel>
             </Border>
 
@@ -63,6 +63,5 @@
 
             <ContentControl x:Name="SpecsHost" DockPanel.Dock="Top" Focusable="False" Visibility="Collapsed" />
             <ContentControl x:Name="Host" Focusable="False" />
-        </DockPanel>
-    </Grid>
+    </DockPanel>
 </Window>

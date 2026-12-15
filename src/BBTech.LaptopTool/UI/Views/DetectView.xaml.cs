@@ -41,21 +41,24 @@ namespace BBTech.LaptopTool.UI.Views
         }
 
         /// <summary>Adapts the layout to the available width (small laptops, DPI scaling).</summary>
-        private void ApplyLayout(double width)
+        private void ApplyLayout(double width) => FieldGrid.Columns = width >= 1040 ? 5 : width >= 700 ? 3 : 2;
+
+        private void Export_Click(object sender, RoutedEventArgs e) => ExportPopup.IsOpen = !ExportPopup.IsOpen;
+
+        /// <summary>The earlier inspections of this laptop are read by themselves after detection; this brings them into view.</summary>
+        private void History_Click(object sender, RoutedEventArgs e)
         {
-            bool narrowToolbar = width < 1250;
-            Grid.SetRow(ToolbarButtons, narrowToolbar ? 1 : 0);
-            Grid.SetColumn(ToolbarButtons, narrowToolbar ? 0 : 1);
-            Grid.SetColumnSpan(ToolbarButtons, narrowToolbar ? 2 : 1);
-            ToolbarButtons.Margin = new Thickness(0, narrowToolbar ? 12 : 0, 0, 0);
+            if (HistoryBox.Visibility == Visibility.Visible) HistoryBox.BringIntoView();
+            else Dialogs.Info(Window.GetWindow(this), "History", _result == null ? "The laptop is still being detected." : "No earlier inspection of this laptop was found on this laptop or this USB.");
+        }
 
-            FieldGrid.Columns = width >= 1200 ? 5 : width >= 850 ? 3 : 2;
-
-            bool stackDetails = width < 900;
-            Grid.SetColumnSpan(DetailsLeft, stackDetails ? 3 : 1);
-            Grid.SetRow(DetailsRight, stackDetails ? 1 : 0);
-            Grid.SetColumn(DetailsRight, stackDetails ? 0 : 2);
-            Grid.SetColumnSpan(DetailsRight, stackDetails ? 3 : 1);
+        /// <summary>For the screen check only: shows a result without reading the hardware, with every detail opened or closed.</summary>
+        public void ShowSample(DetectionResult r, bool expanded)
+        {
+            _result = r;
+            Render(r);
+            SetActionsEnabled(true);
+            if (expanded) foreach (var e in DetailsLeft.Children.OfType<Border>().Select(x => x.Child).OfType<Expander>()) e.IsExpanded = true;
         }
 
         public async void StartDetection()
@@ -92,6 +95,7 @@ namespace BBTech.LaptopTool.UI.Views
         {
             JsonButton.IsEnabled = on;
             CsvButton.IsEnabled = on;
+            ExportButton.IsEnabled = on;
             CopyButton.IsEnabled = on;
             ItmsButton.IsEnabled = on;
             QrButton.IsEnabled = on;
@@ -99,18 +103,13 @@ namespace BBTech.LaptopTool.UI.Views
 
         private void Render(DetectionResult r)
         {
-            SubTitle.Text = "Detected " + DisplayFormat.DateTime(r.DetectedAt) + "  ·  values below are the ITMS fields";
+            SubTitle.Text = "Detected " + DisplayFormat.DateTime(r.DetectedAt);
 
             string fullName = ModelParser.BuildFullName(r);
-            if (!string.IsNullOrEmpty(fullName))
-            {
-                FullNameValue.Text = fullName;
-                FullNameBox.Visibility = Visibility.Visible;
-            }
-            else
-            {
-                FullNameBox.Visibility = Visibility.Collapsed;
-            }
+            FullNameValue.Text = string.IsNullOrEmpty(fullName) ? "This laptop" : fullName;
+            FullNameBox.Visibility = string.IsNullOrEmpty(fullName) ? Visibility.Collapsed : Visibility.Visible;
+            string serial = r.System?.SerialNumber;
+            if (!string.IsNullOrWhiteSpace(serial) && !BrandCatalog.IsPlaceholder(serial)) SubTitle.Text = "Serial " + serial + "  ·  " + SubTitle.Text;
 
             FieldGrid.Children.Clear();
             // Each value is its own field. Where ITMS names a field differently, the ITMS name is shown beside the label,
@@ -150,7 +149,7 @@ namespace BBTech.LaptopTool.UI.Views
             WarningsBox.Visibility = r.Warnings.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
             DetailsLeft.Children.Clear();
-            DetailsRight.Children.Clear();
+            DetailsLeft.Children.Clear();
 
             var s = r.System;
             var sysSection = Section("System", new[]
@@ -228,7 +227,7 @@ namespace BBTech.LaptopTool.UI.Views
                     Row("Read at", DisplayFormat.DateTime(r.DetectedAt)),
                 };
                 var driveSection = Section(d.IsExternal ? "External drive" : r.StorageDevices.Count(x => !x.IsExternal) > 1 ? "Storage drive " + (di + 1) : "Storage drive (SSD health)", rows.Where(x => x != null).ToArray());
-                if (driveSection != null) DetailsRight.Children.Add(driveSection);
+                if (driveSection != null) DetailsLeft.Children.Add(driveSection);
             }
 
             var b = r.Battery;
@@ -247,7 +246,16 @@ namespace BBTech.LaptopTool.UI.Views
                     Row("Power state", b.PowerState),
                     Row("Source", b.Source),
                 });
-                if (batSection != null) DetailsRight.Children.Add(batSection);
+                if (batSection != null) DetailsLeft.Children.Add(batSection);
+            }
+
+            // Display, Windows and firmware, network: the same rows the work screens show.
+            foreach (var g in HardwareOverview.Build(r).Groups)
+            {
+                string title = g.Title == "Graphics and display" ? "Display" : g.Title == "Windows and firmware" || g.Title == "Network" ? g.Title : null;
+                if (title == null) continue;
+                var groupSection = Section(title, g.Rows.Where(x => x.Available && !(title == "Display" && x.Label == "Graphics")).Select(x => Row(x.Label, x.Value)).ToArray());
+                if (groupSection != null) DetailsLeft.Children.Add(groupSection);
             }
         }
 
@@ -461,17 +469,23 @@ namespace BBTech.LaptopTool.UI.Views
             FieldGrid.Children.Add(card);
         }
 
+        /// <summary>One area of the details: a line with its most important value, opened on request.</summary>
         private Border Section(string title, UIElement[] rows)
         {
             var validRows = rows.Where(x => x != null).ToList();
             if (validRows.Count == 0) return null;
 
-            var card = new Border { Style = (Style)FindResource("Card"), Margin = new Thickness(0, 0, 0, 12) };
-            var sp = new StackPanel();
-            sp.Children.Add(new TextBlock { Text = title, FontSize = 15, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8) });
+            string lead = validRows[0] is Grid first && first.Children.Count > 1 && first.Children[1] is TextBlock value ? value.Text : "";
+            var header = new DockPanel();
+            var name = new TextBlock { Text = title, FontSize = 14, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, MinWidth = 190 };
+            DockPanel.SetDock(name, Dock.Left);
+            header.Children.Add(name);
+            header.Children.Add(new TextBlock { Text = lead, Style = (Style)FindResource("Muted"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap });
+            var sp = new StackPanel { Margin = new Thickness(20, 4, 0, 10) };
             foreach (var r in validRows) sp.Children.Add(r);
-            card.Child = sp;
-            return card;
+            var expander = new Expander { Header = header, Content = sp };
+            System.Windows.Automation.AutomationProperties.SetName(expander, title);
+            return new Border { Child = expander, Padding = new Thickness(20, 6, 20, 6), BorderBrush = (Brush)FindResource("CardBorder"), BorderThickness = new Thickness(0, 0, 0, 1) };
         }
 
         private UIElement Row(string label, string value)
@@ -481,7 +495,7 @@ namespace BBTech.LaptopTool.UI.Views
                 return null;
 
             var g = new Grid { Margin = new Thickness(0, 3, 0, 3) };
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(170) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(200) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             g.Children.Add(new TextBlock { Text = label, Style = (Style)FindResource("Muted") });
             var v = new TextBlock { Text = value, FontSize = 13 };

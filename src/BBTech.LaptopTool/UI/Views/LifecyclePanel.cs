@@ -28,7 +28,7 @@ namespace BBTech.LaptopTool.UI.Views
         {
             _mgr = mgr; _department = department; _changed = changed;
             Style = (Style)Application.Current.FindResource("Card");
-            Padding = new Thickness(16, 12, 16, 12);
+            Padding = new Thickness(16, 10, 16, 10);
             Child = _root;
         }
 
@@ -100,7 +100,7 @@ namespace BBTech.LaptopTool.UI.Views
             _root.Children.Add(top);
 
             // ---- row 2: the four stages
-            var steps = new UniformGrid2 { Margin = new Thickness(0, 12, 0, 0) };
+            var steps = new UniformGrid2 { Margin = new Thickness(0, 8, 0, 0) };
             steps.Add(Step("", "Hardware", StageTone(s.HardwareReady, s.Status == LifecycleStatus.HardwareRework, LifecycleStatus.Owner(s.Status) == Departments.Hardware),
                 s.Gate.Hardware, s.HardwareHandover));
             steps.Add(Step("", "Software", StageTone(s.SoftwareReady, s.Status == LifecycleStatus.SoftwareRework, LifecycleStatus.Owner(s.Status) == Departments.Software),

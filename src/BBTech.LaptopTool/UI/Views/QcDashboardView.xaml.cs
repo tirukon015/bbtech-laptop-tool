@@ -115,12 +115,19 @@ namespace BBTech.LaptopTool.UI.Views
                              "   ·   " + issues + (issues == 1 ? " problem" : " problems");
             SetGate(ready ? "PassBrush" : anyFail ? "FailBrush" : "WarnBrush", ready ? "" : "",
                 state.ReadyForItms ? "Ready" : report.CanPass ? "Ready for QC PASS" : "Not ready for QC PASS",
-                ready ? summary : summary + "\n" + string.Join("\n", report.BlockingReasons));
+                summary);
             FinalPassBtn.IsEnabled = report.CanPass;
             FinalPassBtn.ToolTip = report.CanPass ? null : "Not possible yet:\n" + string.Join("\n", report.BlockingReasons);
 
             AddDepartmentRows(report.Hardware, report.Hardware.Required);
             AddDepartmentRows(report.Software, report.Software.Required);
+            // What still stands in the way is part of the details, not of the one-line summary.
+            if (!ready && report.BlockingReasons.Count > 0)
+            {
+                var why = Ui.Text(string.Join("\n", report.BlockingReasons), 12, false, "TextMuted");
+                why.Margin = new Thickness(0, 10, 0, 0);
+                HwResultsList.Children.Insert(0, why);
+            }
         }
 
         private void SetGate(string brush, string glyph, string heading, string detail)
