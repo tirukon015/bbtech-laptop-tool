@@ -175,6 +175,7 @@ public static partial class DashboardPages
             ("/dashboard/general-testing", "General Testing", "testing", "The tests offered under General Testing on every USB."),
             ("/dashboard/config", "Remote configuration", "config", "Settings sent to USBs at their next sync."),
             ("/dashboard/wifi", "Wi-Fi", "wifi", "BBTECH Wi-Fi networks sent to registered USBs (passwords stored encrypted)."),
+            ("/dashboard/api", "API management", "keys", ""),
             ("/dashboard/updates", "Updates", "updates", "Desktop versions USBs may update to, each checked by SHA-256."),
             ("/dashboard/settings", "Settings", "settings", "Hub-wide policies: offline allowance, computer approval, retention, reporting time zone."),
         }),

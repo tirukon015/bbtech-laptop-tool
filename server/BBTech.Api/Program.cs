@@ -103,6 +103,7 @@ builder.Services.AddSingleton<HubEmail>();
 builder.Services.AddSingleton<IEmailTransport, SmtpTransport>();
 builder.Services.AddSingleton(sp => new GoogleSignIn(authOptions, new HttpClient { Timeout = TimeSpan.FromSeconds(15) }, sp.GetRequiredService<ILogger<GoogleSignIn>>()));
 builder.Services.AddHostedService<EmailWorker>();
+builder.Services.AddSingleton(new IntegrationHttp(new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(20) }));
 HardwareApi.AddRateLimit(builder.Services);
 
 var app = builder.Build();
@@ -110,6 +111,8 @@ foreach (var (good, text) in authOptions.Report())
     if (good) app.Logger.LogInformation("{Setting}", text); else app.Logger.LogError("{Setting}", text);
 WifiStore.Protector = Microsoft.AspNetCore.DataProtection.DataProtectionCommonExtensions.CreateProtector(
     app.Services.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(), "bbtech.wifi-password.v1");
+IntegrationStore.Protector = Microsoft.AspNetCore.DataProtection.DataProtectionCommonExtensions.CreateProtector(
+    app.Services.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(), "bbtech.integration-secret.v1");
 await app.Services.GetRequiredService<Database>().MigrateAsync();
 
 if (!app.Environment.IsDevelopment()) app.UseHsts();
@@ -425,6 +428,29 @@ v2.MapGet("/wifi-networks", async (HttpContext ctx, Database db) =>
     ctx.Response.Headers["X-BBTech-Sha256"] = w.Sha256;
     ctx.Response.Headers.CacheControl = "no-store";
     return Results.Text(w.ToJson(), "application/json", System.Text.Encoding.UTF8);
+});
+// Sending to ITMS: the permission is separate from activation. The specifications go from the laptop straight to ITMS;
+// the Hub only says whether this USB may send, hands a permitted USB the address and key, and records the outcome.
+v2.MapGet("/itms/permission", async (HttpContext ctx, Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    var usb = await UsbRegistry.ForWorkstationAsync(conn, null, WorkstationAuth.Current(ctx).Id);
+    ctx.Response.Headers.CacheControl = "no-store";
+    return ApiReply.Ok(ItmsPermission.Public(await ItmsPermission.StateAsync(conn, usb))).ToResult();
+});
+v2.MapGet("/itms/credential", async (HttpContext ctx, Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    var usb = await UsbRegistry.ForWorkstationAsync(conn, null, WorkstationAuth.Current(ctx).Id);
+    ctx.Response.Headers.CacheControl = "no-store";
+    return (await ItmsPermission.CredentialAsync(conn, usb)).ToResult();
+});
+v2.MapPost("/itms/submissions", async (HttpContext ctx, Database db) =>
+{
+    var b = await V2.ReadObjectAsync(ctx) ?? new();
+    await using var conn = await db.OpenAsync();
+    var usb = await UsbRegistry.ForWorkstationAsync(conn, null, WorkstationAuth.Current(ctx).Id);
+    return (await ItmsPermission.ReportAsync(conn, usb, b)).ToResult();
 });
 v2.MapGet("/config", async (HttpContext ctx, Database db) =>
 {
@@ -809,6 +835,7 @@ async Task<IResult> UsbPage(HttpContext ctx, ServerUser u, Npgsql.NpgsqlConnecti
     string csrf = DashboardAuth.Csrf(ctx);
     return DashboardPages.Page(id, HubPages.UsbDetail(usb, csrf, code, codeExpires, message, good,
         await HubQueries.UsbEventsAsync(c, id, null, 200), await HubQueries.SyncLogAsync(c, id, 50), await HubQueries.RecentReceiptsAsync(c, id, 25), cfg) +
+        HubPages.UsbItms(usb, csrf, IntegrationStore.MayManage(u), await ItmsPermission.RecentAsync(c, id, 25)) +
         HubPages.UsbSecurity(id, csrf, await Installations.ListAsync(c, id), hw, pinResetCode, hold), u);
 }
 web.MapGet("/usbs/{id}", (HttpContext ctx, string id, Database db) => Signed(ctx, db, (u, c, p, tz) => UsbPage(ctx, u, c, id, null, null, Msg(ctx), Good(ctx))));
@@ -823,6 +850,26 @@ web.MapPost("/usbs/{id}/enrollment", (HttpContext ctx, string id, Database db) =
 }));
 web.MapPost("/usbs/{id}/status", (HttpContext ctx, string id, Database db) => Posted(ctx, db, async (u, c, f) =>
     Back("/dashboard/usbs/" + Uri.EscapeDataString(id), await UsbRegistry.SetStatusAsync(c, id, f["status"], f["reason"], u.UserId), "Status changed.")));
+web.MapPost("/usbs/{id}/itms", (HttpContext ctx, string id, Database db) => Posted(ctx, db, async (u, c, f) =>
+    Back("/dashboard/usbs/" + Uri.EscapeDataString(id), await ItmsPermission.SetAsync(c, id, f["allow"] == "true", f["reason"], u),
+        f["allow"] == "true" ? "This USB may now send to ITMS." : "Permission withdrawn. The USB stops sending at its next contact with the Hub.")));
+web.MapGet("/api", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+    DashboardPages.Page("API management", HubPages.ApiManagement(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), await IntegrationStore.ListAsync(c),
+        await IntegrationStore.PermissionHoursAsync(c),
+        await Sql.RowsAsync(c, null, "SELECT registration_id, label, status, itms_granted_by, itms_granted_at, itms_reason, last_seen_at FROM usb_devices WHERE itms_submit ORDER BY registration_id"),
+        await ItmsPermission.RecentAsync(c, "", 50),
+        await Sql.RowsAsync(c, null, "SELECT occurred_at, actor_name, action, target, old_value, new_value, details FROM audit_logs WHERE action LIKE 'API\\_%' OR action LIKE 'ITMS\\_PERMISSION\\_%' ORDER BY occurred_at DESC LIMIT 100"),
+        IntegrationStore.MayManage(u)), u)));
+web.MapPost("/api/permission-hours", (HttpContext ctx, Database db) => Posted(ctx, db, async (u, c, f) =>
+    Back("/dashboard/api", await IntegrationStore.SetPermissionHoursAsync(c, f["hours"], u), "Saved.")));
+web.MapPost("/api/{code}", (HttpContext ctx, string code, Database db) => Posted(ctx, db, async (u, c, f) =>
+    Back("/dashboard/api", await IntegrationStore.SaveAsync(c, code, f["base_url"], f["environment"], f["enabled"] == "true", u), "Saved.")));
+web.MapPost("/api/{code}/credential", (HttpContext ctx, string code, Database db) => Posted(ctx, db, async (u, c, f) =>
+    Back("/dashboard/api", await IntegrationStore.RotateAsync(c, code, f["secret"], u), "Credential saved. It will not be shown again.")));
+web.MapPost("/api/{code}/credential/remove", (HttpContext ctx, string code, Database db) => Posted(ctx, db, async (u, c, f) =>
+    Back("/dashboard/api", await IntegrationStore.ClearAsync(c, code, u), "Credential removed and integration disabled.")));
+web.MapPost("/api/{code}/test", (HttpContext ctx, string code, Database db, IntegrationHttp http) => Posted(ctx, db, async (u, c, f) =>
+    Back("/dashboard/api", await IntegrationStore.TestAsync(c, code, http.Client, u), "The connection works and the credential was accepted.")));
 web.MapPost("/usbs/{id}/revoke", (HttpContext ctx, string id, Database db) => Posted(ctx, db, async (u, c, f) =>
 {
     if (string.IsNullOrWhiteSpace(f["reason"])) return Back("/dashboard/usbs/" + Uri.EscapeDataString(id), ApiReply.Error(400, "REASON_REQUIRED", "Give a reason."), "");

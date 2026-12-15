@@ -271,6 +271,7 @@ public static class UsbRegistry
             ["minimum_version"] = settings.GetValueOrDefault(Installations.MinimumVersion) ?? "",
             ["computer_approval_required"] = string.Equals(settings.GetValueOrDefault(Installations.RequireApproval), "true", StringComparison.OrdinalIgnoreCase),
             ["wifi_sha256"] = (await WifiStore.BuildAsync(conn)).Sha256,
+            ["itms"] = ItmsPermission.Public(await ItmsPermission.StateAsync(conn, usb)),
         });
     }
 

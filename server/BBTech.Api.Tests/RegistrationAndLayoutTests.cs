@@ -196,7 +196,7 @@ public sealed class RegistrationAndLayoutTests : IClassFixture<ApiFixture>, IDis
     {
         "/dashboard", "/dashboard/inspections", "/dashboard/list?figure=unique_laptops", "/dashboard/analytics", "/dashboard/employees",
         "/dashboard/departments", "/dashboard/usbs", "/dashboard/activations", "/dashboard/general-testing", "/dashboard/config",
-        "/dashboard/wifi", "/dashboard/updates", "/dashboard/settings", "/dashboard/sync", "/dashboard/backups", "/dashboard/recovery",
+        "/dashboard/wifi", "/dashboard/api", "/dashboard/updates", "/dashboard/settings", "/dashboard/sync", "/dashboard/backups", "/dashboard/recovery",
         "/dashboard/itms", "/dashboard/audit", "/dashboard/health", "/dashboard/hardware", "/dashboard/returns", "/dashboard/connections",
         "/dashboard/accounts", "/dashboard/signin-settings", "/dashboard/account",
     };
