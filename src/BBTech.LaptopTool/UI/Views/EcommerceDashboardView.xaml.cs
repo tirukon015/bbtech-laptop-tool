@@ -13,6 +13,7 @@ namespace BBTech.LaptopTool.UI.Views
             _shell = shell ?? throw new ArgumentNullException(nameof(shell));
             Loaded += (s, e) =>
             {
+                DetectViewInstance.HideStartInspection();   // this is already a department's work screen
                 DetectViewInstance.StartDetection();
             };
         }

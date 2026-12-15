@@ -56,6 +56,9 @@ namespace BBTech.LaptopTool.UI.Views
         /// An inspection is saved on the test screens, under a department and the employee who did the work; DETECT only
         /// reads the laptop. This opens TEST for the laptop just detected.
         /// </summary>
+        /// <summary>For DETECT shown inside a department's work screen, where "Start inspection" has no meaning.</summary>
+        public void HideStartInspection() => InspectButton.Visibility = Visibility.Collapsed;
+
         private void Inspect_Click(object sender, RoutedEventArgs e) => (Window.GetWindow(this) as MainWindow)?.ShowTest();
 
         /// <summary>For the screen check only: shows a result without reading the hardware, with every detail opened or closed.</summary>

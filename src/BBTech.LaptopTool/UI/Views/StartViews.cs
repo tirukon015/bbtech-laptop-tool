@@ -266,13 +266,13 @@ namespace BBTech.LaptopTool.UI.Views
         {
             sp.Children.Add(Heading(L.T("General Testing"), L.T("Choose what to check. The result is saved as General Testing only.")));
             var cards = Row();
-            cards.Children.Add(Module("", L.T("Hardware checks"), null, L.T("Keyboard, touchpad, display, colours, battery, SSD and more."), () =>
+            cards.Children.Add(Module("", L.T("Hardware checks"), null, L.T("Keyboard, touchpad, display, colours, battery, SSD and more."), () =>
             {
                 SettingsService.Store.StartGeneralSession();
                 AppLog.Info("General Testing: hardware checks");
                 _shell.ShowHardwareDashboard();
             }, 420, false));
-            cards.Children.Add(Module("", L.T("Software checks"), null, L.T("Windows, drivers, activation and the other software checks."), () =>
+            cards.Children.Add(Module("", L.T("Software checks"), null, L.T("Windows, drivers, activation and the other software checks."), () =>
             {
                 SettingsService.Store.StartGeneralSession();
                 AppLog.Info("General Testing: software checks");
@@ -318,11 +318,11 @@ namespace BBTech.LaptopTool.UI.Views
         {
             switch (workflow)
             {
-                case DepartmentWorkflow.Software: return "";
-                case DepartmentWorkflow.Qc: return "";
+                case DepartmentWorkflow.Software: return "";
+                case DepartmentWorkflow.Qc: return "";
                 case DepartmentWorkflow.Ecommerce: return "";
-                case DepartmentWorkflow.Checklist: return "";
-                default: return "";
+                case DepartmentWorkflow.Checklist: return "";
+                default: return "";   // Hardware: a component
             }
         }
 

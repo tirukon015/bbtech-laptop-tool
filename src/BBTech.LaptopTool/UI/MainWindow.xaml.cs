@@ -332,7 +332,7 @@ namespace BBTech.LaptopTool.UI
         public void UpdateSidebar()
         {
             // The laptop's specification strip belongs to the work screens; DETECT shows the same values in full itself.
-            SpecsHost.Visibility = InWork && _current != "detect" && _current != "wifi" ? Visibility.Visible : Visibility.Collapsed;
+            SpecsHost.Visibility = InWork && _current != "detect" && _current != "ecommerce" && _current != "wifi" ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private void NavUsbSync_Click(object sender, RoutedEventArgs e) => UsbSyncWindow.ShowFor(this);

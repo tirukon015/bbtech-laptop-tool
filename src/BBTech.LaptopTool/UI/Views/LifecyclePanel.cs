@@ -119,7 +119,7 @@ namespace BBTech.LaptopTool.UI.Views
             // ---- row 2: each department on its own, in any order
             var steps = new UniformGrid2 { Margin = new Thickness(0, 10, 0, 0) };
             steps.Add(Step("\uE950", session.Hardware));
-            steps.Add(Step("\uE7F8", session.Software));
+            steps.Add(Step("\uE74C", session.Software));
             steps.Add(Step("\uE9D5", session.Qc));
             steps.Add(Step("\uE7BF", session.Ecommerce));
             _root.Children.Add(steps);
@@ -167,9 +167,14 @@ namespace BBTech.LaptopTool.UI.Views
         internal static FrameworkElement Step(string glyph, DepartmentProgress d)
         {
             string tone = d.State == DepartmentState.Completed ? "Pass" : d.State == DepartmentState.Failed ? "Fail" : d.State == DepartmentState.InProgress ? "Warn" : "Neutral";
-            var sp = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 12, 2) };
-            sp.Children.Add(new TextBlock { Text = glyph, FontFamily = Icons, FontSize = 16, Foreground = Res("TextMuted"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) });
-            var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            // Two columns, so a long name and time wrap inside the step instead of being cut off.
+            var sp = new Grid { Margin = new Thickness(0, 2, 12, 2) };
+            sp.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            sp.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            if (!string.IsNullOrEmpty(glyph))
+                sp.Children.Add(new TextBlock { Text = glyph, FontFamily = Icons, FontSize = 16, Foreground = Res("TextMuted"), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 3, 10, 0) });
+            var text = new StackPanel { VerticalAlignment = VerticalAlignment.Top };
+            Grid.SetColumn(text, 1);
             var line = new StackPanel { Orientation = Orientation.Horizontal };
             line.Children.Add(new TextBlock { Text = d.Department, FontWeight = FontWeights.SemiBold, FontSize = 13, Foreground = Res("TextPrimary") });
             string mark = tone == "Pass" ? "\u2713 " : tone == "Fail" ? "\u2715 " : tone == "Warn" ? "\u25CF " : "\u25CB ";
@@ -182,7 +187,7 @@ namespace BBTech.LaptopTool.UI.Views
             else who = d.Result == "RETEST" ? "Tested again, not saved yet" : d.Result == "RECHECK" ? "Hardware changed: check again"
                      : d.State == DepartmentState.InProgress ? "Not saved yet" : "Not started";
             if (d.Closing != null && d.Result == "INCOMPLETE") who += ", saved incomplete";
-            text.Children.Add(new TextBlock { Text = who, FontSize = 12, Foreground = Res("TextMuted"), TextTrimming = TextTrimming.CharacterEllipsis });
+            text.Children.Add(new TextBlock { Text = who, FontSize = 12, Foreground = Res("TextMuted"), TextWrapping = TextWrapping.Wrap });
             sp.Children.Add(text);
             System.Windows.Automation.AutomationProperties.SetName(sp, d.Department + ": " + d.Label + ". " + who);
             return sp;
@@ -288,8 +293,8 @@ namespace BBTech.LaptopTool.UI.Views
                     Text = (i.StartedAt.HasValue ? "Started " + DisplayFormat.DateTime(i.StartedAt.Value) : "Not started") + (string.IsNullOrEmpty(i.CreatedBy) ? "" : " by " + i.CreatedBy) +
                            (string.IsNullOrEmpty(i.Reason) ? "" : "  ·  " + i.Reason) + (string.IsNullOrEmpty(i.PreviousId) ? "" : "  ·  follows inspection " + (i.Number - 1)) + "\nID " + i.Id,
                 });
-                var depts = new WrapPanel();
-                foreach (var dp in i.Departments) { var step = LifecyclePanel.Step("", dp); step.Width = 178; step.Margin = new Thickness(0, 0, 8, 4); depts.Children.Add(step); }
+                var depts = new System.Windows.Controls.Primitives.UniformGrid { Columns = 4 };
+                foreach (var dp in i.Departments) depts.Children.Add(LifecyclePanel.Step("", dp));
                 box.Children.Add(depts);
                 root.Children.Add(new Border { Child = box, Padding = new Thickness(12, 10, 12, 8), Margin = new Thickness(0, 0, 0, 8), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6),
                     BorderBrush = Res("CardBorder"), Background = Res("CardBackground") });

@@ -49,7 +49,7 @@ namespace BBTech.LaptopTool.UI.Views
             _finish.Click += (s, e) => Finish();
 
             var sp = new StackPanel { Margin = new Thickness(24, 20, 24, 28), MaxWidth = 900, HorizontalAlignment = HorizontalAlignment.Left };
-            sp.Children.Add(Ui.Text(_deptName + " checklist", 20, true));
+            sp.Children.Add(Ui.Text(string.IsNullOrWhiteSpace(_deptName) ? "Checklist" : _deptName + " checklist", 20, true));
             sp.Children.Add(Ui.Text("Checklist published in the bbtech Inspection Hub (test configuration version " + defs.Version + "). " +
                                     "Mandatory tasks must be answered before Finish; you choose who performed the work at Finish.", 13, false, "TextMuted"));
             sp.Children.Add(_laptop);
@@ -121,7 +121,8 @@ namespace BBTech.LaptopTool.UI.Views
         {
             var problems = DepartmentChecklist.Problems(_items, _answers.Values);
             if (_mgr.Detection == null) problems.Insert(0, "Waiting for the laptop to be identified.");
-            _problems.Text = string.Join("\n", problems);
+            // With no checklist the notice above already says so; it is not repeated in red.
+            _problems.Text = _items.Count == 0 ? "" : string.Join("\n", problems);
             _finish.IsEnabled = problems.Count == 0;
         }
 
