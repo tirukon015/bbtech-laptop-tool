@@ -90,11 +90,14 @@ namespace BBTech.Core.Records
         public bool ComputerApprovalRequired { get; set; }
         /// <summary>The SHA-256 of the Hub's BBTECH Wi-Fi network list ("" = none).</summary>
         public string WifiSha256 { get; set; }
+        /// <summary>Whether this USB may send to ITMS (separate from activation). Null from a Hub older than 2.4.0. Never carries the key.</summary>
+        public BBTech.Core.Integration.ItmsAuthorization Itms { get; set; }
     }
 
     /// <summary>
     /// Talks to the BBTech server's v2 API for one registered USB. The credential is this USB's own key,
-    /// never an ITMS key. ITMS is reached only through the server's relay.
+    /// never an ITMS key. A permitted USB is handed the ITMS address and key in memory only (<see cref="ItmsCredentialAsync"/>)
+    /// and then sends specifications to ITMS itself; the Hub never carries them.
     /// </summary>
     public sealed class PlatformSyncClient
     {
@@ -246,6 +249,7 @@ namespace BBTech.Core.Records
                 MinimumVersion = b.TryGetValue("minimum_version", out object mv) ? mv as string ?? "" : "",
                 ComputerApprovalRequired = b.TryGetValue("computer_approval_required", out object car) && car is bool cab && cab,
                 WifiSha256 = b.TryGetValue("wifi_sha256", out object ws) ? ws as string : null,
+                Itms = b.TryGetValue("itms", out object im) && im is Dictionary<string, object> imd ? BBTech.Core.Integration.ItmsAuthorization.FromHub(imd, _clock()) : null,
             };
         }
 
@@ -474,6 +478,43 @@ namespace BBTech.Core.Records
             if (!r.Ok) return null;
             try { return WorkplaceWifi.FromJson(r.Text, expectedSha256); }
             catch (FormatException) { return null; }
+        }
+
+        /// <summary>
+        /// Asks the Hub whether this USB may send to ITMS now. Null when the Hub is older than 2.4.0 (it has no such
+        /// route) or did not answer; the caller then keeps what it knew, within its time limit.
+        /// </summary>
+        public async Task<BBTech.Core.Integration.ItmsAuthorization> ItmsPermissionAsync(CancellationToken ct = default(CancellationToken))
+        {
+            var r = await SendAsync(HttpMethod.Get, "/v2/itms/permission", null, ct).ConfigureAwait(false);
+            if (r.Ok && r.Body != null) return BBTech.Core.Integration.ItmsAuthorization.FromHub(r.Body, _clock());
+            // Refused outright (suspended, lost, held, wrong computer): that is an answer, and it is "no".
+            if ((int)r.Status == 401 || (int)r.Status == 403 || (int)r.Status == 428)
+                return BBTech.Core.Integration.ItmsAuthorization.FromHub(new Dictionary<string, object>(StringComparer.Ordinal) { ["allowed"] = false, ["reason"] = "USB_NOT_ACTIVE", ["message"] = r.Error }, _clock());
+            return null;
+        }
+
+        /// <summary>
+        /// The ITMS address and key for a permitted USB. They are returned to the caller only, kept in memory, and never
+        /// logged or written to the USB. Returns <paramref name="permission"/> unchanged when the Hub refuses.
+        /// </summary>
+        public async Task<BBTech.Core.Integration.ItmsAuthorization> ItmsCredentialAsync(BBTech.Core.Integration.ItmsAuthorization permission, CancellationToken ct = default(CancellationToken))
+        {
+            if (permission == null || !permission.Allowed) return permission;
+            var r = await SendAsync(HttpMethod.Get, "/v2/itms/credential", null, ct).ConfigureAwait(false);
+            return r.Ok && r.Body != null ? permission.WithCredential(r.Body) : permission;
+        }
+
+        /// <summary>Tells the Hub how this USB's own direct sending ended. Only the outcome: never the specifications.</summary>
+        public async Task<bool> ReportItmsSubmissionAsync(string requestId, string outcome, string errorCategory, int? httpStatus, string serialNumber, CancellationToken ct = default(CancellationToken))
+        {
+            var body = new Dictionary<string, object>(StringComparer.Ordinal)
+            {
+                ["request_id"] = requestId ?? "", ["outcome"] = outcome ?? "", ["error_category"] = errorCategory ?? "", ["serial_number"] = serialNumber ?? "",
+            };
+            if (httpStatus != null) body["http_status"] = (long)httpStatus.Value;
+            var r = await SendAsync(HttpMethod.Post, "/v2/itms/submissions", CanonicalJson.Write(body), ct).ConfigureAwait(false);
+            return r.Ok;
         }
 
         /// <summary>The hash of the Wi-Fi list the caller already has (set before a sync pass; null = none).</summary>

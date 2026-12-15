@@ -57,15 +57,6 @@ namespace BBTech.Core.Integration
                 return ItmsSendResult.NotEnabled();
             }
 
-            var baseUrl = (_baseUrlProvider() ?? "").Trim().TrimEnd('/');
-            var apiKey = (_apiKeyProvider() ?? "").Trim();
-
-            if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out Uri baseUri))
-            {
-                return ItmsSendResult.Failed("Invalid ITMS Server URL: \"" + baseUrl + "\". Please enter a valid HTTP or HTTPS address.");
-            }
-
-            var endpoint = baseUrl + "/api/devices/requests";
             var requestId = submission.RequestId;
 
             string jsonPayload;
@@ -90,6 +81,32 @@ namespace BBTech.Core.Integration
                 jsonPayload = JsonWriter.Serialize(root);
             }
 
+            return await SendJsonAsync(requestId, jsonPayload, submission.Detection?.ToolVersion).ConfigureAwait(false);
+        }
+
+        /// <summary>Null when the address may be used; otherwise why not. ITMS is reached over HTTPS only (plain HTTP to this computer is for tests).</summary>
+        public static string AddressProblem(string baseUrl)
+        {
+            if (!Uri.TryCreate((baseUrl ?? "").Trim(), UriKind.Absolute, out Uri u) || (u.Scheme != Uri.UriSchemeHttps && u.Scheme != Uri.UriSchemeHttp))
+                return "The ITMS address from the Inspection Hub is not valid. Ask your administrator to check API management.";
+            if (u.Scheme != Uri.UriSchemeHttps && !u.IsLoopback)
+                return "The ITMS address from the Inspection Hub does not use a secure connection (HTTPS), so nothing was sent. Ask your administrator to check API management.";
+            return null;
+        }
+
+        /// <summary>
+        /// Sends an already built contract 1.0 payload. A waiting request is sent again with exactly the text it was
+        /// first built with, so ITMS sees the same request id and does not add the laptop twice.
+        /// </summary>
+        public async Task<ItmsSendResult> SendJsonAsync(string requestId, string jsonPayload, string toolVersion = null)
+        {
+            if (!IsEnabled) return ItmsSendResult.NotEnabled();
+            var baseUrl = (_baseUrlProvider() ?? "").Trim().TrimEnd('/');
+            var apiKey = (_apiKeyProvider() ?? "").Trim();
+            string addressProblem = AddressProblem(baseUrl);
+            if (addressProblem != null) return ItmsSendResult.Failed(addressProblem, serverCode: "INSECURE_ADDRESS");
+            var endpoint = baseUrl + "/api/devices/requests";
+
             var sw = Stopwatch.StartNew();
 
             try
@@ -99,7 +116,7 @@ namespace BBTech.Core.Integration
                 using (var client = _customHandler != null ? new HttpClient(_customHandler, false) : new HttpClient())
                 {
                     client.Timeout = TimeSpan.FromSeconds(15);
-                    var version = submission.Detection?.ToolVersion;
+                    var version = toolVersion;
                     client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "BBTech-LaptopTool/" + (string.IsNullOrEmpty(version) ? "1.0.0" : version));
                     client.DefaultRequestHeaders.TryAddWithoutValidation("x-itms-api-key", apiKey);
 
@@ -129,14 +146,13 @@ namespace BBTech.Core.Integration
 
                         string safeDiag = string.Format(
                             CultureInfo.InvariantCulture,
-                            "ITMS HTTP POST {0} -> Status: {1} ({2}), Elapsed: {3}ms, RequestId: {4}, Code: {5}, Body: {6}",
+                            "ITMS HTTP POST {0} -> Status: {1} ({2}), Elapsed: {3}ms, RequestId: {4}, Code: {5}",
                             endpoint,
                             statusCode,
                             reason,
                             elapsedMs,
                             requestId,
-                            serverCode ?? "NONE",
-                            TruncateSafe(responseBody, 250));
+                            Regex.IsMatch(serverCode ?? "", "^[A-Za-z0-9_]{1,40}$") ? serverCode : "NONE");   // never the answer's text: it can repeat what was sent
 
                         _diagnosticLogger?.Invoke(safeDiag);
 
@@ -166,7 +182,7 @@ namespace BBTech.Core.Integration
                         if (response.StatusCode == HttpStatusCode.Unauthorized || response.StatusCode == HttpStatusCode.Forbidden)
                         {
                             return ItmsSendResult.Failed(
-                                "ITMS authentication failed (HTTP " + statusCode + "). Verify the API key in Settings.",
+                                "ITMS authentication failed (HTTP " + statusCode + "). ITMS did not accept this USB's authorization. Please contact the system administrator.",
                                 statusCode,
                                 "UNAUTHORIZED",
                                 isRetryable: false,
@@ -244,7 +260,7 @@ namespace BBTech.Core.Integration
                 string diag = string.Format(CultureInfo.InvariantCulture, "ITMS HTTP POST {0} -> Timed out after {1}ms, RequestId: {2}", endpoint, sw.ElapsedMilliseconds, requestId);
                 _diagnosticLogger?.Invoke(diag);
                 return ItmsSendResult.Failed(
-                    "Connection timed out connecting to ITMS (" + baseUrl + "). Check your network and try again.",
+                    "The connection to ITMS timed out. Check the internet connection and try again.",
                     httpStatusCode: null,
                     serverCode: "TIMEOUT",
                     isRetryable: true,
@@ -256,7 +272,7 @@ namespace BBTech.Core.Integration
                 string diag = string.Format(CultureInfo.InvariantCulture, "ITMS HTTP POST {0} -> Network error after {1}ms, RequestId: {2}, Message: {3}", endpoint, sw.ElapsedMilliseconds, requestId, ex.Message);
                 _diagnosticLogger?.Invoke(diag);
                 return ItmsSendResult.Failed(
-                    "Network error connecting to ITMS: " + ex.Message,
+                    "ITMS could not be reached. Check the internet connection and try again.",
                     httpStatusCode: null,
                     serverCode: "NETWORK_ERROR",
                     isRetryable: true,
@@ -268,7 +284,7 @@ namespace BBTech.Core.Integration
                 string diag = string.Format(CultureInfo.InvariantCulture, "ITMS HTTP POST {0} -> Unexpected error after {1}ms, RequestId: {2}, Message: {3}", endpoint, sw.ElapsedMilliseconds, requestId, ex.Message);
                 _diagnosticLogger?.Invoke(diag);
                 return ItmsSendResult.Failed(
-                    "Unexpected submission error: " + ex.Message,
+                    "The laptop could not be sent to ITMS because of an unexpected problem. Try again; the details are in the application log.",
                     httpStatusCode: null,
                     serverCode: "UNEXPECTED",
                     isRetryable: false,
