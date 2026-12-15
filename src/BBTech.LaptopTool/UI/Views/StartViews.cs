@@ -5,6 +5,8 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using BBTech.Core.Integration;
+using BBTech.Core.Localization;
 using BBTech.Core.Records;
 using BBTech.Core.Settings;
 using BBTech.LaptopTool.Logging;
@@ -147,61 +149,215 @@ namespace BBTech.LaptopTool.UI.Views
         }
     }
 
+    /// <summary>The pages of the start area.</summary>
+    public enum StartPage
+    {
+        /// <summary>Home: DETECT and TEST, nothing else.</summary>
+        Home,
+        /// <summary>TEST: General Testing or Departmental Testing.</summary>
+        Test,
+        /// <summary>General Testing: which checks to open.</summary>
+        General,
+        /// <summary>Departmental Testing: which department the work is for.</summary>
+        Departments,
+    }
+
     /// <summary>
-    /// The start screen after activation: two categories, General Testing and Departmental Work. Nobody is asked who
-    /// they are here; the department is the work's context, not a permission. The person is chosen at Finish.
+    /// Home and the choices under TEST. Home shows exactly two modules, DETECT and TEST, and a compact status line
+    /// (version, activation, connection, last sync, permission to send to ITMS, session). There are no settings and
+    /// no API fields here: everything central is managed in the Inspection Hub.
     /// </summary>
     public sealed class StartView : UserControl
     {
         private readonly MainWindow _shell;
+        private readonly StartPage _page;
+        private readonly WrapPanel _statusRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 4) };
 
-        public StartView(MainWindow shell)
+        public StartPage Page => _page;
+
+        public StartView(MainWindow shell, StartPage page = StartPage.Home)
         {
             _shell = shell;
+            _page = page;
             var sp = new StackPanel { Margin = new Thickness(24, 16, 24, 28), MaxWidth = 900, HorizontalAlignment = HorizontalAlignment.Left };
             var act = PlatformRecordService.Activation;
             if (act?.State == ActivationState.OfflineAllowed) sp.Children.Add(Ui.Text(act.Message, 12, false, "WarnBrush"));
 
-            sp.Children.Add(Section("General Testing", "Open to everyone. Hardware checks and Software/QC checks for any laptop."));
+            switch (page)
+            {
+                case StartPage.Test: BuildTest(sp); break;
+                case StartPage.General: BuildGeneral(sp); break;
+                case StartPage.Departments: BuildDepartments(sp); break;
+                default: BuildHome(sp); break;
+            }
+            Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = sp };
+
+            if (page == StartPage.Home)
+            {
+                // Static events: attached only while this screen is shown.
+                Action<PlatformStatus> onStatus = st => Dispatcher.BeginInvoke(new Action(RenderStatusRow));
+                Action onItms = () => Dispatcher.BeginInvoke(new Action(RenderStatusRow));
+                Loaded += (s, e) => { PlatformRecordService.StatusChanged += onStatus; ItmsService.Changed += onItms; RenderStatusRow(); };
+                Unloaded += (s, e) => { PlatformRecordService.StatusChanged -= onStatus; ItmsService.Changed -= onItms; };
+            }
+        }
+
+        // ---- Home ---------------------------------------------------------------------------------------------
+
+        private void BuildHome(StackPanel sp)
+        {
+            RenderStatusRow();
+            sp.Children.Add(_statusRow);
+            sp.Children.Add(Section(L.T("What do you want to do?"), L.T("Choose a module. Both work on the laptop this USB is plugged into.")));
+            var cards = new WrapPanel { Margin = new Thickness(-8, 4, -8, 0) };
+            cards.Children.Add(Module("", L.T("DETECT"),
+                L.T("Read this laptop's specifications, SSD health and battery health. Copy or export them, show the QR Code, or send the laptop to ITMS."),
+                L.T("Open DETECT"), () => { AppLog.Info("Home: DETECT"); _shell.ShowDetect(); }, true));
+            cards.Children.Add(Module("", L.T("TEST"),
+                L.T("General Testing for a quick check of any laptop, or Departmental Testing for Hardware, Software and QC work."),
+                L.T("Open TEST"), () => { AppLog.Info("Home: TEST"); _shell.ShowStart(StartPage.Test); }, false));
+            sp.Children.Add(cards);
+        }
+
+        /// <summary>The compact status line. Every value is from the last real check; nothing is assumed.</summary>
+        private void RenderStatusRow()
+        {
+            _statusRow.Children.Clear();
+            var st = PlatformRecordService.Status;
+            var act = PlatformRecordService.Activation;
+            var store = SettingsService.Store;
+            Chip(L.T("Version"), AppPaths.Version, "Neutral");
+            Chip(L.T("Activation"), act == null ? L.T("Checking…") : st.UsbProblem ? L.T("USB problem") : st.Activated ? L.T("Activated") : L.T("Not activated"),
+                act == null ? "Neutral" : st.Activated && !st.UsbProblem ? "Pass" : "Fail");
+            Chip(L.T("Connection"), st.HubConnected ? L.T("Online") : st.Internet ? L.T("Hub not reached") : L.T("Offline"), st.HubConnected ? "Pass" : "Warn");
+            Chip(L.T("Last sync"), st.LastSyncUtc.HasValue ? L.DateTimeText(st.LastSyncUtc.Value) : L.T("Not yet"), st.LastSyncUtc.HasValue ? "Neutral" : "Warn");
+            var gate = ItmsService.Authorization.Check(DateTime.UtcNow);
+            Chip(L.T("Send to ITMS"), L.T(ItmsService.StatusText()), gate == ItmsGate.Ready ? "Pass" : gate == ItmsGate.NotPermitted ? "Fail" : "Warn",
+                ItmsService.Authorization.Describe(DateTime.UtcNow));
+            int waitingItms = ItmsService.PendingCount;
+            if (waitingItms > 0) Chip(L.T("Waiting for ITMS"), waitingItms.ToString(System.Globalization.CultureInfo.InvariantCulture), "Warn",
+                L.T("Laptops saved on this USB that ITMS has not confirmed yet. They are sent automatically."));
+            if (st.BackupPending > 0) Chip(L.T("Waiting for the Hub"), st.BackupPending.ToString(System.Globalization.CultureInfo.InvariantCulture), "Warn",
+                L.T("Inspections saved on this USB that the Inspection Hub has not confirmed yet."));
+            Chip(L.T("Employee"), store.InDepartmentSession ? store.SessionDepartmentName ?? "" : L.T("Chosen when work is finished"), "Neutral",
+                L.T("Nobody signs in on the USB. The employee who did the work is chosen from the Inspection Hub's list when the work is finished."));
+        }
+
+        private void Chip(string label, string value, string tone, string tip = null)
+        {
+            var icons = (FontFamily)Application.Current.FindResource("IconFont");
+            var row = new StackPanel { Orientation = Orientation.Horizontal };
+            // Not colour alone: every state has its own mark and its own words.
+            string glyph = tone == "Pass" ? "" : tone == "Fail" ? "" : tone == "Warn" ? "" : null;
+            if (glyph != null) row.Children.Add(new TextBlock { Text = glyph, FontFamily = icons, FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0),
+                Foreground = Ui.Res(tone == "Pass" ? "PassBrush" : tone == "Fail" ? "FailBrush" : "WarnBrush") });
+            row.Children.Add(new TextBlock { Text = label + ": ", FontSize = 12, Foreground = Ui.Res("TextMuted"), VerticalAlignment = VerticalAlignment.Center });
+            row.Children.Add(new TextBlock { Text = value, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Ui.Res("TextPrimary"), VerticalAlignment = VerticalAlignment.Center });
+            var chip = new Border
+            {
+                Child = row, CornerRadius = new CornerRadius(12), Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(0, 0, 8, 8),
+                Background = Ui.Res(tone == "Pass" ? "PassSoft" : tone == "Fail" ? "FailSoft" : tone == "Warn" ? "WarnSoft" : "NeutralSoft"), ToolTip = tip,
+            };
+            System.Windows.Automation.AutomationProperties.SetName(chip, label + ": " + value);
+            _statusRow.Children.Add(chip);
+        }
+
+        /// <summary>One large module card. The whole card is one button, so it works with Tab, Enter and Space.</summary>
+        private static Button Module(string glyph, string title, string text, string action, Action click, bool primary)
+        {
+            var icons = (FontFamily)Application.Current.FindResource("IconFont");
+            var body = new StackPanel { Margin = new Thickness(14, 16, 14, 16) };
+            body.Children.Add(new Border
+            {
+                Width = 52, Height = 52, CornerRadius = new CornerRadius(12), Background = Ui.Res("BrandSoft"), HorizontalAlignment = HorizontalAlignment.Left,
+                Child = new TextBlock { Text = glyph, FontFamily = icons, FontSize = 24, Foreground = Ui.Res("AccentText"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+            });
+            body.Children.Add(new TextBlock { Text = title, FontSize = 22, FontWeight = FontWeights.SemiBold, Foreground = Ui.Res("TextPrimary"), Margin = new Thickness(0, 14, 0, 0) });
+            body.Children.Add(new TextBlock { Text = text, FontSize = 13, FontWeight = FontWeights.Normal, TextWrapping = TextWrapping.Wrap, Foreground = Ui.Res("TextSecondary"), Margin = new Thickness(0, 6, 0, 0), MinHeight = 56 });
+            var go = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 0) };
+            go.Children.Add(new TextBlock { Text = action, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Ui.Res("AccentText") });
+            go.Children.Add(new TextBlock { Text = "", FontFamily = icons, FontSize = 11, Foreground = Ui.Res("AccentText"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 1, 0, 0) });
+            body.Children.Add(go);
+            var b = new Button
+            {
+                Content = body, Style = Ui.St("BaseButton"), Width = 400, Margin = new Thickness(8), Padding = new Thickness(0),
+                HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Top, IsDefault = primary,
+            };
+            System.Windows.Automation.AutomationProperties.SetName(b, title);
+            System.Windows.Automation.AutomationProperties.SetHelpText(b, text);
+            b.Click += (s, e) => click();
+            return b;
+        }
+
+        // ---- TEST ---------------------------------------------------------------------------------------------
+
+        private void BuildTest(StackPanel sp)
+        {
+            sp.Children.Add(BackLink(L.T("Home"), () => _shell.ShowStart(StartPage.Home)));
+            sp.Children.Add(Section(L.T("TEST"), L.T("Choose the kind of testing. The two are separate: a General Testing result never counts as a department's work.")));
+            var cards = new WrapPanel { Margin = new Thickness(-8, 4, -8, 0) };
+            cards.Children.Add(Module("", L.T("General Testing"),
+                L.T("A quick check of any laptop, at any time. It has its own history and makes no Hardware, Software or QC decision."),
+                L.T("Open General Testing"), () => _shell.ShowStart(StartPage.General), false));
+            cards.Children.Add(Module("", L.T("Departmental Testing"),
+                L.T("The official work of Hardware, Software and QC. It is recorded for the department and for the employee who did it."),
+                L.T("Open Departmental Testing"), () => _shell.ShowStart(StartPage.Departments), false));
+            sp.Children.Add(cards);
+        }
+
+        private void BuildGeneral(StackPanel sp)
+        {
+            sp.Children.Add(BackLink(L.T("TEST"), () => _shell.ShowStart(StartPage.Test)));
+            sp.Children.Add(Section(L.T("General Testing"), L.T("Open to everyone. The result is saved as General Testing with its own history; it never completes a department's work.")));
             var general = new List<Button>();
-            general.Add(Item("\uE7F8", "Hardware inspection", "Keyboard, touchpad, display, colours, battery, SSD and advanced tests", () =>
+            general.Add(Item("", L.T("Hardware checks"), L.T("Keyboard, touchpad, display, colours, battery, SSD and advanced tests"), () =>
             {
                 SettingsService.Store.StartGeneralSession();
-                AppLog.Info("General Testing: Hardware Inspection");
+                AppLog.Info("General Testing: hardware checks");
                 _shell.ShowHardwareDashboard();
             }));
-            general.Add(Item("\uE9D5", "Software / QC inspection", "Software checks and the QC decision", () =>
+            general.Add(Item("", L.T("Software checks"), L.T("Windows, drivers, activation and the other software checks"), () =>
             {
                 SettingsService.Store.StartGeneralSession();
-                AppLog.Info("General Testing: Software/QC Inspection");
+                AppLog.Info("General Testing: software checks");
                 _shell.ShowQcDashboard();
             }));
             sp.Children.Add(ListOf(general));
+        }
 
+        private void BuildDepartments(StackPanel sp)
+        {
+            sp.Children.Add(BackLink(L.T("TEST"), () => _shell.ShowStart(StartPage.Test)));
             var dir = PlatformRecordService.Staff;
-            sp.Children.Add(Section("Departmental Work", PlatformRecordService.HasHubDirectory
-                ? "Each department's work as the administrator set it up in the bbtech Inspection Hub. Anyone may work for any department."
-                : "Departments from the bbtech Inspection Hub appear after the first sync; until then the standard departments are shown."));
+            sp.Children.Add(Section(L.T("Departmental Testing"), PlatformRecordService.HasHubDirectory
+                ? L.T("Choose the department this work is for. The departments may be done in any order. The employee who did the work is chosen when it is finished.")
+                : L.T("Departments from the Inspection Hub appear after the first sync; until then the standard departments are shown.")));
             var depts = new List<Button>();
             foreach (var d in dir.Departments)
             {
                 var dept = d;
-                depts.Add(Item(Icon(d.Workflow), d.Name, DepartmentWorkflow.ViewName(d.Workflow) + " work", () => Choose(dept)));
+                depts.Add(Item(Icon(d.Workflow), d.Name, L.T("{0} work", DepartmentWorkflow.ViewName(d.Workflow)), () => Choose(dept)));
             }
-            if (dir.Departments.Count == 0) sp.Children.Add(Ui.Text("No active department is set up. An administrator adds departments in the bbtech Inspection Hub.", 14, false, "FailBrush"));
+            if (dir.Departments.Count == 0) sp.Children.Add(Ui.Text(L.T("No active department is set up. An administrator adds departments in the Inspection Hub."), 14, false, "FailBrush"));
             if (depts.Count > 0) sp.Children.Add(ListOf(depts));
-            Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = sp };
+        }
+
+        private static Button BackLink(string to, Action click)
+        {
+            var b = new Button { Content = "← " + L.T("Back to {0}", to), Style = Ui.St("LinkButton"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 2), IsCancel = true };
+            b.Click += (s, e) => click();
+            return b;
         }
 
         private static string Icon(string workflow)
         {
             switch (workflow)
             {
-                case DepartmentWorkflow.Software: return "\uE896";
-                case DepartmentWorkflow.Qc: return "\uE9D5";
-                case DepartmentWorkflow.Ecommerce: return "\uE7BF";
-                case DepartmentWorkflow.Checklist: return "\uE9D5";
-                default: return "\uE7F8";
+                case DepartmentWorkflow.Software: return "";
+                case DepartmentWorkflow.Qc: return "";
+                case DepartmentWorkflow.Ecommerce: return "";
+                case DepartmentWorkflow.Checklist: return "";
+                default: return "";
             }
         }
 
@@ -228,7 +384,7 @@ namespace BBTech.LaptopTool.UI.Views
             var body = new DockPanel { Margin = new Thickness(4, 6, 4, 6) };
             void Dock(UIElement e, System.Windows.Controls.Dock side) { DockPanel.SetDock(e, side); body.Children.Add(e); }
             Dock(new TextBlock { Text = glyph, FontFamily = icons, FontSize = 20, Width = 36, Foreground = Ui.Res("TextMuted"), VerticalAlignment = VerticalAlignment.Center }, System.Windows.Controls.Dock.Left);
-            Dock(new TextBlock { Text = "\uE76C", FontFamily = icons, FontSize = 12, Foreground = Ui.Res("TextMuted"), VerticalAlignment = VerticalAlignment.Center }, System.Windows.Controls.Dock.Right);
+            Dock(new TextBlock { Text = "", FontFamily = icons, FontSize = 12, Foreground = Ui.Res("TextMuted"), VerticalAlignment = VerticalAlignment.Center }, System.Windows.Controls.Dock.Right);
             var text = new StackPanel();
             text.Children.Add(new TextBlock { Text = title, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = Ui.Res("TextPrimary") });
             text.Children.Add(new TextBlock { Text = sub, FontSize = 12, FontWeight = FontWeights.Normal, Foreground = Ui.Res("TextMuted") });
@@ -243,7 +399,7 @@ namespace BBTech.LaptopTool.UI.Views
         {
             var store = SettingsService.Store;
             store.StartDepartmentSession(d.Code, d.Name, d.Workflow);
-            AppLog.Info("Departmental Work: " + d.Name + " (" + d.Workflow + ")");
+            AppLog.Info("Departmental Testing: " + d.Name + " (" + d.Workflow + ")");
             _shell.OpenSessionWork();
         }
     }

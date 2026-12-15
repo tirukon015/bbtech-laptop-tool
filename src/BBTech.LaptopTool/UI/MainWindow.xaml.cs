@@ -52,7 +52,7 @@ namespace BBTech.LaptopTool.UI
 
             // Work: only the screens of the session chosen at the start. Tools and the bottom entries are always the same.
             _workHeading = NavHeading("Work");
-            AddNav(WorkNav, "start", "\uE80F", "Start", "Choose General Testing or a department", NavHome);
+            AddNav(WorkNav, "start", "\uE80F", "Home", "DETECT and TEST", NavHome);
             AddNav(WorkNav, "hardware", "\uE7F8", "Hardware inspection", null, ShowHardwareDashboard);
             AddNav(WorkNav, "qc", "\uE9D5", "Software / QC inspection", null, ShowQcDashboard);
             AddNav(WorkNav, "software", "\uE896", "Software installs", null, ShowSoftwareDashboard);
@@ -100,7 +100,7 @@ namespace BBTech.LaptopTool.UI
         private void OnStatus(PlatformStatus st) => Dispatcher.BeginInvoke(new Action(() => RenderStatus(st)));
         private void OnScanNotice() => Dispatcher.BeginInvoke(new Action(ShowScanNotice));
         // New departments appear, and disabled ones disappear, on the start screen as soon as a sync brings them.
-        private void OnDirectory() => Dispatcher.BeginInvoke(new Action(() => { if (Host.Content is StartView && IsLoaded) ShowDepartmentSelect(); }));
+        private void OnDirectory() => Dispatcher.BeginInvoke(new Action(() => { if (Host.Content is StartView sv && IsLoaded) ShowStart(sv.Page); }));
 
         private void ShowScanNotice()
         {
@@ -229,13 +229,18 @@ namespace BBTech.LaptopTool.UI
             Open("activation", "Activation", new ActivationView(this, d));
         }
 
-        /// <summary>The start screen: General Testing and Departmental Work. Also shown after every finished inspection.</summary>
-        public void ShowDepartmentSelect()
+        /// <summary>Home: the two modules, DETECT and TEST. Also shown after every finished inspection.</summary>
+        public void ShowDepartmentSelect() => ShowStart(Views.StartPage.Home);
+
+        /// <summary>Home, or one of the choices under TEST. Any open session ends here; saved results stay saved.</summary>
+        public void ShowStart(Views.StartPage page)
         {
             if (!EnsureActivated()) return;
             SettingsService.Store.ResetSession();
             _checklist = null;
-            Open("start", "Start", new StartView(this));
+            string title = page == Views.StartPage.Home ? "Home" : page == Views.StartPage.General ? "General Testing"
+                : page == Views.StartPage.Departments ? "Departmental Testing" : "TEST";
+            Open("start", title, new StartView(this, page));
         }
 
         /// <summary>After an inspection was saved: back to department selection for the next one.</summary>
@@ -277,6 +282,7 @@ namespace BBTech.LaptopTool.UI
             lines.Add(AppPaths.DataOnOtherDrive ? "Data on " + System.IO.Path.GetPathRoot(AppPaths.DataDir).TrimEnd('\\') : "Running from " + AppPaths.DriveLetter.TrimEnd('\\'));
             lines.Add((st.Internet ? "Network available" : "No network connection") + "; " + AutoSync.Describe(st.HubConnected, st.Internet, st.LastSyncUtc, 0, DateTime.UtcNow));
             if (st.HubConnected) lines.Add(st.ConfigUpToDate ? "Configuration from the Hub is up to date" : "Configuration from the Hub is being updated");
+            lines.Add("Sending to ITMS: " + ItmsService.Authorization.Describe(DateTime.UtcNow) + (ItmsService.PendingCount > 0 ? " " + ItmsService.PendingCount + " laptop(s) waiting for ITMS." : ""));
             lines.Add(st.Uploading ? "Uploading inspections to the Hub" : st.BackupPending > 0 ? st.BackupPending + " inspection(s) saved on the USB, not yet confirmed by the Hub"
                 : st.BackedUp > 0 ? "Every inspection on this USB is confirmed by the Hub" : "No inspections waiting for backup");
             if (ElevationHelper.IsAdministrator) lines.Add("Running as administrator");
@@ -352,7 +358,7 @@ namespace BBTech.LaptopTool.UI
         /// <summary>Updates and undo are refused while work is open, so an inspection is never interrupted by them.</summary>
         public static string UpdateBlockedReason() =>
             Application.Current?.MainWindow is MainWindow m && m.WorkInProgress
-                ? "An inspection screen is open. Finish or leave it (Start, in the sidebar) first, then install the update."
+                ? "An inspection screen is open. Finish or leave it (Home, in the sidebar) first, then install the update."
                 : null;
 
         public void UpdateSidebar()

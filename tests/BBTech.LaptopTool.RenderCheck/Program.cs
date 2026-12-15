@@ -107,6 +107,9 @@ namespace BBTech.LaptopTool.RenderCheck
             var views = new Dictionary<string, Func<UIElement>>
             {
                 ["start"] = () => new StartView(shell),
+                ["start-test"] = () => new StartView(shell, StartPage.Test),
+                ["start-general"] = () => new StartView(shell, StartPage.General),
+                ["start-departments"] = () => new StartView(shell, StartPage.Departments),
                 ["hardware"] = () => new HardwareDashboardView(shell),
                 ["qc"] = () => new QcDashboardView(shell),
                 ["software"] = () => new SoftwareDashboardView(shell),
