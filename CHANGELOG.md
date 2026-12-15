@@ -2,6 +2,26 @@
 
 All notable changes to BBTech Laptop Tool. Dates are in YYYY-MM-DD format.
 
+## [2.4.0-rc1] — 2026-12-15 — Direct ITMS sending under Hub control, Home with DETECT and TEST, laptop status, Final QC
+
+Release candidate on branch `feat/v2.4.0`. Not deployed; 2.3.1 is unchanged. Full notes, limits, test and install steps:
+[docs/RELEASE-2.4.0.md](docs/RELEASE-2.4.0.md). **Not yet run on a real laptop; nothing was sent to the real ITMS.**
+
+### Desktop
+- Home with two modules, DETECT and TEST, and a status line. TEST → General Testing or Departmental Testing.
+- Send to ITMS sends directly to ITMS under the Hub's separate permission; the key is held in memory only. Waiting
+  laptops stay on the USB and are retried. ITMS settings saved by 1.x are kept and never used.
+- DETECT: temperature sign fixed, separate fields, full SSD details, clearer history message.
+- QC PASS only by a QC approver; General Testing makes no QC decision.
+- Bundled tools restored in the "with tools" package.
+- Translation layer for new screens.
+
+### Hub
+- API management (encrypted credential, masked, Super Admin only, connection test, audit) and the per-USB permission
+  to send to ITMS, off by default. Migration 018.
+- Laptop status from records, QC approvals, E-commerce Final QC, hardware change approval by a second person.
+  Migration 019. Both migrations are additive.
+
 ## [2.3.1] — 2026-12-13 — Security and remote scans
 
 Desktop and Hub. Older desktop versions keep working with Hub 2.3.1. Migration 017 adds one column. The same limit as 2.3.0: the

@@ -96,3 +96,14 @@ The hardware information of each laptop is kept on the USB and sent the same way
 | Results cannot be saved | The laptop could not be identified (no serial) or matches two laptops. Call an administrator. |
 
 You never need Device Manager, CMD or PowerShell.
+
+## New in 2.4.0
+
+- **Home** has two buttons. **DETECT** reads the laptop and can send it to ITMS. **TEST** is for checking it.
+- **TEST → General Testing**: a quick check of any laptop. It does not count as Hardware, Software or QC work.
+- **TEST → Departmental Testing**: choose the department the work is for. Choose your name when you finish.
+- **Send to ITMS** (in DETECT): works when your administrator has allowed this USB. "Received by ITMS" means ITMS
+  has the laptop. "Waiting to be sent" means it is saved on the USB and goes out by itself when the connection is
+  back; you do not need to send it again. If it says "Not allowed", ask your administrator.
+- **QC PASS** can be recorded only by a QC approver. Anyone may record QC FAIL.
+- You never type an address, a key or a password.
