@@ -218,4 +218,97 @@ public sealed class ItmsPermissionTests : IClassFixture<ApiFixture>
         Assert.Equal(12L, (await Permission(usb.Http))["valid_hours"]);
         await Post("/dashboard/api/permission-hours", ("hours", "24"));
     }
+
+    /// <summary>A stand-in for ITMS: records what it was sent and answers like the real endpoint. Nothing leaves this process.</summary>
+    private sealed class MockItms : HttpMessageHandler
+    {
+        public readonly List<(string Key, string Body)> Seen = new();
+        public readonly HashSet<string> Known = new();
+        public string AcceptKey = TestKey;
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            string key = request.Headers.TryGetValues("x-itms-api-key", out var v) ? v.First() : null, body = await request.Content!.ReadAsStringAsync(ct);
+            Seen.Add((key, body));
+            if (key != AcceptKey) return new HttpResponseMessage(HttpStatusCode.Unauthorized) { Content = new StringContent("{\"code\":\"UNAUTHORIZED\"}") };
+            string id = (string)((Dictionary<string, object>)BBTech.Core.Records.CanonicalJson.Parse(body))["request_id"];
+            bool again = !Known.Add(id);
+            return new HttpResponseMessage(again ? HttpStatusCode.OK : HttpStatusCode.Created)
+                { Content = new StringContent("{\"success\":true,\"request_no\":" + (100 + Known.Count) + ",\"status\":\"" + (again ? "already_received" : "received") + "\"}") };
+        }
+    }
+
+    [Fact]
+    public async Task EndToEnd_ThePermittedUsbSendsDirectlyToItms_TheHubOnlyLearnsTheOutcome_AndRevocationStopsIt()
+    {
+        await Configure();
+        var usb = await _f.NewUsb("ITMS end to end");
+        await using var c = await _f.Db.OpenAsync();
+        var client = new BBTech.Core.Records.PlatformSyncClient("http://localhost", usb.Key, _f.Factory.CreateClient()) { Computer = ApiFixture.TestComputer };
+        string root = Path.Combine(Path.GetTempPath(), "bbtech-e2e-itms-" + Guid.NewGuid().ToString("N"));
+        var itms = new MockItms();
+        try
+        {
+            var box = new BBTech.Core.Integration.ItmsOutbox(root);
+            var sender = new BBTech.Core.Integration.DirectItmsSender(box, itms);
+            var detection = new BBTech.Core.Models.DetectionResult { Brand = "Lenovo", Model = "ThinkPad", ModelNumber = "T14 Gen 2", Cpu = "Intel Core i5-1135G7", Generation = "11th Gen", Ram = "16 GB", Storage = "512 GB SSD" };
+            detection.System.SerialNumber = "E2EITMS0001";
+            string requestId = Guid.NewGuid().ToString("D");
+            string payload = BBTech.Core.Integration.ItmsPayload.BuildInspectionPayload(detection, requestId);
+            Assert.Contains("\"schema_version\":\"1.0\"", payload.Replace(" ", ""));      // the ITMS contract is unchanged
+            var entry = box.Enqueue(requestId, "sn:E2EITMS0001", "E2EITMS0001", "Lenovo ThinkPad", payload, "2.4.0");
+
+            // 1. Activated but not permitted: the Hub says no, no key is handed over, nothing reaches ITMS, the laptop waits.
+            var auth = await client.ItmsCredentialAsync(await client.ItmsPermissionAsync());
+            Assert.False(auth.Allowed); Assert.False(auth.HasCredential);
+            entry = await sender.SendAsync(entry, auth);
+            Assert.Empty(itms.Seen); Assert.True(entry.IsPending);
+
+            // 2. Permission granted in the Hub: the USB fetches the key into memory and sends by itself.
+            Assert.Equal(200, (await ItmsPermission.SetAsync(c, usb.Id, true, "end to end test", Boss)).Status);
+            auth = await client.ItmsCredentialAsync(await client.ItmsPermissionAsync());
+            Assert.True(auth.Allowed); Assert.True(auth.HasCredential); Assert.Equal(24, auth.ValidHours);
+            entry = await sender.SendAsync(entry, auth);
+            Assert.Equal(BBTech.Core.Integration.ItmsOutboxState.Received, entry.State);
+            Assert.Single(itms.Seen); Assert.Equal(TestKey, itms.Seen[0].Key); Assert.Equal(payload, itms.Seen[0].Body);
+            foreach (string f in Directory.GetFiles(root, "*", SearchOption.AllDirectories)) Assert.DoesNotContain(TestKey, File.ReadAllText(f));   // the key is never on the USB
+
+            // 3. The Hub is told the outcome only: no specifications are stored there.
+            Assert.True(await client.ReportItmsSubmissionAsync(entry.RequestId, BBTech.Core.Integration.ItmsOutbox.HubOutcome(entry), entry.LastCategory, entry.LastHttpStatus, entry.SerialNumber));
+            Assert.Equal("RECEIVED|E2EITMS0001", await _f.ScalarAsync<string>("SELECT outcome || '|' || serial_number FROM itms_submissions WHERE request_id = @r", ("r", Guid.Parse(requestId))));
+
+            // 4. The same laptop sent again with the same request: ITMS answers "already received", still one entry there.
+            var again = box.Enqueue(Guid.NewGuid().ToString("D"), "sn:E2EITMS0001", "E2EITMS0001", "Lenovo ThinkPad", payload, "2.4.0");
+            again = await sender.SendAsync(again, auth);
+            Assert.Equal(BBTech.Core.Integration.ItmsOutboxState.Received, again.State); Assert.Single(itms.Known);
+
+            // 5. The key is replaced in the Hub: the old one is refused by ITMS and reported honestly; a fresh fetch works again.
+            const string newKey = "test-only-itms-key-ROTATED-11223344";
+            Assert.Equal(200, (await IntegrationStore.RotateAsync(c, "itms", newKey, Boss)).Status);
+            itms.AcceptKey = newKey;
+            string id2 = Guid.NewGuid().ToString("D");
+            var second = box.Enqueue(id2, "sn:E2EITMS0002", "E2EITMS0002", "Lenovo ThinkPad", BBTech.Core.Integration.ItmsPayload.BuildInspectionPayload(detection, id2), "2.4.0");
+            second = await sender.SendAsync(second, auth);                       // still holding the old key
+            Assert.True(second.IsPending); Assert.Equal("UNAUTHORIZED", BBTech.Core.Integration.ItmsOutbox.HubOutcome(second));
+            var fresh = await client.ItmsPermissionAsync();
+            Assert.NotEqual(auth.Sha256, fresh.Sha256);                          // the fingerprint tells the USB the key changed
+            fresh = await client.ItmsCredentialAsync(fresh.KeepingCredentialOf(auth));
+            second = await sender.SendAsync(second, fresh);
+            Assert.Equal(BBTech.Core.Integration.ItmsOutboxState.Received, second.State);
+
+            // 6. Permission withdrawn: the next check says no and nothing more is sent.
+            Assert.Equal(200, (await ItmsPermission.SetAsync(c, usb.Id, false, "end of test", Boss)).Status);
+            int before = itms.Seen.Count;
+            var revoked = (await client.ItmsPermissionAsync()).KeepingCredentialOf(fresh);
+            Assert.False(revoked.Allowed); Assert.False(revoked.HasCredential);
+            string id3 = Guid.NewGuid().ToString("D");
+            var third = await sender.SendAsync(box.Enqueue(id3, "sn:E2EITMS0003", "E2EITMS0003", "Lenovo ThinkPad", payload, "2.4.0"), revoked);
+            Assert.True(third.IsPending); Assert.Equal(before, itms.Seen.Count);
+            Assert.Contains("Ask your administrator", third.LastMessage);
+        }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch { }
+            await IntegrationStore.RotateAsync(c, "itms", TestKey, Boss);
+        }
+    }
 }
