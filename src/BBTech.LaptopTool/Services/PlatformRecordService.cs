@@ -301,6 +301,7 @@ namespace BBTech.LaptopTool.Services
                 }
                 if (result.SnapshotsUploaded > 0 || result.SnapshotMessage != null)
                     AppLog.Info("Hardware snapshots: " + result.SnapshotsUploaded + " sent, " + result.SnapshotsPending + " waiting" + (result.SnapshotMessage == null ? "" : " (" + result.SnapshotMessage + ")"));
+                await ItmsService.ApplySyncAsync(client, result, ct).ConfigureAwait(false);
                 Publish(result);
                 if (result.ScanRequested != null) RemoteScanService.Accept(result.ScanRequested);
                 return result;

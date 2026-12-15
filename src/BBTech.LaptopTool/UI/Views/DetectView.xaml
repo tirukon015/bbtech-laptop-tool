@@ -31,7 +31,7 @@
                         <Button x:Name="QrButton" Style="{StaticResource BaseButton}" Margin="0,0,8,8" Content="QR code" IsEnabled="False"
                                 ToolTipService.ShowOnDisabled="True" ToolTip="Display an offline QR code containing this laptop's inspection data" Click="QrCode_Click" />
                         <Button x:Name="ItmsButton" Style="{StaticResource BaseButton}" Margin="0,0,0,8" Content="Send to ITMS" IsEnabled="False"
-                                ToolTipService.ShowOnDisabled="True" ToolTip="Submit this detected laptop to the ITMS review queue" Click="Itms_Click" />
+                                ToolTipService.ShowOnDisabled="True" ToolTip="Send this laptop's specifications directly to ITMS (needs the Inspection Hub's permission)" Click="Itms_Click" />
                     </WrapPanel>
                 </Grid>
 

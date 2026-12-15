@@ -481,40 +481,18 @@ namespace BBTech.LaptopTool.UI.Views
         private void Csv_Click(object sender, RoutedEventArgs e) => Save("csv", DetectionExporter.ToCsv(_result));
 
         /// <summary>
-        /// "Send to ITMS" asks the BBTech server to relay the saved inspection. Nothing is sent to ITMS from this
-        /// laptop, and no ITMS credential is used here.
+        /// "Send to ITMS" opens the sending window. The laptop goes straight from this program to ITMS, and only while
+        /// the Inspection Hub allows this USB to send. No inspection or QC result is needed first.
         /// </summary>
-        private async void Itms_Click(object sender, RoutedEventArgs e)
+        private void Itms_Click(object sender, RoutedEventArgs e)
         {
             if (_result == null || _busy) return;
-            var sealedRecord = PlatformRecordService.LatestFor(_result);
-            if (sealedRecord == null)
-            {
-                MessageBox.Show("There is no saved inspection for this laptop yet. Complete an inspection first; it is then sent to ITMS through the bbtech Inspection Hub.",
-                    "Send to ITMS", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
-            var client = PlatformRecordService.CreateClient();
-            if (!client.IsConfigured)
-            {
-                MessageBox.Show("The bbtech Inspection Hub is not set up on this USB. The inspection is saved on the USB and will be sent when the server is configured.",
-                    "Send to ITMS", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
-            try
-            {
-                ItmsButton.IsEnabled = false;
-                await PlatformRecordService.SyncNowAsync();
-                var (queued, relay, message) = await client.RequestItmsAsync(sealedRecord.Record.InspectionId, SettingsService.Store.CurrentOperator?.Name);
-                MessageBox.Show(message, "Send to ITMS", MessageBoxButton.OK, queued || relay ? MessageBoxImage.Information : MessageBoxImage.Warning);
-            }
+            try { new ItmsSendWindow(_result) { Owner = Window.GetWindow(this) }.ShowDialog(); }
             catch (Exception ex)
             {
-                AppLog.Warn("Send to ITMS request failed: " + ex.Message);
-                MessageBox.Show("The bbtech Inspection Hub could not be reached. The inspection stays on the USB and is sent on the next sync.\n\n" + ex.Message,
-                    "Send to ITMS", MessageBoxButton.OK, MessageBoxImage.Warning);
+                AppLog.Warn("Send to ITMS window could not be opened: " + ex.Message);
+                MessageBox.Show("The Send to ITMS window could not be opened. Nothing was sent. Please try again.", "Send to ITMS", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
-            finally { ItmsButton.IsEnabled = true; }
         }
 
         private void QrCode_Click(object sender, RoutedEventArgs e)
