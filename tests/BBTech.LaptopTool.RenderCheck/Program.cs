@@ -115,7 +115,7 @@ namespace BBTech.LaptopTool.RenderCheck
 
                 // The save itself refuses too, whatever the dialog did.
                 var mgr = new InspectionManager();
-                var forged = BBTech.Core.Records.FinishAttribution.Create(staff, staff.Department("QC"), notApprover, false, DateTime.UtcNow);
+                var forged = BBTech.Core.Records.FinishAttribution.Create(staff, staff.Department("QC"), notApprover, true, DateTime.UtcNow);   // as if the dialog had let them through
                 bool thrown = false;
                 try { mgr.RecordQcDecision("PASS", "", forged); }
                 catch (UnauthorizedAccessException ex) { thrown = ex.Message.Contains("not authorised"); }

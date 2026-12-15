@@ -53,6 +53,8 @@
                             ToolTip="Display an offline QR Code containing this laptop's inspection data" Click="QrCode_Click" />
                     <Button x:Name="HistoryButton" Style="{StaticResource BaseButton}" Margin="0,0,8,8" Content="History" MinHeight="34"
                             ToolTip="Earlier inspections found for this laptop" Click="History_Click" />
+                    <Button x:Name="InspectButton" Style="{StaticResource BaseButton}" Margin="0,0,8,8" Content="Start inspection" MinHeight="34"
+                            ToolTip="Test this laptop and save the inspection under the department and the employee who did the work" Click="Inspect_Click" />
                 </WrapPanel>
 
                 <!-- Saved-file notice -->

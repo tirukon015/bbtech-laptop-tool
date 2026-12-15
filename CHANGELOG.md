@@ -2,6 +2,29 @@
 
 All notable changes to BBTech Laptop Tool. Dates are in YYYY-MM-DD format.
 
+## [2.4.2-rc1] — 2026-12-15 — Minimal desktop design, inspections per laptop, departments counted in the Hub
+
+Release candidate on branch `design/v2.4.0-minimal-ui` (pull request 6). Contains 2.4.0-rc1. Not deployed; 2.3.1 is
+unchanged. There is no 2.4.1. Full notes, limits, test and install steps: [docs/RELEASE-2.4.2.md](docs/RELEASE-2.4.2.md).
+**Not yet run on a real laptop; nothing was sent to the real ITMS.**
+
+### Desktop
+- No sidebar: top bar with Back, title and a More menu. Home with DETECT and TEST only. Tests as tiles.
+- DETECT: name, key values, detail areas that open on request; Export menu; Start inspection.
+- Inspections per laptop: every department (Hardware, Software, QC, E-Commerce) has its own state from its own
+  saved record, with the employee and time. Software has its own Save inspection.
+- Save as new inspection: a new inspection ID for the same laptop, linked to the previous one; nothing copied,
+  nothing changed in earlier inspections.
+- General Testing saved by 2.4.0 or older no longer counts for a department.
+- QC PASS by someone who is not a QC approver is also refused at save, not only in the dialog.
+- A Hardware save after rework of one test carries the other tests' latest results of the same inspection.
+
+### Hub
+- Departments table on Overview and Laptop status; department columns and filter in the list; inspection number,
+  department states and all inspections on the laptop's page. Counted from each laptop's latest inspection.
+- New routes for the tool: `POST /v2/laptops/work-events`, `GET /v2/laptops/work-status`. Existing routes unchanged.
+- Migration 020, additive: table `laptop_work_events`; view `laptop_work_status` with new columns.
+
 ## [2.4.0-rc1] — 2026-12-15 — Direct ITMS sending under Hub control, Home with DETECT and TEST, laptop status, Final QC
 
 Release candidate on branch `feat/v2.4.0`. Not deployed; 2.3.1 is unchanged. Full notes, limits, test and install steps:

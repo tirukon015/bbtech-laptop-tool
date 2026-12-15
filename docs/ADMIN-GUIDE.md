@@ -103,3 +103,13 @@ registered USBs over HTTPS with a SHA-256 check, and kept on the USB only in its
 - **Laptop status**, **QC approvals**, **E-commerce Final QC**, **Change approvals**:
   [LAPTOP-STATUS-AND-FINAL-QC.md](LAPTOP-STATUS-AND-FINAL-QC.md). Keep at least two administrator accounts, or a
   recorded hardware change can never be approved.
+
+## New in 2.4.2
+
+- **Departments** table on the Overview and on **Laptop status**: laptops per department (Hardware, Software, QC,
+  E-Commerce, all departments) and state, counted from each laptop's latest inspection. Click a figure for its list.
+- A laptop's page shows the inspection number, each department's state and record, and all inspections of the
+  laptop. **Save as new inspection** is done in the tool; the Hub then counts only the new inspection, and keeps
+  every earlier record. See [LAPTOP-STATUS-AND-FINAL-QC.md](LAPTOP-STATUS-AND-FINAL-QC.md).
+- Deploying Hub 2.4.2 applies migration 020 (one new table, the status view replaced by a wider one). Take the
+  backup first, as for every deployment. Desktop 2.3.1 and 2.4.0 keep working with Hub 2.4.2.

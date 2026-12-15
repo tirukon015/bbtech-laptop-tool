@@ -20,7 +20,7 @@ Icon shapes in `server/BBTech.Api/HubIcons.cs` are from [Lucide](https://lucide.
 ## Tools inside the "with tools" desktop package
 
 These programs are not in this repository. They come from BBTech's own toolkit (`TEST-Laptop.zip`, see
-`build/import-toolkit.ps1`) and are embedded in the EXE only by a local release build. For 2.4.0-rc1 they were taken
+`build/import-toolkit.ps1`) and are embedded in the EXE only by a local release build. For 2.4.0-rc1 and 2.4.2-rc1 they were taken
 unchanged from the embedded resources of BBTech's 1.6.0 release EXE. They are started as separate programs and are
 not modified.
 

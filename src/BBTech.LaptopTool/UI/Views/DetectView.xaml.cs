@@ -52,6 +52,12 @@ namespace BBTech.LaptopTool.UI.Views
             else Dialogs.Info(Window.GetWindow(this), "History", _result == null ? "The laptop is still being detected." : "No earlier inspection of this laptop was found on this laptop or this USB.");
         }
 
+        /// <summary>
+        /// An inspection is saved on the test screens, under a department and the employee who did the work; DETECT only
+        /// reads the laptop. This opens TEST for the laptop just detected.
+        /// </summary>
+        private void Inspect_Click(object sender, RoutedEventArgs e) => (Window.GetWindow(this) as MainWindow)?.ShowTest();
+
         /// <summary>For the screen check only: shows a result without reading the hardware, with every detail opened or closed.</summary>
         public void ShowSample(DetectionResult r, bool expanded)
         {

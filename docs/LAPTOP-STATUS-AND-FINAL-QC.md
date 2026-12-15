@@ -69,3 +69,29 @@ changed. Each file's header lists the statements that undo it.
 
 Checked on a database at the 2.3.1 level with rows in it: every row kept, every USB's permission off, status
 derived. Not run on the production database.
+
+## Inspections and departments (2.4.2)
+
+A laptop is the master asset. An **inspection** is one pass through the departments. A laptop's first inspection
+starts with its first result; **Save as new inspection** in the tool starts the next one (for example for a laptop
+returned by a customer). From then on only records made after that start decide the status and the department
+states. Earlier inspections and all their records stay stored, unchanged, and are listed on the laptop's page and
+in the tool's History.
+
+Each department has its own state, on the laptop's page, in **Laptop status** and in the **Departments** table:
+
+| State | Meaning |
+|---|---|
+| Pending | Nothing saved for this department in the latest inspection |
+| In progress | Saved incomplete, or a QC PASS that does not count (not a QC approver, or a part was changed after it) |
+| Completed | Hardware or Software: saved with every required test passed. QC: QC PASS by a QC approver. E-Commerce: delivery check or Final QC passed |
+| Failed: rework | A test failed, QC FAIL, delivery hold or Final QC failed |
+
+- Software without a save of its own is completed by the QC PASS, because QC PASS is only possible when every
+  required Software test passed. This also covers inspections made before 2.4.2.
+- E-Commerce takes the later of the delivery check recorded in the tool and the Final QC entered in the Hub, and
+  only after the QC decision. **Ready for sale** still needs the Hub's Final QC.
+- "All departments" is Completed when Hardware, Software and QC are completed, Failed when one of them failed.
+- The Hub counts only work that was saved and synced. General Testing never counts.
+- The undo statements are at the top of migration 020.
+
