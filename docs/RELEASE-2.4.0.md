@@ -130,7 +130,7 @@ tables and columns. To remove them, run the undo statements at the top of migrat
 |---|---|
 | Hub tests (Linux, PostgreSQL 17) | 219 of 219 passed |
 | Core tests on Linux (mono) | 1235 passed; 10 need Windows and are run by CI |
-| Core tests, start check and screen drawing on Windows | CI on the pull request (see its result) |
+| Core tests, start check and screen drawing on Windows (CI, pull request 5, build without tools) | Passed |
 | Migrations 018 and 019 on a 2.3.1-level database with data | Rows kept; undo statements work |
 | Direct ITMS sending end to end (Hub permission → key in memory → stand-in ITMS → outcome in Hub → rotation → withdrawal) | Passed (automated) |
 | Hub package | Started against an empty database; sign-in page and health answered |
