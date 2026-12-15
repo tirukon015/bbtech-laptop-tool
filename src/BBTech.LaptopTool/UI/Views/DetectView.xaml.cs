@@ -113,11 +113,15 @@ namespace BBTech.LaptopTool.UI.Views
             }
 
             FieldGrid.Children.Clear();
+            // Each value is its own field. Where ITMS names a field differently, the ITMS name is shown beside the label,
+            // so nothing sent to ITMS changed: only the wording on this screen.
             AddField("Brand", r.Brand);
-            AddField("Model", r.Model);
-            AddField("Model Number", r.ModelNumber);
-            AddField("CPU", r.Cpu);
-            AddField("Generation", r.Generation);
+            AddField("Product Family", r.Model, hint: "ITMS: Model");
+            AddField("Model", r.ModelNumber, hint: "ITMS: Model Number", dashWhenUnknown: true);
+            string modelGeneration = BBTech.Core.Parsing.ModelGeneration.From(r.ModelNumber);
+            if (modelGeneration.Length > 0) AddField("Generation", modelGeneration, hint: "of the model");
+            AddField("Processor", r.Cpu, hint: "ITMS: CPU");
+            AddField("Processor Generation", r.Generation, hint: "ITMS: Generation");
             AddField("RAM", r.Ram);
             var internalDrives = r.StorageDevices.Where(d => !d.IsExternal).ToList();
             // The Windows system disk (by evidence) when known; see StorageOrdering.
@@ -199,25 +203,41 @@ namespace BBTech.LaptopTool.UI.Views
                 if (gpuSection != null) DetailsLeft.Children.Add(gpuSection);
             }
 
-            var storageRows = r.StorageDevices.Count == 0
-                ? new UIElement[0]
-                : r.StorageDevices.Select((d, i) => Row((d.IsExternal ? "External" : "Drive " + (i + 1)),
-                    d.DisplayValue + "  ·  " + (d.BusType.Length > 0 ? d.BusType + "  ·  " : "") + d.Model +
-                    (!string.IsNullOrEmpty(d.HealthAssessment) ? "  ·  Health: " + (d.HealthPercent.HasValue ? d.HealthPercent + "% (" + d.HealthAssessment + ")" : d.HealthAssessment) : (d.WindowsHealth.Length > 0 ? "  ·  Windows health: " + d.WindowsHealth : "")) +
-                    (!string.IsNullOrEmpty(d.Temperature) ? "  ·  " + d.Temperature : (d.TemperatureC.HasValue ? "  ·  " + d.TemperatureC + " °C" : "")) +
-                    (!string.IsNullOrEmpty(d.PowerOnTime) ? "  ·  " + d.PowerOnTime : (d.PowerOnHours.HasValue ? "  ·  " + d.PowerOnHours + " hrs" : "")) +
-                    (d.WearPercentUsed.HasValue ? "  ·  Wear: " + d.WearPercentUsed + "%" : "") +
-                    (!string.IsNullOrEmpty(d.HealthSource) ? "  ·  " + d.HealthSource : "")
-                    )).ToArray();
-            var storageSection = Section("Storage drives", storageRows);
-            if (storageSection != null) DetailsRight.Children.Add(storageSection);
+            // One block per drive, one value per row. A value the drive did not report is said to be not reported;
+            // nothing is estimated or filled in.
+            const string notReported = "Not reported by this drive";
+            for (int di = 0; di < r.StorageDevices.Count; di++)
+            {
+                var d = r.StorageDevices[di];
+                string status = BBTech.Core.Storage.SsdHealthStatusText.Normalize(!string.IsNullOrEmpty(d.HealthAssessment) ? d.HealthAssessment : d.WindowsHealth);
+                var rows = new List<UIElement>
+                {
+                    Row("Drive", d.DisplayValue + (d.BusType.Length > 0 ? "  ·  " + d.BusType : "") + (d.IsSystemDisk == true ? "  ·  Windows disk" : "")),
+                    Row("Model", d.Model),
+                    Row("Serial number", d.SerialNumber),
+                    Row("Firmware", d.FirmwareVersion),
+                    Row("Health", d.HealthPercent.HasValue ? d.HealthPercent + "%" : notReported),
+                    Row("Status", string.IsNullOrWhiteSpace(status) ? "Not read" : status),
+                    Row("Wear (life used)", d.WearPercentUsed.HasValue ? d.WearPercentUsed + "%" : notReported),
+                    Row("Remaining life", d.WearPercentUsed.HasValue ? Math.Max(0, 100 - d.WearPercentUsed.Value) + "%" : notReported),
+                    Row("Power-on time", !string.IsNullOrEmpty(d.PowerOnTime) ? d.PowerOnTime : d.PowerOnHours.HasValue ? d.PowerOnHours + " hours" : notReported),
+                    Row("Temperature", !string.IsNullOrEmpty(d.Temperature) ? BBTech.Core.Storage.ReportText.FixDegree(d.Temperature) : d.TemperatureC.HasValue ? d.TemperatureC + " \u00B0C" : notReported),
+                    d.PerformancePercent.HasValue ? Row("Performance", d.PerformancePercent + "%") : null,
+                    Row("SMART status (Windows)", string.IsNullOrWhiteSpace(d.WindowsHealth) ? notReported : d.WindowsHealth),
+                    Row("Source of the reading", string.IsNullOrWhiteSpace(d.HealthSource) ? "Not read" : d.HealthSource),
+                    Row("Read at", DisplayFormat.DateTime(r.DetectedAt)),
+                };
+                var driveSection = Section(d.IsExternal ? "External drive" : r.StorageDevices.Count(x => !x.IsExternal) > 1 ? "Storage drive " + (di + 1) : "Storage drive (SSD health)", rows.Where(x => x != null).ToArray());
+                if (driveSection != null) DetailsRight.Children.Add(driveSection);
+            }
 
             var b = r.Battery;
             if (b.Present)
             {
                 var batSection = Section("Battery", new[]
                 {
-                    Row("Health", r.BatteryHealth + (b.HealthPercent != null ? "  (exact " + b.HealthPercent.Value.ToString("0.0") + "%)" : "")),
+                    Row("Health", r.BatteryHealth + (b.HealthPercent != null ? "  (exact " + b.HealthPercent.Value.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + "%)" : "")),
+                    Row("Wear", b.HealthPercent != null ? Math.Max(0, 100 - b.HealthPercent.Value).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + "%" : ""),
                     Row("Design capacity", Mwh(b.DesignCapacityMWh)),
                     Row("Full charge capacity", Mwh(b.FullChargeCapacityMWh)),
                     Row("Current capacity", Mwh(b.CurrentCapacityMWh) + (b.ChargePercent != null ? "  (" + b.ChargePercent.Value.ToString("0") + "%)" : "")),
@@ -262,9 +282,9 @@ namespace BBTech.LaptopTool.UI.Views
             return null;
         }
 
-        private void AddField(string label, string value, Brush accent = null, Func<TextBlock, Task> onSsdClick = null, string ssdTooltip = null)
+        private void AddField(string label, string value, Brush accent = null, Func<TextBlock, Task> onSsdClick = null, string ssdTooltip = null, string hint = null, bool dashWhenUnknown = false)
         {
-            bool isModelNumber = string.Equals(label, "Model Number", StringComparison.OrdinalIgnoreCase);
+            bool isModelNumber = dashWhenUnknown;
             bool unknown = value == DetectionResult.Unknown || string.IsNullOrEmpty(value) || value == "-" || value == "—";
             var card = new Border { Background = Brushes.Transparent, Margin = new Thickness(0, 8, 16, 8) };
             if (!string.IsNullOrEmpty(ssdTooltip))
@@ -288,6 +308,11 @@ namespace BBTech.LaptopTool.UI.Views
                 Style = (Style)FindResource("FieldLabel"),
                 VerticalAlignment = VerticalAlignment.Center
             };
+            if (!string.IsNullOrEmpty(hint))
+            {
+                lbl.Inlines.Add(new System.Windows.Documents.Run("  (" + hint + ")") { FontWeight = FontWeights.Normal, Foreground = (Brush)FindResource("TextMuted") });
+                System.Windows.Automation.AutomationProperties.SetName(lbl, label);
+            }
             Grid.SetColumn(lbl, 0);
             headerGrid.Children.Add(lbl);
 

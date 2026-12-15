@@ -47,7 +47,7 @@ namespace BBTech.LaptopTool.Tools
                 var run = ProcessRunner.Run(exe, "/sxml \"" + xmlFile + "\"", 3000);
                 if (run.Error != null || !File.Exists(xmlFile)) return new ToolResult<BatteryDetails> { Message = Unavailable };
 
-                var details = BatteryInfoViewParser.Parse(File.ReadAllText(xmlFile));
+                var details = BatteryInfoViewParser.Parse(BBTech.Core.Storage.ReportText.Read(xmlFile));
                 AppLog.Info("BatteryInfoView: batteries=" + details.BatteryCount + " health=" + (details.HealthPercent?.ToString() ?? "n/a"));
                 return new ToolResult<BatteryDetails> { Value = details };
             }
@@ -111,7 +111,7 @@ namespace BBTech.LaptopTool.Tools
             try
             {
                 Thread.Sleep(500); // let it finish writing
-                var disks = HdSentinelReportParser.Parse(File.ReadAllText(report));
+                var disks = HdSentinelReportParser.Parse(BBTech.Core.Storage.ReportText.Read(report));
                 AppLog.Info("HD Sentinel report parsed: " + disks.Count + " disk(s)");
                 if (disks.Count == 0) return new ToolResult<List<HdSentinelDisk>> { Message = "HD Sentinel report could not be read." };
                 return new ToolResult<List<HdSentinelDisk>> { Value = disks };

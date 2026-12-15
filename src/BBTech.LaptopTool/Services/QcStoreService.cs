@@ -55,12 +55,15 @@ namespace BBTech.LaptopTool.Services
                 catch (UnauthorizedAccessException ex)
                 {
                     AppLog.Error("QC store access denied", ex);
-                    _open = new QcOpenResult { Message = "QC history storage on this laptop is not accessible (permission denied)." };
+                    _open = new QcOpenResult { Message = "The inspection history kept on this laptop cannot be read without administrator rights. Choose \"Run as administrator\" (top right) and open this screen again. History in the Inspection Hub is not affected." };
                 }
                 catch (Exception ex)
                 {
                     AppLog.Error("QC store open failed", ex);
-                    _open = new QcOpenResult { Message = "QC history storage on this laptop could not be opened." };
+                    string why = ex is System.Security.Cryptography.CryptographicException ? "it was written by another Windows installation and cannot be decrypted here"
+                        : ex is IOException ? "the file is in use or the disk reported an error"
+                        : "of an unexpected problem; the details are in the application log";
+                    _open = new QcOpenResult { Message = "The inspection history kept on this laptop could not be opened because " + why + ". Testing still works and new results are saved on the USB. History in the Inspection Hub is not affected." };
                 }
                 return _open;
             }

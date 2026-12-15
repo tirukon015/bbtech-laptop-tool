@@ -202,7 +202,7 @@ namespace BBTech.LaptopTool.Services
                 {
                     try
                     {
-                        string content = File.ReadAllText(existingReport);
+                        string content = BBTech.Core.Storage.ReportText.Read(existingReport);
                         var disks = HdSentinelReportParser.Parse(content);
                         if (disks != null && disks.Count > 0)
                         {
@@ -290,7 +290,7 @@ namespace BBTech.LaptopTool.Services
                     };
                 }
 
-                string content = File.ReadAllText(resolvedReport);
+                string content = BBTech.Core.Storage.ReportText.Read(resolvedReport);
                 var disks = HdSentinelReportParser.Parse(content);
                 return new HdSentinelRunOutcome
                 {
