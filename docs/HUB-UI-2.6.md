@@ -78,6 +78,10 @@ All in `server/BBTech.Api/Assets/hub.css`; the shell is in `DashboardWeb.cs` (`P
 | Notice | `.notice.good`, `.notice.bad` | result of the last action |
 | Empty state | `.empty` | |
 | Menu | `details.menu` | no script needed |
+| Dialog (2.7.0) | `dialog.ask`, `.danger` | built by `hub.js` from a form's `data-confirm`; Escape and Cancel change nothing |
+| Message (2.7.0) | `.toasts` > `.toast` | built by `hub.js` from the page's `.notice`; a refusal keeps `role="alert"` and stays |
+| Trend line (2.7.0) | `svg.spark` | `DashboardPages.Spark`; one text label, no axes |
+| Outcome chart (2.7.0) | `.chart.outcome`, `.legend` | passed, failed, incomplete stacked; numbers in the table below it |
 
 ## Performance
 
@@ -88,7 +92,7 @@ All in `server/BBTech.Api/Assets/hub.css`; the shell is in `DashboardWeb.cs` (`P
 | Font | one variable WOFF2, 28 KB, cached for a year by content address |
 | Icons | inline SVG, no icon font, no image requests |
 | Charts | SVG drawn on the server; no chart library |
-| Animation | 140 ms colour transitions on hover and focus only; none with "reduce motion" |
+| Animation | 140 ms transitions on hover, focus, page change, dialog and message; none with "reduce motion" |
 | Requests per page | page, stylesheet, script, font, logo; the last four from cache after the first page |
 | Extra database work | one query per page for the sidebar and top bar figures |
 

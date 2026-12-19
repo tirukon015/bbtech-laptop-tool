@@ -139,21 +139,21 @@ public static partial class HubPages
     {
         int retired = all.Count(u => (string)u["status"] == "RETIRED");
         var rows = all.Where(u => (showRetired || (string)u["status"] != "RETIRED") &&
-            (q.Length == 0 || ((string)u["registration_id"] + " " + u["label"] + " " + u["status"] + " " + u["department"]).Contains(q, StringComparison.OrdinalIgnoreCase))).ToList();
+            (q.Length == 0 || ((string)u["registration_id"] + " " + u["label"] + " " + u["status"] + " " + u["department"] + " " + u.GetValueOrDefault("group_name")).Contains(q, StringComparison.OrdinalIgnoreCase))).ToList();
         var sb = new StringBuilder("<h2>USB devices</h2>").Append(Notice(message, good));
-        sb.Append("<form class=\"filters\" method=\"get\" action=\"/dashboard/usbs\" role=\"search\">").Append(Field("q", "Search", q, "type=\"search\" placeholder=\"USB id, label or status\" size=\"24\""))
+        sb.Append("<form class=\"filters\" method=\"get\" action=\"/dashboard/usbs\" role=\"search\">").Append(Field("q", "Search", q, "type=\"search\" placeholder=\"USB id, label, group or status\" size=\"24\""))
           .Append("<label class=\"check\"><input type=\"checkbox\" name=\"retired\" value=\"1\"").Append(showRetired ? " checked" : "").Append("> Show retired (").Append(retired).Append(")</label><button>Show</button>")
           .Append(q.Length > 0 || showRetired ? "<a class=\"btn\" href=\"/dashboard/usbs\">Clear</a>" : "").Append("</form>");
         if (all.Count == 0) sb.Append("<div class=\"empty\">No USB is registered yet. Register the first one below, then enter its enrollment code in the desktop app.</div>");
         else if (rows.Count == 0) sb.Append("<div class=\"empty\">No USB matches.").Append(retired > 0 && !showRetired ? " Retired USBs are hidden: tick Show retired to include them." : "").Append("</div>");
         else
         {
-            sb.Append("<div class=\"tablewrap\"><table><tr><th scope=\"col\">USB</th><th scope=\"col\">Label</th><th scope=\"col\">Status</th><th scope=\"col\">Last sync</th><th scope=\"col\" class=\"num\">Inspections</th><th scope=\"col\" class=\"num\">Laptops</th><th scope=\"col\" class=\"num\">Waiting</th><th scope=\"col\">Actions</th></tr>");
+            sb.Append("<div class=\"tablewrap\"><table><tr><th scope=\"col\">USB</th><th scope=\"col\">Label</th><th scope=\"col\">Group</th><th scope=\"col\">Status</th><th scope=\"col\">Last sync</th><th scope=\"col\" class=\"num\">Inspections</th><th scope=\"col\" class=\"num\">Laptops</th><th scope=\"col\" class=\"num\">Waiting</th><th scope=\"col\">Actions</th></tr>");
             foreach (var u in rows)
             {
                 string id = (string)u["registration_id"], status = (string)u["status"], open = "/dashboard/usbs/" + U(id);
                 long itms = Convert.ToInt64(u["pending_itms"], CultureInfo.InvariantCulture);
-                sb.Append("<tr><td class=\"nw\"><a href=\"").Append(open).Append("\">").Append(E(id)).Append("</a></td><td class=\"lbl\">").Append(E(u["label"])).Append("</td><td class=\"nw\">").Append(Status(status))
+                sb.Append("<tr><td class=\"nw\"><a href=\"").Append(open).Append("\">").Append(E(id)).Append("</a></td><td class=\"lbl\">").Append(E(u["label"])).Append("</td><td>").Append(u.GetValueOrDefault("group_name") == null ? "" : "<a href=\"/dashboard/usb-groups/" + E(u["group_id"]) + "\">" + E(u["group_name"]) + "</a>").Append("</td><td class=\"nw\">").Append(Status(status))
                   .Append("</td><td class=\"nw\">").Append(E(u["last_sync_at"] ?? "never")).Append(u["not_synced_today"] is true && status == "ACTIVE" ? " <span class=\"warn\">not today</span>" : "")
                   .Append("</td><td class=\"num\">").Append(E(u["inspections"])).Append("</td><td class=\"num\">").Append(E(u["unique_laptops"]))
                   .Append("</td><td class=\"num nw\">").Append(u["pending_records"] == null ? "<span class=\"muted\">not reported</span>" : E(u["pending_records"]) + " upload").Append(itms > 0 ? " · " + itms + " ITMS" : "")

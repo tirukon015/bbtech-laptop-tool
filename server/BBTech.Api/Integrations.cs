@@ -89,7 +89,7 @@ public static class IntegrationStore
     public static async Task<List<Dictionary<string, object>>> ListAsync(NpgsqlConnection conn, bool archived = false)
     {
         var rows = await Sql.RowsAsync(conn, null,
-            @"SELECT i.*, (SELECT count(*) FROM usb_devices u WHERE u.integration_code = i.code) AS usbs
+            @"SELECT i.*, (SELECT count(*) FROM usb_devices u LEFT JOIN usb_groups g ON g.group_id = u.group_id AND g.archived_at IS NULL WHERE coalesce(u.integration_code, g.integration_code) = i.code) AS usbs
               FROM integrations i WHERE (@all OR i.archived_at IS NULL) ORDER BY i.archived_at NULLS FIRST, i.kind, i.name", ("all", archived));
         foreach (var r in rows)
         {
@@ -216,6 +216,8 @@ public static class IntegrationStore
         if ((bool)rows[0]["is_default"]) return ApiReply.Error(409, "IS_DEFAULT", "This is the default profile. Make another profile the default first.");
         long usbs = (long)await Sql.ScalarAsync(conn, null, "SELECT count(*) FROM usb_devices WHERE integration_code = @c", ("c", code));
         if (usbs > 0) return ApiReply.Error(409, "IN_USE", usbs + " USB(s) use this profile. Give them another profile first.");
+        long groups = (long)await Sql.ScalarAsync(conn, null, "SELECT count(*) FROM usb_groups WHERE integration_code = @c AND archived_at IS NULL", ("c", code));
+        if (groups > 0) return ApiReply.Error(409, "IN_USE", groups + " USB group(s) use this profile. Give them another profile first.");
         await Sql.ExecAsync(conn, null,
             "UPDATE integrations SET archived_at = now(), enabled = false, secret = '', secret_hint = '', secret_set_at = NULL, secret_set_by = NULL, updated_at = now(), updated_by = @b WHERE code = @c",
             ("b", by.UserId), ("c", code));
@@ -403,13 +405,15 @@ public static class ItmsPermission
         return new(true, "", sha, hours, url, env, key, code, (string)p["name"], version, type, header, user, timeout);
     }
 
-    /// <summary>The ITMS profile a USB sends to: its own, or the default one. Null when there is none.</summary>
+    /// <summary>The ITMS profile a USB sends to: its own, else its group's, else the default one. Null when there is none.</summary>
     public static async Task<Dictionary<string, object>> ProfileOfAsync(NpgsqlConnection conn, string registrationId)
     {
         var rows = await Sql.RowsAsync(conn, null,
             @"SELECT i.* FROM integrations i
               LEFT JOIN usb_devices u ON u.registration_id = @r
-              WHERE i.kind = 'ITMS' AND i.archived_at IS NULL AND (i.code = u.integration_code OR (u.integration_code IS NULL AND i.is_default))
+              LEFT JOIN usb_groups g ON g.group_id = u.group_id AND g.archived_at IS NULL
+              WHERE i.kind = 'ITMS' AND i.archived_at IS NULL
+                AND (i.code = coalesce(u.integration_code, g.integration_code) OR (coalesce(u.integration_code, g.integration_code) IS NULL AND i.is_default))
               LIMIT 1", ("r", registrationId ?? ""));
         return rows.Count == 0 ? null : rows[0];
     }

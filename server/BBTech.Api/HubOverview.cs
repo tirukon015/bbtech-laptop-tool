@@ -148,6 +148,68 @@ public static partial class DashboardPages
             (items.Count > 12 ? "<li>And " + (items.Count - 12) + " more: see <a href=\"/dashboard/sync\">Sync &amp; backup</a>.</li>" : "") + "</ul>";
     }
 
+    /// <summary>The period cut into the chart's bars: days, or months when the period is longer than two months.</summary>
+    internal static List<long> Buckets(ReportPeriod p, Dictionary<DateOnly, long> counts)
+    {
+        bool monthly = p.ToExclusive.DayNumber - p.From.DayNumber > 62; var list = new List<long>();
+        for (var d = p.From; d < p.ToExclusive;)
+        {
+            var next = monthly ? new DateOnly(d.Year, d.Month, 1).AddMonths(1) : d.AddDays(1);
+            if (next > p.ToExclusive) next = p.ToExclusive;
+            long n = 0; foreach (var c in counts) if (c.Key >= d && c.Key < next) n += c.Value;
+            list.Add(n); d = next;
+        }
+        return list;
+    }
+
+    /// <summary>A small trend line without axes. Decorative beside the numbers it summarises, so it carries one text label and no links.</summary>
+    internal static string Spark(IReadOnlyList<long> v, string label)
+    {
+        if (v == null || v.Count == 0) return "";
+        string F(double x) => x.ToString("0.#", CultureInfo.InvariantCulture);
+        long max = Math.Max(1, v.Max()); const double w = 96, h = 26, pad = 3;
+        if (v.Count == 1) return "<svg class=\"spark\" viewBox=\"0 0 96 26\" role=\"img\" aria-label=\"" + E(label) + ": " + v[0] + "\"><circle cx=\"48\" cy=\"" + F(v[0] > 0 ? pad : h - pad) + "\" r=\"2.5\"/></svg>";
+        var pts = v.Select((n, i) => (X: pad + (w - 2 * pad) * i / (v.Count - 1), Y: h - pad - (h - 2 * pad) * n / max)).ToList();
+        string line = string.Join(" ", pts.Select(q => F(q.X) + "," + F(q.Y)));
+        return "<svg class=\"spark\" viewBox=\"0 0 96 26\" role=\"img\" aria-label=\"" + E(label) + ": " + v.Sum() + " in all, at most " + v.Max() + "\"><polygon points=\"" + F(pad) + "," + F(h - pad) + " " + line + " " + F(w - pad) + "," + F(h - pad) +
+               "\"/><polyline points=\"" + line + "\"/><circle cx=\"" + F(pts[^1].X) + "\" cy=\"" + F(pts[^1].Y) + "\" r=\"2.5\"/></svg>";
+    }
+
+    /// <summary>Passed, failed and incomplete stacked per day. Colour is never the only signal: the legend names the order and the table has the numbers.</summary>
+    internal static string OutcomeChart(ReportPeriod p, List<Dictionary<string, object>> daily)
+    {
+        if (daily.Count == 0) return "<div class=\"empty\">No inspections in this time.</div>";
+        Dictionary<DateOnly, long> Of(string key) => daily.ToDictionary(d => DateOnly.ParseExact((string)d["day"], "yyyy-MM-dd", CultureInfo.InvariantCulture), d => L(d[key]));
+        var pass = Buckets(p, Of("passed")); var fail = Buckets(p, Of("failed")); var inc = Buckets(p, Of("incomplete"));
+        bool monthly = p.ToExclusive.DayNumber - p.From.DayNumber > 62;
+        string F(double v) => v.ToString("0.##", CultureInfo.InvariantCulture);
+        const double left = 40, right = 980, top = 24, bottom = 160;
+        int n = pass.Count; long max = Math.Max(1, Enumerable.Range(0, n).Max(i => pass[i] + fail[i] + inc[i]));
+        double step = (right - left) / n, width = Math.Min(28, step - 2); long tick = Math.Max(1, (long)Math.Ceiling(max / 2.0)); double scale = (bottom - top) / (double)(tick * 2);
+        int every = Math.Max(1, (int)Math.Ceiling(n / 14.0));
+        var sb = new StringBuilder("<div class=\"chart outcome\"><p class=\"legend\"><span class=\"k g\"></span>Passed <span class=\"k b\"></span>Failed <span class=\"k w\"></span>Incomplete <span class=\"muted\">stacked in this order from the bottom</span></p><svg viewBox=\"0 0 1000 184\" role=\"img\" aria-label=\"Passed, failed and incomplete inspections "
+            + (monthly ? "per month" : "per day") + ". The numbers are in the table below.\">");
+        foreach (long t in new[] { 0, tick, tick * 2 }) sb.Append("<line x1=\"" + left + "\" x2=\"" + right + "\" y1=\"" + F(bottom - t * scale) + "\" y2=\"" + F(bottom - t * scale) + "\"/><text x=\"32\" y=\"" + F(bottom - t * scale + 4) + "\" text-anchor=\"end\">" + t + "</text>");
+        var day = p.From;
+        for (int i = 0; i < n; i++)
+        {
+            var next = monthly ? new DateOnly(day.Year, day.Month, 1).AddMonths(1) : day.AddDays(1);
+            double x = left + step * i + step / 2 - width / 2, y = bottom;
+            string name = day.ToString(monthly ? "MMM yyyy" : "ddd d MMM", CultureInfo.InvariantCulture);
+            sb.Append("<g><title>").Append(E(name)).Append(": ").Append(pass[i]).Append(" passed, ").Append(fail[i]).Append(" failed, ").Append(inc[i]).Append(" incomplete</title><rect class=\"hit\" x=\"").Append(F(left + step * i)).Append("\" y=\"4\" width=\"").Append(F(step)).Append("\" height=\"").Append(F(bottom - 4)).Append("\"/>");
+            foreach (var (v, cls) in new[] { (pass[i], "g"), (fail[i], "b"), (inc[i], "w") })
+            {
+                if (v == 0) continue; double hgt = v * scale; y -= hgt;
+                sb.Append("<rect class=\"seg ").Append(cls).Append("\" x=\"").Append(F(x)).Append("\" y=\"").Append(F(y)).Append("\" width=\"").Append(F(width)).Append("\" height=\"").Append(F(Math.Max(1, hgt - 1))).Append("\" rx=\"2\"/>");
+            }
+            if (i % every == 0) sb.Append("<text x=\"").Append(F(x + width / 2)).Append("\" y=\"178\" text-anchor=\"middle\">").Append(E(day.ToString(monthly ? "MMM" : "d MMM", CultureInfo.InvariantCulture))).Append("</text>");
+            sb.Append("</g>"); day = next;
+        }
+        sb.Append("</svg><details><summary>Show as a table</summary><div class=\"tablewrap\"><table><tr><th scope=\"col\">Day</th><th scope=\"col\" class=\"num\">Passed</th><th scope=\"col\" class=\"num\">Failed</th><th scope=\"col\" class=\"num\">Incomplete</th></tr>");
+        foreach (var d in daily) sb.Append("<tr><td>").Append(E(d["day"])).Append("</td><td class=\"num\">").Append(E(d["passed"])).Append("</td><td class=\"num\">").Append(E(d["failed"])).Append("</td><td class=\"num\">").Append(E(d["incomplete"])).Append("</td></tr>");
+        return sb.Append("</table></div></details></div>").ToString();
+    }
+
     /// <summary>One series, so no legend. Each bar opens its inspections; the same numbers are in the table below it.</summary>
     internal static string Chart(ReportPeriod p, List<Dictionary<string, object>> daily)
     {

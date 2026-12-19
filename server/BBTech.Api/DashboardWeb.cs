@@ -181,6 +181,7 @@ public static partial class DashboardPages
         new("/dashboard/usbs", "USB Management", "usbs", new[]
         {
             new NavTab("/dashboard/usbs", "USB devices", "USBs are shared: any active employee may use any active USB. Each inspection records who performed it."),
+            new NavTab("/dashboard/usb-groups", "Groups", "Named sets of USBs. A group can give its USBs one ITMS profile."),
             new NavTab("/dashboard/activations", "Computers", "Computers on which a USB has been used, and their approval."),
             new NavTab("/dashboard/sync", "Sync & backup", "When each USB last synchronised and whether its inspections are backed up."),
             new NavTab("/dashboard/recovery", "Storage & recovery", "Free space on each USB, records kept on the stick, and recoveries."),
@@ -368,7 +369,7 @@ public static partial class DashboardPages
 
     internal static string Initials(string name)
     {
-        var parts = (name ?? "").Split(new[] { ' ', '.', '-', '_', '@' }, StringSplitOptions.RemoveEmptyEntries);
+        var parts = (name ?? "").Split(new[] { ' ', '.', '-', '_', '@' }, StringSplitOptions.RemoveEmptyEntries).Where(x => char.IsLetterOrDigit(x[0])).ToArray();
         return parts.Length == 0 ? "?" : (parts.Length == 1 ? parts[0].Substring(0, Math.Min(2, parts[0].Length)) : parts[0].Substring(0, 1) + parts[^1].Substring(0, 1)).ToUpperInvariant();
     }
 
