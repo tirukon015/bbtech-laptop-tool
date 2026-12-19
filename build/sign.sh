@@ -35,7 +35,8 @@ fi
 
 cache="${BBTECH_SIGN_CACHE:-${RUNNER_TEMP:-${XDG_CACHE_HOME:-$HOME/.cache}}/bbtech-sign}"; mkdir -p "$cache"
 jar="$cache/jsign-$JSIGN_VERSION.jar"
-sum() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
+# Read through standard input: given a Windows path, sha256sum puts a backslash in front of the hash.
+sum() { if command -v sha256sum >/dev/null; then sha256sum < "$1" | cut -c1-64; else shasum -a 256 < "$1" | cut -c1-64; fi; }
 if [ ! -f "$jar" ] || [ "$(sum "$jar")" != "$JSIGN_SHA256" ]; then
   curl -fsSL -o "$jar.part" "https://github.com/ebourg/jsign/releases/download/$JSIGN_VERSION/jsign-$JSIGN_VERSION.jar"
   [ "$(sum "$jar.part")" = "$JSIGN_SHA256" ] || { rm -f "$jar.part"; echo "The signing tool's download does not match its pinned SHA-256. Nothing was signed." >&2; exit 3; }

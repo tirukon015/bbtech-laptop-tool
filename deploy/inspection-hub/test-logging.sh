@@ -4,7 +4,8 @@
 set -euo pipefail
 conf="${1:-$(dirname "$0")/inspection.neksdev.tech.conf}"
 nginx="$(command -v nginx || echo /usr/sbin/nginx)"
-dir="$(mktemp -d)"; port=$((20000 + RANDOM % 20000)); up=$((port + 1))
+dir="$(mktemp -d)"; # Two ports that are free right now, asked of the system (a guessed number is sometimes taken).
+read -r port up < <(python3 -c "import socket; a=socket.socket(); a.bind(('127.0.0.1',0)); b=socket.socket(); b.bind(('127.0.0.1',0)); print(a.getsockname()[1], b.getsockname()[1])")
 cleanup() { [ -f "$dir/nginx.pid" ] && kill "$(cat "$dir/nginx.pid")" 2>/dev/null; [ -n "${stub:-}" ] && kill "$stub" 2>/dev/null; rm -rf "$dir"; return 0; }
 trap cleanup EXIT
 
