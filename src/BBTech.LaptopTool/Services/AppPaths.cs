@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 
@@ -63,25 +64,31 @@ namespace BBTech.LaptopTool.Services
         /// <summary>True when the records are on a BBTECH USB found on another drive than the program's.</summary>
         public static bool DataOnOtherDrive { get; private set; }
 
-        /// <summary>The "BBTech Data" folder of an enrolled BBTECH USB that is plugged in (the first one), or null.</summary>
+        /// <summary>The "BBTech Data" folder of an enrolled BBTECH USB that is plugged in, or null (see <see cref="BBTech.Core.Records.UsbDriveChoice"/>).</summary>
         public static string FindEnrolledUsbData()
         {
+            var found = new List<BBTech.Core.Records.UsbDriveChoice.Candidate>();
             try
             {
                 foreach (var d in DriveInfo.GetDrives())
                 {
                     try
                     {
-                        if (d.DriveType != DriveType.Removable || !d.IsReady) continue;
-                        string candidate = Path.Combine(d.RootDirectory.FullName, "BBTech Data");
-                        if (File.Exists(Path.Combine(candidate, "platform", "usb.json"))) return candidate;
+                        if (d.DriveType != DriveType.Removable && d.DriveType != DriveType.Fixed) continue;
+                        bool ready = d.IsReady;
+                        found.Add(new BBTech.Core.Records.UsbDriveChoice.Candidate
+                        {
+                            Root = d.RootDirectory.FullName, Type = d.DriveType, Ready = ready,
+                            Enrolled = ready && File.Exists(Path.Combine(d.RootDirectory.FullName, "BBTech Data", "platform", "usb.json")),
+                        });
                     }
                     catch (IOException) { }
                     catch (UnauthorizedAccessException) { }
                 }
             }
             catch (IOException) { }
-            return null;
+            string root = BBTech.Core.Records.UsbDriveChoice.Pick(found, Path.GetPathRoot(Environment.GetFolderPath(Environment.SpecialFolder.Windows)));
+            return root == null ? null : Path.Combine(root, "BBTech Data");
         }
 
         public static bool IsRunningFromRemovableDrive
