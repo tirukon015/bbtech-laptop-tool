@@ -327,3 +327,25 @@ Rollback: `sudo cp -a /root/nginx-backup-20261206T031443/sites-available/inspect
 7. Rollback: `sudo ln -sfn /srv/apps/bbtech-inspection-hub/releases/v2.7.0 /srv/apps/bbtech-inspection-hub/current.new && sudo mv -T
    /srv/apps/bbtech-inspection-hub/current.new /srv/apps/bbtech-inspection-hub/current && sudo systemctl restart bbtech-inspection-hub`.
    The database stays (the migrations are additive).
+
+## 2.9.0 (2026-12-19)
+
+1. Before: `releases/v2.8.0`, healthy, 25 migrations; last upload four days earlier (quiet moment).
+2. Migration 026 first run on a fresh copy of production: every table identical apart from the two new empty tables,
+   two new settings and the migration record; the four PENDING relay rows unchanged and unbound. 2.8.0 starts and
+   answers on the migrated copy. The undo script `deploy/inspection-hub/rollback/026_integration_platform.down.sql`
+   returned the copy to checksums identical with production before 026, and 2.9.0 migrated it again.
+3. Backup `hub-20261219T095544Z.dump`, checksums verified, 66 tables. Package
+   `bbtech-inspection-hub-v2.9.0-linux-x64.tar.gz` (SHA-256 `45629080188f04392182649a668b9d7946234377f61a39d8264b7e4a84600755`),
+   built from tag `v2.9.0`.
+4. Extracted to `releases/v2.9.0` (root-owned, `chmod 755 BBTech.Api`), switched with the health guard: healthy after 2 s.
+   26 migrations; laptop status drift 0; every table identical to the copy taken before the upgrade (compared in UTC)
+   apart from the expected additions. No integration attempt, no report; the ITMS connection unchanged (switched off,
+   no key); direct sending still the path; relay off.
+5. Outside: `/health` and sign-in 200; `/dashboard`, `/dashboard/connect` and the queues redirect to sign-in;
+   `/v2/config` 401 without a key; HTTP to HTTPS 301; HSTS and Server-Timing present; the other sites answer as before.
+6. No real integration was enabled. docs/INTEGRATIONS.md section 8 lists what is needed from ITMS and from the employee
+   performance system's owner.
+7. Rollback: `sudo ln -sfn /srv/apps/bbtech-inspection-hub/releases/v2.8.0 /srv/apps/bbtech-inspection-hub/current.new && sudo mv -T
+   /srv/apps/bbtech-inspection-hub/current.new /srv/apps/bbtech-inspection-hub/current && sudo systemctl restart bbtech-inspection-hub`.
+   The database stays (026 is additive; 2.8.0 was checked on it).
