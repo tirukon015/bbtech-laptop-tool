@@ -93,6 +93,12 @@ public static class AuthPages
         "<form class=\"login__form\" method=\"post\" action=\"" + E(action) + "\">" + Password("password", "New password", "new-password", "At least 12 characters. A few unrelated words work well.") + Password("repeat", "Repeat the new password", "new-password") + Submit("Save password", "Saving…") + "</form>" +
         (google ? "<div class=\"login__divider\" role=\"separator\"><span>or</span></div><form method=\"post\" action=\"/dashboard/invite/google\"><button type=\"submit\" class=\"login__google\">" + GoogleG + "<span>Continue with Google</span></button></form>" : ""), error, status: status);
 
+    /// <summary>The second step of signing in: the code from the authenticator app, or a recovery code.</summary>
+    public static IResult SecondStep(string error = null, int status = 200) => Shell("Enter your code", "Open your authenticator app and enter the six-digit code for the Inspection Hub.",
+        "<form class=\"login__form\" method=\"post\" action=\"/dashboard/login/code\"><div class=\"login__field\"><label for=\"code\">Code</label><div class=\"login__control\">" +
+        "<input id=\"code\" name=\"code\" type=\"text\" inputmode=\"numeric\" autocomplete=\"one-time-code\" maxlength=\"20\" required autofocus></div>" +
+        "<p class=\"login__hint\">No phone? Enter one of your recovery codes instead. Each works once.</p></div>" + Submit("Sign in", "Checking…") + "</form>" + BackLink("Start again"), error, status: status);
+
     public static IResult ConfirmEmail(string email) => Shell("Confirm your email", "Confirm that " + email + " is yours.",
         "<form class=\"login__form\" method=\"post\" action=\"/dashboard/verify\">" + Submit("Confirm email address", "Confirming…") + "</form>" + BackLink());
 

@@ -73,15 +73,17 @@ public static class DashboardAuth
             return (null, Generic);
         }
         var r = rows[0];
-        if (r["locked"] is true) { await HashAsync(password, new byte[16], Iterations); return (null, Locked); }
+        // The attempt is counted BEFORE the password is checked, in one statement: however many attempts arrive at the
+        // same moment, only MaxFailures of them get as far as a check. A correct password clears the count below.
+        bool counted = await Sql.ScalarAsync(conn, null,
+            @"UPDATE dashboard_credentials SET failed_count = CASE WHEN locked_until IS NOT NULL THEN 1 ELSE failed_count + 1 END,   -- a finished pause starts a new count
+                     locked_until = CASE WHEN locked_until IS NULL AND failed_count + 1 >= @max THEN now() + @lock END
+              WHERE user_id = @u AND (locked_until IS NULL OR locked_until <= now()) RETURNING 1", ("max", MaxFailures), ("lock", Lockout), ("u", user.UserId)) != null;
+        if (!counted) { await HashAsync(password, new byte[16], Iterations); return (null, Locked); }
         string expected = (string)r["password_hash"];
         string actual = await HashAsync(password, Convert.FromBase64String((string)r["salt"]), (int)(long)r["iterations"]);
         if (!CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(expected), Encoding.ASCII.GetBytes(actual)))
         {
-            await Sql.ExecAsync(conn, null,
-                @"UPDATE dashboard_credentials SET failed_count = CASE WHEN locked_until <= now() THEN 1 ELSE failed_count + 1 END,   -- a finished pause starts a new count
-                         locked_until = CASE WHEN locked_until <= now() THEN NULL WHEN failed_count + 1 >= @max THEN now() + @lock ELSE locked_until END WHERE user_id = @u",
-                ("max", MaxFailures), ("lock", Lockout), ("u", user.UserId));
             await ServerAudit.WriteAsync(conn, null, user.UserId, user.Name, "DASHBOARD_SIGNIN_FAILED", "dashboard", "", "", "wrong password", null);
             return (null, Generic);
         }
@@ -96,6 +98,23 @@ public static class DashboardAuth
         return (user, null);
     }
 
+    /// <summary>
+    /// Forms only a Super Admin may send, checked on the server whatever the page showed: stored credentials (Wi-Fi,
+    /// keys for other systems), who may sign in, which program versions USBs take, and Hub-wide settings. Integrations
+    /// and where laptops are sent are checked in their own store (IntegrationStore.MayManage).
+    /// </summary>
+    public static bool SuperAdminOnly(PathString path)
+    {
+        string p = (path.Value ?? "").TrimEnd('/');
+        if (!p.StartsWith("/dashboard/", StringComparison.Ordinal)) return false;
+        p = p.Substring("/dashboard".Length);
+        return p is "/wifi" or "/settings" or "/connections" || p.StartsWith("/connections/", StringComparison.Ordinal) || p.StartsWith("/signin-settings/", StringComparison.Ordinal)
+            || p.StartsWith("/accounts/", StringComparison.Ordinal) || p.StartsWith("/updates/", StringComparison.Ordinal);
+    }
+
+    /// <summary>A session nobody has used for this long is over, whatever its remaining lifetime: an unattended, forgotten browser signs itself out.</summary>
+    public static readonly TimeSpan IdleLimit = TimeSpan.FromHours(2);
+
     public static async Task<ServerUser> CurrentAsync(HttpContext ctx, Database db)
     {
         if (ctx.Items[ItemKey] is ServerUser cached) return cached;
@@ -105,7 +124,8 @@ public static class DashboardAuth
         // "Last active" is kept to the minute: a page view reads the session, and writes it at most once a minute.
         string hash = Database.Sha256Hex(token);
         var session = (await Sql.RowsAsync(conn, null,
-            "SELECT user_id, last_seen_at < now() - interval '1 minute' AS stale FROM dashboard_sessions WHERE token_hash = @h AND NOT revoked AND expires_at > now()", ("h", hash))).FirstOrDefault();
+            "SELECT user_id, last_seen_at < now() - interval '1 minute' AS stale FROM dashboard_sessions WHERE token_hash = @h AND NOT revoked AND expires_at > now() AND last_seen_at > now() - @idle",
+            ("h", hash), ("idle", IdleLimit))).FirstOrDefault();
         string userId = session?["user_id"] as string;
         if (userId == null) return null;
         if (session["stale"] is true) await Sql.ExecAsync(conn, null, "UPDATE dashboard_sessions SET last_seen_at = now() WHERE token_hash = @h", ("h", hash));

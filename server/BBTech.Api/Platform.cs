@@ -469,8 +469,12 @@ public static class InspectionStore
 
         if (s.Revision > 1)
         {
-            string prev = (string)await Sql.ScalarAsync(conn, tx, "SELECT sha256 FROM inspections WHERE inspection_id = @i AND revision = @r", ("i", id), ("r", s.Revision - 1));
-            if (prev == null) return ApiReply.Error(409, "PREVIOUS_REVISION_MISSING", "Revision " + (s.Revision - 1) + " must be uploaded first.");
+            var before = await Sql.RowsAsync(conn, tx, "SELECT sha256, usb_registration_id, workstation_id FROM inspections WHERE inspection_id = @i AND revision = @r", ("i", id), ("r", s.Revision - 1));
+            if (before.Count == 0) return ApiReply.Error(409, "PREVIOUS_REVISION_MISSING", "Revision " + (s.Revision - 1) + " must be uploaded first.");
+            string prev = (string)before[0]["sha256"];
+            // A correction comes from where the record was made: another USB's key cannot replace it (and so become its owner).
+            if (!ws.IsAdmin && !((usb != null && usb.RegistrationId == before[0]["usb_registration_id"] as string) || before[0]["workstation_id"]?.ToString() == ws.Id.ToString("D")))
+                return ApiReply.Error(403, "NOT_YOUR_RECORD", "This record was made on a different USB. A correction must come from the same USB.");
             if (prev != doc.SupersedesSha256) return ApiReply.Error(409, "SUPERSEDES_MISMATCH", "This correction does not follow the stored revision " + (s.Revision - 1) + ".");
         }
 

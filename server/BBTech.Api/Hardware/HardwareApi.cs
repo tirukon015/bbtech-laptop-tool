@@ -50,9 +50,17 @@ public static class HardwareApi
     public const string RatePolicy = "integration";
 
     public const string DevicePolicy = "device";
+    public const string EnrollPolicy = "enroll";
     public static void AddRateLimit(IServiceCollection services) => services.AddRateLimiter(o =>
     {
         o.RejectionStatusCode = 429;
+        // Before anything else, by caller address: a flood with made-up keys (each of which would otherwise get a
+        // bucket of its own and cost a database lookup) is turned away here. Far above any real use from one site.
+        o.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(ctx => RateLimitPartition.GetFixedWindowLimiter(
+            "addr:" + V2.ClientAddress(ctx), _ => new FixedWindowRateLimiterOptions { PermitLimit = 12000, Window = TimeSpan.FromMinutes(1) }));
+        // Redeeming an enrollment code needs no key, so it is limited by address alone.
+        o.AddPolicy(EnrollPolicy, ctx => RateLimitPartition.GetFixedWindowLimiter(
+            "enroll:" + V2.ClientAddress(ctx), _ => new FixedWindowRateLimiterOptions { PermitLimit = 60, Window = TimeSpan.FromMinutes(1) }));
         o.AddPolicy(RatePolicy, ctx => RateLimitPartition.GetFixedWindowLimiter(
             IntegrationAuth.Presented(ctx) is { Length: > 0 } k ? Database.Sha256Hex(k) : V2.ClientAddress(ctx), _ => new FixedWindowRateLimiterOptions { PermitLimit = 300, Window = TimeSpan.FromMinutes(1) }));
         // Far above what restoring a full USB needs; stops one key from flooding the Hub.

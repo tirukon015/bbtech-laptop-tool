@@ -2,6 +2,29 @@
 
 All notable changes to BBTech Laptop Tool. Dates are in YYYY-MM-DD format.
 
+## [2.8.0] - 2026-12-19 - Speed, Connections, security, code signing
+
+Notes: [docs/RELEASE-2.8.0.md](docs/RELEASE-2.8.0.md).
+
+### Hub
+- **Speed**: at 60,000 inspections the slowest pages went from 3.9 s to under 0.2 s; all 31 main pages together from
+  11.7 s to 1.1 s. Laptop status is kept by the database instead of recomputed on every read (migration `024`).
+  Server-Timing on every response; slow requests are logged.
+- **Connections** (System Settings): a card per connected system and a four-step guide: choose, details, a real test
+  with a plain answer, then activation as a separate step.
+- **Security**: sign-in lockout holds under simultaneous attempts; sessions end after 2 hours unused; credentials,
+  accounts, updates and Hub-wide settings are Super Admin only on the server; corrections only from the USB that made
+  the record; rate limits for enrollment and per address; optional two-step sign-in (migration `025`); commands
+  `retire-account` and `reset-two-step`.
+- **Signed releases**: the stable update channel takes only a program signed by the expected publisher (migration `023`).
+
+### Laptop Tool
+- A signed program installs an update only if it is signed by the same publisher.
+
+### Build
+- Code-signing pipeline: `build/sign.sh`, `build/verify-release.ps1`, the "Release (Windows, signed)" workflow, and a
+  signing rehearsal on every change. See docs/CODE-SIGNING.md.
+
 ## [2.7.0] - 2026-12-19 - USB groups, employee trends, dialogs and messages
 
 Notes: [docs/RELEASE-2.7.0.md](docs/RELEASE-2.7.0.md).
