@@ -2,6 +2,25 @@
 
 All notable changes to BBTech Laptop Tool. Dates are in YYYY-MM-DD format.
 
+## [2.4.3] - 2026-12-19 - Inspection Hub with seven sections; first release of the 2.4 line
+
+Contains everything of 2.4.0-rc1 and 2.4.2-rc2 (never released on their own) plus the Hub's minimal interface.
+Notes, limits and install steps: [docs/RELEASE-2.4.3.md](docs/RELEASE-2.4.3.md). Mapping of every earlier Hub page:
+[docs/HUB-MINIMAL-UI.md](docs/HUB-MINIMAL-UI.md).
+
+### Hub
+- Sidebar with seven sections (Dashboard, Employees & Performance, Laptop Inspections, USB Management, Workflow & QC,
+  Reports, System Settings); each section's pages are tabs. Every earlier address still works.
+- Dashboard: five figures, Needs attention and the trend. All other figures are on the new Reports page.
+- Employee performance by employee reference and latest revision, with a period and a daily trend.
+- Inspection history lists current revisions; superseded ones on request; the CSV names the revision.
+- USB devices: row actions (Open, Suspend, Mark lost, Retire, Revoke credential) with a confirmation page; retired
+  USBs hidden unless asked for; retire, revoke and Windows eject explained.
+- No route under `/v1`, `/v2`, `/v2/admin` or `/api/v1/hardware` changed. No new migration (001 to 020).
+
+### Desktop
+- No change since 2.4.2-rc2 except the version number.
+
 ## [2.4.2-rc1] — 2026-12-15 — Minimal desktop design, inspections per laptop, departments counted in the Hub
 
 Release candidate on branch `design/v2.4.0-minimal-ui` (pull request 6). Contains 2.4.0-rc1. Not deployed; 2.3.1 is
