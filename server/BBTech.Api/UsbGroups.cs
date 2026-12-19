@@ -84,11 +84,15 @@ public static class UsbGroups
         Dictionary<string, object> g = null;
         if (groupId != 0) { g = await GetAsync(conn, groupId); if (g == null || g["archived_at"] != null) return ApiReply.Error(404, "NOT_FOUND", "No such group."); }
         await using var tx = await conn.BeginTransactionAsync();
-        var rows = await Sql.RowsAsync(conn, tx, "SELECT u.generation, u.group_id, u.status, (SELECT name FROM usb_groups x WHERE x.group_id = u.group_id) AS group_name FROM usb_devices u WHERE u.registration_id = @r FOR UPDATE OF u", ("r", rid.ToString()));
+        var rows = await Sql.RowsAsync(conn, tx, "SELECT u.generation, u.group_id, u.status, u.integration_code, (SELECT name FROM usb_groups x WHERE x.group_id = u.group_id) AS group_name, (SELECT integration_code FROM usb_groups x WHERE x.group_id = u.group_id AND x.archived_at IS NULL) AS group_profile FROM usb_devices u WHERE u.registration_id = @r FOR UPDATE OF u", ("r", rid.ToString()));
         if (rows.Count == 0) return ApiReply.Error(404, "USB_NOT_FOUND", "No USB with that registration id.");
         int old = rows[0]["group_id"] == null ? 0 : Convert.ToInt32(rows[0]["group_id"], CultureInfo.InvariantCulture);
         if (old == groupId) return ApiReply.Error(409, "NO_CHANGE", groupId == 0 ? "This USB is in no group." : "This USB is already in that group.");
         if (groupId != 0 && (string)rows[0]["status"] == "RETIRED") return ApiReply.Error(409, "RETIRED", "A retired USB cannot join a group.");
+        // A USB without a profile of its own sends where its group sends. Moving it between groups with different
+        // profiles therefore changes where laptops go, which only a Super Admin decides (as for the group's profile itself).
+        if (rows[0]["integration_code"] == null && (rows[0]["group_profile"] as string ?? "") != (g?["integration_code"] as string ?? "") && !IntegrationStore.MayManage(by))
+            return Forbidden("This move would change where the USB sends laptops. Only a Super Admin can do that.");
         string from = old == 0 ? "no group" : (string)rows[0]["group_name"], to = g == null ? "no group" : (string)g["name"];
         await Sql.ExecAsync(conn, tx, "UPDATE usb_devices SET group_id = @g WHERE registration_id = @r", ("g", groupId == 0 ? null : groupId), ("r", rid.ToString()));
         await Sql.ExecAsync(conn, tx, "INSERT INTO usb_events (registration_id, generation, type, actor, detail) VALUES (@r, @n, 'GROUP_CHANGED', @a, @d)",

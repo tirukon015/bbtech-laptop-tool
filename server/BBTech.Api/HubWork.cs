@@ -257,17 +257,23 @@ public static class HubHistory
     /// </summary>
     public static Task<List<Dictionary<string, object>>> SearchAsync(NpgsqlConnection conn, InspectionFilter f, string tz, int limit, int offset) =>
         Sql.RowsAsync(conn, null,
-            @"SELECT i.inspection_id, i.revision, i.mode, i.work_category, i.outcome, i.department, i.operator_name, i.operator_employee_id,
+            // The filter and the count read the inspections alone; the ITMS state and revision count are added for the one page shown.
+            @"WITH m AS (
+                  SELECT i.inspection_id, i.revision, i.completed_at, count(*) OVER () AS total
+                  FROM inspections i
+              WHERE (@q = '' OR i.serial_number ILIKE '%' || @q || '%' OR i.model ILIKE '%' || @q || '%' OR i.operator_name ILIKE '%' || @q || '%' OR i.operator_employee_id ILIKE '%' || @q || '%'
+                         OR i.department ILIKE '%' || @q || '%' OR i.usb_registration_id ILIKE '%' || @q || '%' OR i.inspection_id::text = @q)
+                    AND (@c = '' OR i.work_category = @c) AND (@m = '' OR i.mode = @m) AND (@r = '' OR i.outcome = @r) AND (@all OR i.is_latest)
+                    AND (@from::text = '' OR i.completed_at >= (nullif(@from::text, '')::timestamp AT TIME ZONE @tz)) AND (@to::text = '' OR i.completed_at < ((nullif(@to::text, '')::date + 1)::timestamp AT TIME ZONE @tz))
+                  ORDER BY i.completed_at DESC, i.inspection_id LIMIT @l OFFSET @o)
+              SELECT i.inspection_id, i.revision, i.mode, i.work_category, i.outcome, i.department, i.operator_name, i.operator_employee_id,
                      i.performer_department, i.department_mismatch, i.department_override, i.usb_registration_id, i.manufacturer, i.model,
-                     i.serial_number, i.completed_at, i.received_at, i.receipt_id, o.state AS itms_status, count(*) OVER () AS total,
+                     i.serial_number, i.completed_at, i.received_at, i.receipt_id, o.state AS itms_status, m.total,
                      i.is_latest, CASE WHEN i.is_latest THEN 'yes' ELSE 'no (superseded)' END AS current, i.operator_employee_ref,
                      (SELECT count(*) FROM inspections r WHERE r.inspection_id = i.inspection_id) AS revisions
-              FROM inspections i LEFT JOIN itms_outbox o ON o.inspection_id = i.inspection_id AND o.revision = i.revision
-              WHERE (@q = '' OR i.serial_number ILIKE '%' || @q || '%' OR i.model ILIKE '%' || @q || '%' OR i.operator_name ILIKE '%' || @q || '%' OR i.operator_employee_id ILIKE '%' || @q || '%'
-                     OR i.department ILIKE '%' || @q || '%' OR i.usb_registration_id ILIKE '%' || @q || '%' OR i.inspection_id::text = @q)
-                AND (@c = '' OR i.work_category = @c) AND (@m = '' OR i.mode = @m) AND (@r = '' OR i.outcome = @r) AND (@all OR i.is_latest)
-                AND (@from::text = '' OR i.completed_at >= (nullif(@from::text, '')::timestamp AT TIME ZONE @tz)) AND (@to::text = '' OR i.completed_at < ((nullif(@to::text, '')::date + 1)::timestamp AT TIME ZONE @tz))
-              ORDER BY i.completed_at DESC, i.inspection_id LIMIT @l OFFSET @o",
+              FROM m JOIN inspections i ON i.inspection_id = m.inspection_id AND i.revision = m.revision
+                     LEFT JOIN itms_outbox o ON o.inspection_id = i.inspection_id AND o.revision = i.revision
+              ORDER BY i.completed_at DESC, i.inspection_id",
             ("q", f.Q), ("c", f.Category), ("m", f.Mode), ("r", f.Outcome), ("from", f.From), ("to", f.To), ("tz", tz), ("l", limit), ("o", offset), ("all", f.AllRevisions));
 
     public static async Task<(Dictionary<string, object> row, InspectionDocument doc)> InspectionAsync(NpgsqlConnection conn, Guid id)

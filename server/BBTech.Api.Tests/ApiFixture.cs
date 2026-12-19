@@ -108,6 +108,10 @@ public sealed class ApiFixture : IAsyncLifetime
 
     public async Task DisposeAsync()
     {
+        // 2.8.0: the laptop status table is kept by triggers. After everything a test class did through the Hub, it
+        // must equal what the rules (the view laptop_work_status_live) give for every laptop.
+        long drift = await ScalarAsync<long>("SELECT laptop_work_status_drift()");
+        long laptops = await ScalarAsync<long>("SELECT (SELECT count(*) FROM laptops) - (SELECT count(*) FROM laptop_work_status)");
         Factory?.Dispose();
         Db?.Source.Dispose();
         NpgsqlConnection.ClearAllPools();
@@ -115,5 +119,6 @@ public sealed class ApiFixture : IAsyncLifetime
         await conn.OpenAsync();
         await using var cmd = new NpgsqlCommand("DROP DATABASE IF EXISTS " + _dbName + " WITH (FORCE)", conn);
         await cmd.ExecuteNonQueryAsync();
+        if (drift != 0 || laptops != 0) throw new Xunit.Sdk.XunitException($"The laptop status table differs from the rules for {drift} row(s); laptops without a status row: {laptops}.");
     }
 }

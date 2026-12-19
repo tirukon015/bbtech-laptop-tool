@@ -60,9 +60,10 @@ public sealed class AutomaticSyncTests : IClassFixture<ApiFixture>, IDisposable
         var usb = await _f.NewUsb("Update USB");
         string exe = Path.Combine(_dir, "update", "BBTech.LaptopTool.exe");
         Directory.CreateDirectory(Path.GetDirectoryName(exe)!);
-        File.WriteAllText(exe, "build 7.3.1");
+        File.Copy(SigningFixtures.Path("signed-by-test-publisher.exe"), exe, true);
         await using (var c = await _f.Db.OpenAsync())
         {
+            Assert.Equal(200, (await AppReleases.SetPublisherAsync(c, SigningFixtures.TestPublisher, "test")).Status);
             var pub = await AppReleases.PublishAsync(c, AppReleases.StoreDir(_f.Factory.Services.GetRequiredService<IConfiguration>()), exe, "7.3.1", "stable", "test", "test");
             Assert.Equal(200, pub.Status);
         }
@@ -70,7 +71,7 @@ public sealed class AutomaticSyncTests : IClassFixture<ApiFixture>, IDisposable
         var r = await Online(usb.Key).SyncAsync(store, "2.2.0", checkUpdates: true);
         Assert.True(r.Success, string.Join("; ", r.Errors));
         Assert.Equal("7.3.1", r.UpdateOffered?.Version);
-        Assert.Equal("build 7.3.1", File.ReadAllText(exe));                            // the pass only reports the offer
+        Assert.Equal(File.ReadAllBytes(SigningFixtures.Path("signed-by-test-publisher.exe")), File.ReadAllBytes(exe));                            // the pass only reports the offer
 
         // A USB already on that version is offered nothing.
         var again = await Online(usb.Key).SyncAsync(store, "7.3.1", checkUpdates: true);

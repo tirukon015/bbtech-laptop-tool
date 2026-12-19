@@ -19,6 +19,16 @@ public sealed class Database
 
     public async Task<NpgsqlConnection> OpenAsync(CancellationToken ct = default) => await Source.OpenConnectionAsync(ct);
 
+    /// <summary>One read-only query on a connection of its own, so several can run side by side (start them, then await each).</summary>
+    public async Task<T> ReadAsync<T>(Func<NpgsqlConnection, Task<T>> read) { await using var c = await OpenAsync(); return await read(c); }
+
+    /// <summary>Runs independent read-only queries side by side, each on its own connection, and returns their results in order.</summary>
+    public async Task<T[]> TogetherAsync<T>(params Func<NpgsqlConnection, Task<T>>[] reads)
+    {
+        async Task<T> One(Func<NpgsqlConnection, Task<T>> read) { await using var c = await OpenAsync(); return await read(c); }
+        return await Task.WhenAll(reads.Select(One));
+    }
+
     /// <summary>Applies every embedded Migrations/NNN_*.sql not yet applied, each in its own transaction, in order.</summary>
     public async Task<IReadOnlyList<string>> MigrateAsync(CancellationToken ct = default)
     {

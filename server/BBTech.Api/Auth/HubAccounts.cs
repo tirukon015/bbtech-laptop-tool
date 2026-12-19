@@ -81,6 +81,32 @@ public static class AuthTokens
 /// </summary>
 public static class HubAccounts
 {
+    /// <summary>
+    /// Takes an account out of use for good, without deleting anything its history refers to: it can no longer sign in
+    /// (sign-in off, sessions ended, links cancelled, password erased) and is marked inactive. Refused when it would
+    /// leave the Hub without a Super Admin who can still sign in. Returns null when done, otherwise why not.
+    /// </summary>
+    public static async Task<string> RetireAsync(NpgsqlConnection conn, string userId, string actorId, string actorName, string reason)
+    {
+        await using var tx = await conn.BeginTransactionAsync();
+        var who = await Sql.RowsAsync(conn, tx, "SELECT u.user_id, u.name, u.active FROM users u WHERE u.user_id = @u AND u.deleted_at IS NULL FOR UPDATE", ("u", userId));
+        if (who.Count == 0) return "There is no such account.";
+        long others = (long)await Sql.ScalarAsync(conn, tx,
+            @"SELECT count(*) FROM users u JOIN roles r ON r.code = u.role_code LEFT JOIN hub_accounts a ON a.user_id = u.user_id
+              WHERE u.user_id <> @u AND u.active AND u.deleted_at IS NULL AND r.name = 'Super Admin' AND coalesce(a.sign_in_enabled, true)
+                AND (EXISTS (SELECT 1 FROM dashboard_credentials c WHERE c.user_id = u.user_id) OR EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id = u.user_id))", ("u", userId));
+        if (others == 0) return "Refused: no other Super Admin could sign in afterwards. Nothing was changed.";
+        await EnsureAsync(conn, tx, userId);
+        await Sql.ExecAsync(conn, tx, "UPDATE hub_accounts SET sign_in_enabled = false, updated_at = now() WHERE user_id = @u", ("u", userId));
+        int sessions = await Sql.ExecAsync(conn, tx, "UPDATE dashboard_sessions SET revoked = true WHERE user_id = @u AND NOT revoked", ("u", userId));
+        await Sql.ExecAsync(conn, tx, "UPDATE auth_tokens SET used_at = now() WHERE user_id = @u AND used_at IS NULL", ("u", userId));
+        await Sql.ExecAsync(conn, tx, "DELETE FROM dashboard_credentials WHERE user_id = @u", ("u", userId));
+        await Sql.ExecAsync(conn, tx, "UPDATE users SET active = false, updated_at = now(), updated_by = @b WHERE user_id = @u", ("u", userId), ("b", actorId));
+        await ServerAudit.WriteAsync(conn, tx, actorId, actorName, "ACCOUNT_RETIRED", userId, "active", "inactive, sign-in removed", (reason ?? "") + (sessions > 0 ? " (" + sessions + " session(s) ended)" : ""), null);
+        await tx.CommitAsync();
+        return null;
+    }
+
     /// <summary>The active administrator behind an id, or null. Every way of signing in goes through this check.</summary>
     public static async Task<ServerUser> AllowedAsync(NpgsqlConnection conn, string userId)
     {

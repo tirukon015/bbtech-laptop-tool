@@ -53,3 +53,9 @@ goes to a font service.
 
 The desktop program has no other third-party library; QR Codes, JSON and encryption are its own code on .NET
 Framework 4.7.2.
+
+## Build tools (not shipped)
+
+| Tool | Used by | Licence |
+|---|---|---|
+| jsign 7.7 (Emmanuel Bourg) | `build/sign.sh`, to sign the Windows program at release time. Downloaded at build time and checked against a pinned SHA-256; not part of any package | Apache 2.0 |

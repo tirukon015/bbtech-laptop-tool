@@ -20,6 +20,8 @@ public static class AuthRoutes
             notice: ctx.Request.Query["expired"] == "1" ? "You were signed out because the session ended. Please sign in again." : null,
             ok: ctx.Request.Query["done"].ToString() switch { "password" => "Your new password is saved. Please sign in.", "out" => "You are signed out.", _ => null }));
         web.MapPost("/login", SignIn);
+        web.MapGet("/login/code", (HttpContext ctx) => PendingSecondStep(ctx) == null ? Results.Redirect("/dashboard/login") : AuthPages.SecondStep());
+        web.MapPost("/login/code", SecondStep);
         web.MapGet("/forgot", (AuthOptions o) => AuthPages.Forgot(o));
         web.MapPost("/forgot", Forgot);
         web.MapGet("/reset", async (HttpContext ctx, Database db) => await Peek(ctx, db, AuthTokens.Reset, _ => ResetPage()));
@@ -125,10 +127,57 @@ public static class AuthRoutes
             if (mail.Available && await AuthThrottle.AllowAsync(conn, "verify", user.UserId, 3, TimeSpan.FromHours(1))) await SendVerification(conn, mail, o, user, typed);
             return Fail("This email address is not confirmed yet. Open the link in the email we sent, or sign in with your user ID.");
         }
+        if (await TwoStep.StateAsync(conn, user.UserId) == "ON")
+        {
+            // The password was right, but nobody is signed in yet: what was proven so far travels in an encrypted cookie
+            // that scripts cannot read and that lasts five minutes. The session opens only after the second step.
+            ctx.Response.Cookies.Append(SecondStepCookie, Microsoft.AspNetCore.WebUtilities.WebEncoders.Base64UrlEncode(SecondStepProtector(ctx).Protect(System.Text.Encoding.UTF8.GetBytes(user.UserId + "\n" + next + "\n" + (remember ? typed : "")), DateTimeOffset.UtcNow + SecondStepLife)),
+                new CookieOptions { Path = "/dashboard/login", MaxAge = SecondStepLife, HttpOnly = true, SameSite = SameSiteMode.Strict, Secure = V2.ViaHttps(ctx) });
+            return Results.Redirect("/dashboard/login/code");
+        }
         await OpenSession(ctx, conn, user, "password", o, mail);
         if (remember) ctx.Response.Cookies.Append(RememberCookie, typed, new CookieOptions { Path = "/dashboard/login", MaxAge = TimeSpan.FromDays(365), HttpOnly = true, SameSite = SameSiteMode.Lax, Secure = V2.ViaHttps(ctx) });
         else if (Cookie(ctx).Length > 0) ctx.Response.Cookies.Delete(RememberCookie, new CookieOptions { Path = "/dashboard/login" });
         return Results.Redirect(next);
+    }
+
+    private const string SecondStepCookie = "bbtech_step";
+    private static readonly TimeSpan SecondStepLife = TimeSpan.FromMinutes(5);
+    private static Microsoft.AspNetCore.DataProtection.ITimeLimitedDataProtector SecondStepProtector(HttpContext ctx) => LinkProtector(ctx, "second-step");
+
+    /// <summary>Who has given the right password and still owes the second step, from the encrypted cookie; null when there is none or it ran out.</summary>
+    private static (string UserId, string Next, string Remember)? PendingSecondStep(HttpContext ctx)
+    {
+        if (ctx.Request.Cookies[SecondStepCookie] is not { Length: > 0 and < 2000 } value) return null;
+        try
+        {
+            string[] parts = System.Text.Encoding.UTF8.GetString(SecondStepProtector(ctx).Unprotect(Microsoft.AspNetCore.WebUtilities.WebEncoders.Base64UrlDecode(value), out _)).Split('\n');
+            return parts.Length == 3 ? (parts[0], HubAccounts.SafeReturn(parts[1]), parts[2]) : null;
+        }
+        catch (Exception ex) when (ex is System.Security.Cryptography.CryptographicException or FormatException) { return null; }
+    }
+
+    private static async Task<IResult> SecondStep(HttpContext ctx, Database db, AuthOptions o, HubEmail mail)
+    {
+        if (await Form(ctx) is not { } form) return Refused();
+        if (PendingSecondStep(ctx) is not { } pending) return Results.Redirect("/dashboard/login");
+        await using var conn = await db.OpenAsync();
+        // Wrong codes are limited per account like wrong passwords, counted before the check.
+        if (!await AuthThrottle.AllowAsync(conn, "second-step", pending.UserId, DashboardAuth.MaxFailures, DashboardAuth.Lockout))
+            return AuthPages.SecondStep("Too many wrong codes. Try again in 15 minutes.", 429);
+        var user = await HubAccounts.AllowedAsync(conn, pending.UserId);
+        string how = user == null ? null : await TwoStep.VerifyAsync(conn, user.UserId, form["code"]);
+        if (how == null)
+        {
+            await ServerAudit.WriteAsync(conn, null, pending.UserId, user?.Name ?? "unknown", "DASHBOARD_SIGNIN_FAILED", "dashboard", "", "", "wrong second-step code", null);
+            return AuthPages.SecondStep("That code is not right. Enter the six digits your app shows now, or a recovery code.", 401);
+        }
+        await AuthThrottle.ReleaseAsync(conn, "second-step", pending.UserId);
+        if (how == "RECOVERY") await ServerAudit.WriteAsync(conn, null, user.UserId, user.Name, "TWO_STEP_RECOVERY_USED", user.UserId, "", "", await TwoStep.RecoveryLeftAsync(conn, user.UserId) + " left", null);
+        ctx.Response.Cookies.Delete(SecondStepCookie, new CookieOptions { Path = "/dashboard/login" });
+        await OpenSession(ctx, conn, user, "password", o, mail);
+        if (pending.Remember.Length > 0) ctx.Response.Cookies.Append(RememberCookie, pending.Remember, new CookieOptions { Path = "/dashboard/login", MaxAge = TimeSpan.FromDays(365), HttpOnly = true, SameSite = SameSiteMode.Lax, Secure = V2.ViaHttps(ctx) });
+        return Results.Redirect(pending.Next);
     }
 
     private static async Task<IResult> Forgot(HttpContext ctx, Database db, AuthOptions o, HubEmail mail)

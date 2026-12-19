@@ -22,7 +22,29 @@ if (args.Length > 0 && args[0] == "check-auth-config")
     foreach (var (good, text) in findings) Console.WriteLine((good ? "ok       " : "PROBLEM  ") + text);
     return findings.All(f => f.Ok) ? 0 : 1;
 }
-if (args.Length > 0 && args[0] is "migrate" or "create-user" or "create-workstation" or "assign-operators" or "set-dashboard-password" or "publish-release")
+// verify-release <exe> ["expected publisher"]: checks a program's digital signature without a database. Exit 0 only when it holds.
+if (args.Length >= 2 && args[0] == "verify-release")
+{
+    if (!File.Exists(args[1])) { Console.Error.WriteLine("No such file: " + args[1]); return 2; }
+    var s = BBTech.Core.Security.Authenticode.Inspect(args[1]);
+    string want = args.Length > 2 ? args[2] : "";
+    bool ok = s.Valid && (want.Length == 0 || s.IsBy(want));
+    Console.WriteLine("file        : " + Path.GetFileName(args[1]));
+    Console.WriteLine("sha256      : " + BBTech.Core.Records.AppUpdater.HashFile(args[1]));
+    Console.WriteLine("signed      : " + (s.Signed ? "yes" : "NO"));
+    Console.WriteLine("intact      : " + (s.Intact ? "yes" : "NO"));
+    Console.WriteLine("digest      : " + s.DigestAlgorithm);
+    Console.WriteLine("publisher   : " + s.Publisher + (want.Length == 0 ? "" : s.IsBy(want) ? " (as expected)" : " (EXPECTED " + want + ")"));
+    Console.WriteLine("certificate : " + s.Subject);
+    Console.WriteLine("issuer      : " + s.Issuer);
+    Console.WriteLine("thumbprint  : " + s.Thumbprint);
+    Console.WriteLine("valid until : " + (s.NotAfterUtc?.ToString("yyyy-MM-dd") ?? ""));
+    Console.WriteLine("timestamp   : " + (s.Timestamped ? s.TimestampUtc?.ToString("yyyy-MM-dd HH:mm:ss") + " UTC" : "NONE"));
+    Console.WriteLine("chain trust : " + (s.TrustedByWindows == null ? "not checked here (Windows decides; see build/verify-release.ps1)" : s.TrustedByWindows == true ? "trusted by Windows" : "NOT TRUSTED by Windows"));
+    Console.WriteLine("result      : " + (ok ? "PASS" : "FAIL" + (s.Problem.Length > 0 ? ": " + s.Problem : want.Length > 0 && !s.IsBy(want) ? ": wrong publisher" : "")));
+    return ok ? 0 : 1;
+}
+if (args.Length > 0 && args[0] is "migrate" or "create-user" or "create-workstation" or "assign-operators" or "set-dashboard-password" or "publish-release" or "set-release-publisher" or "retire-account" or "reset-two-step")
 {
     var config = new ConfigurationBuilder().AddJsonFile("appsettings.json", optional: true).AddEnvironmentVariables().Build();
     var db = new Database(config.GetConnectionString("Postgres"));
@@ -56,13 +78,35 @@ if (args.Length > 0 && args[0] is "migrate" or "create-user" or "create-workstat
         try { await DashboardAuth.SetPasswordAsync(conn, args[1], password, "cli"); Console.WriteLine("Dashboard password set for " + args[1] + "."); }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { Console.Error.WriteLine(ex.Message); return 1; }
     }
+    else if (args[0] == "retire-account" && args.Length >= 2)
+    {
+        // retire-account <userId> ["reason"]: the account can never sign in again and is marked inactive; its history stays.
+        await using var conn = await db.OpenAsync();
+        string problem = await HubAccounts.RetireAsync(conn, args[1], "cli", "Server administrator", args.Length >= 3 ? args[2] : "");
+        if (problem != null) { Console.Error.WriteLine(problem); return 1; }
+        Console.WriteLine("Account " + args[1] + " retired: sign-in removed, sessions ended, marked inactive.");
+    }
+    else if (args[0] == "reset-two-step" && args.Length >= 2)
+    {
+        // reset-two-step <userId>: for a lost phone. The account signs in with its password alone until it sets two-step up again.
+        await using var conn = await db.OpenAsync();
+        bool was = await TwoStep.DisableAsync(conn, args[1], "cli", "Server administrator", "reset on the server");
+        Console.WriteLine(was ? "Two-step sign-in switched off for " + args[1] + "." : args[1] + " did not have two-step sign-in.");
+    }
     else if (args[0] == "publish-release" && args.Length >= 3)
     {
         // publish-release <path-to-exe> <x.y.z> [channel] ["notes"]: stores the file and its SHA-256 for USBs to update from.
         await using var conn = await db.OpenAsync();
         var r = await AppReleases.PublishAsync(conn, AppReleases.StoreDir(config), args[1], args[2], args.Length > 3 ? args[3] : "stable", args.Length > 4 ? args[4] : "", "cli");
         if (r.Status >= 300) { Console.Error.WriteLine(r.Body.GetValueOrDefault("message")); return 1; }
-        Console.WriteLine("Release " + args[2] + " published (sha256 " + r.Body["sha256"] + ", " + r.Body["size_bytes"] + " bytes).");
+        Console.WriteLine("Release " + args[2] + " published (sha256 " + r.Body["sha256"] + ", " + r.Body["size_bytes"] + " bytes, " + ((bool)r.Body["signed"] ? "signed by " + r.Body["publisher"] : "UNSIGNED") + ").");
+    }
+    else if (args[0] == "set-release-publisher" && args.Length >= 2)
+    {
+        await using var conn = await db.OpenAsync();
+        var r = await AppReleases.SetPublisherAsync(conn, args[1], "cli");
+        if (r.Status >= 300) { Console.Error.WriteLine(r.Body.GetValueOrDefault("message")); return 1; }
+        Console.WriteLine("Stable releases must now be signed by: " + r.Body["publisher"]);
     }
     else if (args[0] == "create-workstation" && args.Length >= 2)
     {
@@ -113,6 +157,8 @@ WifiStore.Protector = Microsoft.AspNetCore.DataProtection.DataProtectionCommonEx
     app.Services.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(), "bbtech.wifi-password.v1");
 IntegrationStore.Protector = Microsoft.AspNetCore.DataProtection.DataProtectionCommonExtensions.CreateProtector(
     app.Services.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(), "bbtech.integration-secret.v1");
+TwoStep.Protector = Microsoft.AspNetCore.DataProtection.DataProtectionCommonExtensions.CreateProtector(
+    app.Services.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(), "bbtech.two-step.v1");
 await app.Services.GetRequiredService<Database>().MigrateAsync();
 
 if (!app.Environment.IsDevelopment()) app.UseHsts();
@@ -121,8 +167,8 @@ app.Use(async (ctx, next) =>
     // Plain HTTP only from this machine (development / a TLS-terminating reverse proxy on the same host).
     // (A null remote address only occurs for the in-process test host.)
     var remote = ctx.Connection.RemoteIpAddress;
-    if (!ctx.Request.IsHttps && remote != null && !System.Net.IPAddress.IsLoopback(remote)
-        && !string.Equals(ctx.Request.Headers["X-Forwarded-Proto"], "https", StringComparison.OrdinalIgnoreCase))
+    // The forwarded-protocol header is believed only from this machine (V2.ViaHttps): a remote caller cannot claim HTTPS with a header.
+    if (!ctx.Request.IsHttps && remote != null && !System.Net.IPAddress.IsLoopback(remote))
     {
         ctx.Response.StatusCode = 403;
         await ctx.Response.WriteAsync("HTTPS required");
@@ -131,6 +177,21 @@ app.Use(async (ctx, next) =>
     // TLS ends at Cloudflare, so UseHsts never fires: send HSTS when the local proxy reports the original request was HTTPS.
     if (V2.ViaHttps(ctx)) ctx.Response.Headers["Strict-Transport-Security"] = "max-age=31536000";
     await next();
+});
+
+// What each request cost, for the browser's network panel (Server-Timing) and, when it was slow, for the log.
+app.Use(async (ctx, next) =>
+{
+    var cost = RequestCost.Begin(); long started = System.Diagnostics.Stopwatch.GetTimestamp();
+    ctx.Response.OnStarting(() =>
+    {
+        double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        ctx.Response.Headers["Server-Timing"] = FormattableString.Invariant($"app;dur={ms:0.0}, db;dur={cost.DbMs:0.0};desc=\"{cost.Queries} queries\"");
+        return Task.CompletedTask;
+    });
+    await next();
+    double total = (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+    if (total >= 500) app.Logger.LogWarning("Slow request: {Method} {Path} took {Ms:0} ms ({Queries} queries, {DbMs:0} ms in the database)", ctx.Request.Method, ctx.Request.Path.Value, total, cost.Queries, cost.DbMs);
 });
 
 app.UseRateLimiter();
@@ -331,7 +392,7 @@ app.MapPost("/v2/usb/enroll", async (HttpContext ctx, Database db) =>
         b.GetValueOrDefault("computer_id") as string, b.GetValueOrDefault("computer_name") as string, b.GetValueOrDefault("computer_model") as string);
     ctx.Response.Headers["Cache-Control"] = "no-store";
     return reply.ToResult();
-});
+}).RequireRateLimiting(HardwareApi.EnrollPolicy);
 
 var v2 = app.MapGroup("/v2").RequireRateLimiting(HardwareApi.DevicePolicy).AddEndpointFilter<WorkstationAuth>().AddEndpointFilter<InstallationGate>();
 
@@ -786,7 +847,10 @@ async Task<IResult> Signed(HttpContext ctx, Database db, Func<ServerUser, Npgsql
 }
 
 web.MapGet("", (HttpContext ctx, Database db, IConfiguration cfg, ItmsRelayOptions itms) => Signed(ctx, db, async (u, c, p, tz) =>
-    DashboardPages.Page("Dashboard", DashboardPages.Overview(p, await Dashboard.SummaryAsync(c, p, tz), await OverviewData.LoadAsync(c, p, tz, cfg, itms)), u)));
+{
+    var summary = db.ReadAsync(x => Dashboard.SummaryAsync(x, p, tz)); var overview = db.ReadAsync(x => OverviewData.LoadAsync(x, p, tz, cfg, itms));
+    return DashboardPages.Page("Dashboard", DashboardPages.Overview(p, await summary, await overview), u);
+}));
 web.MapGet("/usbs", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
 {
     bool retired = V2.Q(ctx, "retired") == "1"; string q = (V2.Q(ctx, "q") ?? "").Trim();
@@ -882,6 +946,11 @@ async Task<IResult> Posted(HttpContext ctx, Database db, Func<ServerUser, Npgsql
     var form = await ctx.Request.ReadFormAsync();
     if (!DashboardAuth.CsrfOk(ctx, form["csrf"])) return DashboardPages.Error(403, "Form expired", "The form was not sent from this signed-in page. Reload the page and try again.");
     await using var c = await db.OpenAsync();
+    if (DashboardAuth.SuperAdminOnly(ctx.Request.Path) && !IntegrationStore.MayManage(user))
+    {
+        await ServerAudit.WriteAsync(c, null, user.UserId, user.Name, "FORBIDDEN_CHANGE", ctx.Request.Path.Value ?? "", "", "", "Super Admin only", null);
+        return DashboardPages.Error(403, "Super Admin only", "Only a Super Admin can change credentials, sign-in accounts, updates or Hub-wide settings. Nothing was changed.");
+    }
     return await act(user, c, form);
 }
 static string Msg(HttpContext ctx) => V2.Q(ctx, "msg");
@@ -896,6 +965,7 @@ AccountRoutes.Map(web, Signed, Posted);
 HardwarePages.Map(web, Signed, Posted);
 PerformancePages.Map(web, Signed);
 UsbGroupRoutes.Map(web, Signed, Posted, Back);
+ConnectionRoutes.Map(web, Signed, Posted, Back);
 
 web.MapPost("/usbs", (HttpContext ctx, Database db) => Posted(ctx, db, async (u, c, f) =>
 {
@@ -997,9 +1067,13 @@ web.MapPost("/usbs/{id}/revoke", (HttpContext ctx, string id, Database db) => Po
 }));
 
 web.MapGet("/analytics", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
-    DashboardPages.Page("Analytics", HubPages.Analytics(p, await HubQueries.TestOutcomesAsync(c, p, tz, "HARDWARE"), await HubQueries.TestOutcomesAsync(c, p, tz, "SOFTWARE_QC"),
-        await HubQueries.GroupedAsync(c, p, tz, "department"), await HubQueries.GroupedAsync(c, p, tz, "operator"), await HubQueries.GroupedAsync(c, p, tz, "model"),
-        await HubQueries.GroupedAsync(c, p, tz, "work"), await HubQueries.GroupedAsync(c, p, tz, "performer_department")), u)));
+{
+    // Seven independent summaries of the same period: read side by side, not one after the other.
+    var r = await db.TogetherAsync(x => HubQueries.TestOutcomesAsync(x, p, tz, "HARDWARE"), x => HubQueries.TestOutcomesAsync(x, p, tz, "SOFTWARE_QC"),
+        x => HubQueries.GroupedAsync(x, p, tz, "department"), x => HubQueries.GroupedAsync(x, p, tz, "operator"), x => HubQueries.GroupedAsync(x, p, tz, "model"),
+        x => HubQueries.GroupedAsync(x, p, tz, "work"), x => HubQueries.GroupedAsync(x, p, tz, "performer_department"));
+    return DashboardPages.Page("Analytics", HubPages.Analytics(p, r[0], r[1], r[2], r[3], r[4], r[5], r[6]), u);
+}));
 web.MapGet("/sync", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
     DashboardPages.Page("Sync and backup", HubPages.Sync(p, await Dashboard.UsbTableAsync(c, p, tz), await HubQueries.ReceiptsPerDayAsync(c, p, tz),
         await HubQueries.SyncLogAsync(c, null, 100), await HubQueries.RecentReceiptsAsync(c, null, 50)), u)));
@@ -1011,9 +1085,11 @@ web.MapGet("/itms", (HttpContext ctx, Database db, ItmsRelayOptions opt) => Sign
 }));
 web.MapGet("/recovery", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
     DashboardPages.Page("Storage and recovery", HubPages.Recovery(await HubQueries.UsbEventsAsync(c, null, HubPages.RecoveryEventTypes, 500),
-        await Sql.RowsAsync(c, null, @"SELECT DISTINCT ON (registration_id) registration_id, at, storage_free_bytes, storage_total_bytes, local_records, pending_records,
-                                              CASE WHEN storage_total_bytes > 0 THEN round(100.0 * storage_free_bytes / storage_total_bytes, 1) END AS free_percent
-                                       FROM usb_sync_log ORDER BY registration_id, at DESC")), u)));
+        // The latest sync of each USB, one index lookup per USB (not a pass over the whole sync log).
+        await Sql.RowsAsync(c, null, @"SELECT s.registration_id, s.at, s.storage_free_bytes, s.storage_total_bytes, s.local_records, s.pending_records,
+                                              CASE WHEN s.storage_total_bytes > 0 THEN round(100.0 * s.storage_free_bytes / s.storage_total_bytes, 1) END AS free_percent
+                                       FROM usb_devices d CROSS JOIN LATERAL (SELECT * FROM usb_sync_log l WHERE l.registration_id = d.registration_id ORDER BY l.at DESC LIMIT 1) s
+                                       ORDER BY s.registration_id")), u)));
 
 web.MapGet("/config", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
     DashboardPages.Page("Configuration", HubPages.Config(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), await RemoteConfigStore.ListAsync(c), await TestDefinitionStore.CurrentAsync(c)), u)));

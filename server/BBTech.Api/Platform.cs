@@ -16,6 +16,21 @@ public sealed record ApiReply(int Status, Dictionary<string, object> Body)
     public IResult ToResult() => Results.Text(CanonicalJson.Write(Body), "application/json", Encoding.UTF8, Status);
 }
 
+/// <summary>What one request cost: how many database statements and how long they took. Reported in the Server-Timing header and the slow-request log.</summary>
+internal sealed class RequestCost
+{
+    private static readonly AsyncLocal<RequestCost> Now = new();
+    public int Queries; public long DbTicks;
+    public static RequestCost Begin() => Now.Value = new RequestCost();
+    public static long Start() => Now.Value == null ? 0 : System.Diagnostics.Stopwatch.GetTimestamp();
+    public static void Stop(long started)
+    {
+        var c = Now.Value; if (c == null || started == 0) return;
+        Interlocked.Increment(ref c.Queries); Interlocked.Add(ref c.DbTicks, System.Diagnostics.Stopwatch.GetTimestamp() - started);
+    }
+    public double DbMs => DbTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+}
+
 internal static class Sql
 {
     public static NpgsqlCommand Cmd(NpgsqlConnection conn, NpgsqlTransaction tx, string sql, params (string Name, object Value)[] p)
@@ -28,29 +43,35 @@ internal static class Sql
     public static async Task<int> ExecAsync(NpgsqlConnection conn, NpgsqlTransaction tx, string sql, params (string, object)[] p)
     {
         await using var cmd = Cmd(conn, tx, sql, p);
-        return await cmd.ExecuteNonQueryAsync();
+        long t = RequestCost.Start();
+        try { return await cmd.ExecuteNonQueryAsync(); } finally { RequestCost.Stop(t); }
     }
 
     public static async Task<object> ScalarAsync(NpgsqlConnection conn, NpgsqlTransaction tx, string sql, params (string, object)[] p)
     {
         await using var cmd = Cmd(conn, tx, sql, p);
-        object v = await cmd.ExecuteScalarAsync();
-        return v is DBNull ? null : v;
+        long t = RequestCost.Start();
+        try { object v = await cmd.ExecuteScalarAsync(); return v is DBNull ? null : v; } finally { RequestCost.Stop(t); }
     }
 
     /// <summary>Runs a query and returns each row as a column-name to value map (DBNull becomes null).</summary>
     public static async Task<List<Dictionary<string, object>>> RowsAsync(NpgsqlConnection conn, NpgsqlTransaction tx, string sql, params (string, object)[] p)
     {
         await using var cmd = Cmd(conn, tx, sql, p);
-        await using var r = await cmd.ExecuteReaderAsync();
-        var rows = new List<Dictionary<string, object>>();
-        while (await r.ReadAsync())
+        long t = RequestCost.Start();
+        try
         {
-            var row = new Dictionary<string, object>(StringComparer.Ordinal);
-            for (int i = 0; i < r.FieldCount; i++) row[r.GetName(i)] = r.IsDBNull(i) ? null : Wire(r.GetValue(i));
-            rows.Add(row);
+            await using var r = await cmd.ExecuteReaderAsync();
+            var rows = new List<Dictionary<string, object>>();
+            while (await r.ReadAsync())
+            {
+                var row = new Dictionary<string, object>(StringComparer.Ordinal);
+                for (int i = 0; i < r.FieldCount; i++) row[r.GetName(i)] = r.IsDBNull(i) ? null : Wire(r.GetValue(i));
+                rows.Add(row);
+            }
+            return rows;
         }
-        return rows;
+        finally { RequestCost.Stop(t); }
     }
 
     /// <summary>Converts a database value to something the canonical JSON writer accepts.</summary>
@@ -448,8 +469,12 @@ public static class InspectionStore
 
         if (s.Revision > 1)
         {
-            string prev = (string)await Sql.ScalarAsync(conn, tx, "SELECT sha256 FROM inspections WHERE inspection_id = @i AND revision = @r", ("i", id), ("r", s.Revision - 1));
-            if (prev == null) return ApiReply.Error(409, "PREVIOUS_REVISION_MISSING", "Revision " + (s.Revision - 1) + " must be uploaded first.");
+            var before = await Sql.RowsAsync(conn, tx, "SELECT sha256, usb_registration_id, workstation_id FROM inspections WHERE inspection_id = @i AND revision = @r", ("i", id), ("r", s.Revision - 1));
+            if (before.Count == 0) return ApiReply.Error(409, "PREVIOUS_REVISION_MISSING", "Revision " + (s.Revision - 1) + " must be uploaded first.");
+            string prev = (string)before[0]["sha256"];
+            // A correction comes from where the record was made: another USB's key cannot replace it (and so become its owner).
+            if (!ws.IsAdmin && !((usb != null && usb.RegistrationId == before[0]["usb_registration_id"] as string) || before[0]["workstation_id"]?.ToString() == ws.Id.ToString("D")))
+                return ApiReply.Error(403, "NOT_YOUR_RECORD", "This record was made on a different USB. A correction must come from the same USB.");
             if (prev != doc.SupersedesSha256) return ApiReply.Error(409, "SUPERSEDES_MISMATCH", "This correction does not follow the stored revision " + (s.Revision - 1) + ".");
         }
 

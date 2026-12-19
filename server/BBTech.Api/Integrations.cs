@@ -180,7 +180,10 @@ public static class IntegrationStore
         }
         await Sql.ExecAsync(conn, null,
             @"UPDATE integrations SET base_url = @u, environment = @e, enabled = @on, name = @n, api_version = @v, auth_type = @t, auth_header = @h, auth_user = @au,
-                     timeout_seconds = @to, test_path = @tp, updated_at = now(), updated_by = @b WHERE code = @c",
+                     timeout_seconds = @to, test_path = @tp, updated_at = now(), updated_by = @b,
+                     last_test_at = CASE WHEN @same THEN last_test_at END, last_test_ok = CASE WHEN @same THEN last_test_ok END WHERE code = @c",
+            // A test speaks for the address and sign-in it was made with: change either, and the connection is "not tested" again.
+            ("same", string.Equals((string)o["base_url"], baseUrl, StringComparison.OrdinalIgnoreCase) && (string)o["auth_type"] == authType && (string)o["auth_header"] == header && (string)o["auth_user"] == user),
             ("u", baseUrl), ("e", environment), ("on", enabled), ("n", name), ("v", apiVersion), ("t", authType), ("h", header), ("au", user), ("to", timeout), ("tp", testPath),
             ("b", by.UserId), ("c", code));
         string Describe(string url, object env, bool on, object type, object to) => url + " (" + env + ", " + (on ? "enabled" : "disabled") + ", " + type + ", " + to + " s)";
@@ -247,12 +250,49 @@ public static class IntegrationStore
     }
 
     /// <summary>Stores a new secret (rotation). Only its last four characters are kept readable, and never the secret in the audit.</summary>
+    /// <summary>Null when the text can be a key or password; otherwise why not.</summary>
+    public static string CredentialProblem(string secret) =>
+        string.IsNullOrEmpty(secret) ? "Enter the key." :
+        secret.Length is < 16 or > 500 || secret.Any(char.IsWhiteSpace) || secret.Any(ch => ch < 0x21 || ch > 0x7e) ? "A credential is 16 to 500 printable characters without spaces." : null;
+
+    /// <summary>
+    /// Switches a connection on or off, and nothing else. Switching on needs an address, a readable key and a test that
+    /// succeeded since either was last changed: a connection is never live on the strength of a guess.
+    /// </summary>
+    public static async Task<ApiReply> SetEnabledAsync(NpgsqlConnection conn, string code, bool on, ServerUser by)
+    {
+        if (!MayManage(by)) return Forbidden();
+        var rows = await Sql.RowsAsync(conn, null, "SELECT * FROM integrations WHERE code = @c", ("c", code));
+        if (rows.Count == 0) return ApiReply.Error(404, "NOT_FOUND", "No such connection.");
+        var r = rows[0];
+        if (r["archived_at"] != null) return ApiReply.Error(409, "ARCHIVED", "This connection is archived.");
+        if ((bool)r["enabled"] == on) return ApiReply.Error(409, "NO_CHANGE", on ? "The connection is already switched on." : "The connection is already switched off.");
+        if (on)
+        {
+            if (AddressProblem((string)r["base_url"]) != null) return ApiReply.Error(409, "NOT_CONFIGURED", "Enter the server URL first.");
+            if ((string)r["auth_type"] != "NONE" && Unprotect((string)r["secret"]) == null) return ApiReply.Error(409, "NO_CREDENTIAL", "Save the key first.");
+            if (r["last_test_ok"] is not true) return ApiReply.Error(409, "NOT_TESTED", "Test the connection first. It can be activated only after a test that succeeded.");
+        }
+        await Sql.ExecAsync(conn, null, "UPDATE integrations SET enabled = @on, updated_at = now(), updated_by = @b WHERE code = @c", ("on", on), ("b", by.UserId), ("c", code));
+        await ServerAudit.WriteAsync(conn, null, by.UserId, by.Name, on ? "API_CONNECTION_ACTIVATED" : "API_CONNECTION_DISABLED", code, on ? "disabled" : "enabled", on ? "enabled" : "disabled",
+            (string)r["base_url"] + " (" + r["environment"] + ")", null);
+        return ApiReply.Ok(new Dictionary<string, object> { ["code"] = code });
+    }
+
+    /// <summary>Removes a connection that was created a moment ago and could not be completed. Nothing refers to it yet.</summary>
+    internal static async Task DiscardNewAsync(NpgsqlConnection conn, string code, ServerUser by)
+    {
+        var kind = await Sql.ScalarAsync(conn, null, "DELETE FROM integrations WHERE code = @c AND secret = '' AND NOT enabled AND updated_at > now() - interval '1 minute' RETURNING kind", ("c", code)) as string;
+        if (kind == null) return;
+        // If it had become the default of its kind only because it was the first, nothing is the default again.
+        await ServerAudit.WriteAsync(conn, null, by.UserId, by.Name, "API_PROFILE_DISCARDED", code, "", "not completed", "", null);
+    }
+
     public static async Task<ApiReply> RotateAsync(NpgsqlConnection conn, string code, string secret, ServerUser by)
     {
         if (!MayManage(by)) return Forbidden();
         secret = (secret ?? "").Trim();
-        if (secret.Length is < 16 or > 500 || secret.Any(char.IsWhiteSpace) || secret.Any(ch => ch < 0x21 || ch > 0x7e))
-            return ApiReply.Error(400, "INVALID_CREDENTIAL", "A credential is 16 to 500 printable characters without spaces.");
+        if (CredentialProblem(secret) is string bad) return ApiReply.Error(400, "INVALID_CREDENTIAL", bad);
         bool had = (string)await Sql.ScalarAsync(conn, null, "SELECT secret FROM integrations WHERE code = @c", ("c", code)) is { Length: > 0 };
         int n = await Sql.ExecAsync(conn, null,
             "UPDATE integrations SET secret = @s, secret_hint = @h, secret_set_at = now(), secret_set_by = @b, last_test_at = NULL, last_test_ok = NULL, updated_at = now(), updated_by = @b WHERE code = @c AND archived_at IS NULL",
@@ -296,8 +336,8 @@ public static class IntegrationStore
         if (rows.Count == 0) return ApiReply.Error(404, "NOT_FOUND", "No such integration.");
         var r = rows[0];
         string url = (string)r["base_url"], key = Unprotect((string)r["secret"]), kind = (string)r["kind"], authType = (string)r["auth_type"], what = kind == "ITMS" ? "ITMS" : "The system";
-        string problem = AddressProblem(url) ?? (key == null && authType != "NONE" ? "No readable credential is saved." : null);
-        string category = "";
+        string problem = AddressProblem(url), category = problem == null ? "" : "INVALID_ADDRESS";
+        if (problem == null && key == null && authType != "NONE") { problem = "No readable credential is saved."; category = "NOT_CONFIGURED"; }
         if (problem == null)
         {
             try
@@ -309,7 +349,8 @@ public static class IntegrationStore
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds((int)(long)r["timeout_seconds"]));
                 using var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
                 int status = (int)resp.StatusCode;
-                if (status is 401 or 403) { problem = what + " refused the credential."; category = "UNAUTHORIZED"; }
+                if (status == 401) { problem = what + " refused the credential."; category = "UNAUTHORIZED"; }
+                else if (status == 403) { problem = what + " knows the credential but does not allow it."; category = "FORBIDDEN"; }
                 else if (kind == "ITMS" && status is 400 or 422) problem = null;   // the key was accepted; the empty test body was refused, as intended
                 else if (status >= 500) { problem = what + " answered with a server error (" + status + ")."; category = "SERVER_ERROR"; }
                 else if (status is >= 200 and < 300) problem = null;
@@ -319,7 +360,6 @@ public static class IntegrationStore
             catch (OperationCanceledException) { problem = what + " did not answer in time."; category = "TIMEOUT"; }
             catch (HttpRequestException) { problem = what + " could not be reached."; category = "UNREACHABLE"; }
         }
-        else category = "NOT_CONFIGURED";
         await Sql.ExecAsync(conn, null,
             @"UPDATE integrations SET last_test_at = now(), last_test_ok = @ok,
                      last_ok_at = CASE WHEN @ok THEN now() ELSE last_ok_at END,

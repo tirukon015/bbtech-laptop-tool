@@ -20,6 +20,26 @@ public static class AccountRoutes
     public static void Map(RouteGroupBuilder web, SignedPage signed, PostedForm posted)
     {
         web.MapGet("/account", (HttpContext ctx, Database db, AuthOptions o) => signed(ctx, db, async (u, c, p, tz) => DashboardPages.Page("My account", await AccountPage(ctx, c, u, o, tz), u)));
+        web.MapPost("/account/two-step/start", (HttpContext ctx, Database db) => posted(ctx, db, async (u, c, f) =>
+        {
+            if ((await DashboardAuth.CheckPasswordAsync(c, u.UserId, f["current"])).User == null) return Go(Account, false, "The current password is not right.");
+            return await TwoStep.BeginAsync(c, u) is string problem ? Go(Account, false, problem) : Results.Redirect(Account + "#two-step");
+        }));
+        web.MapPost("/account/two-step/confirm", (HttpContext ctx, Database db) => posted(ctx, db, async (u, c, f) =>
+        {
+            var (problem, codes) = await TwoStep.ConfirmAsync(c, u, f["code"]);
+            if (problem != null) return Go(Account, false, problem);
+            // The recovery codes are shown here, once, and exist nowhere else in readable form.
+            ctx.Response.Headers["Cache-Control"] = "no-store";
+            return DashboardPages.Page("My account", "<h2>Two-step sign-in is on</h2>" + HubPages.Notice("From your next sign-in the Hub asks for a code from your app.") +
+                "<h3>Recovery codes</h3><p>Write these down or print them, and keep them away from your phone. Each signs you in once if the phone is lost. <b>They are not shown again.</b></p><ul class=\"codes\">" +
+                string.Concat(codes.Select(x => "<li><code>" + E(x) + "</code></li>")) + "</ul><p><a class=\"btn primary\" href=\"/dashboard/account\">I have saved them</a></p>", u);
+        }));
+        web.MapPost("/account/two-step/off", (HttpContext ctx, Database db) => posted(ctx, db, async (u, c, f) =>
+        {
+            if ((await DashboardAuth.CheckPasswordAsync(c, u.UserId, f["current"])).User == null) return Go(Account, false, "The current password is not right.");
+            return Go(Account, true, await TwoStep.DisableAsync(c, u.UserId, u.UserId, u.Name, "by the account") ? "Two-step sign-in is off." : "Two-step sign-in was not on.");
+        }));
         web.MapPost("/account/password", (HttpContext ctx, Database db, HubEmail mail) => posted(ctx, db, async (u, c, f) =>
         {
             if (f["password"].ToString() != f["repeat"].ToString()) return Go(Account, false, "The two new passwords are not the same.");
@@ -144,10 +164,32 @@ public static class AccountRoutes
             "<h3>Email address</h3><p>" + (email == null ? "No confirmed email address. You sign in with your user ID." : "<b>" + E(email) + "</b>, confirmed. Use it to sign in and to reset your password.") + (pending == null ? "" : " Waiting for confirmation: <b>" + E(pending) + "</b>.") + "</p>" +
             (o.Smtp.Available ? HubPages.Form("/dashboard/account/email", csrf, Input("email", "New email address", "email", "autocomplete=\"email\" maxlength=\"254\"") + current, "Send confirmation link") : "<p class=\"muted\">An address can be added once email is set up on this server.</p>") +
             "<h3>Password</h3>" + HubPages.Form("/dashboard/account/password", csrf, current + Input("password", "New password (12 characters or more)", "password", "autocomplete=\"new-password\" minlength=\"12\" maxlength=\"200\"") + Input("repeat", "Repeat the new password", "password", "autocomplete=\"new-password\" minlength=\"12\" maxlength=\"200\""), "Change password") + "<p class=\"muted\">Changing it signs you out on every device.</p>" +
+            await TwoStepSection(c, u, csrf, current) +
             "<h3>Google sign-in</h3>" + (g != null ? "<p>Connected to <b>" + E(g["email"]) + "</b>. Last used " + Time(g["last_used_at"], tz) + ".</p>" + HubPages.Form("/dashboard/account/google/disconnect", csrf, current, "Disconnect Google", "danger")
                 : o.Google.Available ? "<p>Not connected.</p>" + HubPages.Form("/dashboard/account/google", csrf, current, "Connect Google") : "<p class=\"muted\">Google sign-in is not set up on this server.</p>") +
             "<h3>Signed-in devices</h3>" + HubPages.Table(sessions, (k, r) => k switch { "device" => E(r["device"] is string { Length: > 0 } d ? d : "Not recorded") + (r["this"] is true ? " <span class=\"tag\">this device</span>" : ""), "method" => r["method"] as string == "google" ? "Google" : "Password", "created_at" or "last_seen_at" => Time(r[k], tz), _ => null },
                 ("device", "Device"), ("method", "Signed in with"), ("created_at", "Since"), ("last_seen_at", "Last active")) + (sessions.Count > 1 ? HubPages.Form("/dashboard/account/sessions", csrf, "", "Sign out other devices") : "");
+    }
+
+    /// <summary>Two-step sign-in on the person's own page: off, being set up (the key is shown until it is confirmed), or on.</summary>
+    private static async Task<string> TwoStepSection(NpgsqlConnection c, ServerUser u, string csrf, string current)
+    {
+        string state = await TwoStep.StateAsync(c, u.UserId), head = "<h3 id=\"two-step\">Two-step sign-in</h3>";
+        if (state == "ON")
+            return head + "<p><b>On.</b> After your password, the Hub asks for a code from your authenticator app. Recovery codes left: <b>" + await TwoStep.RecoveryLeftAsync(c, u.UserId) + "</b>.</p>" +
+                HubPages.Form("/dashboard/account/two-step/off", csrf, current, "Turn off two-step sign-in", "danger", "Turn off two-step sign-in? Your password alone will sign you in again.");
+        if (state == "PENDING" && await TwoStep.PendingKeyAsync(c, u.UserId) is string key)
+        {
+            string spaced = string.Join(" ", Enumerable.Range(0, key.Length / 4).Select(i => key.Substring(i * 4, 4)));
+            string uri = "otpauth://totp/" + Uri.EscapeDataString("Inspection Hub:" + u.UserId) + "?secret=" + key + "&issuer=" + Uri.EscapeDataString("Inspection Hub");
+            return head + "<ol class=\"plain\"><li>Open an authenticator app on your phone (Google Authenticator, Microsoft Authenticator or similar) and add an account with <b>Enter a setup key</b>." +
+                " On the phone itself you can instead <a href=\"" + E(uri) + "\">open this link</a>.</li>" +
+                "<li>Account name: <b>Inspection Hub</b>. Key: <code class=\"key\">" + E(spaced) + "</code> (time based).</li><li>Enter the six-digit code the app now shows.</li></ol>" +
+                HubPages.Form("/dashboard/account/two-step/confirm", csrf, Input("code", "Code from the app", "text", "inputmode=\"numeric\" autocomplete=\"one-time-code\" maxlength=\"10\""), "Turn on two-step sign-in") +
+                "<p class=\"muted\">Nothing changes about signing in until the code is confirmed.</p>";
+        }
+        return head + "<p>Off. With it on, signing in needs your password and a code from an app on your phone, so a stolen password alone is not enough.</p>" +
+            HubPages.Form("/dashboard/account/two-step/start", csrf, current, "Set up two-step sign-in");
     }
 
     private static async Task<string> AccountsPage(HttpContext ctx, NpgsqlConnection c, ServerUser me, HubEmail mail, string tz)

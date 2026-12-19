@@ -85,9 +85,13 @@ public sealed class UsbGroupTests : IClassFixture<ApiFixture>
 
         Assert.Equal(403, (await UsbGroups.AssignAsync(c, a.Id, id, Viewer)).Status);
         Assert.Equal(404, (await UsbGroups.AssignAsync(c, a.Id, 999999, PlainAdmin)).Status);
-        Assert.Equal(200, (await UsbGroups.AssignAsync(c, a.Id, id, PlainAdmin)).Status);
-        Assert.Equal(409, (await UsbGroups.AssignAsync(c, a.Id, id, PlainAdmin)).Status);
-        Assert.Equal(200, (await UsbGroups.AssignAsync(c, b.Id, id, PlainAdmin)).Status);
+        // 2.8.0: this group sends somewhere else than the default, so the move changes where the USB's laptops go.
+        // That is a Super Admin's decision, exactly like the group's profile itself; an administrator is refused.
+        Assert.Equal(403, (await UsbGroups.AssignAsync(c, a.Id, id, PlainAdmin)).Status);
+        Assert.Equal(before, (string)(await ItmsPermission.ProfileOfAsync(c, a.Id))?["code"]);
+        Assert.Equal(200, (await UsbGroups.AssignAsync(c, a.Id, id, Boss)).Status);
+        Assert.Equal(409, (await UsbGroups.AssignAsync(c, a.Id, id, Boss)).Status);
+        Assert.Equal(200, (await UsbGroups.AssignAsync(c, b.Id, id, Boss)).Status);
         Assert.Equal(groupProfile, (await ItmsPermission.ProfileOfAsync(c, a.Id))["code"]);
 
         // Joining a group grants nothing: the USB still has no permission to send.
@@ -105,9 +109,13 @@ public sealed class UsbGroupTests : IClassFixture<ApiFixture>
 
         // A group with members cannot be archived; leaving the group returns the USB to what it had before.
         Assert.Equal(409, (await UsbGroups.ArchiveAsync(c, id, PlainAdmin)).Status);
-        Assert.Equal(200, (await UsbGroups.AssignAsync(c, a.Id, 0, PlainAdmin)).Status);
+        Assert.Equal(403, (await UsbGroups.AssignAsync(c, a.Id, 0, PlainAdmin)).Status);              // leaving changes the destination too
+        Assert.Equal(200, (await UsbGroups.AssignAsync(c, a.Id, 0, Boss)).Status);
         Assert.Equal(before, (string)(await ItmsPermission.ProfileOfAsync(c, a.Id))?["code"]);
+        // A USB with a profile of its own sends there whatever its group: an administrator may move it freely.
+        Assert.Equal(200, (await IntegrationStore.AssignAsync(c, b.Id, ownProfile, Boss)).Status);
         Assert.Equal(200, (await UsbGroups.AssignAsync(c, b.Id, 0, PlainAdmin)).Status);
+        Assert.Equal(ownProfile, (await ItmsPermission.ProfileOfAsync(c, b.Id))["code"]);
         Assert.Equal(200, (await UsbGroups.ArchiveAsync(c, id, PlainAdmin)).Status);
         Assert.Equal(404, (await UsbGroups.AssignAsync(c, a.Id, id, PlainAdmin)).Status);            // an archived group takes no member
         Assert.Equal(200, (await UsbGroups.CreateAsync(c, "Order bench", "", PlainAdmin)).Status);     // and frees its name
