@@ -2,7 +2,7 @@
 # Off-server copy of the bbtech Inspection Hub backups. Runs on a DIFFERENT machine (not the Hub server) that can
 # reach the Hub server over SSH (for example through Tailscale), and pulls the newest nightly backup set:
 #
-#   HUB_SSH=bb@100.73.68.80 DEST=/path/to/offsite/bbtech-hub ./offsite-pull.sh
+#   HUB_SSH=<user>@<hub-server> DEST=/path/to/offsite/bbtech-hub ./offsite-pull.sh
 #
 # - Copies hub-<UTC>.dump, releases-<UTC>.tar.gz and hub-<UTC>.sha256 of the newest set (skips a set already copied).
 # - Verifies the SHA-256 of every file after the copy; a mismatch deletes the partial copy and fails.
@@ -16,7 +16,7 @@
 set -euo pipefail
 umask 077
 
-: "${HUB_SSH:?set HUB_SSH, e.g. bb@100.73.68.80}"
+: "${HUB_SSH:?set HUB_SSH, e.g. <user>@<hub-server>}"
 : "${DEST:?set DEST, the off-server folder}"
 SRC="${SRC:-/srv/data/bbtech-inspection-hub/backups}"
 KEEP="${KEEP:-30}"

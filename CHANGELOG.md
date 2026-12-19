@@ -2,6 +2,27 @@
 
 All notable changes to BBTech Laptop Tool. Dates are in YYYY-MM-DD format.
 
+## [2.10.0] - 2026-12-19 - ITMS readiness, permanent USB identity, speed
+
+Notes: [docs/RELEASE-2.10.0.md](docs/RELEASE-2.10.0.md). Measurements: [docs/PERFORMANCE-2.10.0.md](docs/PERFORMANCE-2.10.0.md).
+Issues: [docs/ISSUE-REGISTER.md](docs/ISSUE-REGISTER.md).
+
+### Hub
+- **ITMS readiness**: permission and sending state shown separately, the first real problem named with who fixes it
+  and where (not configured, test required, inactive, sending disabled, suspended). USB page and list show the
+  effective state. The older API & Environments form can no longer switch on an untested connection.
+- **Permanent USB id** (migration `027`, trigger only), rename (audited), search and filters, copy id, printable
+  labels with a QR code that holds no secret.
+- **Speed**: 100 rows per page on Laptop status and ITMS delivery, prefetch on hover (speculation rules), no
+  cross-fade, at most 40 database connections.
+- USB list fits the screen; one card per USB on phones.
+
+### Laptop Tool
+- Permission and sending state on separate lines, exact reason, **Refresh permission**.
+- USB id and name in the top bar, start screen and USB & Sync; the name follows a rename in the Hub.
+- Finds an enrolled USB SSD that Windows reports as a fixed disk.
+- A Hub-registered USB no longer calls the older `/v1` API (every call was refused).
+
 ## [2.9.0] - 2026-12-19 - One integration platform: ITMS and employee performance
 
 Notes: [docs/RELEASE-2.9.0.md](docs/RELEASE-2.9.0.md). Details: [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).

@@ -99,7 +99,7 @@ namespace BBTech.LaptopTool.Services
                 int n = carried == null ? 0 : Repo.ImportHistory(Device.DeviceId, carried.Records);
 
                 var api = UsbSyncService.CreateClient();
-                if (api.IsConfigured)
+                if (UsbSyncService.LegacyInUse && api.IsConfigured)
                 {
                     var remote = await api.GetDeviceHistoryAsync(Device.DeviceId);
                     if (remote != null && remote.Count > 0) n += Repo.ImportHistory(Device.DeviceId, remote.Select(r => r.ToRecord()));
@@ -314,7 +314,7 @@ namespace BBTech.LaptopTool.Services
                 item.DeviceModel = (Device.Model + " " + Device.ModelNumber).Trim();
                 item.Details = details;
                 item.Checksum = item.ComputeChecksum();   // after Details: the evidence is covered by the tag
-                new UsbSyncQueue(AppPaths.SyncQueuePath).Enqueue(item);
+                if (UsbSyncService.LegacyInUse) new UsbSyncQueue(AppPaths.SyncQueuePath).Enqueue(item);
 
                 new AuditStore(AppPaths.AuditLogPath).Log(op, AuditActions.ForRecord(department, testId, status, isRetest),
                     "Device:" + Device.DeviceId + " " + testName, null, status, (department + (string.IsNullOrEmpty(notes) ? "" : " | " + notes)));

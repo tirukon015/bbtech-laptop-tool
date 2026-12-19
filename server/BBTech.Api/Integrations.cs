@@ -1,3 +1,4 @@
+using BBTech.Core.Integration;
 using System.Text;
 using System.Text.RegularExpressions;
 using BBTech.Api.Data;
@@ -533,6 +534,58 @@ public static class IntegrationStore
 public sealed record ItmsPermissionState(bool Allowed, string Reason, string Sha256, int Hours, string BaseUrl, string Environment, string Key,
     string Profile = "", string ProfileName = "", string ApiVersion = "", string AuthType = "API_KEY", string AuthHeader = "x-itms-api-key", string AuthUser = "", int TimeoutSeconds = 15);
 
+/// <summary>
+/// 2.10.0: whether a USB can send to ITMS right now, and if not, the one thing to fix first. The permission (an
+/// administrator's decision about this USB) is kept apart from the connection (where ITMS is, its key, its test and its
+/// switch) and from the way of sending (from the laptop, or by the Hub relay). One function for the Laptop Tool's
+/// answer, the USB list and the USB page, so they can never disagree.
+/// </summary>
+public static class ItmsReadiness
+{
+    public const string NotAuthorised = ItmsStatus.NotAuthorised, Suspended = ItmsStatus.Suspended, SendingDisabled = ItmsStatus.SendingDisabled,
+        ConnectionNotConfigured = ItmsStatus.ConnectionNotConfigured, ConnectionTestRequired = ItmsStatus.ConnectionTestRequired,
+        ConnectionInactive = ItmsStatus.ConnectionInactive, Ready = ItmsStatus.Ready;
+
+    /// <summary>
+    /// The reason code (empty when ready), in the order an administrator fixes things: the USB itself, its permission, the
+    /// way of sending, then its connection: finished (address and key), tested, switched on.
+    /// </summary>
+    public static string ReasonFor(string usbStatus, string identityHold, bool permitted, string path, Dictionary<string, object> connection, bool keyUsable)
+    {
+        if (usbStatus != "ACTIVE") return "USB_NOT_ACTIVE";
+        if (!string.IsNullOrEmpty(identityHold)) return "USB_HELD";
+        if (!permitted) return "NOT_PERMITTED";
+        if (path != IntegrationStore.Direct) return "PATH_RELAY";
+        if (connection == null) return "NO_PROFILE";
+        if (connection["saved_at"] == null || !keyUsable || IntegrationStore.AddressProblem((string)connection["base_url"], connection["allow_internal"] is true) != null) return "NOT_CONFIGURED";
+        // Switched off: it is switched on only after a passing test, so say which of the two is next. A connection that is
+        // already switched on keeps sending as before (a later failed test is shown on its own page, not here).
+        if (!(bool)connection["enabled"]) return connection["last_test_ok"] is true ? "INTEGRATION_DISABLED" : "TEST_REQUIRED";
+        return "";
+    }
+
+    // The words are shared with the Laptop Tool (BBTech.Core), so both programs always say the same.
+    public static string PermissionOf(string reason) => ItmsStatus.PermissionOf(reason);
+    public static string StatusOf(string reason) => ItmsStatus.StatusOf(reason);
+    public static string StatusText(string status) => ItmsStatus.StatusText(status);
+    public static string PermissionText(string permission) => ItmsStatus.PermissionText(permission);
+
+    /// <summary>The exact reason, for staff and administrators. Never an address or a key.</summary>
+    public static string Message(string reason) => reason switch
+    {
+        "" => "This USB is authorised and the ITMS connection is ready.",
+        "NOT_PERMITTED" => "This USB is not authorised to send to ITMS. A Super Admin can grant it on the USB's page in the Inspection Hub.",
+        "USB_NOT_ACTIVE" => "This USB is not active (suspended, lost or retired), so it cannot send to ITMS.",
+        "USB_HELD" => "This USB is held until an administrator checks it, so it cannot send to ITMS.",
+        "PATH_RELAY" => "Laptops are sent to ITMS by the Inspection Hub itself. Sending from this program is switched off.",
+        "NO_PROFILE" => "This USB is authorised, but no ITMS connection is chosen for it in the Inspection Hub (System Settings, Connections).",
+        "NOT_CONFIGURED" => "This USB is authorised, but its ITMS connection is not finished: the server address or key is missing in the Inspection Hub (System Settings, Connections).",
+        "TEST_REQUIRED" => "This USB is authorised, but its ITMS connection has not passed a connection test yet (System Settings, Connections, Test).",
+        "INTEGRATION_DISABLED" => "This USB is authorised, but its ITMS connection is switched off in the Inspection Hub (System Settings, Connections, Activate).",
+        _ => "Only a registered BBTECH USB can send to ITMS.",
+    };
+}
+
 /// <summary>The permission of one USB to send specifications directly to ITMS: separate from activation, off by default.</summary>
 public static class ItmsPermission
 {
@@ -569,22 +622,50 @@ public static class ItmsPermission
         int hours = await IntegrationStore.PermissionHoursAsync(conn);
         ItmsPermissionState No(string reason) => new(false, reason, "", hours, "", "", null);
         if (usb == null) return No("NOT_A_USB");
-        if (usb.Status != "ACTIVE") return No("USB_NOT_ACTIVE");
-        var row = await Sql.RowsAsync(conn, null, "SELECT itms_submit, identity_hold FROM usb_devices WHERE registration_id = @r", ("r", usb.RegistrationId));
+        var row = await Sql.RowsAsync(conn, null, "SELECT status, itms_submit, identity_hold FROM usb_devices WHERE registration_id = @r", ("r", usb.RegistrationId));
         if (row.Count == 0) return No("NOT_A_USB");
-        if (!string.IsNullOrEmpty(row[0]["identity_hold"] as string)) return No("USB_HELD");
-        if (!(bool)row[0]["itms_submit"]) return No("NOT_PERMITTED");
-        if (await IntegrationStore.PathAsync(conn) != IntegrationStore.Direct) return No("PATH_RELAY");
         var p = await ProfileOfAsync(conn, usb.RegistrationId);
-        if (p == null) return No("NO_PROFILE");
-        if (!(bool)p["enabled"]) return No("INTEGRATION_DISABLED");
-        string url = (string)p["base_url"], key = UnprotectForDelivery((string)p["secret"]);
-        if (key == null || IntegrationStore.AddressProblem(url) != null) return No("NOT_CONFIGURED");
+        string key = p == null ? null : UnprotectForDelivery((string)p["secret"]);
+        string reason = ItmsReadiness.ReasonFor(usb.Status, row[0]["identity_hold"] as string, (bool)row[0]["itms_submit"], await IntegrationStore.PathAsync(conn), p,
+            key != null || (p != null && (string)p["auth_type"] == "NONE"));
+        if (reason.Length > 0) return No(reason) with { Profile = p?["code"] as string ?? "", ProfileName = p?["name"] as string ?? "", Environment = p?["environment"] as string ?? "" };
+        string url = (string)p["base_url"];
         string code = (string)p["code"], env = (string)p["environment"], type = (string)p["auth_type"], header = (string)p["auth_header"], user = (string)p["auth_user"], version = (string)p["api_version"];
         int timeout = (int)(long)p["timeout_seconds"];
         // Everything a laptop needs to know has changed when this value changes: it then fetches the details again.
         string sha = Database.Sha256Hex(string.Join("\n", "bbtech.itms.v2", code, env, url, key, type, header, user, timeout, version));
         return new(true, "", sha, hours, url, env, key, code, (string)p["name"], version, type, header, user, timeout);
+    }
+
+    /// <summary>One USB's readiness to send, with the connection it would use (null when none). For the USB's page.</summary>
+    public static async Task<(string Reason, Dictionary<string, object> Connection)> ReadinessAsync(NpgsqlConnection conn, string registrationId) =>
+        (await ReadinessAllAsync(conn, registrationId)).GetValueOrDefault(registrationId, ("NOT_A_USB", null));
+
+    /// <summary>
+    /// Every USB's readiness in one query, for the USB list (no query per USB). A saved key counts as usable here; the
+    /// Laptop Tool's own answer also decrypts it, so a key that can no longer be read shows there as not configured.
+    /// </summary>
+    public static async Task<Dictionary<string, (string Reason, Dictionary<string, object> Connection)>> ReadinessAllAsync(NpgsqlConnection conn, string only = null)
+    {
+        string path = await IntegrationStore.PathAsync(conn);
+        var rows = await Sql.RowsAsync(conn, null,
+            @"SELECT u.registration_id, u.status AS usb_status, u.identity_hold, u.itms_submit, i.code, i.name, i.environment, i.enabled, i.base_url, i.saved_at, i.allow_internal,
+                     i.last_test_ok, i.auth_type, (i.secret <> '') AS has_key,
+                     CASE WHEN u.integration_code IS NOT NULL THEN 'USB' WHEN g.integration_code IS NOT NULL THEN 'GROUP' WHEN i.code IS NOT NULL THEN 'DEFAULT' ELSE '' END AS chosen_by
+              FROM usb_devices u
+              LEFT JOIN usb_groups g ON g.group_id = u.group_id AND g.archived_at IS NULL
+              LEFT JOIN LATERAL (SELECT * FROM integrations x WHERE x.kind = 'ITMS' AND x.archived_at IS NULL
+                                   AND (x.code = coalesce(u.integration_code, g.integration_code) OR (coalesce(u.integration_code, g.integration_code) IS NULL AND x.is_default))
+                                 LIMIT 1) i ON true
+              WHERE @only::text IS NULL OR u.registration_id = @only", ("only", only));
+        var d = new Dictionary<string, (string, Dictionary<string, object>)>(StringComparer.Ordinal);
+        foreach (var r in rows)
+        {
+            var connection = r["code"] == null ? null : r;
+            d[(string)r["registration_id"]] = (ItmsReadiness.ReasonFor((string)r["usb_status"], r["identity_hold"] as string, (bool)r["itms_submit"], path, connection,
+                connection != null && (connection["has_key"] is true || (string)connection["auth_type"] == "NONE")), connection);
+        }
+        return d;
     }
 
     /// <summary>The ITMS profile a USB sends to: its own, else its group's, else the default one. Null when there is none.</summary>
@@ -607,22 +688,14 @@ public static class ItmsPermission
         catch (System.Security.Cryptography.CryptographicException) { return null; }
     }
 
-    public static string Plain(string reason) => reason switch
-    {
-        "NOT_PERMITTED" => "This USB is not allowed to send to ITMS.",
-        "USB_NOT_ACTIVE" => "This USB is not active.",
-        "USB_HELD" => "This USB is held until an administrator checks it.",
-        "INTEGRATION_DISABLED" => "Sending to ITMS is switched off in the Inspection Hub.",
-        "NOT_CONFIGURED" => "ITMS is not set up in the Inspection Hub yet.",
-        "NO_PROFILE" => "No ITMS connection is chosen for this USB in the Inspection Hub.",
-        "PATH_RELAY" => "Laptops are sent to ITMS by the Inspection Hub. Sending from this program is switched off.",
-        _ => "Only a registered BBTECH USB can send to ITMS.",
-    };
+    public static string Plain(string reason) => ItmsReadiness.Message(reason);
 
     /// <summary>The public part, for the heartbeat and the permission check: never the address or the key.</summary>
     public static Dictionary<string, object> Public(ItmsPermissionState s) => new()
     {
         ["allowed"] = s.Allowed, ["reason"] = s.Reason, ["message"] = s.Allowed ? "" : Plain(s.Reason),
+        // 2.10.0: the permission and the readiness to send, kept apart (older Laptop Tools read only "allowed" and "message").
+        ["permission"] = ItmsReadiness.PermissionOf(s.Reason), ["status"] = ItmsReadiness.StatusOf(s.Reason), ["status_text"] = ItmsReadiness.StatusText(ItmsReadiness.StatusOf(s.Reason)),
         ["sha256"] = s.Sha256, ["valid_hours"] = (long)s.Hours, ["checked_at"] = BBTech.Core.Records.RecordTime.Utc(DateTime.UtcNow),
         ["environment"] = s.Environment, ["profile"] = s.Profile, ["profile_name"] = s.ProfileName,
     };

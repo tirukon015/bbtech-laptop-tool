@@ -247,11 +247,15 @@ namespace BBTech.LaptopTool.UI
             var lines = new List<string>();
             if (act == null) { ShowStatus("\uE895", "TextMuted", "Checking…", "Activation is being checked."); return; }
             lines.Add(st.UsbProblem ? "USB authorization problem: " + st.Message : st.Activated ? (st.Offline ? "Activated, working offline" : "Activated") : "Not activated. " + act.Message);
-            lines.Add(st.UsbRecognized ? "BBTECH USB " + st.RegistrationId + " is registered" : "Not running from a registered BBTECH USB");
+            lines.Add(st.UsbRecognized ? "BBTECH USB " + st.RegistrationId + (string.IsNullOrEmpty(st.UsbLabel) ? "" : " (" + st.UsbLabel + ")") + " is registered" : "Not running from a registered BBTECH USB");
+            // 2.10.0: which USB this is, always in sight: its permanent id, then its name from the Hub.
+            UsbBadge.Text = st.UsbRecognized ? st.RegistrationId + (string.IsNullOrEmpty(st.UsbLabel) ? "" : "  ·  " + st.UsbLabel) : "";
+            UsbBadge.Visibility = st.UsbRecognized ? Visibility.Visible : Visibility.Collapsed;
+            UsbBadge.ToolTip = st.UsbRecognized ? "This USB's permanent id" + (string.IsNullOrEmpty(st.UsbLabel) ? "" : " and its name in the Inspection Hub") + ". The id never changes." : null;
             lines.Add(AppPaths.DataOnOtherDrive ? "Data on " + System.IO.Path.GetPathRoot(AppPaths.DataDir).TrimEnd('\\') : "Running from " + AppPaths.DriveLetter.TrimEnd('\\'));
             lines.Add((st.Internet ? "Network available" : "No network connection") + "; " + AutoSync.Describe(st.HubConnected, st.Internet, st.LastSyncUtc, 0, DateTime.UtcNow));
             if (st.HubConnected) lines.Add(st.ConfigUpToDate ? "Configuration from the Hub is up to date" : "Configuration from the Hub is being updated");
-            lines.Add("Sending to ITMS: " + ItmsService.Authorization.Describe(DateTime.UtcNow) + (ItmsService.PendingCount > 0 ? " " + ItmsService.PendingCount + " laptop(s) waiting for ITMS." : ""));
+            lines.Add(ItmsService.Explain(ItmsService.Authorization, DateTime.UtcNow) + (ItmsService.PendingCount > 0 ? " " + ItmsService.PendingCount + " laptop(s) waiting for ITMS." : ""));
             lines.Add(st.Uploading ? "Uploading inspections to the Hub" : st.BackupPending > 0 ? st.BackupPending + " inspection(s) saved on the USB, not yet confirmed by the Hub"
                 : st.BackedUp > 0 ? "Every inspection on this USB is confirmed by the Hub" : "No inspections waiting for backup");
             if (ElevationHelper.IsAdministrator) lines.Add("Running as administrator");

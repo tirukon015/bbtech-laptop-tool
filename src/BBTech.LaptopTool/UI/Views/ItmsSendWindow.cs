@@ -34,6 +34,7 @@ namespace BBTech.LaptopTool.UI.Views
         private readonly Button _btnPrimary;
         private readonly Button _btnResend;
         private readonly Button _btnClose;
+        private readonly Button _btnRefresh;
         private bool _busy;
 
         public ItmsSendWindow(DetectionResult detection)
@@ -105,8 +106,13 @@ namespace BBTech.LaptopTool.UI.Views
             _btnPrimary.Click += async (s, e) => await SendAsync(false);
             _btnResend = new Button { Content = "Send again as a _new request", Style = St("BaseButton"), MinWidth = 130, Margin = new Thickness(6, 4, 0, 4), Visibility = Visibility.Collapsed };
             _btnResend.Click += async (s, e) => await SendAsync(true);
+            // 2.10.0: after an administrator changes something in the Hub, there is no need to wait for the next sync.
+            _btnRefresh = new Button { Content = "_Refresh permission", Style = St("BaseButton"), MinWidth = 120, Margin = new Thickness(6, 4, 0, 4),
+                                       ToolTip = "Syncs with the Inspection Hub now and asks again whether this USB may send to ITMS. Nothing is sent to ITMS." };
+            _btnRefresh.Click += async (s, e) => await RefreshAsync();
             _btnClose = new Button { Content = "_Close", Style = St("BaseButton"), MinWidth = 90, Margin = new Thickness(6, 4, 0, 4), IsCancel = true };
             _btnClose.Click += (s, e) => Close();
+            buttons.Children.Add(_btnRefresh);
             buttons.Children.Add(_btnPrimary);
             buttons.Children.Add(_btnResend);
             buttons.Children.Add(_btnClose);
@@ -116,6 +122,19 @@ namespace BBTech.LaptopTool.UI.Views
             Content = root;
             Closing += (s, e) => { if (_busy) e.Cancel = true; };
             Loaded += async (s, e) => await LoadAsync();
+        }
+
+        private async Task RefreshAsync()
+        {
+            _permission.Text = "Syncing with the Inspection Hub and asking again…";
+            Tone(_permissionBox, "Neutral");
+            SetBusy(true);
+            ItmsAuthorization auth;
+            try { auth = await ItmsService.RefreshAsync(); }
+            catch (Exception ex) { AppLog.Warn("ITMS permission refresh failed: " + ex.Message); auth = ItmsService.Authorization; }
+            SetBusy(false);
+            ShowPermission(auth);
+            ShowEntry();
         }
 
         private async Task LoadAsync()
@@ -149,8 +168,9 @@ namespace BBTech.LaptopTool.UI.Views
                 Tone(_permissionBox, "Warn");
                 return;
             }
-            string prefix = gate == ItmsGate.Ready ? "Permission confirmed: " : gate == ItmsGate.NotPermitted ? "Not allowed: " : "Not confirmed: ";
-            _permission.Text = prefix + auth.Describe(DateTime.UtcNow)
+            string usb = PlatformRecordService.Registration?.RegistrationId.ToString() ?? "";
+            string name = PlatformRecordService.Status.UsbLabel;
+            _permission.Text = "USB " + usb + (string.IsNullOrEmpty(name) ? "" : " (" + name + ")") + "\n" + ItmsService.Explain(auth, DateTime.UtcNow)
                 + (gate == ItmsGate.Ready && !string.IsNullOrEmpty(auth.Environment) && auth.Environment != "production" ? " (ITMS " + auth.Environment + " system)" : "");
             Tone(_permissionBox, gate == ItmsGate.Ready ? "Pass" : gate == ItmsGate.NotPermitted ? "Fail" : "Warn");
         }
@@ -242,6 +262,7 @@ namespace BBTech.LaptopTool.UI.Views
             _btnPrimary.IsEnabled = !busy && MaySend;
             _btnResend.IsEnabled = !busy && MaySend;
             _btnClose.IsEnabled = !busy;
+            _btnRefresh.IsEnabled = !busy;
             Cursor = busy ? System.Windows.Input.Cursors.Wait : null;
         }
 

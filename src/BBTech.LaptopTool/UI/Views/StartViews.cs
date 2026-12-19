@@ -236,7 +236,9 @@ namespace BBTech.LaptopTool.UI.Views
         {
             var st = PlatformRecordService.Status;
             var act = PlatformRecordService.Activation;
-            var parts = new List<string> { L.T("Version {0}", AppPaths.Version) };
+            var parts = new List<string>();
+            if (st.UsbRecognized) parts.Add("USB " + st.RegistrationId + (string.IsNullOrEmpty(st.UsbLabel) ? "" : " (" + st.UsbLabel + ")"));
+            parts.Add(L.T("Version {0}", AppPaths.Version));
             parts.Add(act == null ? L.T("Checking activation…") : st.UsbProblem ? L.T("USB problem") : st.Activated ? L.T("Activated") : L.T("Not activated"));
             parts.Add(st.HubConnected ? L.T("Online") : L.T("Offline: results are saved on the USB"));
             parts.Add(L.T("Send to ITMS: {0}", L.T(ItmsService.StatusText())));
@@ -244,7 +246,7 @@ namespace BBTech.LaptopTool.UI.Views
             if (waitingItms > 0) parts.Add(L.T("{0} waiting for ITMS", waitingItms));
             if (st.BackupPending > 0) parts.Add(L.T("{0} waiting for the Hub", st.BackupPending));
             _footer.Text = string.Join("   ·   ", parts);
-            _footer.ToolTip = ItmsService.Authorization.Describe(DateTime.UtcNow);
+            _footer.ToolTip = ItmsService.Explain(ItmsService.Authorization, DateTime.UtcNow);
         }
 
         // ---- TEST ---------------------------------------------------------------------------------------------

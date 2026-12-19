@@ -817,6 +817,10 @@ static async ValueTask<object> NextWithHeaders(EndpointFilterInvocationContext c
     h["X-Content-Type-Options"] = "nosniff";
     h["Referrer-Policy"] = "no-referrer";
     h["Cache-Control"] = "no-store";
+    // 2.10.0: a page whose link the pointer rests on is fetched before the click, so the click shows it at once (Chromium
+    // browsers; others ignore it). Links that change something on a GET, sign-in links and downloads are never fetched early.
+    if (ctx.HttpContext.Request.Path.StartsWithSegments("/dashboard") && !ctx.HttpContext.Request.Path.StartsWithSegments("/dashboard/assets"))
+        h["Speculation-Rules"] = "\"" + HubAssets.Url("speculation.json") + "\"";
     return await next(ctx);
 }
 AuthRoutes.Map(web);
@@ -857,7 +861,8 @@ web.MapGet("/usbs", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, 
 {
     bool retired = V2.Q(ctx, "retired") == "1"; string q = (V2.Q(ctx, "q") ?? "").Trim();
     var all = await Dashboard.UsbTableAsync(c, p, tz);
-    return DashboardPages.Page("USB devices", HubPages.UsbList(all, retired, q, V2.Q(ctx, "msg"), V2.Q(ctx, "ok") != "0") +
+    var ready = await ItmsPermission.ReadinessAllAsync(c);
+    return DashboardPages.Page("USB devices", HubPages.UsbList(all, retired, q, V2.Q(ctx, "msg"), V2.Q(ctx, "ok") != "0", ready, V2.Q(ctx, "status") ?? "", V2.Q(ctx, "itms") ?? "") +
         HubPages.RegisterUsbForm(DashboardAuth.Csrf(ctx), await StaffDirectoryStore.DepartmentsAsync(c)), u);
 }));
 // One page that asks for the reason and confirms a lifecycle action; it posts to the same /status and /revoke routes as the USB's own page.
@@ -892,8 +897,12 @@ web.MapGet("/work", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, 
     if (!LaptopWork.Statuses.Any(s => s.Code == status)) status = "";
     string dept = V2.Q(ctx, "department") ?? "", state = V2.Q(ctx, "state") ?? "";
     if (!LaptopWork.DepartmentColumns.Contains(dept) || !LaptopWork.DepartmentStates.Any(s => s.Code == state)) { dept = ""; state = ""; }
-    return DashboardPages.Page("Laptop status", HubPages.LaptopStatus(await LaptopWork.CountsAsync(c), await LaptopWork.ListAsync(c, status, q, dept, state), status, q,
-        await LaptopWork.DepartmentCountsAsync(c), dept, state), u);
+    // 2.10.0: 100 laptops a page (500 at once made a 240 KB page of 9,000 elements at volume).
+    const int size = 100; int pg = HardwarePages.PageNumber(ctx);
+    var rows = await LaptopWork.ListAsync(c, status, q, dept, state, size, (pg - 1) * size);
+    string path = "/dashboard/work?" + string.Join("&", new[] { ("status", status), ("q", q), ("department", dept), ("state", state) }.Where(x => x.Item2.Length > 0).Select(x => x.Item1 + "=" + Uri.EscapeDataString(x.Item2)));
+    return DashboardPages.Page("Laptop status", HubPages.LaptopStatus(await LaptopWork.CountsAsync(c), rows, status, q,
+        await LaptopWork.DepartmentCountsAsync(c), dept, state, HardwarePages.Pager(path.TrimEnd('?'), pg, size, rows.Count, rows.Count == 0 ? 0 : (long)rows[0]["total"])), u);
 }));
 web.MapGet("/qc-approvals", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
 {
@@ -968,6 +977,7 @@ HardwarePages.Map(web, Signed, Posted);
 PerformancePages.Map(web, Signed);
 UsbGroupRoutes.Map(web, Signed, Posted, Back);
 ConnectionRoutes.Map(web, Signed, Posted, Back);
+UsbIdentity.Map(web, Signed, Posted, Back);
 
 web.MapPost("/usbs", (HttpContext ctx, Database db) => Posted(ctx, db, async (u, c, f) =>
 {
@@ -987,10 +997,11 @@ async Task<IResult> UsbPage(HttpContext ctx, ServerUser u, Npgsql.NpgsqlConnecti
     var hw = hwJson == null ? null : CanonicalJson.ParseLenient(hwJson) as Dictionary<string, object>;
     string csrf = DashboardAuth.Csrf(ctx);
     var groups = await UsbGroups.ListAsync(c);
+    var readiness = await ItmsPermission.ReadinessAsync(c, id);
     return DashboardPages.Page(id, HubPages.UsbDetail(usb, csrf, code, codeExpires, message, good,
-        await HubQueries.UsbEventsAsync(c, id, null, 200), await HubQueries.SyncLogAsync(c, id, 50), await HubQueries.RecentReceiptsAsync(c, id, 25), cfg) +
+        await HubQueries.UsbEventsAsync(c, id, null, 200), await HubQueries.SyncLogAsync(c, id, 50), await HubQueries.RecentReceiptsAsync(c, id, 25), cfg, readiness.Reason) +
         HubPages.UsbGroupBlock(usb, groups, csrf) +
-        HubPages.UsbItms(usb, csrf, IntegrationStore.MayManage(u), await ItmsPermission.RecentAsync(c, id, 25), await IntegrationStore.ListAsync(c), groups) +
+        HubPages.UsbItms(usb, csrf, IntegrationStore.MayManage(u), await ItmsPermission.RecentAsync(c, id, 25), await IntegrationStore.ListAsync(c), groups, readiness) +
         HubPages.UsbSecurity(id, csrf, await Installations.ListAsync(c, id), hw, pinResetCode, hold), u);
 }
 web.MapGet("/usbs/{id}", (HttpContext ctx, string id, Database db) => Signed(ctx, db, (u, c, p, tz) => UsbPage(ctx, u, c, id, null, null, Msg(ctx), Good(ctx))));
@@ -1006,8 +1017,15 @@ web.MapPost("/usbs/{id}/enrollment", (HttpContext ctx, string id, Database db) =
 web.MapPost("/usbs/{id}/status", (HttpContext ctx, string id, Database db) => Posted(ctx, db, async (u, c, f) =>
     Back("/dashboard/usbs/" + Uri.EscapeDataString(id), await UsbRegistry.SetStatusAsync(c, id, f["status"], f["reason"], u.UserId), "Status changed.")));
 web.MapPost("/usbs/{id}/itms", (HttpContext ctx, string id, Database db) => Posted(ctx, db, async (u, c, f) =>
-    Back("/dashboard/usbs/" + Uri.EscapeDataString(id), await ItmsPermission.SetAsync(c, id, f["allow"] == "true", f["reason"], u),
-        f["allow"] == "true" ? "This USB may now send to ITMS." : "Permission withdrawn. The USB stops sending at its next contact with the Hub.")));
+{
+    var r = await ItmsPermission.SetAsync(c, id, f["allow"] == "true", f["reason"], u);
+    if (r.Status >= 300 || f["allow"] != "true") return Back("/dashboard/usbs/" + Uri.EscapeDataString(id), r, "Permission withdrawn. The USB stops sending at its next contact with the Hub.");
+    // Saying "may now send" when the connection is not ready was what made a granted USB look refused: say exactly what is still missing.
+    var (reason, _) = await ItmsPermission.ReadinessAsync(c, id);
+    return Back("/dashboard/usbs/" + Uri.EscapeDataString(id), r, reason.Length == 0
+        ? "Authorised. This USB can send to ITMS now; the Laptop Tool picks it up at its next sync, or at once with Refresh permission."
+        : "Authorised, saved. Not ready to send yet: " + ItmsReadiness.Message(reason));
+}));
 web.MapGet("/api", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
     DashboardPages.Page("API & Environments", HubPages.ApiManagement(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), await IntegrationStore.ListAsync(c, true),
         await IntegrationStore.PermissionHoursAsync(c),
@@ -1043,8 +1061,19 @@ web.MapGet("/api/{code}", (HttpContext ctx, string code, Database db) => Signed(
 }));
 // A form of 2.4 sends only address, environment and state: the other fields then keep their values.
 web.MapPost("/api/{code}", (HttpContext ctx, string code, Database db) => Posted(ctx, db, async (u, c, f) =>
-    Back("/dashboard/api/" + Uri.EscapeDataString(code), await IntegrationStore.SaveAsync(c, code, f["base_url"], f["environment"], f["enabled"] == "true", u,
-        f.ContainsKey("name") ? new IntegrationStore.ProfileEdit(f["name"], f["api_version"], f["auth_type"], f["auth_header"], f["auth_user"], f["timeout_seconds"], f.ContainsKey("test_path") ? f["test_path"].ToString() : null) : null), "Saved.")));
+{
+    string back = "/dashboard/api/" + Uri.EscapeDataString(code);
+    // 2.10.0: switching a connection on needs a passed test here too, as in Connections (it could be switched on untested
+    // from this page). A connection already on stays on; a changed address shows as "not tested" on its page.
+    if (f["enabled"] == "true")
+    {
+        var was = await IntegrationStore.FindAsync(c, code);
+        if (was != null && !(bool)was["enabled"] && (was["last_test_ok"] is not true || !string.Equals(((string)was["base_url"]).TrimEnd('/'), f["base_url"].ToString().Trim().TrimEnd('/'), StringComparison.OrdinalIgnoreCase)))
+            return Back(back, ApiReply.Error(409, "TEST_REQUIRED", "Save the address and credential first, press Test, and switch the connection on after the test passes."), "");
+    }
+    return Back(back, await IntegrationStore.SaveAsync(c, code, f["base_url"], f["environment"], f["enabled"] == "true", u,
+        f.ContainsKey("name") ? new IntegrationStore.ProfileEdit(f["name"], f["api_version"], f["auth_type"], f["auth_header"], f["auth_user"], f["timeout_seconds"], f.ContainsKey("test_path") ? f["test_path"].ToString() : null) : null), "Saved.");
+}));
 web.MapPost("/api/{code}/credential", (HttpContext ctx, string code, Database db) => Posted(ctx, db, async (u, c, f) =>
     Back("/dashboard/api/" + Uri.EscapeDataString(code), await IntegrationStore.RotateAsync(c, code, f["secret"], u), "Credential saved. It will not be shown again.")));
 web.MapPost("/api/{code}/credential/remove", (HttpContext ctx, string code, Database db) => Posted(ctx, db, async (u, c, f) =>
@@ -1083,7 +1112,11 @@ web.MapGet("/itms", (HttpContext ctx, Database db, ItmsRelayOptions opt) => Sign
 {
     string state = V2.Q(ctx, "state");
     var settings = await PlatformSettings.AllAsync(c);
-    return DashboardPages.Page("ITMS delivery", HubPages.Itms(await HubQueries.ItmsAsync(c, state, 500), state, PlatformSettings.IsTrue(settings, PlatformSettings.RelayEnabled), opt.Problem()), u);
+    const int size = 100; int pg = HardwarePages.PageNumber(ctx);   // 2.10.0: pages of 100 (500 at once was 350 KB at volume)
+    var data = await HubQueries.ItmsAsync(c, state, size, (pg - 1) * size);
+    var rows = (List<Dictionary<string, object>>)data["rows"];
+    return DashboardPages.Page("ITMS delivery", HubPages.Itms(data, state, PlatformSettings.IsTrue(settings, PlatformSettings.RelayEnabled), opt.Problem(),
+        HardwarePages.Pager(state == null ? "/dashboard/itms" : "/dashboard/itms?state=" + Uri.EscapeDataString(state), pg, size, rows.Count, (long)data["total"])), u);
 }));
 web.MapGet("/recovery", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
     DashboardPages.Page("Storage and recovery", HubPages.Recovery(await HubQueries.UsbEventsAsync(c, null, HubPages.RecoveryEventTypes, 500),

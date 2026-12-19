@@ -230,12 +230,39 @@ namespace BBTech.LaptopTool.Services
         public static int PendingCount { get { try { return Outbox.PendingCount; } catch { return 0; } } }
 
         /// <summary>A short status for the header: never a code, an address or a key.</summary>
+        /// <summary>
+        /// Asked for by the user ("Refresh permission"): a full sync with the Hub (configuration, name, permission), then
+        /// the permission and connection details again. Never sends anything to ITMS by itself.
+        /// </summary>
+        public static async Task<ItmsAuthorization> RefreshAsync(CancellationToken ct = default(CancellationToken))
+        {
+            AppLog.Info("ITMS: permission refresh asked for.");
+            try { await PlatformRecordService.SyncNowAsync(ct).ConfigureAwait(false); }
+            catch (Exception ex) { AppLog.Warn("Sync before the permission refresh failed: " + ex.Message); }
+            return await ConfirmAsync(ct).ConfigureAwait(false);
+        }
+
+        /// <summary>The permission and the sending status as two short lines, then the reason. Never an address or a key.</summary>
+        public static string Explain(ItmsAuthorization a, DateTime nowUtc)
+        {
+            if (!a.Known) return a.Describe(nowUtc);
+            var sb = new System.Text.StringBuilder();
+            sb.Append("ITMS permission: ").Append(a.PermissionText).Append(". Sending: ").Append(a.Check(nowUtc) == ItmsGate.Ready ? "Ready to send" : StatusText()).Append(".\n").Append(a.Describe(nowUtc));
+            if (a.Status == ItmsStatus.ConnectionNotConfigured)
+            {
+                string host = null;
+                try { host = SettingsService.Store.LegacyItmsHost(); } catch (Exception) { }
+                if (host != null) sb.Append("\nOlder versions of this program sent to ITMS at ").Append(host).Append(" with the key saved on this USB. Since 2.4.0 that address and key are entered once in the Inspection Hub instead (System Settings, Connections, ITMS).");
+            }
+            return sb.ToString();
+        }
+
         public static string StatusText()
         {
             switch (Authorization.Check(DateTime.UtcNow))
             {
-                case ItmsGate.Ready: return "Allowed";
-                case ItmsGate.NotPermitted: return "Not allowed";
+                case ItmsGate.Ready: return "Ready to send";
+                case ItmsGate.NotPermitted: return Authorization.StatusText;
                 case ItmsGate.Expired: case ItmsGate.ClockChanged: return "Needs confirmation";
                 case ItmsGate.NoCredential: return "Allowed, connecting";
                 default: return "Not confirmed";

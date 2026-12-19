@@ -12,6 +12,16 @@
       b.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
     });
   });
+  // Copy a USB id (or any short reference); the button says it worked.
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest && e.target.closest('[data-copy]');
+    if (b) {
+      var text = b.getAttribute('data-copy'), done = function () { b.classList.add('copied'); b.setAttribute('title', 'Copied'); setTimeout(function () { b.classList.remove('copied'); b.setAttribute('title', 'Copy the id'); }, 1500); };
+      if (navigator.clipboard) navigator.clipboard.writeText(text).then(done, function () {}); else { var t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select(); try { document.execCommand('copy'); done(); } catch (x) {} t.remove(); }
+      return;
+    }
+    if (e.target.closest && e.target.closest('[data-print]')) window.print();
+  });
   // A link from an email: hand the token over in a form and take it out of the address and the history at once.
   function openLink() {
     var link = document.querySelector('form[data-open-link]'), token = window.location.hash.slice(1);

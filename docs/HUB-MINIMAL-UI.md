@@ -1,6 +1,6 @@
 # Inspection Hub: minimal interface (seven sections)
 
-Branch `feat/hub-minimal-ui`, based on `design/v2.4.0-minimal-ui` (2.4.2). Not deployed.
+Branch `feat/hub-minimal-ui`, based on `design/v2.4.0-minimal-ui` (2.4.2). Released and deployed as 2.4.3.
 
 This is a consolidation of the Hub's web pages. No feature, route, API, table, migration or business rule was removed.
 

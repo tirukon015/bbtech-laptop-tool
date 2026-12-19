@@ -1,0 +1,21 @@
+{
+  "prefetch": [{
+    "source": "document",
+    "where": { "and": [
+      { "or": [{ "href_matches": "/dashboard" }, { "href_matches": "/dashboard/*" }, { "href_matches": "/dashboard\\?*" }] },
+      { "not": { "href_matches": "/dashboard/theme*" } },
+      { "not": { "href_matches": "/dashboard/nav*" } },
+      { "not": { "href_matches": "/dashboard/auth/*" } },
+      { "not": { "href_matches": "/dashboard/login*" } },
+      { "not": { "href_matches": "/dashboard/logout*" } },
+      { "not": { "href_matches": "/dashboard/forgot*" } },
+      { "not": { "href_matches": "/dashboard/reset*" } },
+      { "not": { "href_matches": "/dashboard/invite*" } },
+      { "not": { "href_matches": "/dashboard/verify*" } },
+      { "not": { "href_matches": "/dashboard/*.csv*" } },
+      { "not": { "href_matches": "/dashboard/assets/*" } },
+      { "not": { "selector_matches": "[download], [data-noprefetch], [target]" } }
+    ] },
+    "eagerness": "moderate"
+  }]
+}

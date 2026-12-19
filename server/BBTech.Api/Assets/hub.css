@@ -220,8 +220,7 @@ dialog.ask::backdrop{background:rgba(7,24,36,.5)}dialog.ask h2{font-size:19px;ma
 @media print{.toasts,dialog.ask{display:none}}
 /* Motion: short and optional */
 @media (prefers-reduced-motion:no-preference){
-@view-transition{navigation:auto}
-::view-transition-old(root),::view-transition-new(root){animation-duration:.14s}
+/* 2.10.0: no cross-fade between pages. It added 60 to 80 ms to every click (measured); the browser keeps the old page until the new one is painted. */
 .toast{animation:rise .18s ease-out}.toast.out{opacity:0;transform:translateY(6px);transition:opacity .18s,transform .18s}
 dialog.ask[open]{animation:rise .16s ease-out}dialog.ask::backdrop{animation:fade .16s ease-out}
 .card,.fig,.conn,.kv a{transition:box-shadow .14s,border-color .14s,transform .14s}a.conn:hover{transform:translateY(-1px)}
@@ -245,3 +244,23 @@ p.callout{display:flex;gap:10px;align-items:flex-start;max-width:860px;margin:8p
 code.key{font-size:15px;letter-spacing:.06em;padding:3px 8px;border-radius:8px;background:var(--surface-2);user-select:all}
 ul.codes{list-style:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;max-width:640px;padding:0;margin:10px 0 16px}ul.codes code{display:block;text-align:center;font-size:15px;padding:8px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
 section.connsec{margin:28px 0 8px;padding-top:18px;border-top:1px solid var(--line)}section.connsec h3{margin:0 0 4px}section.connsec>p.acts{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 14px}
+/* 2.10.0 USB identity: the permanent id, copy, and printable stickers */
+.usbid{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}.usbid .mono{font-weight:700;font-size:13px;word-break:normal;letter-spacing:.02em}
+.usbid.big .mono{font-size:22px}.usbid .copy{min-height:26px;height:26px;width:26px;padding:0;display:inline-flex;align-items:center;justify-content:center;background:transparent;border:1px solid transparent;color:var(--muted);border-radius:6px;cursor:pointer}
+.usbid .copy:hover{border-color:var(--line);color:var(--text)}.usbid .copy.copied{color:var(--good);border-color:var(--good)}
+.usbhead{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;margin:0 0 8px}.usbhead .usbname{font-size:17px;font-weight:600;margin:4px 0}.usbhead .muted{max-width:640px}
+.usbcell{display:flex;flex-direction:column;gap:2px;min-width:150px}.usbcell .lname{color:var(--muted);font-size:12.5px}
+.labelsheet{display:grid;grid-template-columns:repeat(auto-fill,minmax(80mm,1fr));gap:6mm}
+.usblabel{display:flex;gap:4mm;align-items:center;border:1px dashed var(--line-strong);border-radius:3mm;padding:3mm;background:#fff;color:#000;break-inside:avoid;width:80mm;box-sizing:border-box}
+.usblabel .qr{width:28mm;height:28mm;flex:none}.usblabel div{display:flex;flex-direction:column;gap:1mm;min-width:0}
+.usblabel .brand{font-size:9pt;font-weight:700;letter-spacing:.08em}.usblabel .lid{font:700 15pt ui-monospace,Consolas,monospace}.usblabel .lname{font-size:10pt;overflow-wrap:anywhere}.usblabel .lnote{font-size:7pt}
+@media print{.noprint{display:none!important}.labelsheet{gap:4mm}.usblabel{border-color:#999}}
+/* 2.10.0 USB list: lifecycle actions in a small menu; on phones each USB is a card */
+details.rowmenu{position:relative}details.rowmenu>summary{cursor:pointer;font-weight:600;color:var(--accent-text);list-style:none;white-space:nowrap}details.rowmenu>summary::-webkit-details-marker{display:none}
+details.rowmenu>summary::after{content:" \25BE"}details.rowmenu[open]>.rowacts{position:absolute;right:0;top:100%;z-index:20;flex-direction:column;gap:8px;min-width:170px;padding:10px 14px;background:var(--surface);border:1px solid var(--line-strong);border-radius:var(--r-ctl);box-shadow:var(--shadow-pop)}
+details.rowmenu:not([open])>.rowacts{display:none}
+@media (max-width:700px){table.usbtable tr:first-child{display:none}table.usbtable,table.usbtable tbody,table.usbtable tr,table.usbtable td{display:block;width:auto}
+table.usbtable tr{border-bottom:1px solid var(--line);padding:10px 12px}table.usbtable td{border:0;padding:3px 0;white-space:normal}table.usbtable td[data-l]::before{content:attr(data-l) ": ";color:var(--muted);font-size:12px}
+table.usbtable td.act{padding-top:6px}details.rowmenu[open]>.rowacts{left:0;right:auto}}
+table.usbtable td[data-l="Last sync"]{min-width:150px}table.usbtable td[data-l="Inspections"]{min-width:110px}
+@media (min-width:701px) and (max-width:1360px){table.usbtable tr>:nth-child(6){display:none}}

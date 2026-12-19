@@ -227,16 +227,21 @@ public static partial class HubPages
             ("last_reported_at", "When"), ("serial_number", "Serial number"), ("environment", "Sent to"), ("outcome", "Outcome"), ("error_category", "Problem"), ("attempts", "Attempts"), ("request_id", "Request") }).ToArray());
 
     /// <summary>The ITMS block on a USB's page: state, who decided and why, and the switch (Super Admin only).</summary>
-    public static string UsbItms(Dictionary<string, object> u, string csrf, bool mayManage, List<Dictionary<string, object>> recent, List<Dictionary<string, object>> profiles = null, List<Dictionary<string, object>> groups = null)
+    public static string UsbItms(Dictionary<string, object> u, string csrf, bool mayManage, List<Dictionary<string, object>> recent, List<Dictionary<string, object>> profiles = null, List<Dictionary<string, object>> groups = null,
+        (string Reason, Dictionary<string, object> Connection)? readiness = null)
     {
         string id = (string)u["registration_id"];
         bool on = (bool)u["itms_submit"];
-        var sb = new StringBuilder("<h3>Sending to ITMS</h3>");
-        sb.Append("<p>").Append(on ? Status("ALLOWED") : Status("NOT ALLOWED")).Append(' ');
-        if (on) sb.Append("<span class=\"muted\">Granted by ").Append(E(u["itms_granted_by"])).Append(" on ").Append(E(u["itms_granted_at"])).Append(": ").Append(E(u["itms_reason"])).Append("</span>");
-        else if (u["itms_revoked_at"] != null) sb.Append("<span class=\"muted\">Withdrawn by ").Append(E(u["itms_revoked_by"])).Append(" on ").Append(E(u["itms_revoked_at"])).Append(": ").Append(E(u["itms_reason"])).Append("</span>");
-        else sb.Append("<span class=\"muted\">Never granted. Activation alone does not allow sending.</span>");
-        sb.Append("</p>");
+        var sb = new StringBuilder("<h3 id=\"itms\">Sending to ITMS</h3>");
+        if (readiness is { } rd) sb.Append(ItmsReadinessBlock(rd.Reason, rd.Connection, u));
+        else
+        {
+            sb.Append("<p>").Append(on ? Status("ALLOWED") : Status("NOT ALLOWED")).Append(' ');
+            if (on) sb.Append("<span class=\"muted\">Granted by ").Append(E(u["itms_granted_by"])).Append(" on ").Append(E(u["itms_granted_at"])).Append(": ").Append(E(u["itms_reason"])).Append("</span>");
+            else if (u["itms_revoked_at"] != null) sb.Append("<span class=\"muted\">Withdrawn by ").Append(E(u["itms_revoked_by"])).Append(" on ").Append(E(u["itms_revoked_at"])).Append(": ").Append(E(u["itms_reason"])).Append("</span>");
+            else sb.Append("<span class=\"muted\">Never granted. Activation alone does not allow sending.</span>");
+            sb.Append("</p>");
+        }
         if (mayManage)
             sb.Append(Form("/dashboard/usbs/" + U(id) + "/itms", csrf,
                 "<input type=\"hidden\" name=\"allow\" value=\"" + (on ? "false" : "true") + "\">" + Field("reason", "Reason", "", "required minlength=\"3\" maxlength=\"300\""),

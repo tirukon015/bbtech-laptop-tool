@@ -120,7 +120,7 @@ public static class HubAssets
         var files = asm.GetManifestResourceNames().Where(n => n.Contains(mark)).ToDictionary(n => n.Substring(n.IndexOf(mark, StringComparison.Ordinal) + mark.Length), n =>
         {
             using var s = asm.GetManifestResourceStream(n); using var ms = new MemoryStream(); s.CopyTo(ms);
-            string type = Path.GetExtension(n) switch { ".css" => "text/css; charset=utf-8", ".js" => "text/javascript; charset=utf-8", ".webp" => "image/webp", ".svg" => "image/svg+xml", ".woff2" => "font/woff2", _ => "application/octet-stream" };
+            string type = n.EndsWith("speculation.json", StringComparison.Ordinal) ? "application/speculationrules+json" : Path.GetExtension(n) switch { ".css" => "text/css; charset=utf-8", ".js" => "text/javascript; charset=utf-8", ".webp" => "image/webp", ".svg" => "image/svg+xml", ".woff2" => "font/woff2", _ => "application/octet-stream" };
             return (ms.ToArray(), type, Tag(ms.ToArray()));
         });
         // The font is addressed by its content from the stylesheet, so it is cached like the stylesheet itself.

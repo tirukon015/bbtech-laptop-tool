@@ -1,4 +1,4 @@
-# Integrations: ITMS submission and employee performance reporting (2.9.0)
+# Integrations: ITMS submission and employee performance reporting (2.9.0, ITMS readiness 2.10.0)
 
 Every system the Inspection Hub sends data to is a **connection**, managed in one place:
 **System Settings, Connections** (`/dashboard/connect`). This document describes how connections, routing, the two
@@ -21,6 +21,35 @@ keys, addresses, endpoints, switches, queues, retries and tests. Switching one o
 The direct ITMS submission from the laptop (2.5.0) is unchanged: the Hub hands each USB the key of its own connection
 and the laptop reports the outcome back. Only one of the two ITMS paths is active at a time (API & Environments,
 "How laptops are sent"); the relay never sends a laptop that ITMS already received by direct sending (section 5).
+
+## 1a. Can this USB send to ITMS? (2.10.0)
+
+Two separate questions, shown separately on the USB's page, in the USB list and in the Laptop Tool:
+
+* **ITMS permission**: has a Super Admin authorised this USB? *Not authorised*, *Authorised* or *Suspended*.
+* **Sending now**: can it actually send at this moment? The Hub checks in this order and reports the first problem:
+
+| Status | Meaning | Who fixes it, and where |
+|---|---|---|
+| Suspended | The USB itself is not active (suspended, lost, retired) or is on hold | Super Admin, the USB's page |
+| Not authorised | Never granted, or withdrawn | Super Admin, the USB's page, ITMS section |
+| Sending disabled | The Hub sends for the laptops (relay path), so laptops do not send themselves | Super Admin, API & Environments, "How laptops are sent" |
+| Connection not configured | No connection chosen, or its address or key is missing | Super Admin, Connections: enter the ITMS address and key |
+| Connection test required | Address and key saved, switched off, never tested successfully | Super Admin, Connections: Test |
+| Connection inactive | Tested successfully, then switched off | Super Admin, Connections: Activate |
+| Ready to send | All of the above are fine | Nothing to do |
+
+The Laptop Tool shows both lines, the exact reason, and a **Refresh permission** button, which asks the Hub again
+straight away instead of waiting for the next sync. Granting permission on the USB's page says at once whether the
+USB can send now, or what is still missing.
+
+**Why 1.x sent without any of this.** Versions 1.x kept the ITMS address and key in each USB's settings, where any
+laptop the USB was plugged into could read the key. Since 2.4.0 the key is kept only in the Inspection Hub and handed
+to an authorised USB when it sends; the copy on old USBs is not used. So after updating from 1.x, the ITMS address and
+key have to be entered once in Connections. Getting a new key from ITMS for this is better than reusing the old one,
+because the old one may still be on USBs that never ran 2.x (issue register SD-09).
+
+Nothing here bypasses the permission, the duplicate protection (`request_id`) or the rule that only one path sends.
 
 ## 2. Connections
 

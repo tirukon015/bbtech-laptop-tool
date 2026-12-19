@@ -153,7 +153,8 @@ public sealed class HubApiEnvironmentsTests : IClassFixture<ApiFixture>
         // A profile switched off stops its USBs at once; the other environment is untouched.
         Assert.Equal(200, (await IntegrationStore.SaveAsync(c, production, "https://itms.example.test", "production", false, Boss)).Status);
         var (off, body) = await b.Http.Send(HttpMethod.Get, "/v2/itms/credential");
-        Assert.Equal(HttpStatusCode.Forbidden, off); Assert.Equal("ITMS_INTEGRATION_DISABLED", body["error"]);
+        // 2.10.0: never tested, so the USB is told that a connection test comes first (it was "switched off" before, which hid what to do).
+        Assert.Equal(HttpStatusCode.Forbidden, off); Assert.Equal("ITMS_TEST_REQUIRED", body["error"]);
         Assert.Equal(200, (await IntegrationStore.SaveAsync(c, production, "https://itms.example.test", "production", true, Boss)).Status);
     }
 
@@ -339,8 +340,14 @@ public sealed class HubApiEnvironmentsTests : IClassFixture<ApiFixture>
         Assert.Contains("env-staging", profile); Assert.Contains("Save credential", profile); Assert.Contains("Test connection", profile); Assert.Contains("Archive profile", profile);
 
         Assert.Contains("ok=1", (await Post("/dashboard/api/page-staging/credential", ("secret", StagingKey))).Headers.Location!.OriginalString);
-        Assert.Contains("ok=1", (await Post("/dashboard/api/page-staging", ("name", "Page staging"), ("base_url", "https://page-staging.example.test"), ("environment", "staging"),
-            ("api_version", "1.0"), ("auth_type", "API_KEY"), ("auth_header", "x-itms-api-key"), ("auth_user", ""), ("timeout_seconds", "20"), ("enabled", "true"))).Headers.Location!.OriginalString);
+        Task<HttpResponseMessage> SaveForm(string enabled, string timeout = "20") => Post("/dashboard/api/page-staging", ("name", "Page staging"), ("base_url", "https://page-staging.example.test"), ("environment", "staging"),
+            ("api_version", "1.0"), ("auth_type", "API_KEY"), ("auth_header", "x-itms-api-key"), ("auth_user", ""), ("timeout_seconds", timeout), ("enabled", enabled));
+        // 2.10.0: switched on only after a passed test, from this page as from Connections.
+        Assert.Contains("ok=0", (await SaveForm("true")).Headers.Location!.OriginalString);
+        Assert.Contains("ok=1", (await SaveForm("false")).Headers.Location!.OriginalString);
+        await using (var tc = await _f.Db.OpenAsync())
+            Assert.Equal(200, (await IntegrationStore.TestAsync(tc, "page-staging", new HttpClient(new Recorder { Answer = (HttpStatusCode)422 }), Boss)).Status);
+        Assert.Contains("ok=1", (await SaveForm("true")).Headers.Location!.OriginalString);
         Assert.Contains("ok=0", (await Post("/dashboard/api/page-staging", ("name", "Page staging"), ("base_url", "https://page-staging.example.test"), ("environment", "staging"),
             ("api_version", "1.0"), ("auth_type", "API_KEY"), ("auth_header", "x-itms-api-key"), ("auth_user", ""), ("timeout_seconds", "500"), ("enabled", "true"))).Headers.Location!.OriginalString);
         profile = await b.GetStringAsync("/dashboard/api/page-staging");

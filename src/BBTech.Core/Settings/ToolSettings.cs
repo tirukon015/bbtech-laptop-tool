@@ -180,6 +180,8 @@ namespace BBTech.Core.Settings
         [DataMember] public string ItmsBaseUrl { get; set; }
         /// <summary>Obsolete: written by versions before 2.0; cleared on load. Never use.</summary>
         [DataMember] public string ItmsApiKey { get; set; }
+        /// <summary>2.10.0: the USB's name as the Hub last gave it, so it is shown offline too. The id is never stored here.</summary>
+        [DataMember] public string HubUsbLabel { get; set; }
         /// <summary>bbtech Inspection Hub address (sync, backup, master data). Separate from ITMS. Empty = sync disabled.</summary>
         [DataMember] public string BbtechApiBaseUrl { get; set; }
 
@@ -763,6 +765,26 @@ namespace BBTech.Core.Settings
         {
             Settings.WifiNetworks.RemoveAll(n => n.NetworkId == networkId);
             Save();
+        }
+
+        /// <summary>Keeps the USB's name from the Hub. Saves only when it changed; returns true then.</summary>
+        public bool RememberHubUsbLabel(string label)
+        {
+            if (label == null || label == Settings.HubUsbLabel || LoadFailed) return false;
+            Settings.HubUsbLabel = label;
+            Save();
+            return true;
+        }
+
+        /// <summary>
+        /// The server name (host only) of the ITMS that a 1.x version on this USB sent to, or null. Shown to help an
+        /// administrator enter the same ITMS in the Inspection Hub; the key itself is never shown, sent or used.
+        /// </summary>
+        public string LegacyItmsHost()
+        {
+            string url = Settings.ItmsBaseUrl;
+            if (string.IsNullOrWhiteSpace(url) || string.IsNullOrEmpty(Settings.ItmsApiKey)) return null;
+            return Uri.TryCreate(url.Trim(), UriKind.Absolute, out var u) && (u.Scheme == "https" || u.Scheme == "http") && u.Host.Length > 0 ? u.Host : null;
         }
 
         // ---------------- ITMS Integration ----------------

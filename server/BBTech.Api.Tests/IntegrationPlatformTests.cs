@@ -95,7 +95,7 @@ public sealed class IntegrationPlatformTests : IClassFixture<ApiFixture>
 
     [Theory]
     [InlineData("127.0.0.1", true)] [InlineData("10.0.0.5", true)] [InlineData("172.16.4.1", true)] [InlineData("172.32.0.1", false)] [InlineData("192.168.8.173", true)]
-    [InlineData("169.254.169.254", true)] [InlineData("100.73.68.80", true)] [InlineData("0.0.0.0", true)] [InlineData("224.0.0.1", true)] [InlineData("::1", true)]
+    [InlineData("169.254.169.254", true)] [InlineData("100.64.12.34", true)] [InlineData("0.0.0.0", true)] [InlineData("224.0.0.1", true)] [InlineData("::1", true)]
     [InlineData("fd7a:115c:a1e0::1", true)] [InlineData("fe80::1", true)] [InlineData("::ffff:10.1.2.3", true)] [InlineData("64:ff9b::a01:203", true)]
     [InlineData("8.8.8.8", false)] [InlineData("104.21.16.1", false)] [InlineData("2606:4700:3030::6815:1001", false)] [InlineData("64:ff9b::808:808", false)]
     public void InternalAddresses_AreRecognised(string ip, bool internalAddress) => Assert.Equal(internalAddress, Outbound.IsInternal(IPAddress.Parse(ip)));

@@ -60,7 +60,7 @@ public static partial class HubPages
     }
 
     public static string LaptopStatus(Dictionary<string, long> counts, List<Dictionary<string, object>> rows, string status, string search,
-        Dictionary<string, long> departments = null, string department = "", string state = "")
+        Dictionary<string, long> departments = null, string department = "", string state = "", string pager = "")
     {
         var sb = new StringBuilder("<h2>Laptop status</h2>");
         sb.Append("<p class=\"muted\">Where every laptop stands, worked out from the inspections, QC decisions, Final QC checks and hardware changes the Hub holds. ")
@@ -92,7 +92,7 @@ public static partial class HubPages
         }, ("laptop", "Laptop"), ("serial_number", "Serial number"), ("inspection_number", "Inspection"), ("status", "Status"), ("since", "Since"), ("hardware", "Hardware"),
            ("software", "Software"), ("qc", "QC"), ("ecommerce", "E-Commerce"), ("final", "Final QC")));
         if (rows.Count == 0) sb.Append("<p class=\"muted\">No laptop matches.</p>");
-        return sb.ToString();
+        return sb.Append(pager).ToString();
     }
 
     /// <summary>The block added to a laptop's page: status, what may be done next, and the whole history.</summary>

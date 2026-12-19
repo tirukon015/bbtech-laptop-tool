@@ -7,8 +7,8 @@ BBTech's **laptop lifecycle, traceability and QC system**. A portable Windows to
 | **Organization** | BBTech |
 | **Lead Developer / System Architect** | Touhidul Islam Rukon ([@tirukon015](https://github.com/tirukon015)) |
 | **Platform** | Windows 10 / Windows 11, x64 |
-| **Version** | 2.1.0 (see [CHANGELOG](CHANGELOG.md)) |
-| **Status** | Version 2.1.1, the current GitHub release ("Latest", titled *physical USB validation pending*); download, checksums and install steps: [v2.1.1](https://github.com/tirukon015/bbtech-laptop-tool/releases/tag/v2.1.1). Implemented end to end and verified by 1114 client + 112 server automated tests and by driving the real EXE against a local Hub (with a folder standing in for the USB). Hands-on acceptance with physical USB sticks on two real laptops is still to be done: see [KNOWN_ISSUES](docs/platform/KNOWN_ISSUES.md). **Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** · documentation index: [docs/README.md](docs/README.md) |
+| **Version** | 2.10.0 (see [CHANGELOG](CHANGELOG.md) and [release notes](docs/RELEASE-2.10.0.md)) |
+| **Status** | The Inspection Hub runs in production. The Windows Laptop Tool is **not code-signed yet** (no certificate): release 2.10.0 carries it as an unsigned preview (2.8.0 and 2.9.0 carry none), and the Hub's stable update channel, which takes only signed programs, still offers 2.2.0. Automated tests: 312 Hub and 1,300 Laptop Tool tests on every change. Acceptance on real laptops and USBs, and a real ITMS submission, are still to be done. Every open item: [docs/ISSUE-REGISTER.md](docs/ISSUE-REGISTER.md). **Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** · documentation index: [docs/README.md](docs/README.md) |
 
 ---
 
