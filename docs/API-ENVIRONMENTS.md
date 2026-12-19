@@ -93,3 +93,16 @@ agreed before such a profile can be used for more than a connection test.
 Every change is in the audit log with who and when: profile created, changed, archived, default changed, credential
 set, rotated or removed (never the credential itself), connection tested, profile assigned to a USB, permission
 granted or withdrawn, sending path changed.
+
+## USB groups (2.7.0)
+
+A group (USB Management › Groups) can carry one ITMS profile for all its USBs. The profile a USB sends to is decided
+in this order:
+
+1. the USB's own profile, if one was chosen on the USB's page;
+2. otherwise the profile of the USB's group, if the USB is in a group and the group has one;
+3. otherwise the default ITMS profile.
+
+A group grants nothing: each USB still needs "Allow direct ITMS submission" on its own page. Only a Super Admin can
+choose a group's profile. A profile that a group or a USB uses cannot be archived. A group can be archived only when
+it is empty, so no USB changes where it sends without someone moving it.

@@ -895,6 +895,7 @@ static IResult Back(string path, ApiReply r, string okMessage) =>
 AccountRoutes.Map(web, Signed, Posted);
 HardwarePages.Map(web, Signed, Posted);
 PerformancePages.Map(web, Signed);
+UsbGroupRoutes.Map(web, Signed, Posted, Back);
 
 web.MapPost("/usbs", (HttpContext ctx, Database db) => Posted(ctx, db, async (u, c, f) =>
 {
@@ -913,9 +914,11 @@ async Task<IResult> UsbPage(HttpContext ctx, ServerUser u, Npgsql.NpgsqlConnecti
     string hold = (string)await Sql.ScalarAsync(c, null, "SELECT identity_hold FROM usb_devices WHERE registration_id = @r", ("r", id));
     var hw = hwJson == null ? null : CanonicalJson.ParseLenient(hwJson) as Dictionary<string, object>;
     string csrf = DashboardAuth.Csrf(ctx);
+    var groups = await UsbGroups.ListAsync(c);
     return DashboardPages.Page(id, HubPages.UsbDetail(usb, csrf, code, codeExpires, message, good,
         await HubQueries.UsbEventsAsync(c, id, null, 200), await HubQueries.SyncLogAsync(c, id, 50), await HubQueries.RecentReceiptsAsync(c, id, 25), cfg) +
-        HubPages.UsbItms(usb, csrf, IntegrationStore.MayManage(u), await ItmsPermission.RecentAsync(c, id, 25), await IntegrationStore.ListAsync(c)) +
+        HubPages.UsbGroupBlock(usb, groups, csrf) +
+        HubPages.UsbItms(usb, csrf, IntegrationStore.MayManage(u), await ItmsPermission.RecentAsync(c, id, 25), await IntegrationStore.ListAsync(c), groups) +
         HubPages.UsbSecurity(id, csrf, await Installations.ListAsync(c, id), hw, pinResetCode, hold), u);
 }
 web.MapGet("/usbs/{id}", (HttpContext ctx, string id, Database db) => Signed(ctx, db, (u, c, p, tz) => UsbPage(ctx, u, c, id, null, null, Msg(ctx), Good(ctx))));
@@ -937,9 +940,10 @@ web.MapGet("/api", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c
     DashboardPages.Page("API & Environments", HubPages.ApiManagement(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), await IntegrationStore.ListAsync(c, true),
         await IntegrationStore.PermissionHoursAsync(c),
         await Sql.RowsAsync(c, null,
-            @"SELECT u.registration_id, u.label, u.status, u.itms_granted_by, u.itms_granted_at, u.itms_reason, u.last_seen_at, u.integration_code,
+            @"SELECT u.registration_id, u.label, u.status, u.itms_granted_by, u.itms_granted_at, u.itms_reason, u.last_seen_at, coalesce(u.integration_code, g.integration_code) AS integration_code, CASE WHEN u.integration_code IS NULL AND g.integration_code IS NOT NULL THEN g.name END AS group_name,
                      i.name AS profile_name, i.environment AS profile_environment
-              FROM usb_devices u LEFT JOIN integrations i ON i.kind = 'ITMS' AND i.archived_at IS NULL AND (i.code = u.integration_code OR (u.integration_code IS NULL AND i.is_default))
+              FROM usb_devices u LEFT JOIN usb_groups g ON g.group_id = u.group_id AND g.archived_at IS NULL
+              LEFT JOIN integrations i ON i.kind = 'ITMS' AND i.archived_at IS NULL AND (i.code = coalesce(u.integration_code, g.integration_code) OR (coalesce(u.integration_code, g.integration_code) IS NULL AND i.is_default))
               WHERE u.itms_submit ORDER BY u.registration_id"),
         await ItmsPermission.RecentAsync(c, "", 50),
         await Sql.RowsAsync(c, null, "SELECT occurred_at, actor_name, action, target, old_value, new_value, details FROM audit_logs WHERE action LIKE 'API\\_%' OR action LIKE 'ITMS\\_PERMISSION\\_%' ORDER BY occurred_at DESC LIMIT 100"),
@@ -961,7 +965,7 @@ web.MapGet("/api/{code}", (HttpContext ctx, string code, Database db) => Signed(
     var r = await IntegrationStore.FindAsync(c, code);
     if (r == null) return DashboardPages.Page("API & Environments", HubPages.Notice("No such profile.", false) + "<p><a href=\"/dashboard/api\">All profiles</a></p>", u);
     return DashboardPages.Page((string)r["name"], HubPages.ApiProfile(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), r,
-        await Sql.RowsAsync(c, null, "SELECT registration_id, label, status, itms_submit, last_seen_at FROM usb_devices WHERE integration_code = @c ORDER BY registration_id", ("c", code)),
+        await Sql.RowsAsync(c, null, "SELECT u.registration_id, u.label, u.status, u.itms_submit, u.last_seen_at FROM usb_devices u LEFT JOIN usb_groups g ON g.group_id = u.group_id AND g.archived_at IS NULL WHERE coalesce(u.integration_code, g.integration_code) = @c ORDER BY u.registration_id", ("c", code)),
         await Sql.RowsAsync(c, null, "SELECT occurred_at, actor_name, action, old_value, new_value FROM audit_logs WHERE action LIKE 'API\\_%' AND target = @c ORDER BY occurred_at DESC LIMIT 50", ("c", code)),
         IntegrationStore.MayManage(u)), u);
 }));

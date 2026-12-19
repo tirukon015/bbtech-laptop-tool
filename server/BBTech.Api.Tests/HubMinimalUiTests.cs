@@ -45,7 +45,7 @@ public sealed class HubMinimalUiTests : IClassFixture<ApiFixture>
         "/dashboard", "/dashboard/inspections", "/dashboard/work", "/dashboard/qc-approvals", "/dashboard/final-qc", "/dashboard/changes", "/dashboard/list?figure=unique_laptops",
         "/dashboard/hardware", "/dashboard/returns", "/dashboard/analytics", "/dashboard/employees", "/dashboard/departments", "/dashboard/usbs", "/dashboard/activations",
         "/dashboard/general-testing", "/dashboard/config", "/dashboard/wifi", "/dashboard/api", "/dashboard/updates", "/dashboard/settings", "/dashboard/sync", "/dashboard/backups",
-        "/dashboard/recovery", "/dashboard/itms", "/dashboard/connections", "/dashboard/audit", "/dashboard/health", "/dashboard/accounts", "/dashboard/signin-settings", "/dashboard/account",
+        "/dashboard/recovery", "/dashboard/itms", "/dashboard/connections", "/dashboard/audit", "/dashboard/health", "/dashboard/accounts", "/dashboard/signin-settings", "/dashboard/account", "/dashboard/usb-groups",
     };
 
     [Fact]

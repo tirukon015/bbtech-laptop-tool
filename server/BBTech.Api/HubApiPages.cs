@@ -127,7 +127,7 @@ public static partial class HubPages
         {
             "registration_id" => "<a href=\"/dashboard/usbs/" + U((string)r[k]) + "\">" + E(r[k]) + "</a>",
             "status" => Status(r[k]),
-            "profile" => E(r["profile_name"]) + " " + EnvBadge(r["profile_environment"]) + (r["integration_code"] == null ? " <span class=\"muted\">default</span>" : ""),
+            "profile" => E(r["profile_name"]) + " " + EnvBadge(r["profile_environment"]) + (r["integration_code"] == null ? " <span class=\"muted\">default</span>" : r.GetValueOrDefault("group_name") != null ? " <span class=\"muted\">group " + E(r["group_name"]) + "</span>" : ""),
             _ => null,
         }, ("registration_id", "USB"), ("label", "Label"), ("status", "Status"), ("profile", "Sends to"), ("itms_granted_by", "Granted by"), ("itms_granted_at", "Granted"), ("itms_reason", "Reason"), ("last_seen_at", "Last connected")));
 
@@ -227,7 +227,7 @@ public static partial class HubPages
             ("last_reported_at", "When"), ("serial_number", "Serial number"), ("environment", "Sent to"), ("outcome", "Outcome"), ("error_category", "Problem"), ("attempts", "Attempts"), ("request_id", "Request") }).ToArray());
 
     /// <summary>The ITMS block on a USB's page: state, who decided and why, and the switch (Super Admin only).</summary>
-    public static string UsbItms(Dictionary<string, object> u, string csrf, bool mayManage, List<Dictionary<string, object>> recent, List<Dictionary<string, object>> profiles = null)
+    public static string UsbItms(Dictionary<string, object> u, string csrf, bool mayManage, List<Dictionary<string, object>> recent, List<Dictionary<string, object>> profiles = null, List<Dictionary<string, object>> groups = null)
     {
         string id = (string)u["registration_id"];
         bool on = (bool)u["itms_submit"];
@@ -248,12 +248,13 @@ public static partial class HubPages
         {
             string mine = u.GetValueOrDefault("integration_code") as string ?? "";
             var def = itms.FirstOrDefault(p => (bool)p["is_default"]);
-            var now = mine.Length > 0 ? itms.FirstOrDefault(p => (string)p["code"] == mine) : def;
+            var grp = u.GetValueOrDefault("group_id") == null ? null : (groups ?? new List<Dictionary<string, object>>()).FirstOrDefault(g => Convert.ToInt64(g["group_id"]) == Convert.ToInt64(u["group_id"]) && g["integration_code"] != null);
+            var now = mine.Length > 0 ? itms.FirstOrDefault(p => (string)p["code"] == mine) : grp != null ? itms.FirstOrDefault(p => (string)p["code"] == (string)grp["integration_code"]) : def;
             sb.Append("<p>Sends to: ").Append(now == null ? "<span class=\"warn\">no profile</span>" : "<a href=\"/dashboard/api/" + U((string)now["code"]) + "\">" + E(now["name"]) + "</a> " + EnvBadge(now["environment"]))
-              .Append(mine.Length == 0 ? " <span class=\"muted\">the default profile</span>" : " <span class=\"muted\">this USB's own profile</span>").Append("</p>");
+              .Append(mine.Length > 0 ? " <span class=\"muted\">this USB's own profile</span>" : grp != null ? " <span class=\"muted\">the profile of its group " + E(grp["name"]) + "</span>" : " <span class=\"muted\">the default profile</span>").Append("</p>");
             if (mayManage && itms.Count > 1)
                 sb.Append(Form("/dashboard/usbs/" + U(id) + "/itms-profile", csrf,
-                    Choice("profile", "ITMS profile", new[] { ("", "Default" + (def == null ? "" : ": " + def["name"] + " (" + def["environment"] + ")")) }
+                    Choice("profile", "ITMS profile", new[] { ("", grp != null ? "The group's: " + grp["profile_name"] + " (" + grp["profile_environment"] + ")" : "Default" + (def == null ? "" : ": " + def["name"] + " (" + def["environment"] + ")")) }
                         .Concat(itms.Select(p => ((string)p["code"], p["name"] + " (" + p["environment"] + ")"))), mine),
                     "Change profile", "", "Change where " + id + " sends laptops? It applies at the USB's next sync. A laptop already sent is not sent again."));
         }

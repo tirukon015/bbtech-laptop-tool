@@ -183,7 +183,8 @@ public static class Dashboard
     public static Task<List<Dictionary<string, object>>> UsbTableAsync(NpgsqlConnection conn, ReportPeriod p, string tz) =>
         Sql.RowsAsync(conn, null, $@"
             SELECT u.registration_id, u.label, u.status, u.generation, u.department, u.last_seen_at, u.last_sync_at, u.app_version,
-                   u.storage_free_bytes, u.storage_total_bytes, u.pending_records,
+                   u.storage_free_bytes, u.storage_total_bytes, u.pending_records, u.group_id,
+                   (SELECT g.name FROM usb_groups g WHERE g.group_id = u.group_id AND g.archived_at IS NULL) AS group_name,
                    count(i.inspection_id) AS inspections, count(DISTINCT i.laptop_id) AS unique_laptops,
                    count(i.inspection_id) FILTER (WHERE o.state IS NOT NULL AND o.state NOT IN ('SYSTEM_ACCEPTED', 'REVIEWER_APPROVED', 'REVIEWER_REJECTED')) AS pending_itms,
                    (u.last_sync_at IS NULL OR u.last_sync_at < date_trunc('day', now() AT TIME ZONE @tz) AT TIME ZONE @tz) AS not_synced_today

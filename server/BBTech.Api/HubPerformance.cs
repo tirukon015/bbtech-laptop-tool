@@ -54,8 +54,21 @@ public static class EmployeePerformance
     /// <summary>Per local day, in the same shape as the Dashboard's trend.</summary>
     public static Task<List<Dictionary<string, object>>> DailyAsync(NpgsqlConnection conn, string userId, ReportPeriod p, string tz) =>
         Sql.RowsAsync(conn, null, Attributed + @"
-            SELECT local_day::text AS day, count(*) AS total_inspections, count(DISTINCT laptop_id) AS unique_laptops, count(*) FILTER (WHERE laptop_id IS NULL) AS identity_unverified
+            SELECT local_day::text AS day, count(*) AS total_inspections, count(DISTINCT laptop_id) AS unique_laptops, count(*) FILTER (WHERE laptop_id IS NULL) AS identity_unverified,
+                   count(*) FILTER (WHERE outcome = 'PASSED') AS passed, count(*) FILTER (WHERE outcome = 'FAILED') AS failed, count(*) FILTER (WHERE outcome = 'INCOMPLETE') AS incomplete
             FROM a WHERE a.emp_id = @u GROUP BY 1 ORDER BY 1", P(p, tz, ("u", userId ?? "")));
+
+    /// <summary>Inspections per employee per local day, for the small trend beside each name. Key "" is the row no employee matches.</summary>
+    public static async Task<Dictionary<string, Dictionary<DateOnly, long>>> TrendsAsync(NpgsqlConnection conn, ReportPeriod p, string tz)
+    {
+        var map = new Dictionary<string, Dictionary<DateOnly, long>>(StringComparer.Ordinal);
+        foreach (var r in await Sql.RowsAsync(conn, null, Attributed + " SELECT coalesce(a.emp_id, '') AS emp_id, local_day::text AS day, count(*) AS n FROM a GROUP BY 1, 2", P(p, tz)))
+        {
+            if (!map.TryGetValue((string)r["emp_id"], out var days)) map[(string)r["emp_id"]] = days = new Dictionary<DateOnly, long>();
+            days[DateOnly.ParseExact((string)r["day"], "yyyy-MM-dd", CultureInfo.InvariantCulture)] = Convert.ToInt64(r["n"], CultureInfo.InvariantCulture);
+        }
+        return map;
+    }
 
     /// <summary>The employee's inspections in the period (latest revisions), newest first, with "total" for paging.</summary>
     public static Task<List<Dictionary<string, object>>> InspectionsAsync(NpgsqlConnection conn, string userId, ReportPeriod p, string tz, int limit, int offset) =>
@@ -82,7 +95,7 @@ public static class PerformancePages
         web.MapGet("/performance", (HttpContext ctx, Database db) => signed(ctx, db, async (u, c, p, tz) =>
         {
             p = await PeriodAsync(ctx, c, p, tz);
-            return DashboardPages.Page("Performance", Performance(p, await EmployeePerformance.RankingAsync(c, p, tz), await Dashboard.SummaryAsync(c, p, tz)), u);
+            return DashboardPages.Page("Performance", Performance(p, await EmployeePerformance.RankingAsync(c, p, tz), await Dashboard.SummaryAsync(c, p, tz), await EmployeePerformance.TrendsAsync(c, p, tz)), u);
         }));
         web.MapGet("/employees/{id}/history", (HttpContext ctx, string id, Database db) => signed(ctx, db, async (u, c, p, tz) =>
         {
@@ -103,7 +116,7 @@ public static class PerformancePages
 
     private static string Query(ReportPeriod p) => DashboardPages.PeriodQuery(p);
 
-    public static string Performance(ReportPeriod p, List<Dictionary<string, object>> rows, Dictionary<string, object> summary)
+    public static string Performance(ReportPeriod p, List<Dictionary<string, object>> rows, Dictionary<string, object> summary, Dictionary<string, Dictionary<DateOnly, long>> trends = null)
     {
         var f = (Dictionary<string, object>)summary["figures"];
         var sb = new StringBuilder("<h2>Employee performance</h2>").Append(DashboardPages.PeriodBar(p, "/dashboard/performance"));
@@ -115,14 +128,17 @@ public static class PerformancePages
                     : (bool)r["known"] ? "<a href=\"/dashboard/employees/" + U((string)r["emp_id"]) + "/history?" + E(Query(p)) + "\">" + E(r[k]) + "</a> <span class=\"muted\">" + E(r["employee_number"]) + "</span>"
                     : E(r[k]) + " <span class=\"muted\">unknown reference " + E(r["emp_id"]) + "</span>",
             "failed" => L(r[k]) > 0 ? "<span class=\"bad\">" + E(r[k]) + "</span>" : E(r[k]),
+            "trend" => trends != null && trends.TryGetValue(r["emp_id"] as string ?? "", out var days) ? DashboardPages.Spark(DashboardPages.Buckets(p, days), "Inspections over " + p.Label) : "",
+            "pass_rate" => L(r["passed"]) + L(r["failed"]) == 0 ? "" : (100.0 * L(r["passed"]) / (L(r["passed"]) + L(r["failed"]))).ToString("0", CultureInfo.InvariantCulture) + "%",
             "per_day" => L(r["active_days"]) == 0 ? "" : (L(r["inspections"]) / (double)L(r["active_days"])).ToString("0.0", CultureInfo.InvariantCulture),
             _ => null,
-        }, ("name", "Employee"), ("inspections", "Inspections"), ("unique_laptops", "Laptops"), ("passed", "Passed"), ("failed", "Failed"), ("incomplete", "Incomplete"),
+        }, ("name", "Employee"), ("trend", "Trend"), ("inspections", "Inspections"), ("unique_laptops", "Laptops"), ("passed", "Passed"), ("failed", "Failed"), ("incomplete", "Incomplete"), ("pass_rate", "Pass rate"),
            ("active_days", "Active days"), ("per_day", "Per day"), ("last_completed", "Last inspection")));
         sb.Append("<p class=\"muted\">").Append(total.ToString("#,0", CultureInfo.InvariantCulture)).Append(" inspections in ").Append(E(p.Label))
           .Append(" (the Dashboard counts ").Append(E(f["total_inspections"])).Append("). Latest revision of each inspection only, so a correction never counts twice. ")
           .Append("Each inspection belongs to the employee chosen at Finish, by the employee reference sealed in the record; older records without one are matched by the sealed employee ID.");
         if (unlinked > 0) sb.Append(" ").Append(unlinked).Append(" inspection(s) name no employee the Hub knows, so they are listed separately.");
+        sb.Append(" Trend is inspections per day (per month over long periods) across the chosen period. Pass rate is passed out of passed plus failed; incomplete inspections are not counted as failures.");
         sb.Append(" Laptops are unique per employee and do not add up across rows. Departmental, General Testing and cross-department counts are on each employee's page. The employee is the one chosen on the shared USB, not a separate sign-in.</p>");
         return sb.ToString();
     }
@@ -142,7 +158,8 @@ public static class PerformancePages
           .Append(" · active on ").Append(E(s["active_days"])).Append(L(s["active_days"]) == 1 ? " day" : " days")
           .Append(L(s["active_days"]) > 0 ? " · " + (L(s["inspections"]) / (double)L(s["active_days"])).ToString("0.0", CultureInfo.InvariantCulture) + " per active day" : "").Append(". Latest revision of each inspection.</p>");
         sb.Append("<h3>Inspections per ").Append(chartPeriod.ToExclusive.DayNumber - chartPeriod.From.DayNumber > 62 ? "month" : "day").Append(" <span class=\"muted\">").Append(E(chartPeriod.Label)).Append("</span></h3>")
-          .Append(DashboardPages.Chart(chartPeriod, daily));
+          .Append(DashboardPages.Chart(chartPeriod, daily))
+          .Append("<h3>Outcome per ").Append(chartPeriod.ToExclusive.DayNumber - chartPeriod.From.DayNumber > 62 ? "month" : "day").Append("</h3>").Append(DashboardPages.OutcomeChart(chartPeriod, daily));
         sb.Append("<h3>Inspections</h3><p class=\"muted\">Each record shows the name, employee ID and departments as they were when it was sealed; later edits or transfers never rewrite them. Open an inspection to see all its revisions.</p>");
         if (rows.Count == 0) return sb.Append("<div class=\"empty\">No inspection in this period.</div>").ToString();
         sb.Append(HubPages.Table(rows, (k, r) => k switch

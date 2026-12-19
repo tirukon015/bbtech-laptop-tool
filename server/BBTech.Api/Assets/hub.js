@@ -26,7 +26,12 @@
     if (e.defaultPrevented) return;
     if (f.dataset.busy) { e.preventDefault(); return; }
     var ask = f.getAttribute('data-confirm');
-    if (ask && !window.confirm(ask)) { e.preventDefault(); return; }
+    if (ask && !f.dataset.confirmed) {
+      // A dialog of the page's own where the browser has one; the browser's question otherwise. Either way nothing is sent before a yes.
+      if (!window.HTMLDialogElement || !f.requestSubmit) { if (!window.confirm(ask)) { e.preventDefault(); return; } }
+      else { e.preventDefault(); confirmDialog(f, e.submitter || f.querySelector('button[type=submit]'), ask); return; }
+    }
+    delete f.dataset.confirmed;
     if ((f.method || '').toLowerCase() !== 'post') return;
     f.dataset.busy = '1';
     var b = e.submitter || f.querySelector('button[type=submit]');
@@ -37,6 +42,48 @@
       setTimeout(function () { b.disabled = true; }, 0);
     }
   });
+  function el(tag, cls, text) { var x = document.createElement(tag); if (cls) x.className = cls; if (text) x.textContent = text; return x; }
+  function confirmDialog(form, submitter, text) {
+    var danger = form.classList.contains('danger') || (submitter && submitter.classList.contains('danger'));
+    var d = el('dialog', 'ask' + (danger ? ' danger' : '')), id = 'ask-' + Date.now();
+    var h = el('h2', '', danger ? 'Please confirm' : 'Confirm'), p = el('p', '', text), row = el('div', 'askrow');
+    h.id = id + 't'; p.id = id + 'd'; d.setAttribute('aria-labelledby', h.id); d.setAttribute('aria-describedby', p.id);
+    var no = el('button', '', 'Cancel'), yes = el('button', danger ? 'dangerbtn' : 'primary', submitter ? (submitter.dataset.label || submitter.textContent).trim() : 'Continue');
+    no.type = 'button'; yes.type = 'button'; row.append(no, yes); d.append(h, p, row); document.body.appendChild(d);
+    var close = function (go) {
+      d.close(); d.remove();
+      if (go) { form.dataset.confirmed = '1'; form.requestSubmit(submitter && submitter.form === form ? submitter : undefined); }
+      else if (submitter) submitter.focus();
+    };
+    no.addEventListener('click', function () { close(false); });
+    yes.addEventListener('click', function () { close(true); });
+    d.addEventListener('cancel', function (ev) { ev.preventDefault(); close(false); });          // Escape
+    d.addEventListener('click', function (ev) { if (ev.target === d) close(false); });           // the dimmed page around it
+    d.showModal(); (danger ? no : yes).focus();
+  }
+  // The result of the last action: a message that floats above the page. Good news leaves by itself; a refusal stays until closed.
+  (function () {
+    var notes = document.querySelectorAll('p.notice');
+    if (!notes.length) return;
+    var box = el('div', 'toasts'); box.setAttribute('aria-live', 'polite'); document.body.appendChild(box);
+    Array.prototype.forEach.call(notes, function (n) {
+      var t = el('div', 'toast ' + (n.classList.contains('bad') ? 'bad' : 'good')), x = el('button', 'toastx', '\u00d7'), timer = null;
+      t.setAttribute('role', n.getAttribute('role') || 'status');
+      while (n.firstChild) t.appendChild(n.firstChild);
+      x.type = 'button'; x.setAttribute('aria-label', 'Dismiss this message'); t.appendChild(x);
+      var go = function () { t.classList.add('out'); setTimeout(function () { t.remove(); }, 200); };
+      var arm = function () { if (t.classList.contains('good')) timer = setTimeout(go, 7000); };
+      x.addEventListener('click', go);
+      t.addEventListener('mouseenter', function () { clearTimeout(timer); }); t.addEventListener('mouseleave', arm);
+      t.addEventListener('focusin', function () { clearTimeout(timer); }); t.addEventListener('focusout', arm);
+      n.remove(); box.appendChild(t); arm();
+    });
+    // Reloading or sharing the address must not show the message again.
+    try {
+      var u = new URL(window.location.href);
+      if (u.searchParams.has('msg')) { u.searchParams.delete('msg'); u.searchParams.delete('ok'); window.history.replaceState(null, '', u.pathname + (u.searchParams.toString() ? '?' + u.searchParams.toString() : '') + u.hash); }
+    } catch (err) { /* the message simply stays in the address */ }
+  })();
   openLink();
   window.addEventListener('hashchange', openLink);   // a second link opened in the same tab
   // Coming back with the Back button restores the page as it was left.

@@ -202,3 +202,29 @@ ol.steps{list-style:none;margin:10px 0 16px;padding:4px 16px;border:1px solid va
 ol.steps li.done{color:var(--muted)}ol.steps li.done svg{color:var(--good)}ol.steps li.todo svg{color:var(--warn)}ol.steps svg{flex:none;margin-top:3px}ol.steps b{font-weight:700}
 ul.plain{margin:6px 0 16px;padding-left:18px;max-width:860px;color:var(--muted)}ul.plain li{margin:4px 0}ul.plain b{color:var(--text);font-weight:700}
 @media print{nav.tabs,nav.subnav,.rowacts,.side,.topbar,.tabletools,.pager,form,.periods,.quick,footer{display:none!important}.page{margin:0}main{padding:0;max-width:none}.split{display:block}.tablewrap,.card{overflow:visible;border:0;box-shadow:none}body{background:#fff;color:#000}}
+
+/* Trends */
+.spark{display:block;width:96px;height:26px;overflow:visible}.spark polyline{fill:none;stroke:var(--accent);stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round}.spark polygon{fill:var(--accent-soft);stroke:none}.spark circle{fill:var(--accent)}
+.chart .seg.g{fill:var(--good)}.chart .seg.b{fill:var(--bad)}.chart .seg.w{fill:var(--warn)}
+.legend{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin:0 0 8px;font-size:13px;font-weight:600}.legend .k{display:inline-block;width:11px;height:11px;border-radius:3px;margin-left:8px}.legend .k:first-child{margin-left:0}
+.legend .k.g{background:var(--good)}.legend .k.b{background:var(--bad)}.legend .k.w{background:var(--warn)}
+/* Dialog and messages (added by hub.js; without it the browser's own question and the notice in the page are used) */
+dialog.ask{border:1px solid var(--line);border-radius:var(--r-card);background:var(--surface);color:var(--text);padding:22px 24px 20px;width:min(460px,calc(100vw - 32px));box-shadow:0 24px 60px -12px rgba(7,24,36,.45)}
+dialog.ask::backdrop{background:rgba(7,24,36,.5)}dialog.ask h2{font-size:19px;margin:0 0 8px}dialog.ask p{margin:0 0 20px;color:var(--muted);line-height:1.5}dialog.ask.danger h2{color:var(--bad)}
+.askrow{display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap}button.dangerbtn{background:var(--bad);border-color:var(--bad);color:#fff}button.dangerbtn:hover{filter:brightness(.92)}
+.toasts{position:fixed;z-index:60;right:20px;bottom:20px;display:flex;flex-direction:column;gap:10px;width:min(420px,calc(100vw - 32px))}
+.toast{display:flex;align-items:flex-start;gap:10px;padding:13px 12px 13px 14px;border-radius:var(--r-tile);background:var(--surface);border:1px solid var(--line);border-left:4px solid var(--good);box-shadow:0 14px 34px -10px rgba(7,24,36,.35);font-weight:600;line-height:1.4}
+.toast.bad{border-left-color:var(--bad)}.toast svg{flex:none;margin-top:2px;color:var(--good)}.toast.bad svg{color:var(--bad)}.toast>span{flex:1;min-width:0;overflow-wrap:anywhere}
+.toastx{flex:none;min-width:0;width:28px;height:28px;padding:0;border:0;background:transparent;color:var(--muted);font-size:20px;line-height:1;border-radius:8px}.toastx:hover{background:var(--well);color:var(--text)}
+@media (max-width:899px){.toasts{right:16px;left:16px;bottom:16px;width:auto}}
+@media print{.toasts,dialog.ask{display:none}}
+/* Motion: short and optional */
+@media (prefers-reduced-motion:no-preference){
+@view-transition{navigation:auto}
+::view-transition-old(root),::view-transition-new(root){animation-duration:.14s}
+.toast{animation:rise .18s ease-out}.toast.out{opacity:0;transform:translateY(6px);transition:opacity .18s,transform .18s}
+dialog.ask[open]{animation:rise .16s ease-out}dialog.ask::backdrop{animation:fade .16s ease-out}
+.card,.fig,.conn,.kv a{transition:box-shadow .14s,border-color .14s,transform .14s}a.conn:hover{transform:translateY(-1px)}
+@keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}@keyframes fade{from{opacity:0}to{opacity:1}}
+}
+.sidefoot .acct{min-width:0}.sidefoot .acct>span:not(.avatar),.sidefoot .acct>div{min-width:0;overflow:hidden}.sidefoot .acct b,.sidefoot .acct small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

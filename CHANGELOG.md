@@ -2,6 +2,27 @@
 
 All notable changes to BBTech Laptop Tool. Dates are in YYYY-MM-DD format.
 
+## [2.7.0] - 2026-12-19 - USB groups, employee trends, dialogs and messages
+
+Notes: [docs/RELEASE-2.7.0.md](docs/RELEASE-2.7.0.md).
+
+### Hub
+- **USB groups** (USB Management › Groups): a named set of USBs that can share one ITMS profile. A USB sends to its
+  own profile, else its group's, else the default. A group never changes a USB's status, credential or permission to
+  send. Only a Super Admin chooses a group's profile. Every change is in the audit log. Migration `022_usb_groups.sql`
+  (additive).
+- **Employee performance**: a trend line and the pass rate beside each employee; passed, failed and incomplete per
+  day on each employee's page.
+- **Dialogs and messages**: a confirmation opens as a dialog of the page, and the result of an action appears as a
+  message that leaves by itself (a refusal stays until closed). Both are an enhancement: without scripts the
+  browser's own question and the notice in the page are used.
+- Short page and card transitions, switched off under "reduce motion".
+- Checked in Chromium 131, Firefox 132 and WebKit 18.2 (Safari's engine).
+- Fixed: a long account name ran over the sign-out button; initials no longer use punctuation.
+
+### Desktop
+- No change in behaviour. Rebuilt as 2.7.0 so the Laptop Tool and the Hub carry one version.
+
 ## [2.6.0] - 2026-12-19 - Inspection Hub: new interface on one design system
 
 Notes: [docs/RELEASE-2.6.0.md](docs/RELEASE-2.6.0.md). Design system: [docs/HUB-UI-2.6.md](docs/HUB-UI-2.6.md).
