@@ -1,5 +1,13 @@
 # BBTECH Laptop Tools: Architecture (authoritative)
 
+> **Corrections as of 2.10.0 (2026-12-19).** The description below is of 2.1.1 and has not yet been rewritten. Where
+> it differs, these are true today: since 2.4.0 the Laptop Tool sends inspections **directly to ITMS** when the Hub
+> has authorised that USB, with the address and key fetched from the Hub (never stored on the USB); the Hub relay is
+> an alternative path, and only one path sends for a USB. Connections (2.5.0 to 2.9.0) keep each system's address and
+> encrypted key in the Hub. Sessions end after 2 hours unused (2.8.0). The database has 27 migrations. A USB
+> registered with the Hub uses only `/v2` (2.10.0). The open items are listed in
+> [ISSUE-REGISTER.md](ISSUE-REGISTER.md).
+
 > **This is the single authoritative description of the system, version 2.1.1 (2026-12-06).** Where any other
 > document disagrees with this one, this one is right and the other is out of date. Documents describing earlier
 > designs (operator login, admin PIN, Settings window, desktop-to-ITMS sending, workstation API keys typed on the

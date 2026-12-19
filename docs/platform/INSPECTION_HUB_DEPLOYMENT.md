@@ -1,14 +1,15 @@
 # bbtech Inspection Hub: deployment plan for inspection.neksdev.tech
 
-**Status: prepared, not applied.** Nothing on the server, in Cloudflare or in DNS has been changed. Each step marked
-**[approval]** needs the owner's explicit approval before it is run.
+**Status: in production since 2026-12-05.** The plan below was written before the first deployment and is kept as
+the record of how the server was set up; each later release has its own deployment record further down. Steps marked
+**[approval]** needed the owner's explicit approval before they were run.
 
 ## Three separate systems
 
 | System | What it is | Address |
 |---|---|---|
 | BBTECH Laptop Tools | Windows desktop app that inspects laptops from registered USBs | runs from the USB |
-| bbtech Inspection Hub | This server: inspection USBs, inspection records, sync, backups, analytics, ITMS delivery status | `https://inspection.neksdev.tech` (planned) |
+| bbtech Inspection Hub | This server: inspection USBs, inspection records, sync, backups, analytics, ITMS delivery status | `https://inspection.neksdev.tech` |
 | ITMS | The organisation's laptop inventory and reporting system | `itms.neksdev.tech` (not changed by this plan) |
 
 The Hub does not depend on ITMS for its own work. It only relays finished inspections to ITMS, and that relay is off
@@ -72,7 +73,7 @@ hostname (the same as the other tunnel sites). Requirements that must hold:
    `/srv/apps/bbtech-inspection-hub/releases/<version>`, symlink `current`, `/srv/data/bbtech-inspection-hub`.
 3. **[approval]** Database: `CREATE ROLE bbtech_inspection_hub LOGIN PASSWORD …; CREATE DATABASE bbtech_inspection_hub OWNER bbtech_inspection_hub;`
    The password is created on the server and written only into `hub.env`. The Hub creates its tables itself on start
-   (migrations 001–010). No ITMS database or role is touched.
+   (migrations 001 to 010 at the time; 027 as of 2.10.0). No ITMS database or role is touched.
 4. **[approval]** Install `hub.env` (0600 root) and the systemd unit; `systemctl enable --now bbtech-inspection-hub`;
    check `curl -s http://127.0.0.1:5080/health -H 'Host: inspection.neksdev.tech'`.
 5. **[approval]** Create the first administrator and dashboard password with the CLI commands in `docs/SERVER.md`

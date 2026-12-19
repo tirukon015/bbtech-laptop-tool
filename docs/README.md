@@ -1,4 +1,4 @@
-# Documentation index (version 2.3.0)
+# Documentation index (version 2.10.0)
 
 **Start here: [ARCHITECTURE.md](ARCHITECTURE.md)**, the single authoritative description of the system. Where any
 other document differs from it, ARCHITECTURE.md is right.
@@ -7,6 +7,13 @@ other document differs from it, ARCHITECTURE.md is right.
 
 | Topic | Document |
 |---|---|
+| **Every known issue and its state** | [ISSUE-REGISTER.md](ISSUE-REGISTER.md) |
+| Newest release: ITMS readiness, USB identity, speed | [RELEASE-2.10.0.md](RELEASE-2.10.0.md), measurements [PERFORMANCE-2.10.0.md](PERFORMANCE-2.10.0.md) |
+| Connections, ITMS statuses, employee performance reporting | [INTEGRATIONS.md](INTEGRATIONS.md), [API-ENVIRONMENTS.md](API-ENVIRONMENTS.md) |
+| Code signing of the Windows program | [CODE-SIGNING.md](CODE-SIGNING.md) |
+| Hub deployment and its records | [platform/INSPECTION_HUB_DEPLOYMENT.md](platform/INSPECTION_HUB_DEPLOYMENT.md) |
+| Real-device acceptance steps | [REAL-DEVICE-TEST.md](REAL-DEVICE-TEST.md) |
+| Earlier releases | [RELEASE-2.9.0.md](RELEASE-2.9.0.md), [RELEASE-2.8.0.md](RELEASE-2.8.0.md), [RELEASE-2.7.0.md](RELEASE-2.7.0.md) |
 | System design (components, data flow, identities, sync, security, updates, backup, ITMS boundary) | [ARCHITECTURE.md](ARCHITECTURE.md) |
 | Requirements and their status | [platform/REQUIREMENTS_MATRIX.md](platform/REQUIREMENTS_MATRIX.md) |
 | Preparing USBs, upgrading | [INSTALLATION.md](INSTALLATION.md) |
