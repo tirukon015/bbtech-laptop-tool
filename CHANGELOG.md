@@ -2,6 +2,30 @@
 
 All notable changes to BBTech Laptop Tool. Dates are in YYYY-MM-DD format.
 
+## [2.5.0] - 2026-12-19 - API & Environments: several API profiles, a profile per USB, one way to ITMS
+
+Notes: [docs/RELEASE-2.5.0.md](docs/RELEASE-2.5.0.md). Guide: [docs/API-ENVIRONMENTS.md](docs/API-ENVIRONMENTS.md).
+
+### Hub
+- System Settings, **API & Environments** (was API management): any number of profiles (ITMS, Inspection Hub, Cloud,
+  Other) in an environment (staging, production, cloud, custom, test), each with its own encrypted credential,
+  credential type (API key header, bearer token, user and password), timeout, connection test, last success, last
+  sending and last error. One default per kind. A setup list shows what is still missing.
+- A USB can have its own ITMS profile; the others use the default. Every sending records its profile and environment.
+- One address cannot be saved in two environments.
+- One way of sending to ITMS: from the laptop (default) or the Hub relay. The other one refuses to send. The relay
+  reads the default ITMS profile.
+- An admin API key with named administrators (`assign-operators`) is refused to anyone else.
+- Updates page: the program versions the USBs run now, against the version offered to them.
+- Latest sendings: a laptop received more than once in one environment is pointed out.
+- Migration 021, additive. New web routes under `/dashboard/api`. `/v2/itms/permission` and `/v2/itms/credential`
+  have new fields; no field was removed or changed.
+
+### Desktop
+- Uses the profile's credential type, header and timeout.
+- A request that was tried in one ITMS environment is never sent to another under the same request id.
+- Reports the profile and environment of each sending to the Hub.
+
 ## [2.4.3] - 2026-12-19 - Inspection Hub with seven sections; first release of the 2.4 line
 
 Contains everything of 2.4.0-rc1 and 2.4.2-rc2 (never released on their own) plus the Hub's minimal interface.

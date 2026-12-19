@@ -196,7 +196,7 @@ public sealed class ItmsPermissionTests : IClassFixture<ApiFixture>
         await b.PostAsync("/dashboard/login", new FormUrlEncodedContent(new Dictionary<string, string> { ["user"] = "touhidul", ["password"] = Password }));
         string page = await b.GetStringAsync("/dashboard/api");
         string csrf = System.Text.RegularExpressions.Regex.Match(page, "name=\"csrf\" value=\"([0-9a-f]+)\"").Groups[1].Value;
-        Assert.Contains("API management", page); Assert.Contains("Not set", page);
+        Assert.Contains("API &amp; Environments", page); Assert.Contains("Not set", page);
         Task<HttpResponseMessage> Post(string url, params (string, string)[] f) =>
             b.PostAsync(url, new FormUrlEncodedContent(f.Append(("csrf", csrf)).Select(x => new KeyValuePair<string, string>(x.Item1, x.Item2))));
 

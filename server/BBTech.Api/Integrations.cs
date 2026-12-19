@@ -52,10 +52,45 @@ public static class IntegrationStore
         return null;
     }
 
-    /// <summary>Rows for the Hub page. The stored secret never leaves this method.</summary>
-    public static async Task<List<Dictionary<string, object>>> ListAsync(NpgsqlConnection conn)
+    public const string PathKey = "itms.path", Direct = "DIRECT", Relay = "RELAY";
+    public static readonly string[] Environments = { "test", "staging", "production", "cloud", "custom" };
+    public static readonly string[] Kinds = { "ITMS", "HUB", "CLOUD", "OTHER" };
+    public static readonly string[] AuthTypes = { "API_KEY", "BEARER", "BASIC", "NONE" };
+
+    /// <summary>What each kind of endpoint is, in plain words, for the page.</summary>
+    public static string KindText(string kind) => kind switch
     {
-        var rows = await Sql.RowsAsync(conn, null, "SELECT * FROM integrations ORDER BY name");
+        "ITMS" => "ITMS (laptops are sent here)",
+        "HUB" => "Inspection Hub",
+        "CLOUD" => "Cloud service",
+        _ => "Other system",
+    };
+
+    /// <summary>The further fields of a profile. Null members keep the stored value.</summary>
+    public sealed record ProfileEdit(string Name, string ApiVersion, string AuthType, string AuthHeader, string AuthUser, string Timeout, string TestPath);
+
+    /// <summary>The one way of sending to ITMS: DIRECT (the laptop sends, 2.4) or RELAY (the Hub forwards, 1.7). Never both.</summary>
+    public static async Task<string> PathAsync(NpgsqlConnection conn) =>
+        string.Equals((string)await Sql.ScalarAsync(conn, null, "SELECT value FROM platform_settings WHERE key = @k", ("k", PathKey)), Relay, StringComparison.OrdinalIgnoreCase) ? Relay : Direct;
+
+    public static async Task<ApiReply> SetPathAsync(NpgsqlConnection conn, string path, ServerUser by)
+    {
+        if (!MayManage(by)) return Forbidden();
+        path = (path ?? "").Trim().ToUpperInvariant();
+        if (path is not (Direct or Relay)) return ApiReply.Error(400, "INVALID_PATH", "Choose direct sending or the Hub relay.");
+        string old = await PathAsync(conn);
+        if (old == path) return ApiReply.Error(409, "NO_CHANGE", "This is already the chosen way.");
+        await PlatformSettings.SetAsync(conn, PathKey, path, by.UserId);
+        await ServerAudit.WriteAsync(conn, null, by.UserId, by.Name, "API_CONFIG_CHANGED", PathKey, old, path, "", null);
+        return ApiReply.Ok(new Dictionary<string, object> { ["path"] = path });
+    }
+
+    /// <summary>Rows for the Hub page. The stored secret never leaves this method.</summary>
+    public static async Task<List<Dictionary<string, object>>> ListAsync(NpgsqlConnection conn, bool archived = false)
+    {
+        var rows = await Sql.RowsAsync(conn, null,
+            @"SELECT i.*, (SELECT count(*) FROM usb_devices u WHERE u.integration_code = i.code) AS usbs
+              FROM integrations i WHERE (@all OR i.archived_at IS NULL) ORDER BY i.archived_at NULLS FIRST, i.kind, i.name", ("all", archived));
         foreach (var r in rows)
         {
             string stored = (string)r["secret"];
@@ -65,21 +100,148 @@ public static class IntegrationStore
         return rows;
     }
 
-    public static async Task<ApiReply> SaveAsync(NpgsqlConnection conn, string code, string baseUrl, string environment, bool enabled, ServerUser by)
+    public static async Task<Dictionary<string, object>> FindAsync(NpgsqlConnection conn, string code) =>
+        (await ListAsync(conn, true)).FirstOrDefault(r => (string)r["code"] == code);
+
+    private static string Slug(string name)
+    {
+        string s = Regex.Replace((name ?? "").ToLowerInvariant(), "[^a-z0-9]+", "-").Trim('-');
+        if (s.Length > 40) s = s.Substring(0, 40).Trim('-');
+        return s.Length == 0 || s is "new" or "path" or "permission-hours" ? "profile-" + (s.Length == 0 ? "1" : s) : s;   // never the name of a page
+    }
+
+    /// <summary>A new, disabled profile. The first profile of a kind becomes that kind's default.</summary>
+    public static async Task<ApiReply> CreateAsync(NpgsqlConnection conn, string name, string kind, string environment, ServerUser by)
+    {
+        if (!MayManage(by)) return Forbidden();
+        name = Regex.Replace((name ?? "").Trim(), "\\s+", " "); kind = (kind ?? "").Trim().ToUpperInvariant(); environment = (environment ?? "").Trim().ToLowerInvariant();
+        if (name.Length is < 2 or > 60) return ApiReply.Error(400, "INVALID_NAME", "Give the profile a name (2 to 60 characters).");
+        if (!Kinds.Contains(kind)) return ApiReply.Error(400, "INVALID_KIND", "Choose what this address is.");
+        if (!Environments.Contains(environment)) return ApiReply.Error(400, "INVALID_ENVIRONMENT", "Choose the environment.");
+        if ((long)await Sql.ScalarAsync(conn, null, "SELECT count(*) FROM integrations WHERE lower(name) = lower(@n) AND archived_at IS NULL", ("n", name)) > 0)
+            return ApiReply.Error(409, "NAME_IN_USE", "A profile with this name already exists.");
+        string code = Slug(name);
+        for (int i = 2; (long)await Sql.ScalarAsync(conn, null, "SELECT count(*) FROM integrations WHERE code = @c", ("c", code)) > 0; i++) code = Slug(name) + "-" + i;
+        bool first = (long)await Sql.ScalarAsync(conn, null, "SELECT count(*) FROM integrations WHERE kind = @k AND is_default AND archived_at IS NULL", ("k", kind)) == 0;
+        await Sql.ExecAsync(conn, null,
+            @"INSERT INTO integrations (code, name, service, kind, environment, auth_type, auth_header, is_default, updated_by)
+              VALUES (@c, @n, @s, @k, @e, @t, @h, @d, @b)",
+            ("c", code), ("n", name), ("s", kind == "ITMS" ? "ITMS" : name), ("k", kind), ("e", environment),
+            ("t", kind == "ITMS" ? "API_KEY" : "BEARER"), ("h", kind == "ITMS" ? "x-itms-api-key" : "x-api-key"), ("d", first), ("b", by.UserId));
+        await ServerAudit.WriteAsync(conn, null, by.UserId, by.Name, "API_PROFILE_CREATED", code, "", name + " (" + KindText(kind) + ", " + environment + ")", "", null);
+        return ApiReply.Ok(new Dictionary<string, object> { ["code"] = code });
+    }
+
+    public static async Task<ApiReply> SaveAsync(NpgsqlConnection conn, string code, string baseUrl, string environment, bool enabled, ServerUser by, ProfileEdit more = null)
     {
         if (!MayManage(by)) return Forbidden();
         baseUrl = (baseUrl ?? "").Trim().TrimEnd('/'); environment = (environment ?? "").Trim().ToLowerInvariant();
-        if (environment is not ("test" or "staging" or "production")) return ApiReply.Error(400, "INVALID_ENVIRONMENT", "Environment must be test, staging or production.");
+        if (!Environments.Contains(environment)) return ApiReply.Error(400, "INVALID_ENVIRONMENT", "Environment must be test, staging, production, cloud or custom.");
         if (baseUrl.Length > 0 || enabled) { string p = AddressProblem(baseUrl); if (p != null) return ApiReply.Error(400, "INVALID_ADDRESS", p); }
-        var old = await Sql.RowsAsync(conn, null, "SELECT base_url, environment, enabled, secret FROM integrations WHERE code = @c", ("c", code));
+        var old = await Sql.RowsAsync(conn, null, "SELECT * FROM integrations WHERE code = @c", ("c", code));
         if (old.Count == 0) return ApiReply.Error(404, "NOT_FOUND", "No such integration.");
-        if (enabled && Unprotect((string)old[0]["secret"]) == null) return ApiReply.Error(409, "NO_CREDENTIAL", "Save the credential before enabling this integration.");
-        await Sql.ExecAsync(conn, null, "UPDATE integrations SET base_url = @u, environment = @e, enabled = @on, updated_at = now(), updated_by = @b WHERE code = @c",
-            ("u", baseUrl), ("e", environment), ("on", enabled), ("b", by.UserId), ("c", code));
+        var o = old[0];
+        if (o["archived_at"] != null) return ApiReply.Error(409, "ARCHIVED", "This profile is archived. Create a new one.");
+        string kind = (string)o["kind"];
+        string name = (string)o["name"], apiVersion = (string)o["api_version"], authType = (string)o["auth_type"], header = (string)o["auth_header"], user = (string)o["auth_user"], testPath = (string)o["test_path"];
+        int timeout = (int)(long)o["timeout_seconds"];
+        if (more != null)
+        {
+            if (more.Name != null) name = Regex.Replace(more.Name.Trim(), "\\s+", " ");
+            if (name.Length is < 2 or > 60) return ApiReply.Error(400, "INVALID_NAME", "Give the profile a name (2 to 60 characters).");
+            if ((long)await Sql.ScalarAsync(conn, null, "SELECT count(*) FROM integrations WHERE lower(name) = lower(@n) AND code <> @c AND archived_at IS NULL", ("n", name), ("c", code)) > 0)
+                return ApiReply.Error(409, "NAME_IN_USE", "Another profile has this name.");
+            if (more.ApiVersion != null) apiVersion = more.ApiVersion.Trim();
+            if (!Regex.IsMatch(apiVersion, "^[A-Za-z0-9._-]{0,20}$")) return ApiReply.Error(400, "INVALID_API_VERSION", "The API version is at most 20 letters, digits, dots or dashes, for example 1.0 or v2.");
+            if (more.AuthType != null) authType = more.AuthType.Trim().ToUpperInvariant();
+            if (!AuthTypes.Contains(authType)) return ApiReply.Error(400, "INVALID_AUTH_TYPE", "Choose how the system checks the credential.");
+            if (kind == "ITMS" && authType == "NONE") return ApiReply.Error(400, "INVALID_AUTH_TYPE", "ITMS always needs a credential.");
+            if (more.AuthHeader != null) header = more.AuthHeader.Trim();
+            if (authType == "API_KEY" && !Regex.IsMatch(header, "^[A-Za-z][A-Za-z0-9-]{1,59}$")) return ApiReply.Error(400, "INVALID_HEADER", "Give the name of the header that carries the key, for example x-api-key.");
+            if (authType == "API_KEY" && header.ToLowerInvariant() is "host" or "content-length" or "content-type" or "cookie" or "user-agent")
+                return ApiReply.Error(400, "INVALID_HEADER", "This header cannot carry a key.");
+            if (more.AuthUser != null) user = more.AuthUser.Trim();
+            if (authType == "BASIC" && (user.Length is < 1 or > 100 || user.Contains(':') || user.Any(ch => ch < 0x21 || ch > 0x7e)))
+                return ApiReply.Error(400, "INVALID_USER", "Give the user name for basic authentication (no spaces or colon).");
+            if (more.Timeout != null && (!int.TryParse(more.Timeout, out timeout) || timeout < 3 || timeout > 120)) return ApiReply.Error(400, "INVALID_TIMEOUT", "The timeout is 3 to 120 seconds.");
+            if (more.TestPath != null) testPath = more.TestPath.Trim();
+            if (testPath.Length > 0 && (testPath.Length > 200 || !testPath.StartsWith("/", StringComparison.Ordinal) || testPath.Contains("//") || testPath.Any(ch => ch <= 0x20 || ch > 0x7e)))
+                return ApiReply.Error(400, "INVALID_TEST_PATH", "The test path starts with / and has no spaces, for example /health.");
+        }
+        if (enabled && authType != "NONE" && Unprotect((string)o["secret"]) == null) return ApiReply.Error(409, "NO_CREDENTIAL", "Save the credential before enabling this integration.");
+        if (baseUrl.Length > 0)
+        {
+            // One address is one environment: a staging profile can never point at the production system by a slip.
+            var clash = await Sql.RowsAsync(conn, null,
+                "SELECT name, environment FROM integrations WHERE code <> @c AND archived_at IS NULL AND lower(base_url) = lower(@u) AND environment <> @e LIMIT 1",
+                ("c", code), ("u", baseUrl), ("e", environment));
+            if (clash.Count > 0) return ApiReply.Error(409, "ADDRESS_IN_OTHER_ENVIRONMENT",
+                "This address is already saved as \"" + clash[0]["name"] + "\" (" + clash[0]["environment"] + "). One address cannot be two environments.");
+        }
+        await Sql.ExecAsync(conn, null,
+            @"UPDATE integrations SET base_url = @u, environment = @e, enabled = @on, name = @n, api_version = @v, auth_type = @t, auth_header = @h, auth_user = @au,
+                     timeout_seconds = @to, test_path = @tp, updated_at = now(), updated_by = @b WHERE code = @c",
+            ("u", baseUrl), ("e", environment), ("on", enabled), ("n", name), ("v", apiVersion), ("t", authType), ("h", header), ("au", user), ("to", timeout), ("tp", testPath),
+            ("b", by.UserId), ("c", code));
+        string Describe(string url, object env, bool on, object type, object to) => url + " (" + env + ", " + (on ? "enabled" : "disabled") + ", " + type + ", " + to + " s)";
         await ServerAudit.WriteAsync(conn, null, by.UserId, by.Name, "API_CONFIG_CHANGED", code,
-            old[0]["base_url"] + " (" + old[0]["environment"] + ", " + ((bool)old[0]["enabled"] ? "enabled" : "disabled") + ")",
-            baseUrl + " (" + environment + ", " + (enabled ? "enabled" : "disabled") + ")", "", null);
+            Describe((string)o["base_url"], o["environment"], (bool)o["enabled"], o["auth_type"], o["timeout_seconds"]), Describe(baseUrl, environment, enabled, authType, timeout), "", null);
         return ApiReply.Ok(new Dictionary<string, object> { ["code"] = code });
+    }
+
+    /// <summary>Makes this profile the one used when a USB has none of its own (ITMS), or the main one of its kind.</summary>
+    public static async Task<ApiReply> SetDefaultAsync(NpgsqlConnection conn, string code, ServerUser by)
+    {
+        if (!MayManage(by)) return Forbidden();
+        await using var tx = await conn.BeginTransactionAsync();
+        var rows = await Sql.RowsAsync(conn, tx, "SELECT kind, is_default, archived_at FROM integrations WHERE code = @c FOR UPDATE", ("c", code));
+        if (rows.Count == 0) return ApiReply.Error(404, "NOT_FOUND", "No such profile.");
+        if (rows[0]["archived_at"] != null) return ApiReply.Error(409, "ARCHIVED", "This profile is archived.");
+        if ((bool)rows[0]["is_default"]) return ApiReply.Error(409, "NO_CHANGE", "This is already the default.");
+        string old = (string)await Sql.ScalarAsync(conn, tx, "SELECT code FROM integrations WHERE kind = @k AND is_default AND archived_at IS NULL", ("k", rows[0]["kind"])) ?? "";
+        await Sql.ExecAsync(conn, tx, "UPDATE integrations SET is_default = false WHERE kind = @k AND is_default", ("k", rows[0]["kind"]));
+        await Sql.ExecAsync(conn, tx, "UPDATE integrations SET is_default = true, updated_at = now(), updated_by = @b WHERE code = @c", ("b", by.UserId), ("c", code));
+        await ServerAudit.WriteAsync(conn, tx, by.UserId, by.Name, "API_DEFAULT_CHANGED", (string)rows[0]["kind"], old, code, "", null);
+        await tx.CommitAsync();
+        return ApiReply.Ok(new Dictionary<string, object> { ["code"] = code });
+    }
+
+    /// <summary>Takes a profile out of use. The row and its history stay; the credential is erased.</summary>
+    public static async Task<ApiReply> ArchiveAsync(NpgsqlConnection conn, string code, ServerUser by)
+    {
+        if (!MayManage(by)) return Forbidden();
+        var rows = await Sql.RowsAsync(conn, null, "SELECT name, is_default, archived_at FROM integrations WHERE code = @c", ("c", code));
+        if (rows.Count == 0) return ApiReply.Error(404, "NOT_FOUND", "No such profile.");
+        if (rows[0]["archived_at"] != null) return ApiReply.Error(409, "NO_CHANGE", "This profile is already archived.");
+        if ((bool)rows[0]["is_default"]) return ApiReply.Error(409, "IS_DEFAULT", "This is the default profile. Make another profile the default first.");
+        long usbs = (long)await Sql.ScalarAsync(conn, null, "SELECT count(*) FROM usb_devices WHERE integration_code = @c", ("c", code));
+        if (usbs > 0) return ApiReply.Error(409, "IN_USE", usbs + " USB(s) use this profile. Give them another profile first.");
+        await Sql.ExecAsync(conn, null,
+            "UPDATE integrations SET archived_at = now(), enabled = false, secret = '', secret_hint = '', secret_set_at = NULL, secret_set_by = NULL, updated_at = now(), updated_by = @b WHERE code = @c",
+            ("b", by.UserId), ("c", code));
+        await ServerAudit.WriteAsync(conn, null, by.UserId, by.Name, "API_PROFILE_ARCHIVED", code, (string)rows[0]["name"], "archived, credential erased", "", null);
+        return ApiReply.Ok(new Dictionary<string, object> { ["code"] = code });
+    }
+
+    /// <summary>Gives a USB its own ITMS profile; an empty code returns it to the default profile.</summary>
+    public static async Task<ApiReply> AssignAsync(NpgsqlConnection conn, string registrationId, string code, ServerUser by)
+    {
+        if (!MayManage(by)) return Forbidden();
+        if (!BBTech.Core.Records.UsbRegistrationId.TryParse(registrationId, out var id)) return ApiReply.Error(400, "INVALID_USB_ID", "Not a USB registration id.");
+        code = (code ?? "").Trim();
+        if (code.Length > 0 && (long)await Sql.ScalarAsync(conn, null, "SELECT count(*) FROM integrations WHERE code = @c AND kind = 'ITMS' AND archived_at IS NULL", ("c", code)) == 0)
+            return ApiReply.Error(404, "NOT_FOUND", "No such ITMS profile.");
+        await using var tx = await conn.BeginTransactionAsync();
+        var rows = await Sql.RowsAsync(conn, tx, "SELECT generation, integration_code FROM usb_devices WHERE registration_id = @r FOR UPDATE", ("r", id.ToString()));
+        if (rows.Count == 0) return ApiReply.Error(404, "USB_NOT_FOUND", "No USB with that registration id.");
+        string old = rows[0]["integration_code"] as string ?? "";
+        if (old == code) return ApiReply.Error(409, "NO_CHANGE", "This USB already uses that profile.");
+        await Sql.ExecAsync(conn, tx, "UPDATE usb_devices SET integration_code = @c WHERE registration_id = @r", ("c", code.Length == 0 ? null : code), ("r", id.ToString()));
+        await Sql.ExecAsync(conn, tx, "INSERT INTO usb_events (registration_id, generation, type, actor, detail) VALUES (@r, @g, 'ITMS_PROFILE_ASSIGNED', @a, @d)",
+            ("r", id.ToString()), ("g", (int)(long)rows[0]["generation"]), ("a", by.UserId), ("d", code.Length == 0 ? "default profile" : code));
+        await ServerAudit.WriteAsync(conn, tx, by.UserId, by.Name, "API_PROFILE_ASSIGNED", id.ToString(), old.Length == 0 ? "default profile" : old, code.Length == 0 ? "default profile" : code, "", null);
+        await tx.CommitAsync();
+        return ApiReply.Ok(new Dictionary<string, object> { ["registration_id"] = id.ToString(), ["profile"] = code });
     }
 
     /// <summary>Stores a new secret (rotation). Only its last four characters are kept readable, and never the secret in the audit.</summary>
@@ -91,7 +253,7 @@ public static class IntegrationStore
             return ApiReply.Error(400, "INVALID_CREDENTIAL", "A credential is 16 to 500 printable characters without spaces.");
         bool had = (string)await Sql.ScalarAsync(conn, null, "SELECT secret FROM integrations WHERE code = @c", ("c", code)) is { Length: > 0 };
         int n = await Sql.ExecAsync(conn, null,
-            "UPDATE integrations SET secret = @s, secret_hint = @h, secret_set_at = now(), secret_set_by = @b, last_test_at = NULL, last_test_ok = NULL, updated_at = now(), updated_by = @b WHERE code = @c",
+            "UPDATE integrations SET secret = @s, secret_hint = @h, secret_set_at = now(), secret_set_by = @b, last_test_at = NULL, last_test_ok = NULL, updated_at = now(), updated_by = @b WHERE code = @c AND archived_at IS NULL",
             ("s", Protect(secret)), ("h", secret.Substring(secret.Length - 4)), ("b", by.UserId), ("c", code));
         if (n == 0) return ApiReply.Error(404, "NOT_FOUND", "No such integration.");
         await ServerAudit.WriteAsync(conn, null, by.UserId, by.Name, had ? "API_CREDENTIAL_ROTATED" : "API_CREDENTIAL_SET", code, "", "ends in " + secret.Substring(secret.Length - 4), "", null);
@@ -108,35 +270,52 @@ public static class IntegrationStore
         return ApiReply.Ok(new Dictionary<string, object> { ["code"] = code });
     }
 
+    /// <summary>Puts the credential on a request the way the profile says. Never logged.</summary>
+    public static void Authorize(HttpRequestMessage req, string authType, string header, string user, string key)
+    {
+        if (authType == "NONE" || string.IsNullOrEmpty(key)) return;
+        if (authType == "BEARER") req.Headers.TryAddWithoutValidation("Authorization", "Bearer " + key);
+        else if (authType == "BASIC") req.Headers.TryAddWithoutValidation("Authorization", "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes(user + ":" + key)));
+        else req.Headers.TryAddWithoutValidation(string.IsNullOrEmpty(header) ? "x-itms-api-key" : header, key);
+    }
+
+    /// <summary>The stored key of a profile for the Hub's own use (test, relay). Null when there is none or it cannot be read.</summary>
+    internal static string KeyOf(Dictionary<string, object> row) => Unprotect(row["secret"] as string);
+
     /// <summary>
-    /// Asks ITMS whether it accepts the stored key, without creating anything there: an empty object is sent, which ITMS
-    /// refuses as invalid (422) after it has accepted the key, or as unauthorised (401) when it has not.
+    /// Asks the system whether it accepts the stored credential, without creating anything there. ITMS: an empty object
+    /// is sent, which ITMS refuses as invalid (422) after it has accepted the key, or as unauthorised (401) when it has
+    /// not. Any other system: a plain GET of the address and test path.
     /// </summary>
     public static async Task<ApiReply> TestAsync(NpgsqlConnection conn, string code, HttpClient http, ServerUser by)
     {
         if (!MayManage(by)) return Forbidden();
-        var rows = await Sql.RowsAsync(conn, null, "SELECT base_url, secret FROM integrations WHERE code = @c", ("c", code));
+        var rows = await Sql.RowsAsync(conn, null, "SELECT * FROM integrations WHERE code = @c", ("c", code));
         if (rows.Count == 0) return ApiReply.Error(404, "NOT_FOUND", "No such integration.");
-        string url = (string)rows[0]["base_url"], key = Unprotect((string)rows[0]["secret"]);
-        string problem = AddressProblem(url) ?? (key == null ? "No readable credential is saved." : null);
+        var r = rows[0];
+        string url = (string)r["base_url"], key = Unprotect((string)r["secret"]), kind = (string)r["kind"], authType = (string)r["auth_type"], what = kind == "ITMS" ? "ITMS" : "The system";
+        string problem = AddressProblem(url) ?? (key == null && authType != "NONE" ? "No readable credential is saved." : null);
         string category = "";
         if (problem == null)
         {
             try
             {
-                using var req = new HttpRequestMessage(HttpMethod.Post, url.TrimEnd('/') + "/api/devices/requests") { Content = new StringContent("{}", Encoding.UTF8, "application/json") };
-                req.Headers.TryAddWithoutValidation("x-itms-api-key", key);
-                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                using var req = kind == "ITMS"
+                    ? new HttpRequestMessage(HttpMethod.Post, url.TrimEnd('/') + "/api/devices/requests") { Content = new StringContent("{}", Encoding.UTF8, "application/json") }
+                    : new HttpRequestMessage(HttpMethod.Get, url.TrimEnd('/') + (string)r["test_path"]);
+                Authorize(req, authType, (string)r["auth_header"], (string)r["auth_user"], key);
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds((int)(long)r["timeout_seconds"]));
                 using var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
                 int status = (int)resp.StatusCode;
-                if (status is 401 or 403) { problem = "ITMS refused the credential."; category = "UNAUTHORIZED"; }
-                else if (status is 400 or 422) problem = null;   // the key was accepted; the empty test body was refused, as intended
-                else if (status >= 500) { problem = "ITMS answered with a server error (" + status + ")."; category = "SERVER_ERROR"; }
+                if (status is 401 or 403) { problem = what + " refused the credential."; category = "UNAUTHORIZED"; }
+                else if (kind == "ITMS" && status is 400 or 422) problem = null;   // the key was accepted; the empty test body was refused, as intended
+                else if (status >= 500) { problem = what + " answered with a server error (" + status + ")."; category = "SERVER_ERROR"; }
                 else if (status is >= 200 and < 300) problem = null;
-                else { problem = "ITMS gave an unexpected answer (" + status + ")."; category = "UNEXPECTED"; }
+                else if (status == 404) { problem = what + " has nothing at this address (404). Check the address" + (kind == "ITMS" ? "." : " and the test path."); category = "NOT_FOUND"; }
+                else { problem = what + " gave an unexpected answer (" + status + ")."; category = "UNEXPECTED"; }
             }
-            catch (OperationCanceledException) { problem = "ITMS did not answer in time."; category = "TIMEOUT"; }
-            catch (HttpRequestException) { problem = "ITMS could not be reached."; category = "UNREACHABLE"; }
+            catch (OperationCanceledException) { problem = what + " did not answer in time."; category = "TIMEOUT"; }
+            catch (HttpRequestException) { problem = what + " could not be reached."; category = "UNREACHABLE"; }
         }
         else category = "NOT_CONFIGURED";
         await Sql.ExecAsync(conn, null,
@@ -167,7 +346,8 @@ public static class IntegrationStore
 }
 
 /// <summary>What a USB is told about sending to ITMS. <see cref="Allowed"/> is false with a plain reason, or true with the fingerprint of the current address and key.</summary>
-public sealed record ItmsPermissionState(bool Allowed, string Reason, string Sha256, int Hours, string BaseUrl, string Environment, string Key);
+public sealed record ItmsPermissionState(bool Allowed, string Reason, string Sha256, int Hours, string BaseUrl, string Environment, string Key,
+    string Profile = "", string ProfileName = "", string ApiVersion = "", string AuthType = "API_KEY", string AuthHeader = "x-itms-api-key", string AuthUser = "", int TimeoutSeconds = 15);
 
 /// <summary>The permission of one USB to send specifications directly to ITMS: separate from activation, off by default.</summary>
 public static class ItmsPermission
@@ -210,11 +390,28 @@ public static class ItmsPermission
         if (row.Count == 0) return No("NOT_A_USB");
         if (!string.IsNullOrEmpty(row[0]["identity_hold"] as string)) return No("USB_HELD");
         if (!(bool)row[0]["itms_submit"]) return No("NOT_PERMITTED");
-        var i = await Sql.RowsAsync(conn, null, "SELECT base_url, environment, enabled, secret FROM integrations WHERE code = @c", ("c", IntegrationStore.Itms));
-        if (i.Count == 0 || !(bool)i[0]["enabled"]) return No("INTEGRATION_DISABLED");
-        string url = (string)i[0]["base_url"], key = UnprotectForDelivery((string)i[0]["secret"]);
+        if (await IntegrationStore.PathAsync(conn) != IntegrationStore.Direct) return No("PATH_RELAY");
+        var p = await ProfileOfAsync(conn, usb.RegistrationId);
+        if (p == null) return No("NO_PROFILE");
+        if (!(bool)p["enabled"]) return No("INTEGRATION_DISABLED");
+        string url = (string)p["base_url"], key = UnprotectForDelivery((string)p["secret"]);
         if (key == null || IntegrationStore.AddressProblem(url) != null) return No("NOT_CONFIGURED");
-        return new(true, "", Database.Sha256Hex("bbtech.itms.v1\n" + url + "\n" + key), hours, url, (string)i[0]["environment"], key);
+        string code = (string)p["code"], env = (string)p["environment"], type = (string)p["auth_type"], header = (string)p["auth_header"], user = (string)p["auth_user"], version = (string)p["api_version"];
+        int timeout = (int)(long)p["timeout_seconds"];
+        // Everything a laptop needs to know has changed when this value changes: it then fetches the details again.
+        string sha = Database.Sha256Hex(string.Join("\n", "bbtech.itms.v2", code, env, url, key, type, header, user, timeout, version));
+        return new(true, "", sha, hours, url, env, key, code, (string)p["name"], version, type, header, user, timeout);
+    }
+
+    /// <summary>The ITMS profile a USB sends to: its own, or the default one. Null when there is none.</summary>
+    public static async Task<Dictionary<string, object>> ProfileOfAsync(NpgsqlConnection conn, string registrationId)
+    {
+        var rows = await Sql.RowsAsync(conn, null,
+            @"SELECT i.* FROM integrations i
+              LEFT JOIN usb_devices u ON u.registration_id = @r
+              WHERE i.kind = 'ITMS' AND i.archived_at IS NULL AND (i.code = u.integration_code OR (u.integration_code IS NULL AND i.is_default))
+              LIMIT 1", ("r", registrationId ?? ""));
+        return rows.Count == 0 ? null : rows[0];
     }
 
     private static string UnprotectForDelivery(string stored)
@@ -231,6 +428,8 @@ public static class ItmsPermission
         "USB_HELD" => "This USB is held until an administrator checks it.",
         "INTEGRATION_DISABLED" => "Sending to ITMS is switched off in the Inspection Hub.",
         "NOT_CONFIGURED" => "ITMS is not set up in the Inspection Hub yet.",
+        "NO_PROFILE" => "No ITMS connection is chosen for this USB in the Inspection Hub.",
+        "PATH_RELAY" => "Laptops are sent to ITMS by the Inspection Hub. Sending from this program is switched off.",
         _ => "Only a registered BBTECH USB can send to ITMS.",
     };
 
@@ -239,6 +438,7 @@ public static class ItmsPermission
     {
         ["allowed"] = s.Allowed, ["reason"] = s.Reason, ["message"] = s.Allowed ? "" : Plain(s.Reason),
         ["sha256"] = s.Sha256, ["valid_hours"] = (long)s.Hours, ["checked_at"] = BBTech.Core.Records.RecordTime.Utc(DateTime.UtcNow),
+        ["environment"] = s.Environment, ["profile"] = s.Profile, ["profile_name"] = s.ProfileName,
     };
 
     /// <summary>The address and key, for a permitted USB only. Each delivery is written to the USB's history.</summary>
@@ -247,9 +447,10 @@ public static class ItmsPermission
         var s = await StateAsync(conn, usb);
         if (!s.Allowed) return ApiReply.Error(403, "ITMS_" + s.Reason, Plain(s.Reason));
         await Sql.ExecAsync(conn, null, "INSERT INTO usb_events (registration_id, generation, type, actor, detail) VALUES (@r, @g, 'ITMS_CREDENTIAL_DELIVERED', @a, @d)",
-            ("r", usb.RegistrationId), ("g", usb.Generation), ("a", usb.RegistrationId), ("d", s.Environment));
+            ("r", usb.RegistrationId), ("g", usb.Generation), ("a", usb.RegistrationId), ("d", s.Environment + " (" + s.Profile + ")"));
         var body = Public(s);
         body["base_url"] = s.BaseUrl; body["environment"] = s.Environment; body["api_key"] = s.Key;
+        body["api_version"] = s.ApiVersion; body["auth_type"] = s.AuthType; body["auth_header"] = s.AuthHeader; body["auth_user"] = s.AuthUser; body["timeout_seconds"] = (long)s.TimeoutSeconds;
         return ApiReply.Ok(body);
     }
 
@@ -265,26 +466,37 @@ public static class ItmsPermission
         if (!Outcomes.Contains(outcome)) return ApiReply.Error(400, "INVALID_OUTCOME", "Unknown outcome.");
         string category = Regex.Replace(S("error_category", 40).ToUpperInvariant(), "[^A-Z0-9_]", "");
         int? http = body != null && body.GetValueOrDefault("http_status") is long l && l is >= 100 and <= 599 ? (int)l : null;
+        // Where it went: the profile the laptop names (2.5), else the one this USB uses now.
+        string profile = S("profile", 60), environment = "";
+        var named = profile.Length == 0 ? new List<Dictionary<string, object>>() : await Sql.RowsAsync(conn, null, "SELECT code, environment FROM integrations WHERE code = @c AND kind = 'ITMS'", ("c", profile));
+        if (named.Count > 0) environment = (string)named[0]["environment"];
+        else { var now = await ProfileOfAsync(conn, usb.RegistrationId); profile = now?["code"] as string ?? ""; environment = now?["environment"] as string ?? ""; }
         await Sql.ExecAsync(conn, null,
-            @"INSERT INTO itms_submissions (registration_id, request_id, outcome, error_category, http_status, serial_number)
-              VALUES (@r, @q, @o, @c, @h, @s)
+            @"INSERT INTO itms_submissions (registration_id, request_id, outcome, error_category, http_status, serial_number, integration_code, environment)
+              VALUES (@r, @q, @o, @c, @h, @s, @p, @e)
               ON CONFLICT (registration_id, request_id) DO UPDATE SET outcome = EXCLUDED.outcome, error_category = EXCLUDED.error_category,
-                  http_status = EXCLUDED.http_status, attempts = itms_submissions.attempts + 1, last_reported_at = now()",
-            ("r", usb.RegistrationId), ("q", requestId), ("o", outcome), ("c", category), ("h", (object)http), ("s", S("serial_number", 80)));
+                  http_status = EXCLUDED.http_status, attempts = itms_submissions.attempts + 1, last_reported_at = now(),
+                  integration_code = CASE WHEN itms_submissions.integration_code = '' THEN EXCLUDED.integration_code ELSE itms_submissions.integration_code END,
+                  environment = CASE WHEN itms_submissions.environment = '' THEN EXCLUDED.environment ELSE itms_submissions.environment END",
+            ("r", usb.RegistrationId), ("q", requestId), ("o", outcome), ("c", category), ("h", (object)http), ("s", S("serial_number", 80)), ("p", profile), ("e", environment));
         bool ok = outcome is "RECEIVED" or "ALREADY_RECEIVED";
-        if (outcome != "PENDING")
+        if (outcome != "PENDING" && profile.Length > 0)
             await Sql.ExecAsync(conn, null,
-                @"UPDATE integrations SET last_ok_at = CASE WHEN @ok THEN now() ELSE last_ok_at END,
+                @"UPDATE integrations SET last_sync_at = now(), last_ok_at = CASE WHEN @ok THEN now() ELSE last_ok_at END,
                          last_error_at = CASE WHEN @ok THEN last_error_at ELSE now() END,
                          last_error = CASE WHEN @ok THEN last_error ELSE @e END WHERE code = @c",
-                ("ok", ok), ("e", category.Length > 0 ? category : outcome), ("c", IntegrationStore.Itms));
+                ("ok", ok), ("e", category.Length > 0 ? category : outcome), ("c", profile));
         return ApiReply.Ok(new Dictionary<string, object> { ["request_id"] = requestId.ToString(), ["outcome"] = outcome });
     }
 
     public static Task<List<Dictionary<string, object>>> RecentAsync(NpgsqlConnection conn, string registrationId, int limit) =>
         Sql.RowsAsync(conn, null,
-            @"SELECT registration_id, request_id::text AS request_id, serial_number, outcome, error_category, http_status, attempts, last_reported_at
-              FROM itms_submissions WHERE (@r = '' OR registration_id = @r) ORDER BY last_reported_at DESC LIMIT @n", ("r", registrationId ?? ""), ("n", limit));
+            @"SELECT s.registration_id, s.request_id::text AS request_id, s.serial_number, s.outcome, s.error_category, s.http_status, s.attempts, s.last_reported_at, s.integration_code, s.environment,
+                     (SELECT count(*) FROM itms_submissions o
+                      WHERE s.serial_number <> '' AND s.outcome IN ('RECEIVED', 'ALREADY_RECEIVED') AND o.outcome IN ('RECEIVED', 'ALREADY_RECEIVED')
+                        AND o.serial_number = s.serial_number AND o.environment = s.environment
+                        AND (o.registration_id <> s.registration_id OR o.request_id <> s.request_id)) AS also_received
+              FROM itms_submissions s WHERE (@r = '' OR s.registration_id = @r) ORDER BY s.last_reported_at DESC LIMIT @n", ("r", registrationId ?? ""), ("n", limit));
 }
 
 /// <summary>The HTTP client used to test an integration from the Hub. It never follows a redirect, so a key is not carried to another address.</summary>

@@ -328,8 +328,28 @@ public static partial class HubPages
 
     // ---------------------------------------------------------------- Updates
 
-    public static string Updates(string csrf, string message, bool good, List<Dictionary<string, object>> releases) =>
-        "<h2>Application updates</h2>" + Notice(message, good) +
+    /// <summary>Numeric order of two versions like 2.4.3; a text that is not a version sorts first.</summary>
+    private static int CompareVersions(string a, string b) =>
+        Version.TryParse(a, out var x) ? (Version.TryParse(b, out var y) ? x.CompareTo(y) : 1) : (Version.TryParse(b, out _) ? -1 : 0);
+
+    /// <summary>What the USBs run now against what the Hub offers them.</summary>
+    private static string VersionsInUse(List<Dictionary<string, object>> releases, List<Dictionary<string, object>> inUse)
+    {
+        string offered = releases.Where(r => (string)r["status"] == "ACTIVE" && (string)r["channel"] == "stable").Select(r => (string)r["version"])
+            .OrderBy(v => v, Comparer<string>.Create(CompareVersions)).LastOrDefault();
+        var sb = new StringBuilder("<h3>Versions in use</h3><p>Offered to USBs (stable channel): <b>").Append(offered == null ? "none" : E(offered)).Append("</b> · this Hub is ")
+            .Append(E(typeof(HubPages).Assembly.GetName().Version?.ToString(3))).Append("</p>");
+        sb.Append(Table(inUse, (k, r) => k != "state" ? null
+            : offered == null || !Version.TryParse((string)r["version"], out _) ? "<span class=\"muted\">unknown</span>"
+            : CompareVersions((string)r["version"], offered) < 0 ? "<span class=\"warn\">update to " + E(offered) + " is offered at the next sync</span>"
+            : CompareVersions((string)r["version"], offered) > 0 ? "<span class=\"muted\">newer than the offered version (copied by hand); nothing is offered</span>"
+            : "<span class=\"good\">up to date</span>",
+            ("version", "Program version"), ("usbs", "USBs"), ("last_seen", "Last connected"), ("state", "Update")));
+        return sb.Append("<p class=\"muted\">An update is offered, never forced: staff accept it in USB &amp; Sync, and not while an inspection is open. The file is checked by size and SHA-256 before it replaces the program, and the replaced program is kept on the USB.</p><h3>Published versions</h3>").ToString();
+    }
+
+    public static string Updates(string csrf, string message, bool good, List<Dictionary<string, object>> releases, List<Dictionary<string, object>> inUse = null) =>
+        "<h2>Application updates</h2>" + Notice(message, good) + VersionsInUse(releases, inUse ?? new List<Dictionary<string, object>>()) +
         "<p class=\"muted\">A USB offers the highest ACTIVE version in its channel. It downloads the file from this Hub, checks its size and SHA-256 against this list and refuses anything that does not match. " +
         "Withdrawing a version makes USBs on it offer the previous ACTIVE version (rollback). The desktop keeps the replaced EXE so an update can also be undone on the USB.</p>" +
         "<p>Publish a release on the server: <code>BBTech.Api publish-release &lt;path-to-exe&gt; &lt;x.y.z&gt; [channel] [\"notes\"]</code></p>" +

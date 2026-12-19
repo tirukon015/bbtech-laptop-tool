@@ -62,6 +62,14 @@ public sealed class AdminAuth : IEndpointFilter
                 ctx.Request.Path, "", "", "admin endpoint refused", ws.Id);
             return Results.StatusCode(403);
         }
+        // The header only states who is calling. When the key has named administrators (assign-operators), only they may
+        // use it: holding the key is then not enough to act as any administrator.
+        var named = await Sql.RowsAsync(conn, null, "SELECT user_id FROM workstation_operators WHERE workstation_id = @w", ("w", ws.Id));
+        if (named.Count > 0 && !named.Any(r => string.Equals((string)r["user_id"], actor.UserId, StringComparison.Ordinal)))
+        {
+            await ServerAudit.WriteAsync(conn, null, actor.UserId, actor.Name, "PERMISSION_DENIED", ctx.Request.Path, "", "", "not an administrator named for this key", ws.Id);
+            return Results.StatusCode(403);
+        }
         ctx.Items[ItemKey] = actor;
         return await next(context);
     }

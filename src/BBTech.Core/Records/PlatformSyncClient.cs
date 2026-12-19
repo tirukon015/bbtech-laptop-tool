@@ -509,13 +509,16 @@ namespace BBTech.Core.Records
         }
 
         /// <summary>Tells the Hub how this USB's own direct sending ended. Only the outcome: never the specifications.</summary>
-        public async Task<bool> ReportItmsSubmissionAsync(string requestId, string outcome, string errorCategory, int? httpStatus, string serialNumber, CancellationToken ct = default(CancellationToken))
+        public async Task<bool> ReportItmsSubmissionAsync(string requestId, string outcome, string errorCategory, int? httpStatus, string serialNumber, CancellationToken ct = default(CancellationToken), string profile = null, string environment = null)
         {
             var body = new Dictionary<string, object>(StringComparer.Ordinal)
             {
                 ["request_id"] = requestId ?? "", ["outcome"] = outcome ?? "", ["error_category"] = errorCategory ?? "", ["serial_number"] = serialNumber ?? "",
             };
             if (httpStatus != null) body["http_status"] = (long)httpStatus.Value;
+            // Where it was sent (Hub 2.5 and newer keep it; an older Hub ignores it).
+            if (!string.IsNullOrEmpty(profile)) body["profile"] = profile;
+            if (!string.IsNullOrEmpty(environment)) body["environment"] = environment;
             var r = await SendAsync(HttpMethod.Post, "/v2/itms/submissions", CanonicalJson.Write(body), ct).ConfigureAwait(false);
             return r.Ok;
         }

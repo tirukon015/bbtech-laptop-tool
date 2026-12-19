@@ -204,7 +204,7 @@ public static partial class DashboardPages
             new NavTab("/dashboard/wifi", "Wi-Fi", "BBTECH Wi-Fi networks sent to registered USBs (passwords stored encrypted).", "Configuration"),
             new NavTab("/dashboard/updates", "Updates", "Desktop versions USBs may update to, each checked by SHA-256.", "Configuration"),
             new NavTab("/dashboard/itms", "ITMS", "Delivery to ITMS. The relay is switched off until ITMS staging validation is authorised.", "Integrations"),
-            new NavTab("/dashboard/api", "API management", "", "Integrations"),
+            new NavTab("/dashboard/api", "API & Environments", "", "Integrations"),
             new NavTab("/dashboard/connections", "Connected systems", "Keys that let ITMS and other BBTech systems read hardware history.", "Integrations"),
             new NavTab("/dashboard/backups", "Server backups", "Nightly backups of the Hub database on the server.", "Operations"),
             new NavTab("/dashboard/health", "System health", "", "Operations"),

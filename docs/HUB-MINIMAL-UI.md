@@ -55,7 +55,7 @@ Every earlier address still works. "Reached from" is the sidebar section, then t
 | Wi-Fi | `/dashboard/wifi` | System Settings › Wi-Fi |
 | Updates | `/dashboard/updates` | System Settings › Updates |
 | ITMS | `/dashboard/itms` | System Settings › ITMS |
-| API management | `/dashboard/api` | System Settings › API management |
+| API management | `/dashboard/api` | System Settings › API & Environments (2.5.0) |
 | Connected systems | `/dashboard/connections` | System Settings › Connected systems |
 | Server backups | `/dashboard/backups` | System Settings › Server backups |
 | System health | `/dashboard/health` | System Settings › System health |

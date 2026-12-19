@@ -15,6 +15,26 @@ public sealed class SecurityReviewTests : IClassFixture<ApiFixture>
     private HttpClient Admin() => _f.Client(_f.AdminKey, "touhidul");
 
     [Fact]
+    public async Task AnAdminKey_WithNamedAdministrators_IsRefusedToAnyoneElse_EvenAnotherAdministrator()
+    {
+        var (id, key) = await _f.Db.CreateWorkstationAsync("Named admin key", isAdmin: true);
+        var http = _f.Client(key, "touhidul");
+        // No names yet: as before, an administrator who holds the key may use it.
+        Assert.Equal(HttpStatusCode.OK, (await http.Send(HttpMethod.Get, "/v2/admin/itms/status")).Status);
+
+        string other = await _f.ScalarAsync<string>("SELECT user_id FROM users WHERE user_id <> 'touhidul' ORDER BY user_id LIMIT 1");
+        await using var c = await _f.Db.OpenAsync();
+        await Sql.ExecAsync(c, null, "INSERT INTO workstation_operators (workstation_id, user_id) VALUES (@w, @u)", ("w", id), ("u", other));
+        // The key now belongs to someone else: stating "I am touhidul" is not enough.
+        Assert.Equal(HttpStatusCode.Forbidden, (await http.Send(HttpMethod.Get, "/v2/admin/itms/status")).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await http.Send(HttpMethod.Post, "/v2/admin/itms/relay-once")).Status);
+        Assert.Equal(2L, await _f.ScalarAsync<long>("SELECT count(*) FROM audit_logs WHERE action = 'PERMISSION_DENIED' AND actor_user_id = 'touhidul' AND details = 'not an administrator named for this key'"));
+
+        await Sql.ExecAsync(c, null, "INSERT INTO workstation_operators (workstation_id, user_id) VALUES (@w, 'touhidul')", ("w", id));
+        Assert.Equal(HttpStatusCode.OK, (await http.Send(HttpMethod.Get, "/v2/admin/itms/status")).Status);
+    }
+
+    [Fact]
     public async Task ASuspendedUsb_CannotUseTheLegacyV1Api_Either()
     {
         var usb = await _f.NewUsb("Legacy gate");

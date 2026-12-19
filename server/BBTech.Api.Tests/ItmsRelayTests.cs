@@ -68,6 +68,7 @@ public sealed class ItmsRelayTests : IClassFixture<ApiFixture>
     {
         await using var c = await _f.Db.OpenAsync();
         await PlatformSettings.SetAsync(c, PlatformSettings.RelayEnabled, on ? "true" : "false", "test");
+        await PlatformSettings.SetAsync(c, IntegrationStore.PathKey, IntegrationStore.Relay, "test");   // these tests are about the relay
     }
 
     private async Task<SealedInspection> Uploaded(string serial)
