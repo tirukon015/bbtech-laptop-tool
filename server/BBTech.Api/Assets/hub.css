@@ -101,6 +101,21 @@ textarea{width:100%;font:12px ui-monospace,Consolas,monospace;padding:8px}textar
 .setting{display:grid;grid-template-columns:minmax(220px,1fr) auto;gap:4px 24px;align-items:center;padding:12px 0;border-top:1px solid var(--line);max-width:860px}.setting p{margin:2px 0 0}.setting form{margin:0}
 @media (max-width:639px){.setting{grid-template-columns:1fr}form.inline,form.block{display:flex;width:100%;margin-right:0}form.inline label,form.block label:not(.check){flex:1 1 100%}form.inline label input:not([type=checkbox]),form.inline label select,form.block label input:not([type=checkbox]),form.block label select{width:100%}button,a.btn,input:not([type=checkbox]),select{min-height:40px;height:auto}}
 
+/* ---- section tabs (each sidebar section's pages) */
+nav.tabs{display:flex;flex-wrap:wrap;gap:0 20px;align-items:flex-end;border-bottom:1px solid var(--line);margin:0 0 16px}
+nav.tabs a{display:inline-block;padding:8px 2px;margin-bottom:-1px;border-bottom:2px solid transparent;color:var(--muted);font-weight:500;text-decoration:none;white-space:nowrap}
+nav.tabs a:hover{color:var(--text)}nav.tabs a.on{color:var(--accent-text);border-bottom-color:var(--accent);font-weight:600}
+nav.tabs .tg{display:inline-flex;flex-wrap:wrap;gap:0 16px;align-items:flex-end;padding-right:8px}
+nav.tabs .tgl{font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);padding:8px 0 10px}
+a.who{display:block;color:var(--text);text-decoration:none}a.who:hover{text-decoration:underline}
+
+/* ---- row actions, filters, explanations */
+.rowacts{display:flex;flex-wrap:wrap;gap:2px 12px;min-width:190px}.rowacts a{white-space:nowrap}td.act:has(.rowacts){white-space:normal}td.lbl{min-width:140px}.rowacts a{font-weight:500}.rowacts a.danger{color:var(--bad)}
+.filters{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:flex-end;margin:8px 0 4px}
+.explain{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin:12px 0 16px}.explain>div{border:1px solid var(--line);border-radius:6px;padding:12px 14px;background:var(--surface)}
+.explain b{display:block;margin-bottom:4px}.explain p{margin:0;color:var(--muted);font-size:13px}
+.confirm{max-width:640px;border:1px solid var(--line-strong);border-radius:6px;padding:16px 20px;background:var(--surface);margin:12px 0}.confirm.danger{border-color:var(--bad)}
+
 /* ---- overview */
 .pagehead{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:flex-start;justify-content:space-between}.quick{display:flex;flex-wrap:wrap;gap:8px}
 .periods{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:12px 0}.periods a{padding:5px 10px;border:1px solid var(--line-strong);border-radius:4px;color:var(--text);font-size:13px;text-decoration:none}.periods a:hover{background:var(--surface-2)}
@@ -113,4 +128,4 @@ ul.attn .ic{margin-top:2px}ul.attn b{display:block;font-weight:600}ul.attn li.b 
 .chart{overflow-x:auto;border:1px solid var(--line);border-radius:6px;background:var(--surface);padding:12px 12px 8px;margin:8px 0}.chart svg{display:block;width:100%;min-width:720px;height:auto}.chart .bar{fill:var(--accent)}.chart .hit{fill:transparent}.chart g:hover .bar,.chart a:focus .bar{fill:var(--accent-hover)}
 .chart g:hover .hit{fill:var(--surface-2)}.chart text{font:12px "Segoe UI",system-ui,sans-serif;fill:var(--muted)}.chart .val{fill:var(--text);font-weight:600;opacity:0}.chart g:hover .val,.chart a:focus .val,.chart .max .val{opacity:1}.chart line{stroke:var(--line)}
 .plain{max-width:440px;margin:12vh auto;padding:24px;border:1px solid var(--line);border-radius:6px;background:var(--surface)}
-@media print{.side,.topbar,.tabletools,.pager,form,.periods,.quick,footer{display:none!important}.page{margin:0}main{padding:0;max-width:none}.tablewrap{overflow:visible;border:0}body{background:#fff;color:#000}}
+@media print{nav.tabs,.rowacts,.side,.topbar,.tabletools,.pager,form,.periods,.quick,footer{display:none!important}.page{margin:0}main{padding:0;max-width:none}.tablewrap{overflow:visible;border:0}body{background:#fff;color:#000}}

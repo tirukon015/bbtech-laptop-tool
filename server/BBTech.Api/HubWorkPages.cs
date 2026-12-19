@@ -121,46 +121,26 @@ public static partial class HubPages
           .Append("<label>Result <select name=\"outcome\">").Append(Options(f.Outcome, ("PASSED", "Passed"), ("FAILED", "Failed"), ("INCOMPLETE", "Incomplete"), ("UNKNOWN", "Unknown")))
           .Append("</select></label><label>Inspection <select name=\"mode\">").Append(Options(f.Mode, ("HARDWARE", "Hardware"), ("SOFTWARE_QC", "Software/QC"), ("CHECKLIST", "Checklist")))
           .Append("</select></label><label>Work <select name=\"category\">").Append(Options(f.Category, ("GENERAL", "General Testing"), ("DEPARTMENTAL", "Departmental Work")))
-          .Append("</select></label>").Append(Field("from", "From", f.From, "type=\"date\"")).Append(Field("to", "To", f.To, "type=\"date\"")).Append("<button>Show</button>").Append(f.Any ? "<a class=\"btn\" href=\"/dashboard/inspections\">Clear</a>" : "").Append("</form>");
+          .Append("</select></label>").Append(Field("from", "From", f.From, "type=\"date\"")).Append(Field("to", "To", f.To, "type=\"date\""))
+          .Append("<label class=\"check\"><input type=\"checkbox\" name=\"revisions\" value=\"all\"").Append(f.AllRevisions ? " checked" : "").Append("> Show superseded revisions</label>").Append("<button>Show</button>").Append(f.Any ? "<a class=\"btn\" href=\"/dashboard/inspections\">Clear</a>" : "").Append("</form>");
         if (rows.Count == 0) return sb.Append("<div class=\"empty\">").Append(f.Any ? "No inspection matches. Check the dates and the spelling, or <a href=\"/dashboard/inspections\">show all inspections</a>." : "No inspection has reached the Hub yet. They appear after a USB synchronises.").Append("</div>").ToString();
         sb.Append("<p><a class=\"btn\" href=\"").Append(E("/dashboard/inspections.csv?" + f.Query)).Append("\">").Append(HubIcons.Svg("updates", 14)).Append("Save all matches as CSV</a></p><div class=\"served\">");
         sb.Append(Table(rows, (k, r) => k switch
         {
             "inspection_id" => "<a href=\"/dashboard/inspections/" + E(r[k]) + "\">" + E(Convert.ToString(r[k], CultureInfo.InvariantCulture)?.Substring(0, 8)) + "</a>",
+            "revision" => E(r[k]) + (r["is_latest"] is true ? (Convert.ToInt64(r["revisions"], CultureInfo.InvariantCulture) > 1 ? " <span class=\"muted\">of " + E(r["revisions"]) + "</span>" : "") : " <span class=\"warn\">superseded</span>"),
             "work_category" => E(Category(r[k])),
             "operator_name" => E(r["operator_name"]) + " <span class=\"muted\">" + E(r["operator_employee_id"]) + "</span>",
             "department_mismatch" => (bool)r[k] ? "<span class=\"warn\">cross-department" + ((bool)r["department_override"] ? " (acknowledged)" : "") + "</span>" : "",
             "receipt_id" => r[k] == null ? "<span class=\"warn\">no receipt</span>" : "<span class=\"good\">confirmed</span>",
             "itms_status" => r[k] == null ? "<span class=\"muted\">not submitted</span>" : null,
             _ => null,
-        }, ("inspection_id", "Inspection"), ("completed_at", "Completed"), ("serial_number", "Serial"), ("model", "Model"), ("outcome", "Result"), ("operator_name", "Performed by"), ("work_category", "Work"), ("mode", "Mode"), ("department", "Department"),
+        }, ("inspection_id", "Inspection"), ("revision", "Rev."), ("completed_at", "Completed"), ("serial_number", "Serial"), ("model", "Model"), ("outcome", "Result"), ("operator_name", "Performed by"), ("work_category", "Work"), ("mode", "Mode"), ("department", "Department"),
            ("performer_department", "Performer's departments"), ("department_mismatch", "Cross-department"),
            ("usb_registration_id", "USB"), ("receipt_id", "Backup"), ("itms_status", "ITMS")));
         return sb.Append("</div>").Append(HardwarePages.Pager("/dashboard/inspections?" + f.Query, page, 100, rows.Count, Convert.ToInt64(rows[0]["total"], CultureInfo.InvariantCulture)))
-          .Append("<p class=\"muted\">Department is where the work belongs. The employee's name and departments are shown as they were when the inspection was finished.</p>").ToString();
-    }
-
-    public static string EmployeeHistory(Dictionary<string, object> user, List<Dictionary<string, object>> rows)
-    {
-        var sb = new StringBuilder("<h2>").Append(E(user["name"])).Append(" <span class=\"muted\">").Append(E(user["employee_number"])).Append("</span></h2>");
-        sb.Append("<p><a href=\"/dashboard/employees\">← Employees</a> · registered in ").Append(E(string.IsNullOrEmpty(user["departments"] as string) ? "no department" : user["departments"]))
-          .Append(" · ").Append((bool)user["active"] ? "active" : "disabled").Append("</p>");
-        int cross = rows.Count(r => (bool)r["department_mismatch"]);
-        sb.Append("<div class=\"grid\"><div class=\"fig\"><div class=\"n\">").Append(rows.Count).Append("</div><div class=\"l\">inspections performed</div></div>")
-          .Append("<div class=\"fig\"><div class=\"n\">").Append(rows.Count(r => (string)r["work_category"] == "GENERAL")).Append("</div><div class=\"l\">General Testing</div></div>")
-          .Append("<div class=\"fig\"><div class=\"n\">").Append(rows.Count(r => (string)r["work_category"] == "DEPARTMENTAL")).Append("</div><div class=\"l\">Departmental Work</div></div>")
-          .Append("<div class=\"fig\"><div class=\"n\">").Append(cross).Append("</div><div class=\"l\">cross-department</div></div></div>");
-        sb.Append("<p class=\"muted\">Each record shows the name, employee ID and departments as they were when it was sealed; later edits or transfers never rewrite them.</p>");
-        sb.Append(Table(rows, (k, r) => k switch
-        {
-            "inspection_id" => "<a href=\"/dashboard/inspections/" + E(r[k]) + "\">" + E(Convert.ToString(r[k], CultureInfo.InvariantCulture)?.Substring(0, 8)) + "</a>",
-            "work_category" => E(Category(r[k])),
-            "department_mismatch" => (bool)r[k] ? "<span class=\"warn\">yes" + ((bool)r["department_override"] ? " (acknowledged)" : "") + "</span>" : "",
-            _ => null,
-        }, ("inspection_id", "Inspection"), ("completed_at", "Completed"), ("work_category", "Work"), ("mode", "Mode"), ("department", "Department"),
-           ("operator_name", "Name as sealed"), ("operator_employee_id", "ID as sealed"), ("performer_department", "Registered in (then)"), ("department_mismatch", "Cross-department"),
-           ("outcome", "Outcome"), ("serial_number", "Serial"), ("model", "Model")));
-        return sb.ToString();
+          .Append("<p class=\"muted\">Department is where the work belongs. The employee's name and departments are shown as they were when the inspection was finished. ")
+          .Append(f.AllRevisions ? "Every stored revision is listed; superseded ones are marked." : "The current revision of each inspection is listed, as the Dashboard counts them. Every earlier revision is kept: tick \"Show superseded revisions\", or open an inspection.").Append("</p>").ToString();
     }
 
     // ---------------------------------------------------------------- Server backups

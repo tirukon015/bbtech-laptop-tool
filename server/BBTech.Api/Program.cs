@@ -784,10 +784,21 @@ async Task<IResult> Signed(HttpContext ctx, Database db, Func<ServerUser, Npgsql
 }
 
 web.MapGet("", (HttpContext ctx, Database db, IConfiguration cfg, ItmsRelayOptions itms) => Signed(ctx, db, async (u, c, p, tz) =>
-    DashboardPages.Page("Overview", DashboardPages.Overview(p, await Dashboard.SummaryAsync(c, p, tz), await Dashboard.UsbTableAsync(c, p, tz), await OverviewData.LoadAsync(c, p, tz, cfg, itms)) + HubPages.WorkSummary(await LaptopWork.CountsAsync(c), await LaptopWork.DepartmentCountsAsync(c)), u)));
+    DashboardPages.Page("Dashboard", DashboardPages.Overview(p, await Dashboard.SummaryAsync(c, p, tz), await OverviewData.LoadAsync(c, p, tz, cfg, itms)), u)));
 web.MapGet("/usbs", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
-    DashboardPages.Page("USB devices", "<h2>USB devices</h2>" + HubPages.Notice(V2.Q(ctx, "msg"), V2.Q(ctx, "ok") != "0") +
-        DashboardPages.UsbTable(await Dashboard.UsbTableAsync(c, p, tz)) + HubPages.RegisterUsbForm(DashboardAuth.Csrf(ctx), await StaffDirectoryStore.DepartmentsAsync(c)), u)));
+{
+    bool retired = V2.Q(ctx, "retired") == "1"; string q = (V2.Q(ctx, "q") ?? "").Trim();
+    var all = await Dashboard.UsbTableAsync(c, p, tz);
+    return DashboardPages.Page("USB devices", HubPages.UsbList(all, retired, q, V2.Q(ctx, "msg"), V2.Q(ctx, "ok") != "0") +
+        HubPages.RegisterUsbForm(DashboardAuth.Csrf(ctx), await StaffDirectoryStore.DepartmentsAsync(c)), u);
+}));
+// One page that asks for the reason and confirms a lifecycle action; it posts to the same /status and /revoke routes as the USB's own page.
+web.MapGet("/usbs/{id}/action", (HttpContext ctx, string id, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+{
+    var usb = await HubQueries.UsbAsync(c, id);
+    string body = usb == null ? null : HubPages.UsbAction(usb, V2.Q(ctx, "do"), DashboardAuth.Csrf(ctx));
+    return body == null ? Results.NotFound() : DashboardPages.Page(id, body, u);
+}));
 web.MapGet("/list", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
 {
     string figure = V2.Q(ctx, "figure") ?? "total_inspections";
@@ -881,6 +892,7 @@ static IResult Back(string path, ApiReply r, string okMessage) =>
 
 AccountRoutes.Map(web, Signed, Posted);
 HardwarePages.Map(web, Signed, Posted);
+PerformancePages.Map(web, Signed);
 
 web.MapPost("/usbs", (HttpContext ctx, Database db) => Posted(ctx, db, async (u, c, f) =>
 {
@@ -1047,12 +1059,6 @@ web.MapPost("/usbs/{id}/technician-code", (HttpContext ctx, string id, Database 
     return await UsbPage(ctx, u, c, id, null, null, "Technician code created.", true, (string)r.Body["code"]);
 }));
 
-web.MapGet("/employees/{id}/history", (HttpContext ctx, string id, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
-{
-    var user = (await HubQueries.UsersAsync(c)).FirstOrDefault(r => (string)r["user_id"] == id);
-    if (user == null) return Results.NotFound();
-    return DashboardPages.Page("Employee history", HubPages.EmployeeHistory(user, await HubHistory.EmployeeInspectionsAsync(c, id, (string)user["employee_number"])), u);
-}));
 web.MapGet("/departments/{code}/checklist", (HttpContext ctx, string code, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
 {
     var dept = (await StaffDirectoryStore.DepartmentsAsync(c)).FirstOrDefault(r => (string)r["code"] == code);
@@ -1099,7 +1105,8 @@ web.MapGet("/inspections.csv", (HttpContext ctx, Database db) => Signed(ctx, db,
     var rows = await HubHistory.SearchAsync(c, InspectionFilter.Read(k => V2.Q(ctx, k)), tz, 50000, 0);
     await ServerAudit.WriteAsync(c, null, u.UserId, u.Name, "INSPECTIONS_EXPORTED", "", "", rows.Count + " rows", "dashboard", null);
     return HubCsv.File("inspections.csv", rows, ("completed_at", "Completed"), ("serial_number", "Serial number"), ("manufacturer", "Manufacturer"), ("model", "Model"), ("outcome", "Result"), ("mode", "Inspection"), ("work_category", "Work"),
-        ("department", "Department"), ("operator_name", "Performed by"), ("operator_employee_id", "Employee ID"), ("performer_department", "Performer's departments"), ("usb_registration_id", "USB"), ("receipt_id", "Receipt"), ("itms_status", "ITMS"), ("inspection_id", "Inspection ID"));
+        ("department", "Department"), ("operator_name", "Performed by"), ("operator_employee_id", "Employee ID"), ("performer_department", "Performer's departments"), ("usb_registration_id", "USB"), ("receipt_id", "Receipt"), ("itms_status", "ITMS"), ("inspection_id", "Inspection ID"),
+        ("revision", "Revision"), ("current", "Current revision"), ("operator_employee_ref", "Employee reference"));
 }));
 web.MapGet("/backups", (HttpContext ctx, Database db, IConfiguration cfg) => Signed(ctx, db, (u, c, p, tz) =>
 {

@@ -198,7 +198,7 @@ public sealed class RegistrationAndLayoutTests : IClassFixture<ApiFixture>, IDis
         "/dashboard/departments", "/dashboard/usbs", "/dashboard/activations", "/dashboard/general-testing", "/dashboard/config",
         "/dashboard/wifi", "/dashboard/api", "/dashboard/updates", "/dashboard/settings", "/dashboard/sync", "/dashboard/backups", "/dashboard/recovery",
         "/dashboard/itms", "/dashboard/audit", "/dashboard/health", "/dashboard/hardware", "/dashboard/returns", "/dashboard/connections",
-        "/dashboard/accounts", "/dashboard/signin-settings", "/dashboard/account", "/dashboard/work", "/dashboard/qc-approvals", "/dashboard/final-qc", "/dashboard/changes",
+        "/dashboard/accounts", "/dashboard/signin-settings", "/dashboard/account", "/dashboard/work", "/dashboard/qc-approvals", "/dashboard/final-qc", "/dashboard/changes", "/dashboard/performance", "/dashboard/reports",
     };
 
     [Theory]
@@ -220,8 +220,8 @@ public sealed class RegistrationAndLayoutTests : IClassFixture<ApiFixture>, IDis
             Assert.Contains("<script src=\"/dashboard/assets/hub.js?v=", html);
             Assert.DoesNotContain(" style=", html);
             Assert.DoesNotContain("<style", html);
-            // Grouped navigation, with the current page marked, and the small-screen menu toggle.
-            foreach (var g in new[] { "Monitor", "People &amp; devices", "Configuration", "Data &amp; system", "Sign-in" }) Assert.Contains("<span class=\"gl\">" + g + "</span>", html);
+            // Seven sections, with the current page marked, and the small-screen menu toggle.
+            foreach (var g in new[] { "Dashboard", "Employees &amp; Performance", "Laptop Inspections", "USB Management", "Workflow &amp; QC", "Reports", "System Settings" }) Assert.Contains("<span class=\"label\">" + g + "</span>", html);
             Assert.Contains("aria-current=\"page\"", html);
             Assert.Contains("<label class=\"menubtn\" for=\"menu\">Menu</label>", html);
             Assert.Contains("class=\"crumb\"", html);

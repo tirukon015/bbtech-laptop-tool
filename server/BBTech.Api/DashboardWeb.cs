@@ -154,75 +154,125 @@ public static partial class DashboardPages
 
     private static string Version => typeof(DashboardPages).Assembly.GetName().Version?.ToString(3) ?? "";
 
-    /// <summary>Navigation, grouped by what an administrator is doing. Icon names are in HubIcons.</summary>
-    private static readonly (string Group, (string Href, string Label, string Icon, string Lead)[] Pages)[] Nav =
+    /// <summary>
+    /// Navigation: seven sections in the sidebar. Each section's pages are tabs under the page heading, so every
+    /// earlier page keeps its address and stays one click from the sidebar. Icon names are in HubIcons.
+    /// </summary>
+    public sealed record NavTab(string Href, string Label, string Lead = "", string Group = "");
+    public sealed record NavSection(string Href, string Label, string Icon, NavTab[] Tabs, string[] Owns);
+
+    public static readonly NavSection[] Sections =
     {
-        ("Monitor", new[] {
-            ("/dashboard", "Overview", "overview", ""),
-            ("/dashboard/inspections", "Inspection history", "inspections", "Every inspection the Hub has received, with who performed it and the result."),
-            ("/dashboard/work", "Laptop status", "laptops", ""),
-            ("/dashboard/qc-approvals", "QC approvals", "inspections", ""),
-            ("/dashboard/final-qc", "E-commerce Final QC", "inspections", ""),
-            ("/dashboard/changes", "Change approvals", "hardware", ""),
-            ("/dashboard/list?figure=unique_laptops", "Laptops", "laptops", "Laptops inspected in the chosen period."),
-            ("/dashboard/hardware", "Hardware history", "hardware", "What is inside each laptop, and what changed since it was first scanned."),
-            ("/dashboard/returns", "Returns", "returns", "Laptops that came back: original hardware, hardware now, and what staff found."),
-            ("/dashboard/analytics", "Analytics", "analytics", "Inspection figures by period, department and employee."),
-        }),
-        ("People & devices", new[] {
-            ("/dashboard/employees", "Employees", "employees", ""),
-            ("/dashboard/departments", "Departments", "departments", ""),
-            ("/dashboard/usbs", "USB devices", "usbs", "USBs are shared: any active employee may use any active USB. Each inspection records who performed it."),
-            ("/dashboard/activations", "Activations", "activations", "Computers on which a USB has been used, and their approval."),
-        }),
-        ("Configuration", new[] {
-            ("/dashboard/general-testing", "General Testing", "testing", "The tests offered under General Testing on every USB."),
-            ("/dashboard/config", "Remote configuration", "config", "Settings sent to USBs at their next sync."),
-            ("/dashboard/wifi", "Wi-Fi", "wifi", "BBTECH Wi-Fi networks sent to registered USBs (passwords stored encrypted)."),
-            ("/dashboard/api", "API management", "keys", ""),
-            ("/dashboard/updates", "Updates", "updates", "Desktop versions USBs may update to, each checked by SHA-256."),
-            ("/dashboard/settings", "Settings", "settings", "Hub-wide policies: offline allowance, computer approval, retention, reporting time zone."),
-        }),
-        ("Data & system", new[] {
-            ("/dashboard/sync", "Sync & backup", "sync", "When each USB last synchronised and whether its inspections are backed up."),
-            ("/dashboard/backups", "Server backups", "backups", "Nightly backups of the Hub database on the server."),
-            ("/dashboard/recovery", "Storage & recovery", "recovery", "Free space on each USB, records kept on the stick, and recoveries."),
-            ("/dashboard/itms", "ITMS", "itms", "Delivery to ITMS. The relay is switched off until ITMS staging validation is authorised."),
-            ("/dashboard/connections", "Connected systems", "keys", "Keys that let ITMS and other BBTech systems read hardware history."),
-            ("/dashboard/audit", "Audit", "audit", "Every administrative change and refused request."),
-            ("/dashboard/health", "System health", "health", ""),
-        }),
-        ("Sign-in", new[] {
-            ("/dashboard/accounts", "Sign-in accounts", "accounts", "Administrators who may sign in to the Hub. Roles are not changed here."),
-            ("/dashboard/signin-settings", "Sign-in & email", "email", "Whether Google sign-in and email are set up on this server, and what was sent."),
-            ("/dashboard/account", "My account", "account", "Your email address, password, Google sign-in and signed-in devices."),
-        }),
+        new("/dashboard", "Dashboard", "overview", new[] { new NavTab("/dashboard", "Dashboard") }, Array.Empty<string>()),
+        new("/dashboard/performance", "Employees & Performance", "employees", new[]
+        {
+            new NavTab("/dashboard/performance", "Performance", "Inspections per employee in the chosen period: latest revision of each inspection, attributed by employee reference."),
+            new NavTab("/dashboard/employees", "Employees"),
+            new NavTab("/dashboard/departments", "Departments"),
+        }, Array.Empty<string>()),
+        new("/dashboard/inspections", "Laptop Inspections", "laptops", new[]
+        {
+            new NavTab("/dashboard/inspections", "Inspection history", "Every inspection the Hub has received, with who performed it and the result. Corrections are kept as revisions."),
+            new NavTab("/dashboard/work", "Laptop status"),
+            new NavTab("/dashboard/list?figure=unique_laptops", "Laptops in period", "Laptops inspected in the chosen period."),
+            new NavTab("/dashboard/hardware", "Hardware history", "What is inside each laptop, and what changed since it was first scanned."),
+            new NavTab("/dashboard/returns", "Returns", "Laptops that came back: original hardware, hardware now, and what staff found."),
+        }, new[] { "/dashboard/laptops" }),
+        new("/dashboard/usbs", "USB Management", "usbs", new[]
+        {
+            new NavTab("/dashboard/usbs", "USB devices", "USBs are shared: any active employee may use any active USB. Each inspection records who performed it."),
+            new NavTab("/dashboard/activations", "Computers", "Computers on which a USB has been used, and their approval."),
+            new NavTab("/dashboard/sync", "Sync & backup", "When each USB last synchronised and whether its inspections are backed up."),
+            new NavTab("/dashboard/recovery", "Storage & recovery", "Free space on each USB, records kept on the stick, and recoveries."),
+        }, Array.Empty<string>()),
+        new("/dashboard/qc-approvals", "Workflow & QC", "inspections", new[]
+        {
+            new NavTab("/dashboard/qc-approvals", "QC approvals"),
+            new NavTab("/dashboard/final-qc", "E-commerce Final QC"),
+            new NavTab("/dashboard/changes", "Change approvals"),
+            new NavTab("/dashboard/general-testing", "General Testing", "The tests offered under General Testing on every USB, and which are mandatory."),
+        }, Array.Empty<string>()),
+        new("/dashboard/reports", "Reports", "analytics", new[]
+        {
+            new NavTab("/dashboard/reports", "Reports", "Every figure for a period, the analytics tables and the exports."),
+            new NavTab("/dashboard/analytics", "Testing analytics", "Test results by period, department and laptop model."),
+        }, new[] { "/dashboard/list" }),
+        new("/dashboard/settings", "System Settings", "settings", new[]
+        {
+            new NavTab("/dashboard/settings", "Settings", "Hub-wide policies: offline allowance, computer approval, retention, reporting time zone.", "Configuration"),
+            new NavTab("/dashboard/config", "Remote configuration", "Settings sent to USBs at their next sync.", "Configuration"),
+            new NavTab("/dashboard/wifi", "Wi-Fi", "BBTECH Wi-Fi networks sent to registered USBs (passwords stored encrypted).", "Configuration"),
+            new NavTab("/dashboard/updates", "Updates", "Desktop versions USBs may update to, each checked by SHA-256.", "Configuration"),
+            new NavTab("/dashboard/itms", "ITMS", "Delivery to ITMS. The relay is switched off until ITMS staging validation is authorised.", "Integrations"),
+            new NavTab("/dashboard/api", "API management", "", "Integrations"),
+            new NavTab("/dashboard/connections", "Connected systems", "Keys that let ITMS and other BBTech systems read hardware history.", "Integrations"),
+            new NavTab("/dashboard/backups", "Server backups", "Nightly backups of the Hub database on the server.", "Operations"),
+            new NavTab("/dashboard/health", "System health", "", "Operations"),
+            new NavTab("/dashboard/audit", "Audit", "Every administrative change and refused request.", "Operations"),
+            new NavTab("/dashboard/accounts", "Sign-in accounts", "Administrators who may sign in to the Hub. Roles are not changed here.", "Access"),
+            new NavTab("/dashboard/signin-settings", "Sign-in & email", "Whether Google sign-in and email are set up on this server, and what was sent.", "Access"),
+            new NavTab("/dashboard/account", "My account", "Your email address, password, Google sign-in and signed-in devices.", "Access"),
+        }, Array.Empty<string>()),
     };
 
+    /// <summary>A tab is current for its own address and for the detail pages under it (for example a USB's own page).</summary>
     private static bool IsCurrent(string href)
     {
         string path = CurrentPath.Split('?')[0];
         return href.Contains('?') ? CurrentPath.StartsWith(href, StringComparison.Ordinal) : path == href || (href != "/dashboard" && path.StartsWith(href + "/", StringComparison.Ordinal));
     }
 
-    private static string NavHtml() =>
-        "<nav class=\"main\" aria-label=\"Hub pages\">" + string.Concat(Nav.Select(g =>
-            "<div class=\"group\"><span class=\"gl\">" + E(g.Group) + "</span>" + string.Concat(g.Pages.Select(n =>
-                "<a class=\"item" + (IsCurrent(n.Href) ? " on\" aria-current=\"page" : "") + "\" href=\"" + E(n.Href) + "\" title=\"" + E(n.Label) + "\">" + HubIcons.Svg(n.Icon) + "<span class=\"label\">" + E(n.Label) + "</span></a>")) + "</div>")) + "</nav>";
+    private static (NavSection Section, NavTab Tab) Where()
+    {
+        foreach (var s in Sections)
+            foreach (var t in s.Tabs)
+                if (t.Href.Contains('?') && IsCurrent(t.Href)) return (s, t);
+        foreach (var s in Sections)
+            foreach (var t in s.Tabs)
+                if (!t.Href.Contains('?') && IsCurrent(t.Href)) return (s, t);
+        string path = CurrentPath.Split('?')[0];
+        var owner = Sections.FirstOrDefault(s => s.Owns.Any(o => path == o || path.StartsWith(o + "/", StringComparison.Ordinal)));
+        return (owner, null);
+    }
 
-    /// <summary>Breadcrumb and short description for the page being shown (inserted under its heading when it has none).</summary>
+    private static string NavHtml()
+    {
+        var (current, tab) = Where();
+        return "<nav class=\"main\" aria-label=\"Hub sections\">" + string.Concat(Sections.Select(s =>
+        {
+            bool on = s == current, exact = on && s.Tabs.Length == 1 && tab != null;
+            return "<a class=\"item" + (on ? " on\" aria-current=\"" + (exact ? "page" : "true") : "") + "\" href=\"" + E(s.Href) + "\" title=\"" + E(s.Label) + "\">" + HubIcons.Svg(s.Icon) + "<span class=\"label\">" + E(s.Label) + "</span></a>";
+        })) + "</nav>";
+    }
+
+    /// <summary>The section's tabs (when it has more than one page), a breadcrumb, and the page's short description.</summary>
     private static string Decorate(string body)
     {
-        var page = Nav.SelectMany(g => g.Pages.Select(p => (g.Group, p.Href, p.Label, p.Lead))).FirstOrDefault(x => IsCurrent(x.Href));
-        if (page.Href == null) return body;
-        string crumb = "<div class=\"crumb\">" + E(page.Group) + " › " + E(page.Label) + "</div>";
+        var (section, page) = Where();
+        if (section == null) return body;
+        string crumb = "<div class=\"crumb\">" + E(section.Label) + (page == null || section.Tabs.Length == 1 ? "" : " › " + E(page.Label)) + "</div>";
+        string tabs = "";
+        if (section.Tabs.Length > 1)
+        {
+            var sb = new StringBuilder("<nav class=\"tabs\" aria-label=\"" + E(section.Label) + "\">");
+            string group = null;
+            foreach (var t in section.Tabs)
+            {
+                if (t.Group != group && t.Group.Length > 0) { if (group != null) sb.Append("</span>"); sb.Append("<span class=\"tg\"><span class=\"tgl\">").Append(E(t.Group)).Append("</span>"); }
+                group = t.Group;
+                sb.Append("<a href=\"").Append(E(t.Href)).Append("\"").Append(t == page ? " class=\"on\" aria-current=\"page\"" : "").Append(">").Append(E(t.Label)).Append("</a>");
+            }
+            if (!string.IsNullOrEmpty(group)) sb.Append("</span>");
+            tabs = sb.Append("</nav>").ToString();
+        }
         int h = body.IndexOf("</h2>", StringComparison.Ordinal);
-        if (h < 0) return crumb + body;
+        if (h < 0 || page == null) return crumb + tabs + body;
         h += 5;
         string after = body.Substring(h, Math.Min(500, body.Length - h));
         bool hasIntro = after.Contains("class=\"lead\"");
-        string lead = hasIntro || string.IsNullOrEmpty(page.Lead) ? "" : "<p class=\"lead\">" + E(page.Lead) + "</p>";
-        return crumb + body.Substring(0, h) + lead + body.Substring(h);
+        bool exact = page.Href.Contains('?') || CurrentPath.Split('?')[0] == page.Href;   // a detail page under the tab has its own heading
+        string lead = hasIntro || !exact || string.IsNullOrEmpty(page.Lead) ? "" : "<p class=\"lead\">" + E(page.Lead) + "</p>";
+        return crumb + tabs + body.Substring(0, h) + lead + body.Substring(h);
     }
 
     /// <summary>Light, Dark or System, from the administrator's theme cookie (set by /dashboard/theme; no scripts).</summary>
@@ -259,7 +309,7 @@ public static partial class DashboardPages
             sb.Append("<a class=\"skip\" href=\"#main\">Skip to the page</a><input type=\"checkbox\" id=\"menu\" class=\"vh\" aria-label=\"Show the menu\">")
               .Append("<div class=\"topbar\"><label class=\"menubtn\" for=\"menu\">Menu</label><span>").Append(E(name)).Append("</span></div>")
               .Append("<aside class=\"side\"><div class=\"sidehead\"><img src=\"").Append(HubAssets.Url("bbtech-logo.webp")).Append("\" alt=\"\" width=\"32\" height=\"32\"><b class=\"brand\">").Append(E(name)).Append("</b></div>").Append(NavHtml())
-              .Append("<div class=\"sidefoot\"><div class=\"who\" title=\"").Append(E(user.Name)).Append("\">").Append(E(user.Name)).Append("</div>").Append(ThemeLinks())
+              .Append("<div class=\"sidefoot\"><a class=\"who\" href=\"/dashboard/account\" title=\"My account: ").Append(E(user.Name)).Append("\">").Append(E(user.Name)).Append("</a>").Append(ThemeLinks())
               .Append("<form method=\"post\" action=\"/dashboard/logout\"><button type=\"submit\" class=\"item\" title=\"Sign out\">").Append(HubIcons.Svg("signout")).Append("<span class=\"label\">Sign out</span></button></form>")
               .Append(NavSwitch("mini", "collapse", "Collapse menu")).Append(NavSwitch("full", "expand", "Expand menu")).Append("</div></aside><label class=\"shade\" for=\"menu\" aria-hidden=\"true\"></label>")
               .Append("<div class=\"page\"><main id=\"main\">").Append(Decorate(body)).Append("</main><footer>").Append(E(name)).Append(" ").Append(E(Version)).Append(" · times in ").Append(E(HubText.Zone)).Append("</footer></div>")
@@ -271,10 +321,10 @@ public static partial class DashboardPages
     public static IResult Error(int status, string heading, string message) => Page(heading,
         "<h2>" + E(heading) + "</h2><p>" + E(message) + "</p><p><a class=\"btn\" href=\"/dashboard\">Back to the overview</a></p>", null, status);
 
-    private static string PeriodQuery(ReportPeriod p) =>
+    internal static string PeriodQuery(ReportPeriod p) =>
         "period=" + U(p.Name) + (p.Name == "custom" ? "&from=" + p.From.ToString("yyyy-MM-dd") + "&to=" + p.ToExclusive.AddDays(-1).ToString("yyyy-MM-dd") : "");
 
-    private static string PeriodBar(ReportPeriod p, string path)
+    internal static string PeriodBar(ReportPeriod p, string path)
     {
         var sb = new StringBuilder("<div class=\"periods\">");
         foreach (var (k, label) in new[] { ("today", "Today"), ("yesterday", "Yesterday"), ("week", "This week"), ("month", "This month"), ("year", "This year") })
@@ -296,23 +346,6 @@ public static partial class DashboardPages
         ("passed", "passed"), ("failed", "failed"), ("incomplete", "incomplete"), ("unknown", "unknown"),
         ("pending_itms", "pending ITMS"), ("department_mismatches", "department mismatches"), ("clock_suspect", "clock suspect"),
     };
-
-    public static string UsbTable(List<Dictionary<string, object>> usbs)
-    {
-        if (usbs.Count == 0) return "<div class=\"empty\">No USB is registered yet. Register the first one below, then enter its enrollment code in the desktop app.</div>";
-        var sb = new StringBuilder("<div class=\"tablewrap\"><table><tr><th scope=\"col\">USB</th><th scope=\"col\">Label</th><th scope=\"col\">Status</th><th scope=\"col\">Gen.</th><th scope=\"col\">Last sync</th><th scope=\"col\">Inspections</th><th scope=\"col\">Unique laptops</th><th scope=\"col\">Pending upload</th><th scope=\"col\">Pending ITMS</th><th scope=\"col\">App</th><th scope=\"col\">Free</th></tr>");
-        foreach (var u in usbs)
-        {
-            string status = (string)u["status"];
-            string free = u["storage_free_bytes"] is long fb && u["storage_total_bytes"] is long tb && tb > 0 ? (fb / 1073741824.0).ToString("0.0", CultureInfo.InvariantCulture) + " GB of " + (tb / 1073741824.0).ToString("0", CultureInfo.InvariantCulture) : "not reported";
-            sb.Append("<tr><td class=\"nw\"><a href=\"/dashboard/usbs/").Append(U((string)u["registration_id"])).Append("\">").Append(E(u["registration_id"])).Append("</a></td><td>").Append(E(u["label"]))
-              .Append("</td><td>").Append(HubPages.Status(status)).Append(u["not_synced_today"] is true && status == "ACTIVE" ? " <span class=\"warn\">not synced today</span>" : "")
-              .Append("</td><td>").Append(E(u["generation"])).Append("</td><td class=\"nw\">").Append(E(u["last_sync_at"] ?? "never")).Append("</td><td>").Append(E(u["inspections"]))
-              .Append("</td><td>").Append(E(u["unique_laptops"])).Append("</td><td>").Append(E(u["pending_records"] ?? "not reported")).Append("</td><td>").Append(E(u["pending_itms"]))
-              .Append("</td><td>").Append(E(u["app_version"])).Append("</td><td>").Append(E(free)).Append("</td></tr>");
-        }
-        return sb.Append("</table></div>").ToString();
-    }
 
     public static string List(ReportPeriod p, string figure, List<Dictionary<string, object>> rows, string extraQuery)
     {
