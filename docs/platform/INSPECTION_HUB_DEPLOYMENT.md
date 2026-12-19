@@ -309,3 +309,21 @@ Rollback: `sudo cp -a /root/nginx-backup-20261206T031443/sites-available/inspect
 8. Rollback: `sudo ln -sfn /srv/apps/bbtech-inspection-hub/releases/v2.6.0 /srv/apps/bbtech-inspection-hub/current.new && sudo mv -T
    /srv/apps/bbtech-inspection-hub/current.new /srv/apps/bbtech-inspection-hub/current && sudo systemctl restart bbtech-inspection-hub`.
    No database step: 2.6.0 ignores the new table and column.
+
+## 2.8.0 (2026-12-19)
+
+1. Before: `releases/v2.7.0`, healthy, 22 migrations.
+2. Migrations 023 (release signatures), 024 (laptop status table) and 025 (two-step sign-in) first run on a fresh copy of
+   production: inspections, USBs, users, audit rows and every laptop status identical; 2.7.0 starts and answers on the
+   migrated copy.
+3. Backup `hub-20261219T084029Z.dump`, checksums verified. Package `bbtech-inspection-hub-v2.8.0-linux-x64.tar.gz`
+   (SHA-256 `a0b5bce87448c4007aa8c3e093788939b36d570766a83708b6140096da88e29b`), built from tag `v2.8.0`.
+4. Extracted to `releases/v2.8.0` (root-owned, `chmod 755 BBTech.Api`), switched with the health guard: healthy after 1 s.
+   25 migrations; laptop status drift 0; inspections, USBs and users identical to before.
+5. Outside: `/health` and sign-in 200; `/dashboard`, `/dashboard/connect` and `/dashboard/login/code` redirect to sign-in;
+   `/v2/directory` and `/v2/itms/credential` 401 without a key; HTTP to HTTPS 301; HSTS and Server-Timing present.
+6. The temporary `release-check` account was retired (`BBTech.Api retire-account`): sign-in removed, sessions ended,
+   marked inactive, history kept. Remaining Super Admin able to sign in: `hubadmin`.
+7. Rollback: `sudo ln -sfn /srv/apps/bbtech-inspection-hub/releases/v2.7.0 /srv/apps/bbtech-inspection-hub/current.new && sudo mv -T
+   /srv/apps/bbtech-inspection-hub/current.new /srv/apps/bbtech-inspection-hub/current && sudo systemctl restart bbtech-inspection-hub`.
+   The database stays (the migrations are additive).
