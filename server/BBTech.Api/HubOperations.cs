@@ -277,15 +277,17 @@ public static class HubQueries
             SELECT inspection_id, revision, receipt_id, sha256, usb_registration_id, mode, received_at, completed_at
             FROM inspections WHERE (@u::text IS NULL OR usb_registration_id = @u) ORDER BY received_at DESC LIMIT @l", ("u", usb), ("l", limit));
 
-    public static async Task<Dictionary<string, object>> ItmsAsync(NpgsqlConnection conn, string state, int limit)
+    public static async Task<Dictionary<string, object>> ItmsAsync(NpgsqlConnection conn, string state, int limit, int offset = 0)
     {
         var counts = await Sql.RowsAsync(conn, null, "SELECT state, count(*) AS n FROM itms_outbox GROUP BY state ORDER BY state");
         var rows = await Sql.RowsAsync(conn, null, @"
             SELECT o.inspection_id, o.revision, o.state, o.path, o.attempts, o.last_attempt_at, o.next_attempt_at, o.last_error, o.request_no, o.item_id,
                    i.usb_registration_id, i.serial_number, i.model, i.mode
             FROM itms_outbox o JOIN inspections i USING (inspection_id, revision)
-            WHERE (@s::text IS NULL OR o.state = @s) ORDER BY o.updated_at DESC LIMIT @l", ("s", state), ("l", limit));
-        return new Dictionary<string, object> { ["counts"] = counts, ["rows"] = rows };
+            WHERE (@s::text IS NULL OR o.state = @s) ORDER BY o.updated_at DESC, o.inspection_id, o.revision LIMIT @l OFFSET @o", ("s", state), ("l", limit), ("o", offset));
+        // The total for the pager comes from the counts per state already read (a count over the join cost 30 ms at volume).
+        long total = counts.Where(c => state == null || (string)c["state"] == state).Sum(c => Convert.ToInt64(c["n"]));
+        return new Dictionary<string, object> { ["counts"] = counts, ["rows"] = rows, ["total"] = total };
     }
 
     public static Task<List<Dictionary<string, object>>> UsbEventsAsync(NpgsqlConnection conn, string usb, IEnumerable<string> types, int limit) =>

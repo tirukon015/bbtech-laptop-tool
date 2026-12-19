@@ -817,6 +817,10 @@ static async ValueTask<object> NextWithHeaders(EndpointFilterInvocationContext c
     h["X-Content-Type-Options"] = "nosniff";
     h["Referrer-Policy"] = "no-referrer";
     h["Cache-Control"] = "no-store";
+    // 2.10.0: a page whose link the pointer rests on is fetched before the click, so the click shows it at once (Chromium
+    // browsers; others ignore it). Links that change something on a GET, sign-in links and downloads are never fetched early.
+    if (ctx.HttpContext.Request.Path.StartsWithSegments("/dashboard") && !ctx.HttpContext.Request.Path.StartsWithSegments("/dashboard/assets"))
+        h["Speculation-Rules"] = "\"" + HubAssets.Url("speculation.json") + "\"";
     return await next(ctx);
 }
 AuthRoutes.Map(web);
@@ -893,8 +897,12 @@ web.MapGet("/work", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, 
     if (!LaptopWork.Statuses.Any(s => s.Code == status)) status = "";
     string dept = V2.Q(ctx, "department") ?? "", state = V2.Q(ctx, "state") ?? "";
     if (!LaptopWork.DepartmentColumns.Contains(dept) || !LaptopWork.DepartmentStates.Any(s => s.Code == state)) { dept = ""; state = ""; }
-    return DashboardPages.Page("Laptop status", HubPages.LaptopStatus(await LaptopWork.CountsAsync(c), await LaptopWork.ListAsync(c, status, q, dept, state), status, q,
-        await LaptopWork.DepartmentCountsAsync(c), dept, state), u);
+    // 2.10.0: 100 laptops a page (500 at once made a 240 KB page of 9,000 elements at volume).
+    const int size = 100; int pg = HardwarePages.PageNumber(ctx);
+    var rows = await LaptopWork.ListAsync(c, status, q, dept, state, size, (pg - 1) * size);
+    string path = "/dashboard/work?" + string.Join("&", new[] { ("status", status), ("q", q), ("department", dept), ("state", state) }.Where(x => x.Item2.Length > 0).Select(x => x.Item1 + "=" + Uri.EscapeDataString(x.Item2)));
+    return DashboardPages.Page("Laptop status", HubPages.LaptopStatus(await LaptopWork.CountsAsync(c), rows, status, q,
+        await LaptopWork.DepartmentCountsAsync(c), dept, state, HardwarePages.Pager(path.TrimEnd('?'), pg, size, rows.Count, rows.Count == 0 ? 0 : (long)rows[0]["total"])), u);
 }));
 web.MapGet("/qc-approvals", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
 {
@@ -1104,7 +1112,11 @@ web.MapGet("/itms", (HttpContext ctx, Database db, ItmsRelayOptions opt) => Sign
 {
     string state = V2.Q(ctx, "state");
     var settings = await PlatformSettings.AllAsync(c);
-    return DashboardPages.Page("ITMS delivery", HubPages.Itms(await HubQueries.ItmsAsync(c, state, 500), state, PlatformSettings.IsTrue(settings, PlatformSettings.RelayEnabled), opt.Problem()), u);
+    const int size = 100; int pg = HardwarePages.PageNumber(ctx);   // 2.10.0: pages of 100 (500 at once was 350 KB at volume)
+    var data = await HubQueries.ItmsAsync(c, state, size, (pg - 1) * size);
+    var rows = (List<Dictionary<string, object>>)data["rows"];
+    return DashboardPages.Page("ITMS delivery", HubPages.Itms(data, state, PlatformSettings.IsTrue(settings, PlatformSettings.RelayEnabled), opt.Problem(),
+        HardwarePages.Pager(state == null ? "/dashboard/itms" : "/dashboard/itms?state=" + Uri.EscapeDataString(state), pg, size, rows.Count, (long)data["total"])), u);
 }));
 web.MapGet("/recovery", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
     DashboardPages.Page("Storage and recovery", HubPages.Recovery(await HubQueries.UsbEventsAsync(c, null, HubPages.RecoveryEventTypes, 500),

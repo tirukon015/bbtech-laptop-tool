@@ -14,7 +14,24 @@ public sealed class Database
     {
         if (string.IsNullOrWhiteSpace(connectionString))
             throw new InvalidOperationException("No database connection string. Set ConnectionStrings__Postgres (environment variable) or ConnectionStrings:Postgres.");
-        Source = NpgsqlDataSource.Create(connectionString);
+        Source = NpgsqlDataSource.Create(WithPoolLimit(connectionString));
+    }
+
+    /// <summary>Connections the Hub keeps at most, unless the connection string says otherwise.</summary>
+    public const int DefaultMaxPool = 40;
+
+    /// <summary>
+    /// 2.10.0: the driver's default of 100 equals PostgreSQL's whole default limit, and production's database server is
+    /// shared with another project and with the backup job. Under load the Hub could take every connection ("too many
+    /// clients", measured with 25 simultaneous users). With a limit, extra requests wait a moment for a free connection.
+    /// </summary>
+    public static string WithPoolLimit(string connectionString)
+    {
+        var b = new NpgsqlConnectionStringBuilder(connectionString);
+        bool given = connectionString.Split(';').Any(part => part.Split('=')[0].Trim().Replace(" ", "").Equals("MaximumPoolSize", StringComparison.OrdinalIgnoreCase)
+                                                              || part.Split('=')[0].Trim().Replace(" ", "").Equals("MaxPoolSize", StringComparison.OrdinalIgnoreCase));
+        if (!given) b.MaxPoolSize = DefaultMaxPool;
+        return b.ConnectionString;
     }
 
     public async Task<NpgsqlConnection> OpenAsync(CancellationToken ct = default) => await Source.OpenConnectionAsync(ct);

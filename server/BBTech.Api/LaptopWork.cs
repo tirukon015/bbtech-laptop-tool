@@ -131,17 +131,18 @@ public static class LaptopWork
         });
     }
 
-    public static Task<List<Dictionary<string, object>>> ListAsync(NpgsqlConnection conn, string status, string search, string department = "", string state = "") =>
+    /// <summary>One page of laptops (2.10.0: 100 on the status page instead of 500 at once); each row carries the total in "total".</summary>
+    public static Task<List<Dictionary<string, object>>> ListAsync(NpgsqlConnection conn, string status, string search, string department = "", string state = "", int limit = 500, int offset = 0) =>
         Sql.RowsAsync(conn, null,
             @"SELECT laptop_id, manufacturer, model, serial_number, status, hardware_outcome, hardware_at, hardware_by, qc_outcome, qc_at, qc_by, qc_authorized,
                      final_outcome, final_at, final_by, changes_pending, last_seen_at, inspection_number,
                      hardware_state, software_state, qc_state, ecommerce_state, overall_state, software_at, software_by, ecommerce_at, ecommerce_by, ecommerce_result,
-                     greatest(hardware_at, qc_at, final_at, last_change_at, first_seen_at) AS since
+                     greatest(hardware_at, qc_at, final_at, last_change_at, first_seen_at) AS since, count(*) OVER () AS total
               FROM laptop_work_status
               WHERE (@s = '' OR status = @s) AND (@q = '' OR upper(serial_number) LIKE '%' || upper(@q) || '%' OR upper(model) LIKE '%' || upper(@q) || '%')
                 AND (@st = '' OR CASE @d WHEN 'hardware' THEN hardware_state WHEN 'software' THEN software_state WHEN 'qc' THEN qc_state
                                          WHEN 'ecommerce' THEN ecommerce_state WHEN 'overall' THEN overall_state ELSE '' END = @st)
-              ORDER BY since NULLS LAST LIMIT 500", ("s", status ?? ""), ("q", (search ?? "").Trim()),
+              ORDER BY since NULLS LAST, laptop_id LIMIT @lim OFFSET @off", ("s", status ?? ""), ("q", (search ?? "").Trim()), ("lim", limit), ("off", offset),
             ("d", DepartmentColumns.Contains(department) ? department : ""), ("st", DepartmentColumns.Contains(department) && DepartmentStates.Any(x => x.Code == state) ? state : ""));
 
     public static async Task<Dictionary<string, object>> StateAsync(NpgsqlConnection conn, Guid laptopId, NpgsqlTransaction tx = null) =>

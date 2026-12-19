@@ -317,7 +317,7 @@ public static partial class HubPages
 
     // ---------------------------------------------------------------- ITMS
 
-    public static string Itms(Dictionary<string, object> data, string state, bool relayEnabled, string relayProblem)
+    public static string Itms(Dictionary<string, object> data, string state, bool relayEnabled, string relayProblem, string pager = "")
     {
         var counts = (List<Dictionary<string, object>>)data["counts"];
         return "<h2>ITMS delivery</h2>" +
@@ -328,7 +328,7 @@ public static partial class HubPages
             string.Concat(counts.Select(c => "<a class=\"" + ((string)c["state"] == state ? "on" : "") + "\" href=\"/dashboard/itms?state=" + U((string)c["state"]) + "\">" + E(HubText.Plain((string)c["state"])) + " " + E(c["n"]) + "</a>")) + "</p>" +
             Table((List<Dictionary<string, object>>)data["rows"], (k, r) => k == "inspection_id" ? "<a href=\"/dashboard/inspections/" + E(r[k]) + "\">" + E(r[k]) + "</a>" : null,
                 ("inspection_id", "Inspection"), ("revision", "Rev."), ("state", "State"), ("usb_registration_id", "USB"), ("serial_number", "Serial"), ("model", "Model"),
-                ("attempts", "Attempts"), ("last_attempt_at", "Last attempt"), ("request_no", "ITMS request"), ("last_error", "Last error"));
+                ("attempts", "Attempts"), ("last_attempt_at", "Last attempt"), ("request_no", "ITMS request"), ("last_error", "Last error")) + pager;
     }
 
     // ---------------------------------------------------------------- Configuration

@@ -114,3 +114,15 @@ public sealed class UsbIdentityTests : IClassFixture<ApiFixture>
         Assert.Matches("^<svg[^>]*><rect[^>]*/><path fill=\"#000\" d=\"M[0-9 hvz.Mz-]+\"/></svg>$", svg);
     }
 }
+
+/// <summary>2.10.0: the Hub never takes every connection of a shared database server.</summary>
+public sealed class ConnectionPoolTests
+{
+    [Fact]
+    public void ThePool_IsLimited_UnlessTheConnectionStringSetsItsOwnLimit()
+    {
+        Assert.Equal(40, new Npgsql.NpgsqlConnectionStringBuilder(BBTech.Api.Data.Database.WithPoolLimit("Host=db;Username=u;Password=p;Database=d")).MaxPoolSize);
+        Assert.Equal(15, new Npgsql.NpgsqlConnectionStringBuilder(BBTech.Api.Data.Database.WithPoolLimit("Host=db;Maximum Pool Size=15;Database=d")).MaxPoolSize);
+        Assert.Equal(80, new Npgsql.NpgsqlConnectionStringBuilder(BBTech.Api.Data.Database.WithPoolLimit("Host=db;MaxPoolSize=80;Database=d")).MaxPoolSize);
+    }
+}
