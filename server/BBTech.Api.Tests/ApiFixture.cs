@@ -52,6 +52,7 @@ public sealed class ApiFixture : IAsyncLifetime
         {
             b.UseSetting("ConnectionStrings:Postgres", ConnectionString);
             b.UseSetting("Itms:RelayWorker", "false"); // tests drive the relay explicitly
+            b.UseSetting("Integrations:Worker", "false"); // and the performance queue
             b.UseEnvironment("Development");
         });
         _ = Factory.Server; // starts the app: migrations run here
@@ -105,6 +106,14 @@ public sealed class ApiFixture : IAsyncLifetime
         foreach (var (n, v) in p) cmd.Parameters.AddWithValue(n, v);
         return (T)await cmd.ExecuteScalarAsync();
     }
+
+    public async Task<List<Dictionary<string, object>>> RowsAsync(string sql, params (string, object)[] p)
+    {
+        await using var conn = await Db.OpenAsync();
+        return await Sql.RowsAsync(conn, null, sql, p);
+    }
+
+    public async Task<Dictionary<string, object>> RowAsync(string sql, params (string, object)[] p) => (await RowsAsync(sql, p)).Single();
 
     public async Task DisposeAsync()
     {

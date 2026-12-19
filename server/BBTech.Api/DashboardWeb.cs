@@ -108,7 +108,8 @@ public static class DashboardAuth
         string p = (path.Value ?? "").TrimEnd('/');
         if (!p.StartsWith("/dashboard/", StringComparison.Ordinal)) return false;
         p = p.Substring("/dashboard".Length);
-        return p is "/wifi" or "/settings" or "/connections" || p.StartsWith("/connections/", StringComparison.Ordinal) || p.StartsWith("/signin-settings/", StringComparison.Ordinal)
+        return p is "/wifi" or "/settings" or "/connections" || p.StartsWith("/connections/", StringComparison.Ordinal) || p.StartsWith("/connect/", StringComparison.Ordinal)
+            || p.StartsWith("/api/", StringComparison.Ordinal) || p.StartsWith("/signin-settings/", StringComparison.Ordinal)
             || p.StartsWith("/accounts/", StringComparison.Ordinal) || p.StartsWith("/updates/", StringComparison.Ordinal);
     }
 

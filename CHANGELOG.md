@@ -2,6 +2,20 @@
 
 All notable changes to BBTech Laptop Tool. Dates are in YYYY-MM-DD format.
 
+## [2.9.0] - 2026-12-19 - One integration platform: ITMS and employee performance
+
+Notes: [docs/RELEASE-2.9.0.md](docs/RELEASE-2.9.0.md). Details: [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
+
+### Hub
+- **Connections** in four sections (ITMS, Employee performance, Cloud services, Custom integrations), several
+  connections per service with a permanent ID, a six-step guide (type, address, sign-in, real test, save, activate).
+- **Employee performance reporting**: per-employee figures for closed periods, scheduled or on request, idempotent,
+  names and departments only when allowed. Format `bbtech.employee-performance/1`.
+- **Delivery queues** for ITMS and performance with bounded retries, retry and cancel, and every attempt recorded.
+- **Routing and backup**: USB, group, default; backup only in the same environment and only after certain non-delivery.
+- **Address guard** against server-side request forgery; internal services only by explicit authorisation.
+- Migration `026` (additive) with a tested undo script.
+
 ## [2.8.0] - 2026-12-19 - Speed, Connections, security, code signing
 
 Notes: [docs/RELEASE-2.8.0.md](docs/RELEASE-2.8.0.md).

@@ -106,3 +106,10 @@ in this order:
 A group grants nothing: each USB still needs "Allow direct ITMS submission" on its own page. Only a Super Admin can
 choose a group's profile. A profile that a group or a USB uses cannot be archived. A group can be archived only when
 it is empty, so no USB changes where it sends without someone moving it.
+
+## 2.9.0: one integration platform
+
+Connections, routing, backups, the two delivery queues (ITMS and employee performance), the address guard and the
+employee performance format are described in [INTEGRATIONS.md](INTEGRATIONS.md). Profiles on this page are the same
+connections: a profile is an ITMS connection. The routing order is unchanged: the USB's own connection, else its
+group's, else the default.

@@ -75,10 +75,11 @@ public sealed class SecurityHardeningTests : IClassFixture<ApiFixture>
     public async Task CredentialsAccountsUpdatesAndHubSettings_AreASuperAdmins_OnTheServer()
     {
         foreach (string p in new[] { "/dashboard/wifi", "/dashboard/settings", "/dashboard/connections", "/dashboard/connections/1f0e7c3e-0000-4000-8000-000000000001/revoke",
-                     "/dashboard/accounts/someone/access", "/dashboard/accounts/someone/invite", "/dashboard/updates/2.8.0/status", "/dashboard/signin-settings/test-email" })
+                     "/dashboard/accounts/someone/access", "/dashboard/accounts/someone/invite", "/dashboard/updates/2.8.0/status", "/dashboard/signin-settings/test-email",
+                     "/dashboard/connect/new", "/dashboard/connect/itms/test", "/dashboard/connect/queue/itms/x/1/cancel", "/dashboard/api/itms" })   // 2.9.0: every connection form, by path as well
             Assert.True(DashboardAuth.SuperAdminOnly(p), p);
         foreach (string p in new[] { "/dashboard/usbs", "/dashboard/usbs/BBT-USB-0001/status", "/dashboard/account/password", "/dashboard/account/sessions", "/dashboard/employees", "/dashboard/config",
-                     "/dashboard/connect/new", "/dashboard/api/itms", "/v2/inspections", "/dashboard/settingsx" })
+                     "/dashboard/connectx", "/dashboard/apix", "/v2/inspections", "/dashboard/settingsx" })
             Assert.False(DashboardAuth.SuperAdminOnly(p), p);
 
         await Person("sec-admin", "Admin");

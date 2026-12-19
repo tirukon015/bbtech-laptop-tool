@@ -244,3 +244,5 @@ form.block.stack button[type=submit]{margin-top:10px}form.block.stack details.ad
 p.callout{display:flex;gap:10px;align-items:flex-start;max-width:860px;margin:8px 0 14px;padding:10px 14px;border-radius:var(--r-tile);background:var(--warn-soft);color:var(--text);border-left:4px solid var(--warn)}
 code.key{font-size:15px;letter-spacing:.06em;padding:3px 8px;border-radius:8px;background:var(--surface-2);user-select:all}
 ul.codes{list-style:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;max-width:640px;padding:0;margin:10px 0 16px}ul.codes code{display:block;text-align:center;font-size:15px;padding:8px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+section.connsec{margin:28px 0 8px;padding-top:18px;border-top:1px solid var(--line)}section.connsec h3{margin:0 0 4px}section.connsec>p.acts{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 14px}
+form.inline input[name=reason]{width:9rem}

@@ -41,33 +41,34 @@ public static class IntegrationStore
         catch (System.Security.Cryptography.CryptographicException) { return null; }
     }
 
-    /// <summary>Null when the address may be used; otherwise why not. HTTPS only, except this computer for tests.</summary>
-    public static string AddressProblem(string baseUrl)
+    /// <summary>Null when the address may be used; otherwise why not. HTTPS only; plain HTTP only for this computer (tests) or a connection authorised as an internal service.</summary>
+    public static string AddressProblem(string baseUrl, bool allowInternal = false)
     {
         if (string.IsNullOrWhiteSpace(baseUrl)) return "Enter the address.";
         if (baseUrl.Length > 300 || !Uri.TryCreate(baseUrl.Trim(), UriKind.Absolute, out var u) || (u.Scheme != Uri.UriSchemeHttps && u.Scheme != Uri.UriSchemeHttp))
             return "The address must look like https://example.com.";
-        if (u.Scheme != Uri.UriSchemeHttps && !u.IsLoopback) return "The address must use HTTPS.";
+        if (u.Scheme != Uri.UriSchemeHttps && !u.IsLoopback && !allowInternal) return "The address must use HTTPS.";
         if (!string.IsNullOrEmpty(u.UserInfo) || !string.IsNullOrEmpty(u.Query) || !string.IsNullOrEmpty(u.Fragment)) return "The address must not contain a user name, a query or a fragment.";
         return null;
     }
 
     public const string PathKey = "itms.path", Direct = "DIRECT", Relay = "RELAY";
     public static readonly string[] Environments = { "test", "staging", "production", "cloud", "custom" };
-    public static readonly string[] Kinds = { "ITMS", "HUB", "CLOUD", "OTHER" };
+    public static readonly string[] Kinds = { "ITMS", "PERFORMANCE", "HUB", "CLOUD", "OTHER" };
     public static readonly string[] AuthTypes = { "API_KEY", "BEARER", "BASIC", "NONE" };
 
     /// <summary>What each kind of endpoint is, in plain words, for the page.</summary>
     public static string KindText(string kind) => kind switch
     {
         "ITMS" => "ITMS (laptops are sent here)",
+        "PERFORMANCE" => "Employee performance reporting",
         "HUB" => "Inspection Hub",
         "CLOUD" => "Cloud service",
         _ => "Other system",
     };
 
     /// <summary>The further fields of a profile. Null members keep the stored value.</summary>
-    public sealed record ProfileEdit(string Name, string ApiVersion, string AuthType, string AuthHeader, string AuthUser, string Timeout, string TestPath);
+    public sealed record ProfileEdit(string Name, string ApiVersion, string AuthType, string AuthHeader, string AuthUser, string Timeout, string TestPath, string EndpointPath = null);
 
     /// <summary>The one way of sending to ITMS: DIRECT (the laptop sends, 2.4) or RELAY (the Hub forwards, 1.7). Never both.</summary>
     public static async Task<string> PathAsync(NpgsqlConnection conn) =>
@@ -107,11 +108,11 @@ public static class IntegrationStore
     {
         string s = Regex.Replace((name ?? "").ToLowerInvariant(), "[^a-z0-9]+", "-").Trim('-');
         if (s.Length > 40) s = s.Substring(0, 40).Trim('-');
-        return s.Length == 0 || s is "new" or "path" or "permission-hours" ? "profile-" + (s.Length == 0 ? "1" : s) : s;   // never the name of a page
+        return s.Length == 0 || s is "new" or "path" or "permission-hours" or "queue" ? "profile-" + (s.Length == 0 ? "1" : s) : s;   // never the name of a page
     }
 
     /// <summary>A new, disabled profile. The first profile of a kind becomes that kind's default.</summary>
-    public static async Task<ApiReply> CreateAsync(NpgsqlConnection conn, string name, string kind, string environment, ServerUser by)
+    public static async Task<ApiReply> CreateAsync(NpgsqlConnection conn, string name, string kind, string environment, ServerUser by, bool draft = false)
     {
         if (!MayManage(by)) return Forbidden();
         name = Regex.Replace((name ?? "").Trim(), "\\s+", " "); kind = (kind ?? "").Trim().ToUpperInvariant(); environment = (environment ?? "").Trim().ToLowerInvariant();
@@ -122,12 +123,13 @@ public static class IntegrationStore
             return ApiReply.Error(409, "NAME_IN_USE", "A profile with this name already exists.");
         string code = Slug(name);
         for (int i = 2; (long)await Sql.ScalarAsync(conn, null, "SELECT count(*) FROM integrations WHERE code = @c", ("c", code)) > 0; i++) code = Slug(name) + "-" + i;
-        bool first = (long)await Sql.ScalarAsync(conn, null, "SELECT count(*) FROM integrations WHERE kind = @k AND is_default AND archived_at IS NULL", ("k", kind)) == 0;
+        // The first saved connection of a kind becomes its default. A draft of the guided set-up does so when it is saved.
+        bool first = !draft && (long)await Sql.ScalarAsync(conn, null, "SELECT count(*) FROM integrations WHERE kind = @k AND is_default AND archived_at IS NULL", ("k", kind)) == 0;
         await Sql.ExecAsync(conn, null,
-            @"INSERT INTO integrations (code, name, service, kind, environment, auth_type, auth_header, is_default, updated_by)
-              VALUES (@c, @n, @s, @k, @e, @t, @h, @d, @b)",
-            ("c", code), ("n", name), ("s", kind == "ITMS" ? "ITMS" : name), ("k", kind), ("e", environment),
-            ("t", kind == "ITMS" ? "API_KEY" : "BEARER"), ("h", kind == "ITMS" ? "x-itms-api-key" : "x-api-key"), ("d", first), ("b", by.UserId));
+            @"INSERT INTO integrations (code, name, service, kind, environment, auth_type, auth_header, is_default, updated_by, created_by, saved_at)
+              VALUES (@c, @n, @s, @k, @e, @t, @h, @d, @b, @b, CASE WHEN @draft THEN NULL ELSE now() END)",
+            ("c", code), ("n", name), ("s", kind == "ITMS" ? "ITMS" : kind == "PERFORMANCE" ? "Employee performance" : name), ("k", kind), ("e", environment),
+            ("t", kind == "ITMS" ? "API_KEY" : "BEARER"), ("h", kind == "ITMS" ? "x-itms-api-key" : "x-api-key"), ("d", first), ("b", by.UserId), ("draft", draft));
         await ServerAudit.WriteAsync(conn, null, by.UserId, by.Name, "API_PROFILE_CREATED", code, "", name + " (" + KindText(kind) + ", " + environment + ")", "", null);
         return ApiReply.Ok(new Dictionary<string, object> { ["code"] = code });
     }
@@ -137,13 +139,18 @@ public static class IntegrationStore
         if (!MayManage(by)) return Forbidden();
         baseUrl = (baseUrl ?? "").Trim().TrimEnd('/'); environment = (environment ?? "").Trim().ToLowerInvariant();
         if (!Environments.Contains(environment)) return ApiReply.Error(400, "INVALID_ENVIRONMENT", "Environment must be test, staging, production, cloud or custom.");
-        if (baseUrl.Length > 0 || enabled) { string p = AddressProblem(baseUrl); if (p != null) return ApiReply.Error(400, "INVALID_ADDRESS", p); }
         var old = await Sql.RowsAsync(conn, null, "SELECT * FROM integrations WHERE code = @c", ("c", code));
         if (old.Count == 0) return ApiReply.Error(404, "NOT_FOUND", "No such integration.");
         var o = old[0];
+        bool internalOk = (bool)o["allow_internal"];
+        if (baseUrl.Length > 0 || enabled)
+        {
+            string p = AddressProblem(baseUrl, internalOk) ?? Outbound.SaveProblem(baseUrl, internalOk);
+            if (p != null) return ApiReply.Error(400, "INVALID_ADDRESS", p);
+        }
         if (o["archived_at"] != null) return ApiReply.Error(409, "ARCHIVED", "This profile is archived. Create a new one.");
         string kind = (string)o["kind"];
-        string name = (string)o["name"], apiVersion = (string)o["api_version"], authType = (string)o["auth_type"], header = (string)o["auth_header"], user = (string)o["auth_user"], testPath = (string)o["test_path"];
+        string name = (string)o["name"], apiVersion = (string)o["api_version"], authType = (string)o["auth_type"], header = (string)o["auth_header"], user = (string)o["auth_user"], testPath = (string)o["test_path"], endpoint = (string)o["endpoint_path"];
         int timeout = (int)(long)o["timeout_seconds"];
         if (more != null)
         {
@@ -167,6 +174,9 @@ public static class IntegrationStore
             if (more.TestPath != null) testPath = more.TestPath.Trim();
             if (testPath.Length > 0 && (testPath.Length > 200 || !testPath.StartsWith("/", StringComparison.Ordinal) || testPath.Contains("//") || testPath.Any(ch => ch <= 0x20 || ch > 0x7e)))
                 return ApiReply.Error(400, "INVALID_TEST_PATH", "The test path starts with / and has no spaces, for example /health.");
+            if (more.EndpointPath != null) endpoint = more.EndpointPath.Trim();
+            if (kind == "ITMS") endpoint = "";   // ITMS contract 1.0 fixes it: /api/devices/requests
+            if (PathProblem(endpoint) is string ep) return ApiReply.Error(400, "INVALID_ENDPOINT", ep);
         }
         if (enabled && authType != "NONE" && Unprotect((string)o["secret"]) == null) return ApiReply.Error(409, "NO_CREDENTIAL", "Save the credential before enabling this integration.");
         if (baseUrl.Length > 0)
@@ -180,15 +190,17 @@ public static class IntegrationStore
         }
         await Sql.ExecAsync(conn, null,
             @"UPDATE integrations SET base_url = @u, environment = @e, enabled = @on, name = @n, api_version = @v, auth_type = @t, auth_header = @h, auth_user = @au,
-                     timeout_seconds = @to, test_path = @tp, updated_at = now(), updated_by = @b,
+                     timeout_seconds = @to, test_path = @tp, endpoint_path = @ep, updated_at = now(), updated_by = @b,
                      last_test_at = CASE WHEN @same THEN last_test_at END, last_test_ok = CASE WHEN @same THEN last_test_ok END WHERE code = @c",
             // A test speaks for the address and sign-in it was made with: change either, and the connection is "not tested" again.
-            ("same", string.Equals((string)o["base_url"], baseUrl, StringComparison.OrdinalIgnoreCase) && (string)o["auth_type"] == authType && (string)o["auth_header"] == header && (string)o["auth_user"] == user),
+            ("same", string.Equals((string)o["base_url"], baseUrl, StringComparison.OrdinalIgnoreCase) && (string)o["auth_type"] == authType && (string)o["auth_header"] == header && (string)o["auth_user"] == user
+                && (string)o["endpoint_path"] == endpoint && (string)o["test_path"] == testPath),
+            ("ep", endpoint),
             ("u", baseUrl), ("e", environment), ("on", enabled), ("n", name), ("v", apiVersion), ("t", authType), ("h", header), ("au", user), ("to", timeout), ("tp", testPath),
             ("b", by.UserId), ("c", code));
-        string Describe(string url, object env, bool on, object type, object to) => url + " (" + env + ", " + (on ? "enabled" : "disabled") + ", " + type + ", " + to + " s)";
+        string Describe(string url, object ep, object env, bool on, object type, object to) => url + ep + " (" + env + ", " + (on ? "enabled" : "disabled") + ", " + type + ", " + to + " s)";
         await ServerAudit.WriteAsync(conn, null, by.UserId, by.Name, "API_CONFIG_CHANGED", code,
-            Describe((string)o["base_url"], o["environment"], (bool)o["enabled"], o["auth_type"], o["timeout_seconds"]), Describe(baseUrl, environment, enabled, authType, timeout), "", null);
+            Describe((string)o["base_url"], o["endpoint_path"], o["environment"], (bool)o["enabled"], o["auth_type"], o["timeout_seconds"]), Describe(baseUrl, endpoint, environment, enabled, authType, timeout), "", null);
         return ApiReply.Ok(new Dictionary<string, object> { ["code"] = code });
     }
 
@@ -221,10 +233,19 @@ public static class IntegrationStore
         if (usbs > 0) return ApiReply.Error(409, "IN_USE", usbs + " USB(s) use this profile. Give them another profile first.");
         long groups = (long)await Sql.ScalarAsync(conn, null, "SELECT count(*) FROM usb_groups WHERE integration_code = @c AND archived_at IS NULL", ("c", code));
         if (groups > 0) return ApiReply.Error(409, "IN_USE", groups + " USB group(s) use this profile. Give them another profile first.");
-        await Sql.ExecAsync(conn, null,
-            "UPDATE integrations SET archived_at = now(), enabled = false, secret = '', secret_hint = '', secret_set_at = NULL, secret_set_by = NULL, updated_at = now(), updated_by = @b WHERE code = @c",
+        // Work bound to this connection would otherwise wait forever, or (worse) reach another system under the same id.
+        long queued = (long)await Sql.ScalarAsync(conn, null,
+            @"SELECT (SELECT count(*) FROM itms_outbox WHERE connection_code = @c AND state IN ('PENDING', 'PROCESSING', 'FAILED', 'UNCONFIRMED'))
+                   + (SELECT count(*) FROM performance_deliveries WHERE coalesce(sent_to_code, connection_code) = @c AND state IN ('PENDING', 'PROCESSING', 'RETRY_SCHEDULED'))", ("c", code));
+        if (queued > 0) return ApiReply.Error(409, "IN_USE", queued + " item(s) are still waiting to be delivered to this connection. Let them finish, or cancel them in the delivery queue, first.");
+        await using var tx = await conn.BeginTransactionAsync();
+        foreach (var r in await Sql.RowsAsync(conn, tx, "UPDATE integrations SET backup_code = NULL, failover_after = 0, updated_at = now(), updated_by = @b WHERE backup_code = @c RETURNING code", ("b", by.UserId), ("c", code)))
+            await ServerAudit.WriteAsync(conn, tx, by.UserId, by.Name, "API_ROUTING_CHANGED", (string)r["code"], "backup " + code, "no backup (backup archived)", "", null);
+        await Sql.ExecAsync(conn, tx,
+            "UPDATE integrations SET archived_at = now(), enabled = false, secret = '', secret_hint = '', secret_set_at = NULL, secret_set_by = NULL, report_period = 'OFF', updated_at = now(), updated_by = @b WHERE code = @c",
             ("b", by.UserId), ("c", code));
-        await ServerAudit.WriteAsync(conn, null, by.UserId, by.Name, "API_PROFILE_ARCHIVED", code, (string)rows[0]["name"], "archived, credential erased", "", null);
+        await ServerAudit.WriteAsync(conn, tx, by.UserId, by.Name, "API_PROFILE_ARCHIVED", code, (string)rows[0]["name"], "archived, credential erased", "", null);
+        await tx.CommitAsync();
         return ApiReply.Ok(new Dictionary<string, object> { ["code"] = code });
     }
 
@@ -234,7 +255,7 @@ public static class IntegrationStore
         if (!MayManage(by)) return Forbidden();
         if (!BBTech.Core.Records.UsbRegistrationId.TryParse(registrationId, out var id)) return ApiReply.Error(400, "INVALID_USB_ID", "Not a USB registration id.");
         code = (code ?? "").Trim();
-        if (code.Length > 0 && (long)await Sql.ScalarAsync(conn, null, "SELECT count(*) FROM integrations WHERE code = @c AND kind = 'ITMS' AND archived_at IS NULL", ("c", code)) == 0)
+        if (code.Length > 0 && (long)await Sql.ScalarAsync(conn, null, "SELECT count(*) FROM integrations WHERE code = @c AND kind = 'ITMS' AND archived_at IS NULL AND saved_at IS NOT NULL", ("c", code)) == 0)
             return ApiReply.Error(404, "NOT_FOUND", "No such ITMS profile.");
         await using var tx = await conn.BeginTransactionAsync();
         var rows = await Sql.RowsAsync(conn, tx, "SELECT generation, integration_code FROM usb_devices WHERE registration_id = @r FOR UPDATE", ("r", id.ToString()));
@@ -269,7 +290,9 @@ public static class IntegrationStore
         if ((bool)r["enabled"] == on) return ApiReply.Error(409, "NO_CHANGE", on ? "The connection is already switched on." : "The connection is already switched off.");
         if (on)
         {
-            if (AddressProblem((string)r["base_url"]) != null) return ApiReply.Error(409, "NOT_CONFIGURED", "Enter the server URL first.");
+            if (r["saved_at"] == null) return ApiReply.Error(409, "NOT_SAVED", "Save the connection first. It can be activated after it is saved.");
+            if (AddressProblem((string)r["base_url"], (bool)r["allow_internal"]) != null) return ApiReply.Error(409, "NOT_CONFIGURED", "Enter the server URL first.");
+            if ((string)r["kind"] == "PERFORMANCE" && ((string)r["endpoint_path"]).Length == 0) return ApiReply.Error(409, "NOT_CONFIGURED", "Enter the endpoint that receives the reports first.");
             if ((string)r["auth_type"] != "NONE" && Unprotect((string)r["secret"]) == null) return ApiReply.Error(409, "NO_CREDENTIAL", "Save the key first.");
             if (r["last_test_ok"] is not true) return ApiReply.Error(409, "NOT_TESTED", "Test the connection first. It can be activated only after a test that succeeded.");
         }
@@ -336,15 +359,20 @@ public static class IntegrationStore
         if (rows.Count == 0) return ApiReply.Error(404, "NOT_FOUND", "No such integration.");
         var r = rows[0];
         string url = (string)r["base_url"], key = Unprotect((string)r["secret"]), kind = (string)r["kind"], authType = (string)r["auth_type"], what = kind == "ITMS" ? "ITMS" : "The system";
-        string problem = AddressProblem(url), category = problem == null ? "" : "INVALID_ADDRESS";
+        bool internalOk = (bool)r["allow_internal"];
+        string problem = AddressProblem(url, internalOk) ?? Outbound.SaveProblem(url, internalOk), category = problem == null ? "" : "INVALID_ADDRESS";
+        if (problem == null && kind == "PERFORMANCE" && ((string)r["endpoint_path"]).Length == 0 && ((string)r["test_path"]).Length == 0) { problem = "Enter the endpoint first."; category = "NOT_CONFIGURED"; }
         if (problem == null && key == null && authType != "NONE") { problem = "No readable credential is saved."; category = "NOT_CONFIGURED"; }
         if (problem == null)
         {
             try
             {
+                // Performance: the test page when one is set, otherwise the endpoint itself, read with GET: nothing is written there.
+                string target = kind == "PERFORMANCE" && ((string)r["test_path"]).Length == 0 ? (string)r["endpoint_path"] : (string)r["test_path"];
                 using var req = kind == "ITMS"
                     ? new HttpRequestMessage(HttpMethod.Post, url.TrimEnd('/') + "/api/devices/requests") { Content = new StringContent("{}", Encoding.UTF8, "application/json") }
-                    : new HttpRequestMessage(HttpMethod.Get, url.TrimEnd('/') + (string)r["test_path"]);
+                    : new HttpRequestMessage(HttpMethod.Get, url.TrimEnd('/') + target);
+                req.Options.Set(Outbound.AllowInternal, internalOk);
                 Authorize(req, authType, (string)r["auth_header"], (string)r["auth_user"], key);
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds((int)(long)r["timeout_seconds"]));
                 using var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
@@ -355,9 +383,11 @@ public static class IntegrationStore
                 else if (status >= 500) { problem = what + " answered with a server error (" + status + ")."; category = "SERVER_ERROR"; }
                 else if (status is >= 200 and < 300) problem = null;
                 else if (status == 404) { problem = what + " has nothing at this address (404). Check the address" + (kind == "ITMS" ? "." : " and the test path."); category = "NOT_FOUND"; }
+                else if (status == 405) { problem = what + " is reachable, but this address only accepts sending, so the key could not be checked."; category = "NEEDS_TEST_PATH"; }
                 else { problem = what + " gave an unexpected answer (" + status + ")."; category = "UNEXPECTED"; }
             }
             catch (OperationCanceledException) { problem = what + " did not answer in time."; category = "TIMEOUT"; }
+            catch (HttpRequestException ex) when (Outbound.Classify(ex).Category == "BLOCKED_ADDRESS") { problem = "The address is on this server or an internal network, which is not allowed for this connection."; category = "BLOCKED_ADDRESS"; }
             catch (HttpRequestException) { problem = what + " could not be reached."; category = "UNREACHABLE"; }
         }
         await Sql.ExecAsync(conn, null,
@@ -368,6 +398,118 @@ public static class IntegrationStore
             ("ok", problem == null), ("e", category), ("c", code));
         await ServerAudit.WriteAsync(conn, null, by.UserId, by.Name, "API_CONNECTION_TESTED", code, "", problem == null ? "ok" : category, "", null);
         return problem == null ? ApiReply.Ok(new Dictionary<string, object> { ["code"] = code }) : ApiReply.Error(409, category, problem);
+    }
+
+    /// <summary>Null when the text can be an endpoint path (empty allowed); otherwise why not.</summary>
+    public static string PathProblem(string path) =>
+        path.Length > 0 && (path.Length > 200 || !path.StartsWith("/", StringComparison.Ordinal) || path.Contains("//") || path.Contains("..") || path.Contains('?') || path.Contains('#') || path.Any(ch => ch <= 0x20 || ch > 0x7e))
+            ? "The endpoint starts with / and has no spaces, for example /api/performance." : null;
+
+    private static async Task<Dictionary<string, object>> LiveAsync(NpgsqlConnection conn, NpgsqlTransaction tx, string code) =>
+        (await Sql.RowsAsync(conn, tx, "SELECT * FROM integrations WHERE code = @c AND archived_at IS NULL", ("c", code ?? ""))).FirstOrDefault();
+
+    /// <summary>
+    /// Step 5 of the guided set-up: the connection is kept (it stops being a draft). It is still switched off; activation
+    /// is separate. The first saved connection of its kind becomes the default of that kind.
+    /// </summary>
+    public static async Task<ApiReply> MarkSavedAsync(NpgsqlConnection conn, string code, ServerUser by)
+    {
+        if (!MayManage(by)) return Forbidden();
+        var r = await LiveAsync(conn, null, code);
+        if (r == null) return ApiReply.Error(404, "NOT_FOUND", "No such connection.");
+        if (r["saved_at"] != null) return ApiReply.Error(409, "NO_CHANGE", "This connection is already saved.");
+        if (AddressProblem((string)r["base_url"], (bool)r["allow_internal"]) != null) return ApiReply.Error(409, "NOT_CONFIGURED", "Enter the server URL first.");
+        if ((string)r["auth_type"] != "NONE" && Unprotect((string)r["secret"]) == null) return ApiReply.Error(409, "NO_CREDENTIAL", "Enter the key first.");
+        await using var tx = await conn.BeginTransactionAsync();
+        bool first = (long)await Sql.ScalarAsync(conn, tx, "SELECT count(*) FROM integrations WHERE kind = @k AND is_default AND archived_at IS NULL", ("k", r["kind"])) == 0;
+        await Sql.ExecAsync(conn, tx, "UPDATE integrations SET saved_at = now(), is_default = @d, updated_at = now(), updated_by = @b WHERE code = @c", ("d", first), ("b", by.UserId), ("c", code));
+        await ServerAudit.WriteAsync(conn, tx, by.UserId, by.Name, "API_CONNECTION_SAVED", code, "draft", first ? "saved (default of its kind)" : "saved", "", null);
+        await tx.CommitAsync();
+        return ApiReply.Ok(new Dictionary<string, object> { ["code"] = code, ["default"] = first });
+    }
+
+    /// <summary>Removes a draft of the guided set-up that is not wanted. A saved connection is archived instead, never deleted.</summary>
+    public static async Task<ApiReply> DiscardDraftAsync(NpgsqlConnection conn, string code, ServerUser by)
+    {
+        if (!MayManage(by)) return Forbidden();
+        int n = await Sql.ExecAsync(conn, null, "DELETE FROM integrations WHERE code = @c AND saved_at IS NULL AND NOT enabled AND NOT is_default AND archived_at IS NULL", ("c", code));
+        if (n == 0) return ApiReply.Error(409, "NOT_A_DRAFT", "Only an unfinished connection can be discarded. A saved one is archived.");
+        await ServerAudit.WriteAsync(conn, null, by.UserId, by.Name, "API_PROFILE_DISCARDED", code, "draft", "discarded", "", null);
+        return ApiReply.Ok(new Dictionary<string, object> { ["code"] = code });
+    }
+
+    /// <summary>
+    /// A backup connection for Hub deliveries: same kind and same environment only (production never falls back to
+    /// staging), used only after the given number of attempts that certainly did not reach the main connection.
+    /// 0 attempts, or no backup, switches it off.
+    /// </summary>
+    public static async Task<ApiReply> SetBackupAsync(NpgsqlConnection conn, string code, string backupCode, int failoverAfter, ServerUser by)
+    {
+        if (!MayManage(by)) return Forbidden();
+        backupCode = string.IsNullOrWhiteSpace(backupCode) ? null : backupCode.Trim();
+        if (failoverAfter is < 0 or > 10) return ApiReply.Error(400, "INVALID_FAILOVER", "Use 1 to 10 failed attempts, or no backup.");
+        await using var tx = await conn.BeginTransactionAsync();
+        var main = await LiveAsync(conn, tx, code);
+        if (main == null) return ApiReply.Error(404, "NOT_FOUND", "No such connection.");
+        if ((string)main["kind"] is not ("ITMS" or "PERFORMANCE")) return ApiReply.Error(409, "NOT_SUPPORTED", "Only ITMS and employee performance connections deliver data, so only they can have a backup.");
+        if (backupCode != null)
+        {
+            var b = await LiveAsync(conn, tx, backupCode);
+            if (b == null || b["saved_at"] == null) return ApiReply.Error(404, "NOT_FOUND", "No such saved connection to use as backup.");
+            if (backupCode == code) return ApiReply.Error(409, "SAME_CONNECTION", "A connection cannot be its own backup.");
+            if ((string)b["kind"] != (string)main["kind"]) return ApiReply.Error(409, "OTHER_SERVICE", "The backup must be the same kind of service.");
+            if ((string)b["environment"] != (string)main["environment"])
+                return ApiReply.Error(409, "OTHER_ENVIRONMENT", "The backup must be in the same environment (" + main["environment"] + "). Data never moves between production and staging by itself.");
+            if (failoverAfter == 0) failoverAfter = 3;
+        }
+        else failoverAfter = 0;
+        string before = main["backup_code"] is string old ? old + " after " + main["failover_after"] : "no backup";
+        await Sql.ExecAsync(conn, tx, "UPDATE integrations SET backup_code = @b, failover_after = @n, updated_at = now(), updated_by = @u WHERE code = @c",
+            ("b", (object)backupCode), ("n", failoverAfter), ("u", by.UserId), ("c", code));
+        await ServerAudit.WriteAsync(conn, tx, by.UserId, by.Name, "API_ROUTING_CHANGED", code, before, backupCode == null ? "no backup" : backupCode + " after " + failoverAfter, "", null);
+        await tx.CommitAsync();
+        return ApiReply.Ok(new Dictionary<string, object> { ["code"] = code });
+    }
+
+    /// <summary>What a performance connection receives and when. Names are off by default: they go out only when switched on here.</summary>
+    public static async Task<ApiReply> SetReportingAsync(NpgsqlConnection conn, string code, string period, int delayHours, bool names, bool departments, ServerUser by)
+    {
+        if (!MayManage(by)) return Forbidden();
+        period = (period ?? "").Trim().ToUpperInvariant();
+        if (period is not ("OFF" or "DAILY" or "WEEKLY" or "MONTHLY")) return ApiReply.Error(400, "INVALID_PERIOD", "Choose daily, weekly, monthly or off.");
+        if (delayHours is < 0 or > 168) return ApiReply.Error(400, "INVALID_DELAY", "Wait 0 to 168 hours after a period ends.");
+        var r = await LiveAsync(conn, null, code);
+        if (r == null) return ApiReply.Error(404, "NOT_FOUND", "No such connection.");
+        if ((string)r["kind"] != "PERFORMANCE") return ApiReply.Error(409, "NOT_SUPPORTED", "Only an employee performance connection receives reports.");
+        string Describe(object p, object d, bool n, bool dep) => p + ", " + d + " h after the period, names " + (n ? "on" : "off") + ", departments " + (dep ? "on" : "off");
+        await Sql.ExecAsync(conn, null,
+            @"UPDATE integrations SET report_period = @p, report_delay_hours = @d, report_names = @n, report_departments = @dep,
+                     report_from = CASE WHEN report_period = @p THEN report_from END, updated_at = now(), updated_by = @b WHERE code = @c",
+            ("p", period), ("d", delayHours), ("n", names), ("dep", departments), ("b", by.UserId), ("c", code));
+        await ServerAudit.WriteAsync(conn, null, by.UserId, by.Name, "API_REPORTING_CHANGED", code,
+            Describe(r["report_period"], r["report_delay_hours"], (bool)r["report_names"], (bool)r["report_departments"]), Describe(period, delayHours, names, departments), "", null);
+        return ApiReply.Ok(new Dictionary<string, object> { ["code"] = code });
+    }
+
+    /// <summary>
+    /// Authorises (or withdraws) a connection to a service on this server or an internal network, which is refused by
+    /// default. Needs a reason, is audited, and makes the connection "not tested" again.
+    /// </summary>
+    public static async Task<ApiReply> SetInternalAsync(NpgsqlConnection conn, string code, bool allow, string reason, ServerUser by)
+    {
+        if (!MayManage(by)) return Forbidden();
+        reason = Regex.Replace((reason ?? "").Trim(), "\\s+", " ");
+        if (allow && reason.Length is < 5 or > 300) return ApiReply.Error(400, "REASON_REQUIRED", "Say which internal service this is and why (5 to 300 characters).");
+        var r = await LiveAsync(conn, null, code);
+        if (r == null) return ApiReply.Error(404, "NOT_FOUND", "No such connection.");
+        if ((bool)r["allow_internal"] == allow) return ApiReply.Error(409, "NO_CHANGE", allow ? "Already authorised." : "Not authorised.");
+        if (!allow && ((string)r["base_url"]).Length > 0 && (AddressProblem((string)r["base_url"]) ?? Outbound.SaveProblem((string)r["base_url"], false)) is string p)
+            return ApiReply.Error(409, "ADDRESS_IS_INTERNAL", "The saved address needs this authorisation: " + p + " Change the address first.");
+        await Sql.ExecAsync(conn, null,
+            "UPDATE integrations SET allow_internal = @a, allow_internal_reason = @r, enabled = CASE WHEN @a THEN enabled ELSE false END, last_test_at = NULL, last_test_ok = NULL, updated_at = now(), updated_by = @b WHERE code = @c",
+            ("a", allow), ("r", allow ? reason : ""), ("b", by.UserId), ("c", code));
+        await ServerAudit.WriteAsync(conn, null, by.UserId, by.Name, "API_INTERNAL_ADDRESS", code, allow ? "internet only" : "internal allowed", allow ? "internal allowed" : "internet only", reason, null);
+        return ApiReply.Ok(new Dictionary<string, object> { ["code"] = code });
     }
 
     public static async Task<int> PermissionHoursAsync(NpgsqlConnection conn)

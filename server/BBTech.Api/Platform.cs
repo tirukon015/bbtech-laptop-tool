@@ -698,10 +698,10 @@ public static class InspectionStore
               WHERE o.inspection_id = @i AND i.is_latest", ("i", id));
         if (rows.Count == 0) return ApiReply.Error(404, "NOT_FOUND", "That inspection is not stored on the server. Sync it first.");
         string state = (string)rows[0]["state"];
-        bool requeued = state is "HELD" or "FAILED" or "UNCONFIRMED";
+        bool requeued = state is "HELD" or "FAILED" or "UNCONFIRMED" or "GAVE_UP";   // a cancelled item stays cancelled: an administrator decided that
         if (requeued)
             await Sql.ExecAsync(conn, null,
-                @"UPDATE itms_outbox SET state = CASE WHEN state = 'UNCONFIRMED' THEN state ELSE 'PENDING' END, path = 'RELAY_ON_REQUEST',
+                @"UPDATE itms_outbox SET state = CASE WHEN state = 'UNCONFIRMED' THEN state ELSE 'PENDING' END, path = 'RELAY_ON_REQUEST', attempts = CASE WHEN state = 'GAVE_UP' THEN 0 ELSE attempts END,
                          requested_by = @b, next_attempt_at = now(), updated_at = now() WHERE inspection_id = @i AND revision = @r",
                 ("b", requestedBy ?? ""), ("i", id), ("r", (int)(long)rows[0]["revision"]));
         var settings = await PlatformSettings.AllAsync(conn);
