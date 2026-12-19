@@ -350,3 +350,26 @@ Rollback: `sudo cp -a /root/nginx-backup-20261206T031443/sites-available/inspect
 7. Rollback: `sudo ln -sfn /srv/apps/bbtech-inspection-hub/releases/v2.8.0 /srv/apps/bbtech-inspection-hub/current.new && sudo mv -T
    /srv/apps/bbtech-inspection-hub/current.new /srv/apps/bbtech-inspection-hub/current && sudo systemctl restart bbtech-inspection-hub`.
    The database stays (026 is additive; 2.8.0 was checked on it).
+
+## 2.10.0 (2026-12-19)
+
+1. Before: `releases/v2.9.0`, healthy, 26 migrations; one USB sending heartbeats every 15 minutes, no upload in
+   progress (quiet moment).
+2. Migration 027 first run on a fresh copy of production (8 USBs): applied in under 0.3 s; changing a USB id or number
+   is refused, other updates work; 2.9.0 started on the migrated copy and every main page answered 200. On 2.10.0,
+   BBT-USB-0007 shows "Authorised" and "Connection not configured" with the fix.
+3. Backup `hub-20261219T114906Z.dump` with the release store, checksums verified, 68 tables. (`backup.sh` as the service user
+   asked for a database password; the same files were made with `pg_dump` as postgres.) Package
+   `bbtech-inspection-hub-v2.10.0-linux-x64.tar.gz` (SHA-256 `18143009b3ceca1ebe2025f73bb03e05c47200951b80a381893a37ad4dfdf31a`),
+   built from tag `v2.10.0`.
+4. Extracted to `releases/v2.10.0` (root-owned, `chmod 755 BBTech.Api`), switched with the health guard: healthy after
+   1 s. 27 migrations, trigger present, 8 USBs. ITMS connection unchanged (switched off, never tested, no attempts);
+   direct sending still the path; relay off.
+5. Outside: `/health` and sign-in 200; `/dashboard`, the USB list and labels redirect to sign-in; `/v2/config` 401
+   without a key; HTTP to HTTPS 301; HSTS, CSP and Server-Timing present; the other sites answer as before.
+   Signed-in pages on the live Hub not opened (needs the owner's sign-in).
+6. GitHub release v2.10.0 carries the Windows program as an **unsigned preview** (built and started by Windows CI on
+   the merge commit). The Hub's update channels were not changed: stable stays 2.2.0 until a signed build exists.
+7. Rollback: `sudo ln -sfn /srv/apps/bbtech-inspection-hub/releases/v2.9.0 /srv/apps/bbtech-inspection-hub/current.new && sudo mv -T
+   /srv/apps/bbtech-inspection-hub/current.new /srv/apps/bbtech-inspection-hub/current && sudo systemctl restart bbtech-inspection-hub`.
+   The database stays (027 adds only a trigger; 2.9.0 was checked on it).
