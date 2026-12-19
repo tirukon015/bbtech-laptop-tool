@@ -93,6 +93,9 @@ jobs:
           $p = Start-Process "$w/app/good.exe" -PassThru; Start-Sleep 8; $p.Refresh(); if ($p.HasExited) { throw 'The signed program did not stay open.' }; $p.CloseMainWindow() | Out-Null; if (-not $p.WaitForExit(10000)) { $p.Kill() }
           Get-Content "$w/release-verification.md"
           Get-ChildItem Cert:\LocalMachine\Root | Where-Object { $_.Subject -match 'CI Rehearsal' } | Remove-Item
+          # Every check above throws on its own failure. The last program run was a deliberate refusal, whose exit code
+          # PowerShell would otherwise hand on as the step's result.
+          exit 0
 
       # The file that was just started: a release publishes this one.
       - name: Keep the application
