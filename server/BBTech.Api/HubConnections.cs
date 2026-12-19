@@ -306,6 +306,20 @@ public static class ConnectionRoutes
             return DashboardPages.Page(queue == "itms" ? "ITMS delivery queue" : "Performance delivery queue",
                 await HubPages.QueuePageAsync(c, queue, ctx.Request.Query["state"].ToString(), DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), IntegrationStore.MayManage(u)), u);
         }));
+        web.MapGet("/connect/queue/itms/{id}/{revision:int}/cancel", (HttpContext ctx, string id, int revision, Database db) => signed(ctx, db, async (u, c, p, tz) =>
+        {
+            if (!IntegrationStore.MayManage(u)) return OnlyBoss(u);
+            if (!Guid.TryParse(id, out var g)) return Results.NotFound();
+            var r = (await Sql.RowsAsync(c, null, "SELECT o.request_id, o.state, o.attempts, i.serial_number FROM itms_outbox o JOIN inspections i USING (inspection_id, revision) WHERE o.inspection_id = @i AND o.revision = @r", ("i", g), ("r", revision))).FirstOrDefault();
+            return r == null ? Results.NotFound() : DashboardPages.Page("Cancel a delivery", HubPages.QueueCancel("itms", r, "/dashboard/connect/queue/itms/" + g + "/" + revision + "/cancel", DashboardAuth.Csrf(ctx), Msg(ctx)), u);
+        }));
+        web.MapGet("/connect/queue/performance/{id}/cancel", (HttpContext ctx, string id, Database db) => signed(ctx, db, async (u, c, p, tz) =>
+        {
+            if (!IntegrationStore.MayManage(u)) return OnlyBoss(u);
+            if (!Guid.TryParse(id, out var g)) return Results.NotFound();
+            var r = (await Sql.RowsAsync(c, null, "SELECT period_kind, period_start::text AS period_start, revision, state, attempts FROM performance_deliveries WHERE delivery_id = @i", ("i", g))).FirstOrDefault();
+            return r == null ? Results.NotFound() : DashboardPages.Page("Cancel a delivery", HubPages.QueueCancel("performance", r, "/dashboard/connect/queue/performance/" + g + "/cancel", DashboardAuth.Csrf(ctx), Msg(ctx)), u);
+        }));
         web.MapPost("/connect/queue/itms/{id}/{revision:int}/{action}", (HttpContext ctx, string id, int revision, string action, Database db) => posted(ctx, db, async (u, c, f) =>
         {
             const string To = "/dashboard/connect/queue/itms";
@@ -313,7 +327,7 @@ public static class ConnectionRoutes
             return action switch
             {
                 "retry" => back(To, await ItmsRelay.RetryAsync(c, g, revision, u), "Queued to be sent again now, to the same connection with the same request id."),
-                "cancel" => back(To, await ItmsRelay.CancelAsync(c, g, revision, f["reason"], u), "Cancelled. The item is kept with its history."),
+                "cancel" => await ItmsRelay.CancelAsync(c, g, revision, f["reason"], u) is var r && r.Status == 200 ? back(To, r, "Cancelled. The item is kept with its history.") : back(To + "/" + g + "/" + revision + "/cancel", r, ""),
                 _ => Results.NotFound(),
             };
         }));
@@ -324,7 +338,7 @@ public static class ConnectionRoutes
             return action switch
             {
                 "retry" => back(To, await PerformanceReporting.RetryAsync(c, g, u), "Queued to be sent again now, with the same idempotency key."),
-                "cancel" => back(To, await PerformanceReporting.CancelAsync(c, g, f["reason"], u), "Cancelled. The report is kept with its history."),
+                "cancel" => await PerformanceReporting.CancelAsync(c, g, f["reason"], u) is var r && r.Status == 200 ? back(To, r, "Cancelled. The report is kept with its history.") : back(To + "/" + g + "/cancel", r, ""),
                 _ => Results.NotFound(),
             };
         }));
@@ -680,7 +694,7 @@ public static partial class HubPages
         sb.Append("<p class=\"acts\">");
         foreach (var t in new[] { "Pending", "Processing", "Retry scheduled", "Failed", "Successful", "Cancelled" })
             sb.Append("<a class=\"btn").Append(state == t ? " primary" : "").Append("\" href=\"/dashboard/connect/queue/").Append(queue).Append("?state=").Append(U(t)).Append("\">").Append(E(t)).Append(": ").Append(shown.GetValueOrDefault(t)).Append("</a>");
-        sb.Append("<a class=\"btn\" href=\"/dashboard/connect/queue/").Append(queue).Append("\">All</a></p>");
+        sb.Append("<a class=\"btn").Append(string.IsNullOrEmpty(state) ? " primary" : "").Append("\" href=\"/dashboard/connect/queue/").Append(queue).Append("\">All</a></p>");
 
         var rows = itms
             ? await Sql.RowsAsync(c, null,
@@ -709,13 +723,29 @@ public static partial class HubPages
         return sb.ToString();
     }
 
+    /// <summary>Cancelling a delivery: what it is, what cancelling means, and the reason, on a page of its own.</summary>
+    public static string QueueCancel(string queue, Dictionary<string, object> r, string action, string csrf, string error)
+    {
+        bool itms = queue == "itms";
+        var sb = new StringBuilder("<h2>Cancel a delivery</h2>").Append(Notice(error, false)).Append("<div class=\"tablewrap\"><table>");
+        if (itms) sb.Append("<tr><th scope=\"row\">Laptop</th><td>").Append(E(r["serial_number"])).Append("</td></tr><tr><th scope=\"row\">Request id</th><td><code>").Append(E(r["request_id"])).Append("</code></td></tr>");
+        else sb.Append("<tr><th scope=\"row\">Period</th><td>").Append(E(r["period_kind"])).Append(" from ").Append(E(r["period_start"])).Append(", revision ").Append(E(r["revision"])).Append("</td></tr>");
+        sb.Append("<tr><th scope=\"row\">State</th><td>").Append(StatePill(Connections.QueueState(itms ? "ITMS" : "PERFORMANCE", (string)r["state"]))).Append("</td></tr>")
+          .Append("<tr><th scope=\"row\">Attempts</th><td>").Append(E(r["attempts"])).Append("</td></tr></table></div>")
+          .Append("<p>").Append(Convert.ToInt64(r["attempts"], CultureInfo.InvariantCulture) > 0
+              ? "It was sent before. If an attempt reached the other system, the other system may already have it: cancelling here does not remove it there."
+              : "It has not been sent yet. After cancelling, it is not sent.")
+          .Append(" The item and its history are kept.</p>");
+        sb.Append(Form(action, csrf, Field("reason", "Why it is cancelled", "", "required minlength=\"3\" maxlength=\"300\""), "Cancel this delivery", "block stack"));
+        return sb.Append("<p><a href=\"/dashboard/connect/queue/").Append(queue).Append("\">Back to the queue</a></p>").ToString();
+    }
+
     private static string QueueActions(string queue, Dictionary<string, object> r, string csrf)
     {
         string st = (string)r["state"], at = "/dashboard/connect/queue/" + queue + "/" + U((string)r["id"]) + (queue == "itms" ? "/" + r["revision"] : "");
         bool retry = queue == "itms" ? st is "FAILED" or "UNCONFIRMED" or "GAVE_UP" : st is "FAILED" or "RETRY_SCHEDULED";
         bool cancel = queue == "itms" ? st is "PENDING" or "HELD" or "FAILED" or "UNCONFIRMED" or "GAVE_UP" : st is "PENDING" or "RETRY_SCHEDULED" or "FAILED";
         return (retry ? Act(at + "/retry", csrf, "Retry now") : "") +
-               (cancel ? "<form method=\"post\" action=\"" + E(at + "/cancel") + "\" class=\"inline\" data-confirm=\"Cancel this item? It is kept with its history; if it was attempted before, the other system may already have it.\"><input type=\"hidden\" name=\"csrf\" value=\"" + E(csrf) + "\">" +
-                         "<input name=\"reason\" required minlength=\"3\" maxlength=\"300\" placeholder=\"Reason\" aria-label=\"Reason\"><button type=\"submit\">Cancel</button></form>" : "");
+               (cancel ? "<a class=\"btn\" href=\"" + E(at + "/cancel") + "\">Cancel…</a>" : "");
     }
 }

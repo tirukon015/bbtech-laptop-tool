@@ -530,9 +530,10 @@ public sealed class IntegrationPlatformTests : IClassFixture<ApiFixture>
             return b;
         }
         var boss = await SignIn("touhidul");
+        string delivery = await _f.ScalarAsync<string>("SELECT delivery_id::text FROM performance_deliveries WHERE connection_code = @c", ("c", hr));
         string[] pages = { "/dashboard/connect", "/dashboard/connect/new", "/dashboard/connect/new?type=performance", "/dashboard/connect/" + hr, "/dashboard/connect/" + hr + "/activity",
             "/dashboard/connect/" + hr + "/auth", "/dashboard/connect/" + itms, "/dashboard/connect/" + itms + "/activity", "/dashboard/connect/queue/itms", "/dashboard/connect/queue/performance",
-            "/dashboard/connect/queue/performance?state=Retry%20scheduled" };
+            "/dashboard/connect/queue/performance?state=Retry%20scheduled", "/dashboard/connect/queue/performance/" + delivery + "/cancel" };
         foreach (string page in pages)
         {
             var r = await boss.GetAsync(page);
@@ -544,7 +545,13 @@ public sealed class IntegrationPlatformTests : IClassFixture<ApiFixture>
         Assert.Contains("<h3>Reporting</h3>", detail); Assert.Contains("<h3>Routing</h3>", detail); Assert.Contains("Send this period", detail);
         Assert.Contains("Include employee names", detail); Assert.DoesNotContain("name=\"report_names\" checked", detail);
         string queue = await boss.GetStringAsync("/dashboard/connect/queue/performance?state=Retry%20scheduled");
-        Assert.Contains("Retry scheduled", queue); Assert.Contains("HR pages J", queue); Assert.Contains("/retry\"", queue);
+        Assert.Contains("Retry scheduled", queue); Assert.Contains("HR pages J", queue); Assert.Contains("/retry\"", queue); Assert.Contains(delivery + "/cancel\">Cancel…</a>", queue);
+        string cancelPage = await boss.GetStringAsync("/dashboard/connect/queue/performance/" + delivery + "/cancel");
+        Assert.Contains("Cancel this delivery", cancelPage); Assert.Contains("It was sent before", cancelPage);
+        string bcsrf = Regex.Match(cancelPage, "name=\"csrf\" value=\"([0-9a-f]+)\"").Groups[1].Value;
+        var noReason = await boss.PostAsync("/dashboard/connect/queue/performance/" + delivery + "/cancel", new FormUrlEncodedContent(new Dictionary<string, string> { ["csrf"] = bcsrf, ["reason"] = "" }));
+        Assert.StartsWith("/dashboard/connect/queue/performance/" + delivery + "/cancel?", noReason.Headers.Location!.OriginalString);   // back to the page, nothing cancelled
+        Assert.Equal("RETRY_SCHEDULED", await _f.ScalarAsync<string>("SELECT state FROM performance_deliveries WHERE delivery_id = @i::uuid", ("i", delivery)));
 
         // An Admin who is not a Super Admin can read the pages, and every change is refused on the server.
         var viewer = await SignIn("plat-viewer");
