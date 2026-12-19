@@ -215,6 +215,16 @@ public sealed class HubApiEnvironmentsTests : IClassFixture<ApiFixture>
         await using (var c = await _f.Db.OpenAsync()) Assert.Equal(200, (await IntegrationStore.AssignAsync(c, usb.Id, production, Boss)).Status);
         Assert.Equal(HttpStatusCode.OK, (await usb.Http.Send(HttpMethod.Post, "/v2/itms/submissions", PlatformTestKit.Obj(("request_id", unnamed), ("outcome", "RECEIVED"), ("serial_number", "ENV-SN-2")))).Status);
         Assert.Equal("staging", await _f.ScalarAsync<string>("SELECT environment FROM itms_submissions WHERE request_id = @q", ("q", Guid.Parse(unnamed))));
+        // The same laptop confirmed twice in one environment (here by a second USB) is pointed out; in another environment it is not.
+        var second = await Permitted("Records environment 2", staging);
+        Assert.Equal(HttpStatusCode.OK, (await second.Http.Send(HttpMethod.Post, "/v2/itms/submissions", PlatformTestKit.Obj(("request_id", Guid.NewGuid().ToString()), ("outcome", "RECEIVED"), ("serial_number", "ENV-SN-1"), ("profile", staging)))).Status);
+        Assert.Equal(HttpStatusCode.OK, (await second.Http.Send(HttpMethod.Post, "/v2/itms/submissions", PlatformTestKit.Obj(("request_id", Guid.NewGuid().ToString()), ("outcome", "RECEIVED"), ("serial_number", "ENV-SN-2"), ("profile", production)))).Status);
+        await using (var c = await _f.Db.OpenAsync())
+        {
+            var rows = await ItmsPermission.RecentAsync(c, "", 100);
+            Assert.All(rows.Where(r => (string)r["serial_number"] == "ENV-SN-1"), r => Assert.Equal(1L, r["also_received"]));
+            Assert.All(rows.Where(r => (string)r["serial_number"] == "ENV-SN-2"), r => Assert.Equal(0L, r["also_received"]));   // once in staging, once in production
+        }
         // A made-up profile name is not believed.
         string bogus = Guid.NewGuid().ToString();
         await usb.Http.Send(HttpMethod.Post, "/v2/itms/submissions", PlatformTestKit.Obj(("request_id", bogus), ("outcome", "RECEIVED"), ("profile", "no-such-profile")));

@@ -134,7 +134,17 @@ namespace BBTech.LaptopTool.Services
             if (!asNewRequest)
             {
                 var waiting = box.FindForLaptop(key);
-                if (waiting != null && waiting.IsPending) return waiting;
+                if (waiting != null && waiting.IsPending)
+                {
+                    // A request already tried in another ITMS environment stays with that environment. For the one this
+                    // USB sends to now, the laptop gets a request of its own.
+                    ItmsAuthorization now; lock (Gate) now = _auth;
+                    bool elsewhere = waiting.Attempts > 0 && now != null && now.Allowed && (now.Profile.Length > 0 || now.Environment.Length > 0) &&
+                                     (waiting.Profile.Length > 0 || waiting.Environment.Length > 0) &&
+                                     (waiting.Profile != now.Profile || !string.Equals(waiting.Environment, now.Environment, StringComparison.OrdinalIgnoreCase));
+                    if (!elsewhere) return waiting;
+                    asNewRequest = true;
+                }
             }
             string requestId = RequestIdFor(d, asNewRequest);
             if (box.Find(requestId) != null) { requestId = Guid.NewGuid().ToString("D"); }
@@ -184,7 +194,7 @@ namespace BBTech.LaptopTool.Services
             {
                 var client = PlatformRecordService.CreateClient();
                 if (!client.IsConfigured) return;
-                if (await client.ReportItmsSubmissionAsync(e.RequestId, ItmsOutbox.HubOutcome(e), e.LastCategory, e.LastHttpStatus, e.SerialNumber, ct).ConfigureAwait(false))
+                if (await client.ReportItmsSubmissionAsync(e.RequestId, ItmsOutbox.HubOutcome(e), e.LastCategory, e.LastHttpStatus, e.SerialNumber, ct, e.Profile, e.Environment).ConfigureAwait(false))
                     Outbox.MarkReported(e);
             }
             catch (Exception ex) when (ex is System.Net.Http.HttpRequestException || ex is TaskCanceledException) { /* told at the next sync */ }

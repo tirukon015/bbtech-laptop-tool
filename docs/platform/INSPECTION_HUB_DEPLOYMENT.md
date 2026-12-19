@@ -243,3 +243,22 @@ Rollback: `sudo cp -a /root/nginx-backup-20261206T031443/sites-available/inspect
    /srv/apps/bbtech-inspection-hub/current.new /srv/apps/bbtech-inspection-hub/current && sudo systemctl restart bbtech-inspection-hub`. The database stays.
    Rollback of nginx: `sudo cp -a /root/nginx-backup-20261213T215729/sites-available/inspection.neksdev.tech.conf /etc/nginx/sites-available/ && sudo nginx -t &&
    sudo systemctl reload nginx`. Email links of 2.3.0 carry the token in the address again after a Hub rollback; keep the new nginx file.
+
+## v2.4.3 update (2026-12-19, asked for by the owner)
+
+1. Before: `releases/v2.3.1`, healthy, 17 migrations, 6 USBs (all active), 4 inspections. ITMS: relay off, no `Itms__*` values.
+2. Rehearsal on a copy of the production database in a separate container: migrations 018 to 020 applied; every row of all 56 tables
+   unchanged (checksums over the original columns); 2.3.1 still starts on the migrated copy. 32 pages opened signed in on the copy.
+3. Backup as the service account: `hub-20261219T051228Z.dump` and `releases-20261219T051228Z.tar.gz`, checksums verified. Settings copied to
+   `hub.env.bak-v2.3.1`; `hub.env` itself was not changed.
+4. `bbtech-inspection-hub-v2.4.3-linux-x64.tar.gz` (SHA-256 `ff0101ab...4f5f7eae`, commit 27fc174, tag v2.4.3) extracted to `releases/v2.4.3`,
+   switched with the health guard: healthy after 1 s. 20 migrations.
+5. After: the same checksums on the live database. Only `platform_settings` (two new defaults), `schema_migrations` and sign-in sessions differ.
+   The new ITMS profile is disabled without address or key; no USB holds the ITMS permission.
+6. Outside: `/health` 200, sign-in page 200, `/dashboard` 302, `/v2/directory` and `/v2/itms/credential` 401 without a key, HTTP to HTTPS 301.
+   ITMS, mvp-bbtech and erthone answered as before. nginx, tunnel and DNS untouched.
+7. Not done: the signed-in pages were not opened on the live site (no account was created for the check); the desktop program was not
+   published to the update channel.
+8. Rollback: `sudo ln -sfn /srv/apps/bbtech-inspection-hub/releases/v2.3.1 /srv/apps/bbtech-inspection-hub/current.new && sudo mv -T
+   /srv/apps/bbtech-inspection-hub/current.new /srv/apps/bbtech-inspection-hub/current && sudo systemctl restart bbtech-inspection-hub`.
+   Migrations 018 to 020 only add; 2.3.1 runs on them.

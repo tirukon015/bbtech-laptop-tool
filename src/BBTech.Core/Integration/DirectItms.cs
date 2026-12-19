@@ -47,6 +47,14 @@ namespace BBTech.Core.Integration
         /// <summary>This computer's clock when the Hub confirmed. Null until the Hub has answered.</summary>
         public DateTime? ConfirmedAtUtc { get; private set; }
         public string Environment { get; private set; } = "";
+        /// <summary>The Hub's API profile this USB sends to (API &amp; Environments), and its name for the screen. Empty with a Hub older than 2.5.</summary>
+        public string Profile { get; private set; } = "";
+        public string ProfileName { get; private set; } = "";
+        /// <summary>How ITMS checks the key: API_KEY (in <see cref="AuthHeader"/>), BEARER or BASIC (<see cref="AuthUser"/>).</summary>
+        public string AuthType { get; private set; } = "API_KEY";
+        public string AuthHeader { get; private set; } = "x-itms-api-key";
+        public string AuthUser { get; private set; } = "";
+        public int TimeoutSeconds { get; private set; } = 15;
         public string BaseUrl { get; private set; } = "";
         public string ApiKey { get; private set; } = "";
         public bool HasCredential => BaseUrl.Length > 0 && ApiKey.Length > 0;
@@ -65,6 +73,9 @@ namespace BBTech.Core.Integration
             a.Sha256 = CanonicalJson.Str(body, "sha256") ?? "";
             long hours = CanonicalJson.Int(body, "valid_hours") ?? 24;
             a.ValidHours = (int)Math.Max(1, Math.Min(720, hours));
+            a.Environment = CanonicalJson.Str(body, "environment") ?? "";
+            a.Profile = CanonicalJson.Str(body, "profile") ?? "";
+            a.ProfileName = CanonicalJson.Str(body, "profile_name") ?? "";
             return a;
         }
 
@@ -75,6 +86,15 @@ namespace BBTech.Core.Integration
             a.BaseUrl = (CanonicalJson.Str(body, "base_url") ?? "").Trim().TrimEnd('/');
             a.ApiKey = (CanonicalJson.Str(body, "api_key") ?? "").Trim();
             a.Environment = CanonicalJson.Str(body, "environment") ?? "";
+            a.Profile = CanonicalJson.Str(body, "profile") ?? a.Profile;
+            a.ProfileName = CanonicalJson.Str(body, "profile_name") ?? a.ProfileName;
+            string type = (CanonicalJson.Str(body, "auth_type") ?? "").Trim().ToUpperInvariant();
+            a.AuthType = type == "BEARER" || type == "BASIC" ? type : "API_KEY";
+            string header = (CanonicalJson.Str(body, "auth_header") ?? "").Trim();
+            a.AuthHeader = header.Length > 0 && header.Length <= 60 && header.All(ch => char.IsLetterOrDigit(ch) || ch == '-') ? header : "x-itms-api-key";
+            a.AuthUser = (CanonicalJson.Str(body, "auth_user") ?? "").Trim();
+            long seconds = CanonicalJson.Int(body, "timeout_seconds") ?? 15;
+            a.TimeoutSeconds = (int)Math.Max(3, Math.Min(120, seconds));
             string sha = CanonicalJson.Str(body, "sha256");
             if (!string.IsNullOrEmpty(sha)) a.Sha256 = sha;
             return a;
@@ -86,6 +106,8 @@ namespace BBTech.Core.Integration
             if (!Allowed || previous == null || !previous.HasCredential || previous.Sha256 != Sha256 || Sha256.Length == 0) return this;
             var a = (ItmsAuthorization)MemberwiseClone();
             a.BaseUrl = previous.BaseUrl; a.ApiKey = previous.ApiKey; a.Environment = previous.Environment;
+            a.Profile = previous.Profile; a.ProfileName = previous.ProfileName;
+            a.AuthType = previous.AuthType; a.AuthHeader = previous.AuthHeader; a.AuthUser = previous.AuthUser; a.TimeoutSeconds = previous.TimeoutSeconds;
             return a;
         }
 
@@ -148,6 +170,12 @@ namespace BBTech.Core.Integration
         /// <summary>True once the outcome now in this entry was told to the Hub.</summary>
         public bool Reported { get; set; }
         public string ToolVersion { get; set; } = "";
+        /// <summary>
+        /// Where this request was first sent: the Hub's profile and its environment. Set at the first attempt and never
+        /// changed, so a request that may have reached one environment is never sent to another under the same id.
+        /// </summary>
+        public string Profile { get; set; } = "";
+        public string Environment { get; set; } = "";
 
         public bool IsPending => State == ItmsOutboxState.Pending;
         public bool Due(DateTime nowUtc) => IsPending && (NextAttemptUtc == null || NextAttemptUtc.Value <= nowUtc);
@@ -197,6 +225,7 @@ namespace BBTech.Core.Integration
                 ["receipt"] = e.Receipt ?? "", ["last_category"] = e.LastCategory ?? "", ["last_message"] = e.LastMessage ?? "",
                 ["last_http_status"] = e.LastHttpStatus == null ? null : (object)(long)e.LastHttpStatus.Value,
                 ["reported"] = e.Reported, ["tool_version"] = e.ToolVersion ?? "",
+                ["profile"] = e.Profile ?? "", ["environment"] = e.Environment ?? "",
             };
             lock (_lock)
             {
@@ -225,6 +254,7 @@ namespace BBTech.Core.Integration
                     Receipt = CanonicalJson.Str(m, "receipt") ?? "", LastCategory = CanonicalJson.Str(m, "last_category") ?? "",
                     LastMessage = CanonicalJson.Str(m, "last_message") ?? "", LastHttpStatus = http == null ? (int?)null : (int)http.Value,
                     Reported = CanonicalJson.Bool(m, "reported") == true, ToolVersion = CanonicalJson.Str(m, "tool_version") ?? "",
+                    Profile = CanonicalJson.Str(m, "profile") ?? "", Environment = CanonicalJson.Str(m, "environment") ?? "",
                 };
             }
             catch (Exception ex) when (ex is IOException || ex is FormatException || ex is UnauthorizedAccessException) { return null; }
@@ -357,9 +387,22 @@ namespace BBTech.Core.Integration
             var auth = authorization ?? ItmsAuthorization.Unknown();
             var gate = auth.Check(_clock());
             if (gate != ItmsGate.Ready) return _outbox.Hold(entry, "NOT_AUTHORIZED_" + gate.ToString().ToUpperInvariant(), auth.Describe(_clock()));
-            var connector = new HttpItmsConnector(() => auth.BaseUrl, () => auth.ApiKey, _handler, _log);
+            // One request, one environment. Before the first attempt the request takes the USB's current profile. After
+            // an attempt it may already be in that system: it is never sent to another one under the same request id.
+            if (entry.Attempts == 0 || (entry.Profile.Length == 0 && entry.Environment.Length == 0))
+            {
+                if (entry.Profile != auth.Profile || entry.Environment != auth.Environment) { entry.Profile = auth.Profile; entry.Environment = auth.Environment; _outbox.Save(entry); }
+            }
+            else if (entry.Profile != auth.Profile || !string.Equals(entry.Environment, auth.Environment, StringComparison.OrdinalIgnoreCase))
+                return _outbox.Hold(entry, "ENVIRONMENT_CHANGED",
+                    "This laptop was first sent to the ITMS " + Named(entry.Environment) + " system, and this USB now sends to the " + Named(auth.Environment) +
+                    " system. It is not sent there under the same request. To add it there, use Send again as a new request.");
+            var connector = new HttpItmsConnector(() => auth.BaseUrl, () => auth.ApiKey, _handler, _log)
+                { AuthType = auth.AuthType, AuthHeader = auth.AuthHeader, AuthUser = auth.AuthUser, TimeoutSeconds = auth.TimeoutSeconds };
             var result = await connector.SendJsonAsync(entry.RequestId, entry.PayloadJson, entry.ToolVersion).ConfigureAwait(false);
             return _outbox.Record(entry, result);
         }
+
+        private static string Named(string environment) => string.IsNullOrEmpty(environment) ? "earlier" : environment;
     }
 }

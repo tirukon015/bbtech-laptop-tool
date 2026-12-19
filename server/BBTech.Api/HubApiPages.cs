@@ -168,7 +168,7 @@ public static partial class HubPages
             Optional("auth_user", "User name (user and password)", (string)r["auth_user"], "maxlength=\"100\" autocomplete=\"off\"") +
             Field("timeout_seconds", "Timeout, seconds", Convert.ToString(r["timeout_seconds"]), "type=\"number\" min=\"3\" max=\"120\" required") +
             (kind == "ITMS" ? "" : Optional("test_path", "Test path", (string)r["test_path"], "maxlength=\"200\" placeholder=\"/health\"")) +
-            Check("enabled", "enabled", (bool)r["enabled"]), "Save", "block"));
+            Check("enabled", "Enabled", (bool)r["enabled"]), "Save", "block"));
         sb.Append("<p class=\"muted\">").Append(kind == "ITMS"
             ? "ITMS receives laptops at <code>/api/devices/requests</code> under this address (contract 1.0). The standard header is <code>x-itms-api-key</code>."
             : "The Hub keeps this address and credential and can test them. Nothing is sent here by the Laptop Tool yet: see the note below.").Append("</p>");
@@ -215,6 +215,8 @@ public static partial class HubPages
             "registration_id" => "<a href=\"/dashboard/usbs/" + U((string)r[k]) + "\">" + E(r[k]) + "</a>",
             "error_category" => E(HubText.Plain((string)r[k])),
             "environment" => EnvBadge(r[k]),
+            // The same laptop confirmed more than once in one environment: by another USB, or sent again as a new request.
+            "serial_number" => E(r[k]) + (r.GetValueOrDefault("also_received") is long n && n > 0 ? " <span class=\"warn\">received " + (n + 1) + " times in this environment</span>" : ""),
             _ => null,
         }, (withUsb ? new[] { ("registration_id", "USB") } : Array.Empty<(string, string)>()).Concat(new[] {
             ("last_reported_at", "When"), ("serial_number", "Serial number"), ("environment", "Sent to"), ("outcome", "Outcome"), ("error_category", "Problem"), ("attempts", "Attempts"), ("request_id", "Request") }).ToArray());

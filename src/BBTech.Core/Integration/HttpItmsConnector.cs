@@ -35,6 +35,12 @@ namespace BBTech.Core.Integration
             _diagnosticLogger = diagnosticLogger;
         }
 
+        /// <summary>How the key is presented, as the Hub's API profile says: API_KEY in <see cref="AuthHeader"/>, BEARER or BASIC.</summary>
+        public string AuthType { get; set; } = "API_KEY";
+        public string AuthHeader { get; set; } = "x-itms-api-key";
+        public string AuthUser { get; set; } = "";
+        public int TimeoutSeconds { get; set; } = 15;
+
         public override bool IsEnabled
         {
             get
@@ -115,10 +121,12 @@ namespace BBTech.Core.Integration
 
                 using (var client = _customHandler != null ? new HttpClient(_customHandler, false) : new HttpClient())
                 {
-                    client.Timeout = TimeSpan.FromSeconds(15);
+                    client.Timeout = TimeSpan.FromSeconds(Math.Max(3, Math.Min(120, TimeoutSeconds)));
                     var version = toolVersion;
                     client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "BBTech-LaptopTool/" + (string.IsNullOrEmpty(version) ? "1.0.0" : version));
-                    client.DefaultRequestHeaders.TryAddWithoutValidation("x-itms-api-key", apiKey);
+                    if (AuthType == "BEARER") client.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", "Bearer " + apiKey);
+                    else if (AuthType == "BASIC") client.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes((AuthUser ?? "") + ":" + apiKey)));
+                    else client.DefaultRequestHeaders.TryAddWithoutValidation(string.IsNullOrEmpty(AuthHeader) ? "x-itms-api-key" : AuthHeader, apiKey);
 
                     var content = new StringContent(jsonPayload, Encoding.UTF8, "application/json");
 

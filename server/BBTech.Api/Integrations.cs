@@ -491,8 +491,12 @@ public static class ItmsPermission
 
     public static Task<List<Dictionary<string, object>>> RecentAsync(NpgsqlConnection conn, string registrationId, int limit) =>
         Sql.RowsAsync(conn, null,
-            @"SELECT registration_id, request_id::text AS request_id, serial_number, outcome, error_category, http_status, attempts, last_reported_at, integration_code, environment
-              FROM itms_submissions WHERE (@r = '' OR registration_id = @r) ORDER BY last_reported_at DESC LIMIT @n", ("r", registrationId ?? ""), ("n", limit));
+            @"SELECT s.registration_id, s.request_id::text AS request_id, s.serial_number, s.outcome, s.error_category, s.http_status, s.attempts, s.last_reported_at, s.integration_code, s.environment,
+                     (SELECT count(*) FROM itms_submissions o
+                      WHERE s.serial_number <> '' AND s.outcome IN ('RECEIVED', 'ALREADY_RECEIVED') AND o.outcome IN ('RECEIVED', 'ALREADY_RECEIVED')
+                        AND o.serial_number = s.serial_number AND o.environment = s.environment
+                        AND (o.registration_id <> s.registration_id OR o.request_id <> s.request_id)) AS also_received
+              FROM itms_submissions s WHERE (@r = '' OR s.registration_id = @r) ORDER BY s.last_reported_at DESC LIMIT @n", ("r", registrationId ?? ""), ("n", limit));
 }
 
 /// <summary>The HTTP client used to test an integration from the Hub. It never follows a redirect, so a key is not carried to another address.</summary>
