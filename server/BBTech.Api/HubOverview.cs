@@ -18,9 +18,34 @@ public sealed record OverviewData(List<Dictionary<string, object>> Attention, Li
                    (SELECT count(*) FROM laptop_returns WHERE status = 'OPEN') AS open_returns,
                    (SELECT count(*) FROM itms_outbox WHERE state NOT IN ('SYSTEM_ACCEPTED', 'REVIEWER_APPROVED', 'REVIEWER_REJECTED')) AS itms_waiting,
                    (SELECT count(*) FROM usb_devices WHERE status = 'ACTIVE') AS active_usbs"))[0];
-        return new OverviewData(await Dashboard.AttentionAsync(c), new List<Dictionary<string, object>>(), counts, chart, await Dashboard.DailyAsync(c, chart, tz),
+        var recent = await Sql.RowsAsync(c, null, @"SELECT inspection_id, manufacturer, model, serial_number, outcome, mode, operator_name, completed_at
+            FROM inspections WHERE is_latest ORDER BY completed_at DESC LIMIT 7");
+        foreach (var kv in await LaptopWork.DepartmentCountsAsync(c)) counts["work:" + kv.Key] = kv.Value;
+        counts["changes_pending"] = await Sql.ScalarAsync(c, null, "SELECT count(*) FROM material_changes WHERE status = 'PENDING'");
+        return new OverviewData(await Dashboard.AttentionAsync(c), recent, counts, chart, await Dashboard.DailyAsync(c, chart, tz),
             files.OrderByDescending(f => f.ModifiedUtc).FirstOrDefault(f => f.Name.EndsWith(".dump", StringComparison.Ordinal)), problem,
             !string.IsNullOrWhiteSpace(itms.BaseUrl), PlatformSettings.IsTrue(await PlatformSettings.AllAsync(c), PlatformSettings.RelayEnabled));
+    }
+}
+
+/// <summary>The few live figures every signed-in page shows in its sidebar and top bar. One query per page.</summary>
+public sealed record NavFacts(long Today, long PassedToday, long FailedToday, long ActiveUsbs, long SyncedToday, long UsbAttention, long ChangesPending)
+{
+    public static async Task<NavFacts> LoadAsync(NpgsqlConnection c, DateOnly today, string tz)
+    {
+        var r = (await Sql.RowsAsync(c, null, @"
+            WITH t AS (SELECT (@d::timestamp AT TIME ZONE @tz) AS a, ((@d::timestamp + interval '1 day') AT TIME ZONE @tz) AS b)
+            SELECT (SELECT count(*) FROM inspections i, t WHERE i.is_latest AND i.completed_at >= t.a AND i.completed_at < t.b) AS today,
+                   (SELECT count(*) FROM inspections i, t WHERE i.is_latest AND i.completed_at >= t.a AND i.completed_at < t.b AND i.outcome = 'PASSED') AS passed,
+                   (SELECT count(*) FROM inspections i, t WHERE i.is_latest AND i.completed_at >= t.a AND i.completed_at < t.b AND i.outcome = 'FAILED') AS failed,
+                   (SELECT count(*) FROM usb_devices WHERE status = 'ACTIVE') AS active_usbs,
+                   (SELECT count(*) FROM usb_devices d, t WHERE d.status = 'ACTIVE' AND d.last_sync_at >= t.a) AS synced,
+                   (SELECT count(*) FROM usb_devices d WHERE d.status IN ('SUSPENDED', 'LOST') OR d.identity_hold <> ''
+                        OR (d.status = 'ACTIVE' AND coalesce(d.pending_records, 0) > 0 AND (d.last_sync_at IS NULL OR d.last_sync_at < now() - interval '1 day'))) AS usb_attention,
+                   (SELECT count(*) FROM material_changes WHERE status = 'PENDING') AS changes",
+            ("d", today.ToDateTime(TimeOnly.MinValue)), ("tz", tz)))[0];
+        long N(string k) => Convert.ToInt64(r[k], CultureInfo.InvariantCulture);
+        return new NavFacts(N("today"), N("passed"), N("failed"), N("active_usbs"), N("synced"), N("usb_attention"), N("changes"));
     }
 }
 
@@ -38,19 +63,52 @@ public static partial class DashboardPages
     public static string Overview(ReportPeriod p, Dictionary<string, object> summary, OverviewData x)
     {
         var f = (Dictionary<string, object>)summary["figures"];
-        var sb = new StringBuilder("<div class=\"pagehead\"><div><h2>Dashboard</h2><p class=\"lead\">").Append(E(p.Label)).Append(" · last USB sync ").Append(E(summary["as_of"] ?? "never")).Append("</p></div>")
-            .Append("<form class=\"inline\" method=\"get\" action=\"/dashboard/inspections\" role=\"search\"><label>Find a laptop or inspection <input type=\"search\" name=\"q\" placeholder=\"Serial number, employee or USB\" size=\"30\"></label><button>Search</button></form></div>")
-            .Append(PeriodBar(p, "/dashboard"));
+        string q = E(PeriodQuery(p));
+        var sb = new StringBuilder("<h2>Dashboard</h2><p class=\"lead\">").Append(E(p.Label)).Append(" · last USB sync ").Append(E(summary["as_of"] ?? "never")).Append("</p>")
+            .Append(PeriodBar(p, "/dashboard")).Append("<div class=\"board\">");
 
-        sb.Append("<div class=\"grid\">");
+        // Inspections: the five figures and the trend, in one card.
+        bool monthly = x.ChartPeriod.ToExclusive.DayNumber - x.ChartPeriod.From.DayNumber > 62;
+        sb.Append("<section class=\"card w8\"><div class=\"cardhead\"><div><h3>Inspections</h3><p>Latest revision of each inspection, by its completion time in ").Append(E(summary["timezone"]))
+          .Append(".</p></div><a class=\"more\" href=\"/dashboard/reports?").Append(q).Append("\">All figures for this period</a></div><div class=\"metrics\">");
         foreach (string key in MainFigures) sb.Append(Figure(p, key, f));
         sb.Append("</div>");
         if (L(f["total_inspections"]) == 0) sb.Append("<p class=\"muted\">No inspection in this period has reached the Hub").Append(L(summary["usbs_not_synced_today"]) > 0 ? ". Inspections on USBs that have not synced yet are not counted" : "").Append(".</p>");
-        sb.Append("<p class=\"muted\">Latest revision of each inspection, by its completion time in ").Append(E(summary["timezone"])).Append(". <a href=\"/dashboard/reports?").Append(E(PeriodQuery(p))).Append("\">All figures for this period</a> · <a href=\"/dashboard/performance?").Append(E(PeriodQuery(p))).Append("\">Employee performance</a></p>");
+        sb.Append("<h4>Inspections ").Append(monthly ? "per month" : "per day").Append(" <span class=\"muted\">").Append(E(x.ChartPeriod.Label)).Append("</span></h4>").Append(Chart(x.ChartPeriod, x.Chart)).Append("</section>");
 
-        sb.Append("<h3>Needs attention</h3>").Append(Attention(p, f, summary, x));
-        sb.Append("<h3>Inspections ").Append(x.ChartPeriod.ToExclusive.DayNumber - x.ChartPeriod.From.DayNumber > 62 ? "per month" : "per day").Append(" <span class=\"muted\">").Append(E(x.ChartPeriod.Label)).Append("</span></h3>").Append(Chart(x.ChartPeriod, x.Chart));
-        return sb.ToString();
+        sb.Append("<section class=\"card w4\"><div class=\"cardhead\"><div><h3>Needs attention</h3><p>What nobody has handled yet.</p></div></div>").Append(Attention(p, f, summary, x)).Append("</section>");
+
+        // The latest inspections the Hub received, whatever the period above.
+        sb.Append("<section class=\"card w5\"><div class=\"cardhead\"><div><h3>Recent inspections</h3><p>The latest the Hub has received.</p></div><a class=\"more\" href=\"/dashboard/inspections\">Inspection history</a></div>");
+        if (x.Recent.Count == 0) sb.Append("<div class=\"empty\">No inspection has reached the Hub yet.</div>");
+        else
+        {
+            sb.Append("<ul class=\"rows\">");
+            foreach (var r in x.Recent)
+                sb.Append("<li><span class=\"t\"><a href=\"/dashboard/inspections/").Append(E(r["inspection_id"])).Append("\">").Append(E((r["manufacturer"] + " " + r["model"]).Trim() is { Length: > 0 } m ? m : "Unknown laptop"))
+                  .Append("</a><span>").Append(E(r["serial_number"])).Append(" · ").Append(E(string.IsNullOrEmpty(r["operator_name"] as string) ? "no employee recorded" : r["operator_name"])).Append(" · ").Append(HubText.PlainHtml(r["mode"]))
+                  .Append("</span></span>").Append(HubPages.Status(r["outcome"])).Append("<span class=\"when\">").Append(E(r["completed_at"])).Append("</span></li>");
+            sb.Append("</ul>");
+        }
+        sb.Append("</section>");
+
+        // Where laptops stand, from each laptop's latest inspection (the same counts as Laptop status).
+        string Tile(string dept, string state, string label, string cls) =>
+            "<a class=\"" + (L(x.Counts.GetValueOrDefault("work:" + dept + ":" + state)) > 0 ? cls : "") + "\" href=\"/dashboard/work?department=" + dept + "&amp;state=" + state + "\"><b>" + L(x.Counts.GetValueOrDefault("work:" + dept + ":" + state)) + "</b><span>" + label + "</span></a>";
+        sb.Append("<section class=\"card w4\"><div class=\"cardhead\"><div><h3>Workflow &amp; QC</h3><p>Laptops by the state of their latest inspection.</p></div><a class=\"more\" href=\"/dashboard/work\">Laptop status</a></div><div class=\"kv\">")
+          .Append(Tile("qc", "PENDING", "QC pending", "w")).Append(Tile("qc", "IN_PROGRESS", "QC in progress", "")).Append(Tile("qc", "COMPLETED", "QC completed", "g")).Append(Tile("qc", "FAILED", "QC failed: rework", "b"))
+          .Append(Tile("hardware", "FAILED", "Hardware failed: rework", "b"))
+          .Append("<a class=\"").Append(L(x.Counts.GetValueOrDefault("changes_pending")) > 0 ? "w" : "").Append("\" href=\"/dashboard/changes\"><b>").Append(L(x.Counts.GetValueOrDefault("changes_pending"))).Append("</b><span>Changes to approve</span></a>")
+          .Append("</div></section>");
+
+        sb.Append("<section class=\"card w3\"><div class=\"cardhead\"><div><h3>Quick access</h3><p>").Append(Count(L(x.Counts["active_usbs"]), "active USB", "active USBs")).Append(".</p></div></div><div class=\"quick\">")
+          .Append("<a class=\"btn\" href=\"/dashboard/performance?").Append(q).Append("\">").Append(HubIcons.Svg("employees", 16)).Append("Employee performance</a>")
+          .Append("<a class=\"btn\" href=\"/dashboard/usbs\">").Append(HubIcons.Svg("usbs", 16)).Append("USB devices</a>")
+          .Append("<a class=\"btn\" href=\"/dashboard/qc-approvals\">").Append(HubIcons.Svg("inspections", 16)).Append("QC approvals</a>")
+          .Append("<a class=\"btn\" href=\"/dashboard/reports?").Append(q).Append("\">").Append(HubIcons.Svg("analytics", 16)).Append("Reports</a>")
+          .Append("<a class=\"btn\" href=\"/dashboard/api\">").Append(HubIcons.Svg("keys", 16)).Append("API &amp; Environments</a>")
+          .Append("</div></section>");
+        return sb.Append("</div>").ToString();
     }
 
     /// <summary>Every figure of the period (Reports page), each opening its list.</summary>
@@ -66,8 +124,11 @@ public static partial class DashboardPages
     private static string Figure(ReportPeriod p, string key, Dictionary<string, object> f)
     {
         bool link = Dashboard.Figures.ContainsKey(key) || Dashboard.LaptopFigures.ContainsKey(key);
-        return (link ? "<a class=\"fig\" href=\"/dashboard/list?figure=" + key + "&" + PeriodQuery(p) + "\">" : "<div class=\"fig\">") + "<div class=\"n\">" + E(f.GetValueOrDefault(key)) + "</div><div class=\"l\">" +
-               E(FigureOrder.First(o => o.Key == key).Label) + "</div>" + (link ? "</a>" : "</div>");
+        // Colour only where the number itself is a judgement, and only when it is not zero.
+        string tone = key is "passed" or "failed" or "incomplete" && L(f.GetValueOrDefault(key)) != 0 ? key switch { "passed" => " g", "failed" => " b", _ => " w" } : "";
+        string label = FigureOrder.First(o => o.Key == key).Label;
+        return (link ? "<a class=\"fig" + tone + "\" href=\"/dashboard/list?figure=" + key + "&" + PeriodQuery(p) + "\">" : "<div class=\"fig" + tone + "\">") + "<div class=\"l\">" +
+               E(char.ToUpperInvariant(label[0]) + label.Substring(1)) + "</div><div class=\"n\">" + E(f.GetValueOrDefault(key)) + "</div>" + (link ? "</a>" : "</div>");
     }
 
     private static string Attention(ReportPeriod p, Dictionary<string, object> f, Dictionary<string, object> summary, OverviewData x)

@@ -69,7 +69,7 @@ public sealed class HubMinimalUiTests : IClassFixture<ApiFixture>
             Assert.True(r.StatusCode == HttpStatusCode.OK, href + " → " + (int)r.StatusCode);
             reachable.Add(href);
             string html = await r.Content.ReadAsStringAsync();
-            foreach (Match tab in Regex.Matches(Regex.Match(html, "<nav class=\"tabs\"[^>]*>(.*?)</nav>", RegexOptions.Singleline).Groups[1].Value, "href=\"([^\"]+)\""))
+            foreach (Match tab in Regex.Matches(Regex.Match(html, "<nav class=\"(?:tabs|subnav)\"[^>]*>(.*?)</nav>", RegexOptions.Singleline).Groups[1].Value, "href=\"([^\"]+)\""))
                 reachable.Add(WebUtility.HtmlDecode(tab.Groups[1].Value));
         }
         foreach (string page in EarlierPages)
@@ -90,19 +90,24 @@ public sealed class HubMinimalUiTests : IClassFixture<ApiFixture>
     }
 
     [Fact]
-    public async Task TheDashboard_ShowsFiveFigures_Alerts_AndTheTrend_AndNothingElse()
+    public async Task TheDashboard_ShowsFiveFigures_Alerts_TheTrend_RecentWork_AndQcState()
     {
         var b = await SignedIn();
         string html = await b.GetStringAsync("/dashboard?period=year");
-        Assert.Equal(5, Regex.Matches(html, "class=\"fig\"").Count);
-        foreach (string label in new[] { "total inspections", "unique laptops", "passed", "failed", "incomplete" }) Assert.Contains("<div class=\"l\">" + label + "</div>", html);
+        Assert.Equal(5, Regex.Matches(html, "class=\"fig[ \"]").Count);
+        foreach (string label in new[] { "Total inspections", "Unique laptops", "Passed", "Failed", "Incomplete" }) Assert.Contains("<div class=\"l\">" + label + "</div>", html);
         Assert.Contains("<h3>Needs attention</h3>", html);
-        Assert.Contains("<h3>Inspections per ", html);
-        foreach (string moved in new[] { "System status", "Latest inspections", "<h3>USB devices</h3>", "Laptops by status" }) Assert.DoesNotContain(moved, html);
+        Assert.Contains("<h4>Inspections per ", html);
+        // 2.6.0: the latest inspections and the QC state are cards on the Dashboard, each leading to its full page.
+        Assert.Contains("<h3>Recent inspections</h3>", html);
+        Assert.Contains("<h3>Workflow &amp; QC</h3>", html);
+        foreach (string tile in new[] { "QC pending", "QC in progress", "QC completed", "QC failed: rework", "Hardware failed: rework", "Changes to approve" }) Assert.Contains("<span>" + tile + "</span>", html);
+        Assert.Contains("href=\"/dashboard/work?department=qc&amp;state=PENDING\"", html);
+        foreach (string moved in new[] { "System status", "<h3>USB devices</h3>", "Laptops by status" }) Assert.DoesNotContain(moved, html);
         // What left the Dashboard is on Reports: every figure of the period.
         string reports = await b.GetStringAsync("/dashboard/reports?period=year");
-        foreach (string label in new[] { "repeat inspections", "identity unverified", "pending ITMS", "department mismatches", "clock suspect" }) Assert.Contains(label, reports);
-        Assert.True(Regex.Matches(reports, "class=\"fig\"").Count > 15);
+        foreach (string label in new[] { "Repeat inspections", "Identity unverified", "Pending ITMS", "Department mismatches", "Clock suspect" }) Assert.Contains(label, reports);
+        Assert.True(Regex.Matches(reports, "class=\"fig[ \"]").Count > 15);
     }
 
     // ------------------------------------------------------------------ employee performance
@@ -297,5 +302,90 @@ public sealed class HubMinimalUiTests : IClassFixture<ApiFixture>
         string page = await b.GetStringAsync("/dashboard/general-testing");
         Assert.Contains("Workflow &amp; QC", page);
         foreach (string id in mandatory) Assert.Contains(id, page);
+    }
+
+    // ------------------------------------------------------------------ 2.6.0 application shell and design system
+
+    [Fact]
+    public async Task TheShell_HasTheSidebarGroups_TheTopBar_TheAccountArea_AndLiveFigures()
+    {
+        var b = await SignedIn();
+        string html = await b.GetStringAsync("/dashboard/usbs");
+        // Seven sections in four groups, in the agreed order.
+        Assert.Equal(new[] { "Overview", "Operations", "Insight", "System" }, Regex.Matches(html, "<span class=\"gl\">([^<]+)</span>").Select(m => m.Groups[1].Value).ToArray());
+        Assert.Equal(7, Regex.Matches(Sidebar(html), "class=\"item").Count);
+        // Top bar: search goes to the inspection history; the quick tasks are links to existing pages.
+        Assert.Contains("<form class=\"topsearch\" method=\"get\" action=\"/dashboard/inspections\" role=\"search\">", html);
+        Assert.Contains("aria-label=\"Find a laptop or inspection\"", html);
+        foreach (string href in new[] { "/dashboard/usbs#register", "/dashboard/employees#add", "/dashboard/returns", "/dashboard/api#add", "/dashboard/reports" }) Assert.Contains("<a href=\"" + href + "\">", html);
+        Assert.Contains("role=\"group\" aria-label=\"Colour theme\"", html);
+        // Account area: initials, name, role, sign-out as a POST with the session's protection (no link signs anyone out).
+        Assert.Matches("<span class=\"avatar\" aria-hidden=\"true\">[A-Z?]{1,2}</span>", html);
+        Assert.Contains("<form method=\"post\" action=\"/dashboard/logout\">", html);
+        // Figures come from the database, not from the page: no inspection today, and the active USBs are counted.
+        long active; await using (var c = await _f.Db.OpenAsync()) active = (long)await Sql.ScalarAsync(c, null, "SELECT count(*) FROM usb_devices WHERE status = 'ACTIVE'");
+        Assert.Matches("class=\"sidestat\"[^>]*><b>\\d+</b> inspections? today", html);
+        Assert.Contains(" of " + active + " USBs synced today</a>", html);
+        // The targets of the quick tasks exist.
+        Assert.Contains("<h3 id=\"register\">Register a USB</h3>", html);
+        Assert.Contains("id=\"add\"", await b.GetStringAsync("/dashboard/employees"));
+        Assert.Contains("<h3 id=\"add\">Add a profile</h3>", await b.GetStringAsync("/dashboard/api"));
+    }
+
+    [Fact]
+    public async Task ASectionCount_AppearsOnlyWhenSomethingWaits()
+    {
+        var b = await SignedIn();
+        var usb = await _f.NewUsb("Count USB");
+        await using (var c = await _f.Db.OpenAsync()) await Sql.ExecAsync(c, null, "UPDATE usb_devices SET status = 'SUSPENDED' WHERE registration_id = @r", ("r", usb.Id));
+        string html = await b.GetStringAsync("/dashboard");
+        Assert.Matches("href=\"/dashboard/usbs\"[^>]*>.*?<span class=\"count\" title=\"\\d+ need attention\">", Sidebar(html));
+        await using (var c = await _f.Db.OpenAsync()) await Sql.ExecAsync(c, null, "UPDATE usb_devices SET status = 'ACTIVE' WHERE registration_id = @r", ("r", usb.Id));
+    }
+
+    [Fact]
+    public async Task ThePageHead_HasCrumbTitleAndDescription_AndSettingsUseAListBesideThePage()
+    {
+        var b = await SignedIn();
+        string usbs = await b.GetStringAsync("/dashboard/usbs");
+        Assert.Matches("<header class=\"head\"><div><div class=\"crumb\">USB Management › USB devices</div><h2>[^<]+</h2><p class=\"lead\">", usbs);
+        Assert.Contains("<nav class=\"tabs\" aria-label=\"USB Management\">", usbs);
+        string settings = await b.GetStringAsync("/dashboard/settings");
+        Assert.Contains("<div class=\"split\"><nav class=\"subnav\" aria-label=\"System Settings\">", settings);
+        Assert.Equal(new[] { "Configuration", "Integrations", "Operations", "Access" }, Regex.Matches(settings, "<span class=\"tgl\">([^<]+)</span>").Select(m => m.Groups[1].Value).ToArray());
+        Assert.Contains("<a href=\"/dashboard/settings\" class=\"on\" aria-current=\"page\">Settings</a>", settings);
+        Assert.DoesNotContain("environment file, never here", settings);
+    }
+
+    [Fact]
+    public async Task TheDesignSystem_IsOneStylesheet_WithItsOwnFont_AndNoInlineStyles()
+    {
+        var b = await SignedIn();
+        var page = await b.GetAsync("/dashboard");
+        string html = await page.Content.ReadAsStringAsync();
+        string csp = page.Headers.GetValues("Content-Security-Policy").Single();
+        Assert.Contains("font-src 'self'", csp);
+        Assert.Contains("style-src 'self'", csp);
+        Assert.DoesNotContain(" style=\"", html);                                    // nothing the policy would refuse
+        Assert.Single(Regex.Matches(html, "<link rel=\"stylesheet\""));
+        string css = await b.GetStringAsync(Regex.Match(html, "/dashboard/assets/hub\\.css\\?v=[0-9a-f]+").Value);
+        foreach (string token in new[] { "--accent:#0c7fab", "--sky:#20a9d6", "--side-bg:#102536", "--r-card:20px", "prefers-reduced-motion:reduce", "@media print" }) Assert.Contains(token, css);
+        // The font is served by the Hub itself and cached by its content.
+        string font = Regex.Match(css, "url\\((urbanist\\.woff2\\?v=[0-9a-f]+)\\)").Groups[1].Value;
+        Assert.NotEmpty(font);
+        var f = await b.GetAsync("/dashboard/assets/" + font);
+        Assert.Equal("font/woff2", f.Content.Headers.ContentType.MediaType);
+        Assert.Contains("immutable", f.Headers.CacheControl.ToString());
+    }
+
+    [Fact]
+    public async Task ApiProfiles_AreCards_ThatNeverShowACredential()
+    {
+        var b = await SignedIn();
+        string html = await b.GetStringAsync("/dashboard/api");
+        Assert.Contains("<div class=\"conns\">", html);
+        Assert.Matches("<a class=\"conn\" href=\"/dashboard/api/itms\">", html);
+        Assert.Contains("<div class=\"statline\">", html);
+        Assert.DoesNotContain("type=\"password\" value=\"", html);
     }
 }

@@ -1,3 +1,4 @@
+@font-face{font-family:"Urbanist";font-style:normal;font-weight:400 700;font-display:swap;src:url(urbanist.woff2) format("woff2")}
 /* =========================================================
    LOGIN: bbtech Inspection Hub (the BBTECH ITMS sign-in design)
    Desktop (>=1024): navy brand panel + authentication card.
@@ -10,15 +11,15 @@
 
 .login {
   /* Brand (from the BBTECH logo) */
-  --lg-indigo: #3d4597;
-  --lg-indigo-hover: #343b86;
-  --lg-indigo-active: #2d3375;
+  --lg-indigo: #0c7fab;
+  --lg-indigo-hover: #0a6c92;
+  --lg-indigo-active: #095d7e;
   --lg-teal: #2bb0a6;
   --lg-teal-soft: #7fd6cc;
 
   /* Light surfaces */
   --lg-page: #f4f6fa;
-  --lg-page-dot: rgba(61, 69, 151, 0.07);
+  --lg-page-dot: rgba(12, 127, 171, 0.07);
   --lg-card: #ffffff;
   --lg-card-line: #e4e8f0;
   --lg-card-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 12px 32px -8px rgba(15, 23, 42, 0.10);
@@ -31,7 +32,7 @@
   --lg-input-icon: #8a94a6;
   --lg-placeholder: #9aa3b2;
   --lg-focus: color-mix(in srgb, var(--lg-indigo) 22%, transparent);
-  --lg-link: #3d4597;
+  --lg-link: #0a709a;
   --lg-danger: #c62828;
   --lg-danger-ring: color-mix(in srgb, #c62828 18%, transparent);
 
@@ -49,14 +50,14 @@
   grid-template-columns: minmax(0, 1fr);
   background: var(--lg-page);
   color: var(--lg-ink);
-  font-family: system-ui, "Segoe UI", Roboto, sans-serif;
+  font-family: "Urbanist", system-ui, "Segoe UI", Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 
 html[data-theme=dark] .login {
-  --lg-indigo: #6f78e0;
-  --lg-indigo-hover: #7f87e6;
-  --lg-indigo-active: #5f68d2;
+  --lg-indigo: #1593c4;
+  --lg-indigo-hover: #20a9d6;
+  --lg-indigo-active: #127fa9;
 
   --lg-page: #0b0e14;
   --lg-page-dot: rgba(148, 160, 255, 0.07);
@@ -72,7 +73,7 @@ html[data-theme=dark] .login {
   --lg-input-icon: #7c879b;
   --lg-placeholder: #6b7587;
   --lg-focus: color-mix(in srgb, var(--lg-indigo) 35%, transparent);
-  --lg-link: #9fa6f2;
+  --lg-link: #5cc4e8;
   --lg-danger: #f87171;
   --lg-danger-ring: color-mix(in srgb, #f87171 25%, transparent);
 
@@ -87,9 +88,9 @@ html[data-theme=dark] .login {
 }
 @media (prefers-color-scheme: dark) {
 html[data-theme=system] .login {
-  --lg-indigo: #6f78e0;
-  --lg-indigo-hover: #7f87e6;
-  --lg-indigo-active: #5f68d2;
+  --lg-indigo: #1593c4;
+  --lg-indigo-hover: #20a9d6;
+  --lg-indigo-active: #127fa9;
 
   --lg-page: #0b0e14;
   --lg-page-dot: rgba(148, 160, 255, 0.07);
@@ -105,7 +106,7 @@ html[data-theme=system] .login {
   --lg-input-icon: #7c879b;
   --lg-placeholder: #6b7587;
   --lg-focus: color-mix(in srgb, var(--lg-indigo) 35%, transparent);
-  --lg-link: #9fa6f2;
+  --lg-link: #5cc4e8;
   --lg-danger: #f87171;
   --lg-danger-ring: color-mix(in srgb, #f87171 25%, transparent);
 
@@ -387,7 +388,7 @@ html[data-theme=system] .login .login__submit { color: #0b0e14; }
   border-radius: 12px;
   background: var(--lg-input-bg);
   color: var(--lg-ink);
-  font: 400 15px/1 system-ui, "Segoe UI", Roboto, sans-serif;
+  font: 400 15px/1 "Urbanist", system-ui, "Segoe UI", Roboto, sans-serif;
   outline: none;
   transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
 }
@@ -480,7 +481,7 @@ html[data-theme=system] .login .login__submit { color: #0b0e14; }
   border-radius: 12px;
   background: var(--lg-indigo);
   color: #fff;
-  font: 600 15.5px/1 system-ui, "Segoe UI", Roboto, sans-serif;
+  font: 600 15.5px/1 "Urbanist", system-ui, "Segoe UI", Roboto, sans-serif;
   letter-spacing: 0.01em;
   cursor: pointer;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12), 0 8px 20px -10px color-mix(in srgb, var(--lg-indigo) 80%, transparent);
