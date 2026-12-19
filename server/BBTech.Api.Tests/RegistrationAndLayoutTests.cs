@@ -223,7 +223,7 @@ public sealed class RegistrationAndLayoutTests : IClassFixture<ApiFixture>, IDis
             // Seven sections, with the current page marked, and the small-screen menu toggle.
             foreach (var g in new[] { "Dashboard", "Employees &amp; Performance", "Laptop Inspections", "USB Management", "Workflow &amp; QC", "Reports", "System Settings" }) Assert.Contains("<span class=\"label\">" + g + "</span>", html);
             Assert.Contains("aria-current=\"page\"", html);
-            Assert.Contains("<label class=\"menubtn\" for=\"menu\">Menu</label>", html);
+            Assert.Matches("<label class=\"menubtn\" for=\"menu\">.*?Menu</label>", html);
             Assert.Contains("class=\"crumb\"", html);
             // Every table sits in a scrolling box, so the page itself never scrolls sideways.
             int tables = Regex.Matches(html, "<table>").Count, wrapped = Regex.Matches(html, "<div class=\"tablewrap\"><table>").Count;
@@ -241,7 +241,7 @@ public sealed class RegistrationAndLayoutTests : IClassFixture<ApiFixture>, IDis
         Assert.Contains("overflow-x:hidden", css);
         Assert.Contains("@media (max-width:899px)", css);                                // the sidebar becomes a drawer
         Assert.Contains(".tablewrap{max-width:100%;overflow-x:auto", css);
-        Assert.Contains("html[data-theme=dark]{--bg:#0b0d10", css);
+        Assert.Contains("html[data-theme=dark]{--bg:#0a141d", css);
         Assert.Contains("input:user-invalid", css);                                       // inline validation
         Assert.Contains(":focus-visible{outline:2px", css);
     }

@@ -34,6 +34,13 @@ not modified.
 The "no tools" EXE and the CI build contain none of these. Do not publish the "with tools" EXE on the public
 repository or any public site.
 
+## Urbanist font (Inspection Hub)
+
+`server/BBTech.Api/Assets/urbanist.woff2` is the Urbanist typeface (Latin subset, variable weight 400 to 700),
+Copyright 2020 The Urbanist Project Authors (https://github.com/coreyhu/Urbanist), licensed under the
+[SIL Open Font License, Version 1.1](https://openfontlicense.org). The font is served by the Hub itself; no request
+goes to a font service.
+
 ## Libraries (NuGet)
 
 | Package | Used by | Licence |

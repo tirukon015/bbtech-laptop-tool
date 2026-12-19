@@ -53,7 +53,7 @@ public sealed class DashboardWebTests : IClassFixture<ApiFixture>
 
         var page = await b.GetAsync("/dashboard");
         Assert.Equal(HttpStatusCode.OK, page.StatusCode);
-        Assert.Contains("unique laptops", await page.Content.ReadAsStringAsync());
+        Assert.Contains("Unique laptops", await page.Content.ReadAsStringAsync());
         Assert.Contains("default-src 'none'", page.Headers.GetValues("Content-Security-Policy").Single());
         Assert.Equal("no-store", page.Headers.CacheControl!.ToString());
 
@@ -132,7 +132,8 @@ public sealed class DashboardWebTests : IClassFixture<ApiFixture>
         await SetPassword();
         await SignIn(b, "touhidul", Password);
         string overview = await b.GetStringAsync("/dashboard");
-        Assert.Contains("<b class=\"brand\">bbtech Inspection Hub</b>", overview);
+        Assert.Contains("<b class=\"brand\">bbtech<small>Inspection Hub</small></b>", overview);
+        Assert.Contains(" · bbtech Inspection Hub</title>", overview);
 
         var missing = await b.GetAsync("/dashboard/inspections/" + Guid.NewGuid());
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);

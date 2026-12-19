@@ -750,7 +750,7 @@ web.MapGet("/theme", (HttpContext ctx) =>
 static async ValueTask<object> NextWithHeaders(EndpointFilterInvocationContext ctx, EndpointFilterDelegate next)
 {
     var h = ctx.HttpContext.Response.Headers;
-    h["Content-Security-Policy"] = "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+    h["Content-Security-Policy"] = "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
     h["X-Content-Type-Options"] = "nosniff";
     h["Referrer-Policy"] = "no-referrer";
     h["Cache-Control"] = "no-store";
@@ -778,7 +778,9 @@ async Task<IResult> Signed(HttpContext ctx, Database db, Func<ServerUser, Npgsql
     string tz = await Dashboard.TimeZoneAsync(c);
     HubText.Zone = tz;
     ReportPeriod p;
-    try { p = ReportPeriod.Parse(V2.Q(ctx, "period"), V2.Q(ctx, "from"), V2.Q(ctx, "to"), await Dashboard.TodayAsync(c, tz)); }
+    var today = await Dashboard.TodayAsync(c, tz);
+    DashboardPages.Facts = await NavFacts.LoadAsync(c, today, tz);
+    try { p = ReportPeriod.Parse(V2.Q(ctx, "period"), V2.Q(ctx, "from"), V2.Q(ctx, "to"), today); }
     catch (ArgumentException ex) { return DashboardPages.Page("Error", "<p class=\"bad\">" + System.Net.WebUtility.HtmlEncode(ex.Message) + "</p>", user); }
     return await page(user, c, p, tz);
 }

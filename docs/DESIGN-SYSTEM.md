@@ -9,6 +9,9 @@ One visual language for the BBTech Laptop Tool (WPF) and the bbtech Inspection H
 | Hub tokens and components | `server/BBTech.Api/Assets/hub.css` |
 | Hub sign-in pages (adapted from the ITMS login) | `server/BBTech.Api/Assets/login.css` |
 
+> **Hub 2.6.0:** the Inspection Hub has its own palette (sky blue and navy, from the BBTech logo), font and component
+> set. They are described in [HUB-UI-2.6.md](HUB-UI-2.6.md). The tables below still describe the Laptop Tool (WPF).
+
 ## Colour
 
 Colour means something or it is not used. Icons are neutral; never one colour per module or per test.

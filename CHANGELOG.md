@@ -2,6 +2,22 @@
 
 All notable changes to BBTech Laptop Tool. Dates are in YYYY-MM-DD format.
 
+## [2.6.0] - 2026-12-19 - Inspection Hub: new interface on one design system
+
+Notes: [docs/RELEASE-2.6.0.md](docs/RELEASE-2.6.0.md). Design system: [docs/HUB-UI-2.6.md](docs/HUB-UI-2.6.md).
+
+### Hub
+- New application shell: floating navy sidebar with grouped sections, counts where something waits, today's inspections
+  and the account at its foot; a top bar with search, USB sync state, theme and a "New" menu.
+- One design system (colours from the BBTech logo, Urbanist font served by the Hub, cards, tables, pills, tabs, forms).
+- Dashboard as cards: five figures with the trend, Needs attention, Recent inspections, Workflow & QC, Quick access.
+- System Settings: its 13 pages as a list beside the page. API profiles as cards.
+- Sign-in page in the same blue and font.
+- No route, rule or table changed. No migration. Content security policy: `font-src 'self'` added.
+
+### Desktop
+- Unchanged from 2.5.0.
+
 ## [2.5.0] - 2026-12-19 - API & Environments: several API profiles, a profile per USB, one way to ITMS
 
 Notes: [docs/RELEASE-2.5.0.md](docs/RELEASE-2.5.0.md). Guide: [docs/API-ENVIRONMENTS.md](docs/API-ENVIRONMENTS.md).

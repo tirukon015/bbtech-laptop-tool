@@ -235,44 +235,116 @@ public static partial class DashboardPages
         return (owner, null);
     }
 
+    /// <summary>Live figures for the sidebar and the top bar, read once per page (see NavFacts.LoadAsync). Null on pages without them.</summary>
+    public static NavFacts Facts { get => FactsLocal.Value; set => FactsLocal.Value = value; }
+    private static readonly AsyncLocal<NavFacts> FactsLocal = new();
+
+    private static string GroupOf(NavSection s) => s.Href switch
+    {
+        "/dashboard" => "Overview", "/dashboard/reports" => "Insight", "/dashboard/settings" => "System", _ => "Operations",
+    };
+
+    /// <summary>A count beside a section, only when something there is waiting for someone.</summary>
+    private static string CountOf(NavSection s)
+    {
+        var f = Facts;
+        if (f == null) return "";
+        var (n, bad, what) = s.Href switch
+        {
+            "/dashboard/inspections" => (f.FailedToday, true, "failed today"),
+            "/dashboard/usbs" => (f.UsbAttention, false, "need attention"),
+            "/dashboard/qc-approvals" => (f.ChangesPending, false, "changes waiting for approval"),
+            _ => (0L, false, ""),
+        };
+        return n <= 0 ? "" : "<span class=\"count" + (bad ? " b" : "") + "\" title=\"" + n + " " + what + "\">" + (n > 99 ? "99+" : n.ToString(CultureInfo.InvariantCulture)) + "<span class=\"vh\"> " + what + "</span></span>";
+    }
+
     private static string NavHtml()
     {
         var (current, tab) = Where();
-        return "<nav class=\"main\" aria-label=\"Hub sections\">" + string.Concat(Sections.Select(s =>
+        var sb = new StringBuilder("<nav class=\"main\" aria-label=\"Hub sections\">");
+        string group = null;
+        foreach (var s in Sections)
         {
+            string g = GroupOf(s);
+            if (g != group) { if (group != null) sb.Append("</div>"); sb.Append("<div class=\"group\"><span class=\"gl\">").Append(g).Append("</span>"); group = g; }
             bool on = s == current, exact = on && s.Tabs.Length == 1 && tab != null;
-            return "<a class=\"item" + (on ? " on\" aria-current=\"" + (exact ? "page" : "true") : "") + "\" href=\"" + E(s.Href) + "\" title=\"" + E(s.Label) + "\">" + HubIcons.Svg(s.Icon) + "<span class=\"label\">" + E(s.Label) + "</span></a>";
-        })) + "</nav>";
+            sb.Append("<a class=\"item").Append(on ? " on\" aria-current=\"" + (exact ? "page" : "true") : "").Append("\" href=\"").Append(E(s.Href)).Append("\" title=\"").Append(E(s.Label)).Append("\">")
+              .Append(HubIcons.Svg(s.Icon)).Append("<span class=\"label\">").Append(E(s.Label)).Append("</span>").Append(CountOf(s)).Append("</a>");
+        }
+        return sb.Append("</div></nav>").ToString();
     }
 
-    /// <summary>The section's tabs (when it has more than one page), a breadcrumb, and the page's short description.</summary>
+    /// <summary>Today's inspections at the foot of the sidebar: passed, failed and unfinished as one bar.</summary>
+    private static string SideStat()
+    {
+        var f = Facts;
+        if (f == null) return "";
+        long other = Math.Max(0, f.Today - f.PassedToday - f.FailedToday);
+        return "<a class=\"sidestat\" href=\"/dashboard/list?figure=total_inspections&amp;period=today\" title=\"Today's inspections\"><b>" + f.Today + "</b> inspection" + (f.Today == 1 ? "" : "s") + " today<span class=\"r\">" + f.FailedToday + " failed</span>" +
+               "<svg class=\"bar\" viewBox=\"0 0 100 4\" preserveAspectRatio=\"none\" width=\"100%\" height=\"4\" aria-hidden=\"true\">" + Bar(f.Today, f.PassedToday, f.FailedToday, other) + "</svg>" +
+               f.ActiveUsbs + " active USB" + (f.ActiveUsbs == 1 ? "" : "s") + " · " + f.SyncedToday + " synced today</a>";
+    }
+
+    // Drawn as an SVG because the page's content security policy allows no inline styles.
+    private static string Bar(long total, long passed, long failed, long other)
+    {
+        if (total <= 0) return "<rect width=\"100\" height=\"4\" rx=\"2\" fill=\"#ffffff1a\"/>";
+        var sb = new StringBuilder(); double x = 0;
+        foreach (var (n, colour) in new[] { (passed, "#2f9a5a"), (failed, "#d9533f"), (other, "#d99a1e") })
+        {
+            if (n <= 0) continue;
+            double w = 100.0 * n / total;
+            sb.Append("<rect x=\"").Append(x.ToString("0.##", CultureInfo.InvariantCulture)).Append("\" width=\"").Append(w.ToString("0.##", CultureInfo.InvariantCulture)).Append("\" height=\"4\" fill=\"").Append(colour).Append("\"/>");
+            x += w;
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// The page head (breadcrumb, title, short description), then the section's pages: tabs for most sections, a list
+    /// beside the page for System Settings, whose pages come in groups.
+    /// </summary>
     private static string Decorate(string body)
     {
         var (section, page) = Where();
         if (section == null) return body;
         string crumb = "<div class=\"crumb\">" + E(section.Label) + (page == null || section.Tabs.Length == 1 ? "" : " › " + E(page.Label)) + "</div>";
+        bool grouped = section.Tabs.Any(t => t.Group.Length > 0);
         string tabs = "";
         if (section.Tabs.Length > 1)
         {
-            var sb = new StringBuilder("<nav class=\"tabs\" aria-label=\"" + E(section.Label) + "\">");
+            var sb = new StringBuilder("<nav class=\"" + (grouped ? "subnav" : "tabs") + "\" aria-label=\"" + E(section.Label) + "\">");
             string group = null;
             foreach (var t in section.Tabs)
             {
-                if (t.Group != group && t.Group.Length > 0) { if (group != null) sb.Append("</span>"); sb.Append("<span class=\"tg\"><span class=\"tgl\">").Append(E(t.Group)).Append("</span>"); }
+                if (t.Group != group && t.Group.Length > 0) sb.Append("<span class=\"tgl\">").Append(E(t.Group)).Append("</span>");
                 group = t.Group;
                 sb.Append("<a href=\"").Append(E(t.Href)).Append("\"").Append(t == page ? " class=\"on\" aria-current=\"page\"" : "").Append(">").Append(E(t.Label)).Append("</a>");
             }
-            if (!string.IsNullOrEmpty(group)) sb.Append("</span>");
             tabs = sb.Append("</nav>").ToString();
         }
-        int h = body.IndexOf("</h2>", StringComparison.Ordinal);
-        if (h < 0 || page == null) return crumb + tabs + body;
-        h += 5;
-        string after = body.Substring(h, Math.Min(500, body.Length - h));
-        bool hasIntro = after.Contains("class=\"lead\"");
-        bool exact = page.Href.Contains('?') || CurrentPath.Split('?')[0] == page.Href;   // a detail page under the tab has its own heading
-        string lead = hasIntro || !exact || string.IsNullOrEmpty(page.Lead) ? "" : "<p class=\"lead\">" + E(page.Lead) + "</p>";
-        return crumb + tabs + body.Substring(0, h) + lead + body.Substring(h);
+        // The head is the page's own first heading with its description; a page that starts with something else keeps its own layout.
+        string head = "", rest = body;
+        if (body.StartsWith("<h2", StringComparison.Ordinal))
+        {
+            int h = body.IndexOf("</h2>", StringComparison.Ordinal) + 5;
+            bool exact = page != null && (page.Href.Contains('?') || CurrentPath.Split('?')[0] == page.Href);   // a detail page under the tab has its own heading
+            string lead = "";
+            if (body.AsSpan(h).StartsWith("<p class=\"lead\">"))
+            {
+                int e = body.IndexOf("</p>", h, StringComparison.Ordinal) + 4;
+                lead = body.Substring(h, e - h); rest = body.Substring(e);
+            }
+            else
+            {
+                rest = body.Substring(h);
+                if (exact && !string.IsNullOrEmpty(page.Lead) && !rest.AsSpan(0, Math.Min(500, rest.Length)).Contains("class=\"lead\"", StringComparison.Ordinal)) lead = "<p class=\"lead\">" + E(page.Lead) + "</p>";
+            }
+            head = "<header class=\"head\"><div>" + crumb + body.Substring(0, h) + lead + "</div></header>";
+        }
+        else head = crumb;
+        return grouped ? head + "<div class=\"split\">" + tabs + "<div class=\"splitmain\">" + rest + "</div></div>" : head + tabs + rest;
     }
 
     /// <summary>Light, Dark or System, from the administrator's theme cookie (set by /dashboard/theme; no scripts).</summary>
@@ -289,10 +361,34 @@ public static partial class DashboardPages
 
     private static string ThemeLinks() =>
         "<div class=\"theme\" role=\"group\" aria-label=\"Colour theme\">" + string.Concat(new[] { ("light", "Light", "sun"), ("dark", "Dark", "moon"), ("system", "Auto", "system") }.Select(t =>
-            "<a class=\"" + (Theme == t.Item1 ? "on\" aria-current=\"true" : "") + "\" title=\"" + (t.Item1 == "system" ? "Follow this device" : t.Item2 + " theme") + "\" href=\"/dashboard/theme?mode=" + t.Item1 + "&back=" + U(CurrentPath) + "\">" + HubIcons.Svg(t.Item3, 14) + "<span class=\"label\">" + t.Item2 + "</span></a>")) + "</div>";
+            "<a class=\"" + (Theme == t.Item1 ? "on\" aria-current=\"true" : "") + "\" title=\"" + (t.Item1 == "system" ? "Follow this device" : t.Item2 + " theme") + "\" href=\"/dashboard/theme?mode=" + t.Item1 + "&back=" + U(CurrentPath) + "\">" + HubIcons.Svg(t.Item3, 16) + "<span class=\"vh\">" + t.Item2 + "</span></a>")) + "</div>";
 
     private static string NavSwitch(string mode, string cls, string label) =>
-        "<a class=\"item " + cls + "\" title=\"" + label + "\" href=\"/dashboard/nav?mode=" + mode + "&back=" + U(CurrentPath) + "\">" + HubIcons.Svg(cls) + "<span class=\"label\">" + label + "</span></a>";
+        "<a class=\"iconbtn navsw " + cls + "\" title=\"" + label + "\" href=\"/dashboard/nav?mode=" + mode + "&back=" + U(CurrentPath) + "\">" + HubIcons.Svg(cls) + "<span class=\"vh\">" + label + "</span></a>";
+
+    internal static string Initials(string name)
+    {
+        var parts = (name ?? "").Split(new[] { ' ', '.', '-', '_', '@' }, StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length == 0 ? "?" : (parts.Length == 1 ? parts[0].Substring(0, Math.Min(2, parts[0].Length)) : parts[0].Substring(0, 1) + parts[^1].Substring(0, 1)).ToUpperInvariant();
+    }
+
+    /// <summary>Search, the USBs' sync state, the colour theme and the tasks people start most often.</summary>
+    private static string TopBar()
+    {
+        var f = Facts;
+        string sync = f == null ? "" : "<a class=\"chip\" href=\"/dashboard/sync\" title=\"Sync &amp; backup\"><span class=\"dot " + (f.ActiveUsbs == 0 ? "" : f.SyncedToday >= f.ActiveUsbs ? "g" : f.SyncedToday == 0 ? "w" : "w") + "\"></span>" +
+            f.SyncedToday + " of " + f.ActiveUsbs + " USBs synced today</a>";
+        return "<div class=\"topbar\"><label class=\"menubtn\" for=\"menu\">" + HubIcons.Svg("menu", 16) + "Menu</label>" +
+               "<form class=\"topsearch\" method=\"get\" action=\"/dashboard/inspections\" role=\"search\">" + HubIcons.Svg("search", 16) +
+               "<input type=\"search\" name=\"q\" aria-label=\"Find a laptop or inspection\" placeholder=\"Search serial number, employee or USB\"><button>Search</button></form>" +
+               "<span class=\"grow\"></span>" + sync + ThemeLinks() +
+               "<details class=\"menu\"><summary class=\"btn\">" + HubIcons.Svg("plus", 16) + "New</summary><div>" +
+               "<a href=\"/dashboard/usbs#register\">" + HubIcons.Svg("usbs", 16) + "Register a USB</a>" +
+               "<a href=\"/dashboard/employees#add\">" + HubIcons.Svg("employees", 16) + "Add an employee</a>" +
+               "<a href=\"/dashboard/returns\">" + HubIcons.Svg("returns", 16) + "Record a return</a>" +
+               "<a href=\"/dashboard/api#add\">" + HubIcons.Svg("keys", 16) + "Add an API profile</a>" +
+               "<a href=\"/dashboard/reports\">" + HubIcons.Svg("updates", 16) + "Export a report</a></div></details></div>";
+    }
 
     public static IResult Page(string title, string body, ServerUser user = null, int status = 200)
     {
@@ -307,12 +403,12 @@ public static partial class DashboardPages
             sb.Append("<main class=\"plain\" id=\"main\"><b class=\"brand\">").Append(E(name)).Append("</b>").Append(body).Append("</main>");
         else
             sb.Append("<a class=\"skip\" href=\"#main\">Skip to the page</a><input type=\"checkbox\" id=\"menu\" class=\"vh\" aria-label=\"Show the menu\">")
-              .Append("<div class=\"topbar\"><label class=\"menubtn\" for=\"menu\">Menu</label><span>").Append(E(name)).Append("</span></div>")
-              .Append("<aside class=\"side\"><div class=\"sidehead\"><img src=\"").Append(HubAssets.Url("bbtech-logo.webp")).Append("\" alt=\"\" width=\"32\" height=\"32\"><b class=\"brand\">").Append(E(name)).Append("</b></div>").Append(NavHtml())
-              .Append("<div class=\"sidefoot\"><a class=\"who\" href=\"/dashboard/account\" title=\"My account: ").Append(E(user.Name)).Append("\">").Append(E(user.Name)).Append("</a>").Append(ThemeLinks())
-              .Append("<form method=\"post\" action=\"/dashboard/logout\"><button type=\"submit\" class=\"item\" title=\"Sign out\">").Append(HubIcons.Svg("signout")).Append("<span class=\"label\">Sign out</span></button></form>")
-              .Append(NavSwitch("mini", "collapse", "Collapse menu")).Append(NavSwitch("full", "expand", "Expand menu")).Append("</div></aside><label class=\"shade\" for=\"menu\" aria-hidden=\"true\"></label>")
-              .Append("<div class=\"page\"><main id=\"main\">").Append(Decorate(body)).Append("</main><footer>").Append(E(name)).Append(" ").Append(E(Version)).Append(" · times in ").Append(E(HubText.Zone)).Append("</footer></div>")
+              .Append("<aside class=\"side\"><div class=\"sidehead\"><img src=\"").Append(HubAssets.Url("bbtech-logo.webp")).Append("\" alt=\"\" width=\"38\" height=\"38\"><b class=\"brand\">bbtech<small>Inspection Hub</small></b>")
+              .Append(NavSwitch("mini", "collapse", "Collapse menu")).Append(NavSwitch("full", "expand", "Expand menu")).Append("</div>").Append(NavHtml()).Append(SideStat())
+              .Append("<div class=\"sidefoot\"><a class=\"acct\" href=\"/dashboard/account\" title=\"My account: ").Append(E(user.Name)).Append("\"><span class=\"avatar\" aria-hidden=\"true\">").Append(E(Initials(user.Name))).Append("</span><span><span class=\"who\">").Append(E(user.Name)).Append("</span><small>").Append(E(user.Role)).Append("</small></span></a>")
+              .Append("<form method=\"post\" action=\"/dashboard/logout\"><button type=\"submit\" class=\"iconbtn\" title=\"Sign out\">").Append(HubIcons.Svg("signout")).Append("<span class=\"vh\">Sign out</span></button></form>")
+              .Append("</div></aside><label class=\"shade\" for=\"menu\" aria-hidden=\"true\"></label>")
+              .Append("<div class=\"page\">").Append(TopBar()).Append("<main id=\"main\">").Append(Decorate(body)).Append("</main><footer>").Append(E(name)).Append(" ").Append(E(Version)).Append(" · times in ").Append(E(HubText.Zone)).Append("</footer></div>")
               .Append("<script src=\"").Append(HubAssets.Url("hub.js")).Append("\" defer></script>");
         return Results.Content(sb.Append("</body></html>").ToString(), "text/html; charset=utf-8", Encoding.UTF8, status);
     }

@@ -71,23 +71,28 @@ public static partial class HubPages
         }
 
         // ---- profiles
-        sb.Append("<h3>Profiles</h3>");
-        sb.Append(Table(live, (k, r) => k switch
+        // One card per profile, like a list of connected apps: what it is, where it points, and whether it works.
+        long needs = live.Count(r => !(bool)r["enabled"] || r["last_test_ok"] is false || (string)r["credential"] != "SET" && (string)r["auth_type"] != "NONE");
+        sb.Append("<div class=\"statline\"><div><b>").Append(live.Count).Append("</b>profile").Append(live.Count == 1 ? "" : "s").Append("</div><div class=\"").Append(needs > 0 ? "w" : "").Append("\"><b>").Append(needs)
+          .Append("</b>not ready</div><div><b>").Append(permitted.Count).Append("</b>of ").Append(activeUsbs).Append(" active USBs may send</div><div><b>").Append(recent.Count).Append("</b>latest sendings reported</div></div>");
+        sb.Append("<h3>Profiles</h3><div class=\"conns\">");
+        foreach (var r in live)
         {
-            "name" => "<a href=\"/dashboard/api/" + U((string)r["code"]) + "\">" + E(r[k]) + "</a>" + ((bool)r["is_default"] ? " <span class=\"pill\">default</span>" : ""),
-            "kind" => E(IntegrationStore.KindText((string)r[k])),
-            "environment" => EnvBadge(r[k]),
-            "base_url" => ((string)r[k]).Length == 0 ? "<span class=\"warn\">Not set</span>" : E(r[k]),
-            "enabled" => (bool)r[k] ? Status("ENABLED") : Status("DISABLED"),
-            "credential" => (string)r["auth_type"] == "NONE" ? "<span class=\"muted\">None needed</span>" : CredentialText(r),
-            "connection" => ConnectionText(r),
-            "last_error" => string.IsNullOrEmpty(r[k] as string) ? "" : E(HubText.Plain((string)r[k])) + " <span class=\"muted\">" + E(r["last_error_at"]) + "</span>",
-            _ => null,
-        }, ("name", "Profile"), ("kind", "What it is"), ("environment", "Environment"), ("base_url", "Address"), ("enabled", "State"),
-           ("credential", "Credential"), ("connection", "Connection"), ("last_ok_at", "Last success"), ("last_sync_at", "Last sending"), ("last_error", "Last error")));
+            string name = (string)r["name"], state =
+                !(bool)r["enabled"] ? Status("DISABLED") : r["last_test_ok"] is bool ok ? (ok ? "<span class=\"pill ok\">" + HubIcons.Svg("ok", 13) + "Connected</span>" : "<span class=\"pill bad\">" + HubIcons.Svg("bad", 13) + "Test failed</span>")
+                : "<span class=\"pill warn\">" + HubIcons.Svg("warn", 13) + "Not tested</span>";
+            sb.Append("<a class=\"conn\" href=\"/dashboard/api/").Append(U((string)r["code"])).Append("\"><span class=\"top\"><span class=\"mono-badge\" aria-hidden=\"true\">").Append(E(DashboardPages.Initials(name))).Append("</span><span><b>").Append(E(name))
+              .Append("</b><span>").Append(E(IntegrationStore.KindText((string)r["kind"]))).Append("</span></span></span>")
+              .Append("<span>").Append(EnvBadge(r["environment"])).Append((bool)r["is_default"] ? " <span class=\"tag\">default</span>" : "").Append("</span>")
+              .Append("<span class=\"addr\">").Append(((string)r["base_url"]).Length == 0 ? "<span class=\"warn\">Address not set</span>" : E(r["base_url"])).Append("</span>")
+              .Append("<span class=\"addr\">Credential: ").Append((string)r["auth_type"] == "NONE" ? "none needed" : CredentialText(r)).Append("</span>")
+              .Append(string.IsNullOrEmpty(r["last_error"] as string) ? "" : "<span class=\"addr bad\">Last error: " + E(HubText.Plain((string)r["last_error"])) + "</span>")
+              .Append("<span class=\"foot\">").Append(state).Append("<span>").Append(r["last_ok_at"] == null ? "never connected" : "last success " + E(r["last_ok_at"])).Append("</span></span></a>");
+        }
+        sb.Append("</div>");
         sb.Append("<p class=\"muted\">Open a profile to change its address, credential, timeout or state, or to test it. The <b>default</b> ITMS profile is used by every USB that has no profile of its own.</p>");
         if (mayManage)
-            sb.Append("<h3>Add a profile</h3>").Append(Form("/dashboard/api/new", csrf,
+            sb.Append("<h3 id=\"add\">Add a profile</h3>").Append(Form("/dashboard/api/new", csrf,
                 Field("name", "Name", "", "required minlength=\"2\" maxlength=\"60\" placeholder=\"ITMS staging\"") +
                 Choice("kind", "What it is", IntegrationStore.Kinds.Select(k => (k, IntegrationStore.KindText(k))), "ITMS") +
                 Choice("environment", "Environment", EnvironmentChoices, "staging"), "Add profile", "block"))

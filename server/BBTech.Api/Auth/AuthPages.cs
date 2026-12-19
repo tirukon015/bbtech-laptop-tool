@@ -111,13 +111,23 @@ public static class HubAssets
     private static Dictionary<string, (byte[], string, string)> Load()
     {
         var asm = typeof(HubAssets).Assembly; const string mark = ".Assets.";
-        return asm.GetManifestResourceNames().Where(n => n.Contains(mark)).ToDictionary(n => n.Substring(n.IndexOf(mark, StringComparison.Ordinal) + mark.Length), n =>
+        var files = asm.GetManifestResourceNames().Where(n => n.Contains(mark)).ToDictionary(n => n.Substring(n.IndexOf(mark, StringComparison.Ordinal) + mark.Length), n =>
         {
             using var s = asm.GetManifestResourceStream(n); using var ms = new MemoryStream(); s.CopyTo(ms);
-            string type = Path.GetExtension(n) switch { ".css" => "text/css; charset=utf-8", ".js" => "text/javascript; charset=utf-8", ".webp" => "image/webp", ".svg" => "image/svg+xml", _ => "application/octet-stream" };
-            return (ms.ToArray(), type, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(ms.ToArray())).Substring(0, 12).ToLowerInvariant());
+            string type = Path.GetExtension(n) switch { ".css" => "text/css; charset=utf-8", ".js" => "text/javascript; charset=utf-8", ".webp" => "image/webp", ".svg" => "image/svg+xml", ".woff2" => "font/woff2", _ => "application/octet-stream" };
+            return (ms.ToArray(), type, Tag(ms.ToArray()));
         });
+        // The font is addressed by its content from the stylesheet, so it is cached like the stylesheet itself.
+        const string font = "urbanist.woff2";
+        if (files.TryGetValue(font, out var f))
+            foreach (string sheet in files.Keys.Where(k => k.EndsWith(".css", StringComparison.Ordinal)).ToList())
+            {
+                byte[] withFont = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(files[sheet].Item1).Replace("url(" + font + ")", "url(" + font + "?v=" + f.Item3 + ")"));
+                files[sheet] = (withFont, files[sheet].Item2, Tag(withFont));
+            }
+        return files;
     }
+    private static string Tag(byte[] data) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(data)).Substring(0, 12).ToLowerInvariant();
     public static string Url(string name) => "/dashboard/assets/" + name + "?v=" + Files[name].Tag;
     public static string Text(string name) => Encoding.UTF8.GetString(Files[name].Data);
     public static IResult Serve(HttpContext ctx, string name)
