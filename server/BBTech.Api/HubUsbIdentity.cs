@@ -147,7 +147,18 @@ public static partial class HubPages
             ItmsReadiness.SendingDisabled => "/dashboard/api",
             _ => null,
         };
-        if (fix != null) sb.Append(" <a href=\"").Append(fix).Append("\">").Append(status == ItmsReadiness.SendingDisabled ? "How laptops are sent" : "Open the connection").Append("</a>");
+        string action = status switch
+        {
+            ItmsReadiness.ConnectionNotConfigured => "Enter the ITMS address and key",
+            ItmsReadiness.ConnectionTestRequired => "Test the connection",
+            ItmsReadiness.ConnectionInactive => "Switch the connection on",
+            ItmsReadiness.SendingDisabled => "How laptops are sent",
+            _ => null,
+        };
+        if (fix != null) sb.Append(" <a href=\"").Append(fix).Append("\">").Append(action).Append("</a>");
+        if (status == ItmsReadiness.ConnectionNotConfigured)
+            sb.Append("<br><span class=\"muted\">Why this worked in version 1.x: those versions kept the ITMS key on every USB, where any laptop could read it. "
+                    + "Since 2.4.0 the key is kept only in the Inspection Hub, so it is entered once there and every authorised USB uses it.</span>");
         sb.Append("</td></tr>");
         return sb.Append("</table></div>").ToString();
     }
