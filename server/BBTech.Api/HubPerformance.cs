@@ -95,7 +95,8 @@ public static class PerformancePages
         web.MapGet("/performance", (HttpContext ctx, Database db) => signed(ctx, db, async (u, c, p, tz) =>
         {
             p = await PeriodAsync(ctx, c, p, tz);
-            return DashboardPages.Page("Performance", Performance(p, await EmployeePerformance.RankingAsync(c, p, tz), await Dashboard.SummaryAsync(c, p, tz), await EmployeePerformance.TrendsAsync(c, p, tz)), u);
+            var ranking = db.ReadAsync(x => EmployeePerformance.RankingAsync(x, p, tz)); var summary = db.ReadAsync(x => Dashboard.SummaryAsync(x, p, tz)); var trends = db.ReadAsync(x => EmployeePerformance.TrendsAsync(x, p, tz));
+            return DashboardPages.Page("Performance", Performance(p, await ranking, await summary, await trends), u);
         }));
         web.MapGet("/employees/{id}/history", (HttpContext ctx, string id, Database db) => signed(ctx, db, async (u, c, p, tz) =>
         {

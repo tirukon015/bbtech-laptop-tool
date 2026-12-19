@@ -102,10 +102,13 @@ public static class DashboardAuth
         string token = ctx.Request.Cookies[Cookie];
         if (string.IsNullOrEmpty(token) || token.Length > 100) return null;
         await using var conn = await db.OpenAsync();
-        string userId = (string)await Sql.ScalarAsync(conn, null,
-            @"UPDATE dashboard_sessions SET last_seen_at = now() WHERE token_hash = @h AND NOT revoked AND expires_at > now() RETURNING user_id",
-            ("h", Database.Sha256Hex(token)));
+        // "Last active" is kept to the minute: a page view reads the session, and writes it at most once a minute.
+        string hash = Database.Sha256Hex(token);
+        var session = (await Sql.RowsAsync(conn, null,
+            "SELECT user_id, last_seen_at < now() - interval '1 minute' AS stale FROM dashboard_sessions WHERE token_hash = @h AND NOT revoked AND expires_at > now()", ("h", hash))).FirstOrDefault();
+        string userId = session?["user_id"] as string;
         if (userId == null) return null;
+        if (session["stale"] is true) await Sql.ExecAsync(conn, null, "UPDATE dashboard_sessions SET last_seen_at = now() WHERE token_hash = @h", ("h", hash));
         var user = await HubAccounts.AllowedAsync(conn, userId);
         if (user == null) return null;
         ctx.Items[ItemKey] = user;
@@ -205,6 +208,7 @@ public static partial class DashboardPages
             new NavTab("/dashboard/wifi", "Wi-Fi", "BBTECH Wi-Fi networks sent to registered USBs (passwords stored encrypted).", "Configuration"),
             new NavTab("/dashboard/updates", "Updates", "Desktop versions USBs may update to, each checked by SHA-256.", "Configuration"),
             new NavTab("/dashboard/itms", "ITMS", "Delivery to ITMS. The relay is switched off until ITMS staging validation is authorised.", "Integrations"),
+            new NavTab("/dashboard/connect", "Connections", "", "Integrations"),
             new NavTab("/dashboard/api", "API & Environments", "", "Integrations"),
             new NavTab("/dashboard/connections", "Connected systems", "Keys that let ITMS and other BBTech systems read hardware history.", "Integrations"),
             new NavTab("/dashboard/backups", "Server backups", "Nightly backups of the Hub database on the server.", "Operations"),

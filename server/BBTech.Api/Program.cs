@@ -162,6 +162,21 @@ app.Use(async (ctx, next) =>
     await next();
 });
 
+// What each request cost, for the browser's network panel (Server-Timing) and, when it was slow, for the log.
+app.Use(async (ctx, next) =>
+{
+    var cost = RequestCost.Begin(); long started = System.Diagnostics.Stopwatch.GetTimestamp();
+    ctx.Response.OnStarting(() =>
+    {
+        double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        ctx.Response.Headers["Server-Timing"] = FormattableString.Invariant($"app;dur={ms:0.0}, db;dur={cost.DbMs:0.0};desc=\"{cost.Queries} queries\"");
+        return Task.CompletedTask;
+    });
+    await next();
+    double total = (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+    if (total >= 500) app.Logger.LogWarning("Slow request: {Method} {Path} took {Ms:0} ms ({Queries} queries, {DbMs:0} ms in the database)", ctx.Request.Method, ctx.Request.Path.Value, total, cost.Queries, cost.DbMs);
+});
+
 app.UseRateLimiter();
 
 // The site root opens the Hub: /dashboard shows the overview when signed in, otherwise redirects to the sign-in page.
@@ -815,7 +830,10 @@ async Task<IResult> Signed(HttpContext ctx, Database db, Func<ServerUser, Npgsql
 }
 
 web.MapGet("", (HttpContext ctx, Database db, IConfiguration cfg, ItmsRelayOptions itms) => Signed(ctx, db, async (u, c, p, tz) =>
-    DashboardPages.Page("Dashboard", DashboardPages.Overview(p, await Dashboard.SummaryAsync(c, p, tz), await OverviewData.LoadAsync(c, p, tz, cfg, itms)), u)));
+{
+    var summary = db.ReadAsync(x => Dashboard.SummaryAsync(x, p, tz)); var overview = db.ReadAsync(x => OverviewData.LoadAsync(x, p, tz, cfg, itms));
+    return DashboardPages.Page("Dashboard", DashboardPages.Overview(p, await summary, await overview), u);
+}));
 web.MapGet("/usbs", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
 {
     bool retired = V2.Q(ctx, "retired") == "1"; string q = (V2.Q(ctx, "q") ?? "").Trim();
@@ -925,6 +943,7 @@ AccountRoutes.Map(web, Signed, Posted);
 HardwarePages.Map(web, Signed, Posted);
 PerformancePages.Map(web, Signed);
 UsbGroupRoutes.Map(web, Signed, Posted, Back);
+ConnectionRoutes.Map(web, Signed, Posted, Back);
 
 web.MapPost("/usbs", (HttpContext ctx, Database db) => Posted(ctx, db, async (u, c, f) =>
 {
@@ -1026,9 +1045,13 @@ web.MapPost("/usbs/{id}/revoke", (HttpContext ctx, string id, Database db) => Po
 }));
 
 web.MapGet("/analytics", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
-    DashboardPages.Page("Analytics", HubPages.Analytics(p, await HubQueries.TestOutcomesAsync(c, p, tz, "HARDWARE"), await HubQueries.TestOutcomesAsync(c, p, tz, "SOFTWARE_QC"),
-        await HubQueries.GroupedAsync(c, p, tz, "department"), await HubQueries.GroupedAsync(c, p, tz, "operator"), await HubQueries.GroupedAsync(c, p, tz, "model"),
-        await HubQueries.GroupedAsync(c, p, tz, "work"), await HubQueries.GroupedAsync(c, p, tz, "performer_department")), u)));
+{
+    // Seven independent summaries of the same period: read side by side, not one after the other.
+    var r = await db.TogetherAsync(x => HubQueries.TestOutcomesAsync(x, p, tz, "HARDWARE"), x => HubQueries.TestOutcomesAsync(x, p, tz, "SOFTWARE_QC"),
+        x => HubQueries.GroupedAsync(x, p, tz, "department"), x => HubQueries.GroupedAsync(x, p, tz, "operator"), x => HubQueries.GroupedAsync(x, p, tz, "model"),
+        x => HubQueries.GroupedAsync(x, p, tz, "work"), x => HubQueries.GroupedAsync(x, p, tz, "performer_department"));
+    return DashboardPages.Page("Analytics", HubPages.Analytics(p, r[0], r[1], r[2], r[3], r[4], r[5], r[6]), u);
+}));
 web.MapGet("/sync", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
     DashboardPages.Page("Sync and backup", HubPages.Sync(p, await Dashboard.UsbTableAsync(c, p, tz), await HubQueries.ReceiptsPerDayAsync(c, p, tz),
         await HubQueries.SyncLogAsync(c, null, 100), await HubQueries.RecentReceiptsAsync(c, null, 50)), u)));
@@ -1040,9 +1063,11 @@ web.MapGet("/itms", (HttpContext ctx, Database db, ItmsRelayOptions opt) => Sign
 }));
 web.MapGet("/recovery", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
     DashboardPages.Page("Storage and recovery", HubPages.Recovery(await HubQueries.UsbEventsAsync(c, null, HubPages.RecoveryEventTypes, 500),
-        await Sql.RowsAsync(c, null, @"SELECT DISTINCT ON (registration_id) registration_id, at, storage_free_bytes, storage_total_bytes, local_records, pending_records,
-                                              CASE WHEN storage_total_bytes > 0 THEN round(100.0 * storage_free_bytes / storage_total_bytes, 1) END AS free_percent
-                                       FROM usb_sync_log ORDER BY registration_id, at DESC")), u)));
+        // The latest sync of each USB, one index lookup per USB (not a pass over the whole sync log).
+        await Sql.RowsAsync(c, null, @"SELECT s.registration_id, s.at, s.storage_free_bytes, s.storage_total_bytes, s.local_records, s.pending_records,
+                                              CASE WHEN s.storage_total_bytes > 0 THEN round(100.0 * s.storage_free_bytes / s.storage_total_bytes, 1) END AS free_percent
+                                       FROM usb_devices d CROSS JOIN LATERAL (SELECT * FROM usb_sync_log l WHERE l.registration_id = d.registration_id ORDER BY l.at DESC LIMIT 1) s
+                                       ORDER BY s.registration_id")), u)));
 
 web.MapGet("/config", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
     DashboardPages.Page("Configuration", HubPages.Config(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), await RemoteConfigStore.ListAsync(c), await TestDefinitionStore.CurrentAsync(c)), u)));

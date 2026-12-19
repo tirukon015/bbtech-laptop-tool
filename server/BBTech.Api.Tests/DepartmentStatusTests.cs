@@ -361,6 +361,12 @@ public sealed class DepartmentStatusTests : IClassFixture<ApiFixture>
 
         string with020 = await Snapshot(Old), rows = await Rows();
         await using var c = await _f.Db.OpenAsync();
+        // First undo 2.8.0's status table (024), as its header says: the rules are a plain view again.
+        string sql024 = Resource("024_laptop_status_table.sql");
+        foreach (string table in new[] { "inspections", "laptop_work_events", "final_qc_checks", "material_changes", "laptops" }) await Sql.ExecAsync(c, null, "DROP TRIGGER trg_work_status ON " + table);
+        await Sql.ExecAsync(c, null, "DROP FUNCTION laptop_work_status_touch(), laptop_work_status_refresh(uuid), laptop_work_status_rebuild(), laptop_work_status_drift()");
+        await Sql.ExecAsync(c, null, "DROP TABLE laptop_work_status; ALTER VIEW laptop_work_status_live RENAME TO laptop_work_status");
+        Assert.Equal(with020, await Snapshot(Old));            // the view alone gives what the table gave
         // Undo, as the migration's header says.
         await Sql.ExecAsync(c, null, "DROP VIEW laptop_work_status");
         await Sql.ExecAsync(c, null, "DROP TABLE laptop_work_events");
@@ -372,6 +378,10 @@ public sealed class DepartmentStatusTests : IClassFixture<ApiFixture>
         await Sql.ExecAsync(c, null, Sql020);
         Assert.Equal(with019, await Snapshot(Old));
         Assert.Equal(rows, await Rows());
+        // And 024 again on top: the table is rebuilt from the rules and reads the same.
+        await Sql.ExecAsync(c, null, sql024);
+        Assert.Equal(with019, await Snapshot(Old));
+        Assert.Equal(0L, await _f.ScalarAsync<long>("SELECT laptop_work_status_drift()"));
 
         var states = (await Sql.RowsAsync(c, null, "SELECT serial_number, hardware_state, software_state, qc_state, overall_state, inspection_number FROM laptop_work_status WHERE serial_number LIKE @p", ("p", p + "%")))
             .ToDictionary(r => ((string)r["serial_number"]).Substring(p.Length), r => r["hardware_state"] + "/" + r["software_state"] + "/" + r["qc_state"] + "/" + r["overall_state"] + "/" + r["inspection_number"]);
