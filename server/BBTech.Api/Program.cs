@@ -1027,7 +1027,8 @@ web.MapPost("/config/test-definitions", (HttpContext ctx, Database db) => Posted
 }));
 
 web.MapGet("/updates", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
-    DashboardPages.Page("Updates", HubPages.Updates(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), await AppReleases.ListAsync(c)), u)));
+    DashboardPages.Page("Updates", HubPages.Updates(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), await AppReleases.ListAsync(c),
+        await Sql.RowsAsync(c, null, "SELECT COALESCE(NULLIF(app_version, ''), 'not reported') AS version, count(*) AS usbs, max(last_seen_at) AS last_seen FROM usb_devices WHERE status <> 'RETIRED' GROUP BY 1 ORDER BY 1 DESC")), u)));
 web.MapPost("/updates/{version}/status", (HttpContext ctx, string version, Database db) => Posted(ctx, db, async (u, c, f) =>
     Back("/dashboard/updates", await AppReleases.SetStatusAsync(c, version, f["status"], f["reason"], u.UserId), "Release " + version + " is now " + f["status"].ToString().ToLowerInvariant() + ".")));
 

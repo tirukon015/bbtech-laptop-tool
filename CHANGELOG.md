@@ -16,6 +16,8 @@ Notes: [docs/RELEASE-2.5.0.md](docs/RELEASE-2.5.0.md). Guide: [docs/API-ENVIRONM
 - One way of sending to ITMS: from the laptop (default) or the Hub relay. The other one refuses to send. The relay
   reads the default ITMS profile.
 - An admin API key with named administrators (`assign-operators`) is refused to anyone else.
+- Updates page: the program versions the USBs run now, against the version offered to them.
+- Latest sendings: a laptop received more than once in one environment is pointed out.
 - Migration 021, additive. New web routes under `/dashboard/api`. `/v2/itms/permission` and `/v2/itms/credential`
   have new fields; no field was removed or changed.
 
