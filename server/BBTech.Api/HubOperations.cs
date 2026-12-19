@@ -99,6 +99,19 @@ public static class AppReleases
         if (await Sql.ScalarAsync(conn, null, "SELECT 1 FROM app_releases WHERE version = @v", ("v", version)) != null)
             return ApiReply.Error(409, "VERSION_EXISTS", "That version is already published. Publish a new version number instead.");
 
+        // The digital signature decides what may be offered. The stable channel (what every USB is offered) takes only a
+        // program signed by the organisation's certificate; an unsigned build can go to a trial channel and is shown as such.
+        var sig = BBTech.Core.Security.Authenticode.Inspect(await File.ReadAllBytesAsync(sourcePath));
+        string expected = await PublisherAsync(conn);
+        if (sig.Signed && !sig.Valid) return ApiReply.Error(422, "SIGNATURE_INVALID", "The file's digital signature does not hold: " + sig.Problem + " Nothing was published.");
+        if (sig.Valid && expected.Length > 0 && !sig.IsBy(expected))
+            return ApiReply.Error(422, "WRONG_PUBLISHER", "The file is signed by \"" + sig.Publisher + "\", not by \"" + expected + "\". Nothing was published.");
+        if (channel == "stable")
+        {
+            if (!sig.Valid) return ApiReply.Error(422, "UNSIGNED_RELEASE", "The stable channel takes only a digitally signed program, and this file is not signed. Sign it first (docs/CODE-SIGNING.md), or publish it to the preview channel for a trial.");
+            if (expected.Length == 0) return ApiReply.Error(422, "PUBLISHER_NOT_SET", "The Hub does not know BBTech's publisher name yet. Set it once: BBTech.Api set-release-publisher \"<name on the certificate>\".");
+        }
+
         string dir = Path.Combine(storeDir, version);
         Directory.CreateDirectory(dir);
         string fileName = "BBTech.LaptopTool.exe", dest = Path.Combine(dir, fileName);
@@ -106,10 +119,24 @@ public static class AppReleases
         string sha = AppUpdater.HashFile(dest);
         long size = new FileInfo(dest).Length;
         await Sql.ExecAsync(conn, null,
-            "INSERT INTO app_releases (version, channel, file_name, sha256, size_bytes, notes, published_by) VALUES (@v, @c, @f, @h, @s, @n, @b)",
-            ("v", version), ("c", channel), ("f", fileName), ("h", sha), ("s", size), ("n", notes ?? ""), ("b", by));
-        await ServerAudit.WriteAsync(conn, null, by, by, "APP_RELEASE_PUBLISHED", version, "", sha, channel + ", " + size + " bytes", null);
-        return ApiReply.Ok(new Dictionary<string, object> { ["version"] = version, ["channel"] = channel, ["sha256"] = sha, ["size_bytes"] = size });
+            "INSERT INTO app_releases (version, channel, file_name, sha256, size_bytes, notes, published_by, signed, publisher, signature_time) VALUES (@v, @c, @f, @h, @s, @n, @b, @g, @p, @t)",
+            ("v", version), ("c", channel), ("f", fileName), ("h", sha), ("s", size), ("n", notes ?? ""), ("b", by), ("g", sig.Valid), ("p", sig.Valid ? sig.Publisher : ""), ("t", sig.Valid ? sig.TimestampUtc : null));
+        await ServerAudit.WriteAsync(conn, null, by, by, "APP_RELEASE_PUBLISHED", version, "", sha, channel + ", " + size + " bytes, " + (sig.Valid ? "signed by " + sig.Publisher : "UNSIGNED"), null);
+        return ApiReply.Ok(new Dictionary<string, object> { ["version"] = version, ["channel"] = channel, ["sha256"] = sha, ["size_bytes"] = size, ["signed"] = sig.Valid, ["publisher"] = sig.Valid ? sig.Publisher : "" });
+    }
+
+    /// <summary>The publisher name every stable release must be signed by. Empty until the certificate exists.</summary>
+    public static async Task<string> PublisherAsync(NpgsqlConnection conn) =>
+        ((string)await Sql.ScalarAsync(conn, null, "SELECT value FROM platform_settings WHERE key = 'release.publisher'") ?? "").Trim();
+
+    public static async Task<ApiReply> SetPublisherAsync(NpgsqlConnection conn, string name, string by)
+    {
+        name = (name ?? "").Trim();
+        if (name.Length < 2 || name.Length > 200) return ApiReply.Error(400, "INVALID_PUBLISHER", "Give the organisation name exactly as it is on the certificate.");
+        string old = await PublisherAsync(conn);
+        await Sql.ExecAsync(conn, null, "INSERT INTO platform_settings (key, value, updated_by) VALUES ('release.publisher', @v, @b) ON CONFLICT (key) DO UPDATE SET value = @v, updated_by = @b, updated_at = now()", ("v", name), ("b", by));
+        await ServerAudit.WriteAsync(conn, null, by, by, "RELEASE_PUBLISHER_SET", "release.publisher", old, name, "", null);
+        return ApiReply.Ok(new Dictionary<string, object> { ["publisher"] = name });
     }
 
     public static async Task<ApiReply> SetStatusAsync(NpgsqlConnection conn, string version, string status, string reason, string by)
@@ -131,7 +158,7 @@ public static class AppReleases
     public static async Task<ApiReply> LatestAsync(NpgsqlConnection conn, string channel, string current)
     {
         channel = string.IsNullOrWhiteSpace(channel) ? "stable" : channel.Trim().ToLowerInvariant();
-        var rows = await Sql.RowsAsync(conn, null, "SELECT version, channel, sha256, size_bytes, notes, published_at, status FROM app_releases WHERE channel = @c", ("c", channel));
+        var rows = await Sql.RowsAsync(conn, null, "SELECT version, channel, sha256, size_bytes, notes, published_at, status, signed, publisher FROM app_releases WHERE channel = @c", ("c", channel));
         bool currentWithdrawn = rows.Any(r => (string)r["version"] == current && (string)r["status"] == "WITHDRAWN");
         var best = rows.Where(r => (string)r["status"] == "ACTIVE")
                        .OrderByDescending(r => AppUpdater.TryParse((string)r["version"], out var v) ? v : new Version(0, 0, 0)).FirstOrDefault();
@@ -139,7 +166,7 @@ public static class AppReleases
         if (best == null) { body["release"] = null; body["action"] = "NONE"; return ApiReply.Ok(body); }
         body["release"] = new Dictionary<string, object>
         {
-            ["version"] = best["version"], ["sha256"] = best["sha256"], ["size_bytes"] = best["size_bytes"],
+            ["version"] = best["version"], ["sha256"] = best["sha256"], ["size_bytes"] = best["size_bytes"], ["signed"] = best["signed"], ["publisher"] = best["publisher"],
             ["notes"] = best["notes"], ["published_at"] = best["published_at"],
         };
         string bv = (string)best["version"];
@@ -157,7 +184,7 @@ public static class AppReleases
     }
 
     public static Task<List<Dictionary<string, object>>> ListAsync(NpgsqlConnection conn) =>
-        Sql.RowsAsync(conn, null, "SELECT version, channel, sha256, size_bytes, notes, status, status_reason, published_by, published_at FROM app_releases ORDER BY published_at DESC");
+        Sql.RowsAsync(conn, null, "SELECT version, channel, sha256, size_bytes, notes, status, status_reason, published_by, published_at, signed, publisher FROM app_releases ORDER BY published_at DESC");
 }
 
 /// <summary>Things a USB reports about itself: formatting, recovery, cleanup, updates, configuration.</summary>

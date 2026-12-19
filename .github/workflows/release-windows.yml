@@ -1,0 +1,133 @@
+# Builds, tests, SIGNS and verifies the Windows program for a release tag, then attaches it to that tag's GitHub release.
+# It publishes nothing unless Windows itself confirms the signature and the publisher. Without signing credentials it
+# stops with a clear message: an unsigned file is never published as a release from here.
+#
+# One-time setup (docs/CODE-SIGNING.md): the secrets BBTECH_SIGN_PROVIDER, BBTECH_SIGN_KEYSTORE, BBTECH_SIGN_STOREPASS
+# (and BBTECH_SIGN_ALIAS / BBTECH_SIGN_KEYPASS where the provider needs them) and the variable BBTECH_PUBLISHER in the
+# environment "release-signing".
+name: Release (Windows, signed)
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build and sign (for example v2.8.0)'
+        required: true
+
+permissions:
+  contents: write          # to attach the verified files to the release
+
+concurrency:
+  group: release-windows-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  signed-release:
+    runs-on: windows-latest
+    environment: release-signing
+    timeout-minutes: 45
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+      BBTECH_PUBLISHER: ${{ vars.BBTECH_PUBLISHER }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      # First, before any work: is signing set up at all? Only the NAMES of what is missing are printed.
+      - name: Signing must be configured
+        shell: pwsh
+        env:
+          P: ${{ secrets.BBTECH_SIGN_PROVIDER }}
+          K: ${{ secrets.BBTECH_SIGN_KEYSTORE }}
+          S: ${{ secrets.BBTECH_SIGN_STOREPASS }}
+        run: |
+          $missing = @()
+          if (-not $env:P) { $missing += 'secret BBTECH_SIGN_PROVIDER' }
+          if (-not $env:K) { $missing += 'secret BBTECH_SIGN_KEYSTORE' }
+          if (-not $env:S) { $missing += 'secret BBTECH_SIGN_STOREPASS' }
+          if (-not $env:BBTECH_PUBLISHER) { $missing += 'variable BBTECH_PUBLISHER' }
+          if ($missing) {
+            "::error title=Code signing is not configured::Missing in the environment 'release-signing': $($missing -join ', '). No Windows program was published for $env:TAG. See docs/CODE-SIGNING.md."
+            exit 1
+          }
+          if ($env:P -ieq 'PKCS12') { "::error::A certificate file (PKCS12) is not accepted for a release."; exit 1 }
+          if ($env:TAG -notmatch '^v\d+\.\d+\.\d+$') { "::error::'$env:TAG' is not a release tag like v2.8.0."; exit 1 }
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Unit tests
+        run: dotnet test tests/BBTech.Core.Tests -c Release
+
+      - name: Build (without embedded third-party tools)
+        shell: pwsh
+        run: |
+          $version = $env:TAG.TrimStart('v')
+          $declared = ([xml](Get-Content Directory.Build.props)).Project.PropertyGroup.Version | Select-Object -First 1
+          if ($declared -ne $version) { throw "The tag says $version but Directory.Build.props says $declared." }
+          dotnet build src/BBTech.LaptopTool -c Release --no-incremental "-p:SourceRevisionId=$(git rev-parse --short=12 HEAD)" "-p:BundleDir=$env:RUNNER_TEMP/no-bundle"
+          if ($LASTEXITCODE) { exit 1 }
+          $exe = (Get-ChildItem src/BBTech.LaptopTool/bin/Release -Recurse -Filter *.exe | Where-Object { $_.FullName -notmatch 'obj' } | Select-Object -First 1).FullName
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item $exe "out/BBTech-Laptop-Tool-$version.exe"
+          "EXE=out/BBTech-Laptop-Tool-$version.exe" >> $env:GITHUB_ENV
+
+      # After every packaging step: the file signed here is the file that is published.
+      - name: Sign
+        shell: bash
+        env:
+          BBTECH_SIGN_RELEASE: '1'
+          BBTECH_SIGN_PROVIDER: ${{ secrets.BBTECH_SIGN_PROVIDER }}
+          BBTECH_SIGN_KEYSTORE: ${{ secrets.BBTECH_SIGN_KEYSTORE }}
+          BBTECH_SIGN_STOREPASS: ${{ secrets.BBTECH_SIGN_STOREPASS }}
+          BBTECH_SIGN_ALIAS: ${{ secrets.BBTECH_SIGN_ALIAS }}
+          BBTECH_SIGN_KEYPASS: ${{ secrets.BBTECH_SIGN_KEYPASS }}
+          BBTECH_SIGN_TSA: ${{ vars.BBTECH_SIGN_TSA }}
+        run: build/sign.sh "$EXE"
+
+      - name: Verify with Windows (signature, publisher, timestamp, chain)
+        shell: pwsh
+        run: |
+          pwsh build/verify-release.ps1 -Files $env:EXE -Publisher $env:BBTECH_PUBLISHER -Commit (git rev-parse HEAD) -Report out/release-verification.md
+          if ($LASTEXITCODE) { exit 1 }
+
+      - name: The signed program starts
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $p = Start-Process $env:EXE -PassThru; $ok = 0
+          foreach ($i in 1..30) { Start-Sleep 1; $p.Refresh(); if ($p.HasExited) { break }; if ($p.MainWindowHandle -ne 0 -and $p.Responding) { $ok++ } else { $ok = 0 }; if ($ok -ge 8) { break } }
+          $closed = $p.CloseMainWindow() -and $p.WaitForExit(10000); if (-not $p.HasExited) { $p.Kill() }
+          if ($ok -lt 8 -or -not $closed) { throw 'The signed program did not open and close normally.' }
+
+      - name: Checksums
+        shell: pwsh
+        run: |
+          $f = Get-Item $env:EXE
+          "$((Get-FileHash $f -Algorithm SHA256).Hash.ToLowerInvariant())  $($f.Name)" | Set-Content out/SHA256SUMS-windows.txt -Encoding ascii
+          pwsh build/verify-release.ps1 -Files $env:EXE -Publisher $env:BBTECH_PUBLISHER -ChecksumFile out/SHA256SUMS-windows.txt -Report out/release-verification.md -Commit (git rev-parse HEAD)
+          if ($LASTEXITCODE) { exit 1 }
+
+      - name: Attach to the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view $env:TAG | Out-Null
+          if ($LASTEXITCODE) { gh release create $env:TAG --title "BBTech Laptop Tool and Inspection Hub $($env:TAG.TrimStart('v'))" --notes "See CHANGELOG.md." --verify-tag }
+          gh release upload $env:TAG $env:EXE out/SHA256SUMS-windows.txt out/release-verification.md --clobber
+          $body = (gh release view $env:TAG --json body --jq .body) -join "`n"
+          if ($body -notmatch 'Digital signature') {
+            $add = "`n`n## Digital signature`n`nThe Windows program attached here is signed by **$env:BBTECH_PUBLISHER** (Authenticode, SHA-256, timestamped) and was verified by Windows before publication: see ``release-verification.md``. In the file's Properties, the Digital Signatures tab must show that name. A new release may still show a Microsoft Defender SmartScreen notice until Microsoft has built reputation for it."
+            gh release edit $env:TAG --notes ($body + $add)
+          }

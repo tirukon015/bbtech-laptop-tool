@@ -53,6 +53,47 @@ jobs:
           if (-not $p.HasExited) { $p.Kill() }
           if ($ok -lt 10 -or -not $closed) { throw "The application did not open and close normally." }
 
+      # The whole signing pipeline on real Windows, with a throwaway certificate this machine is told to trust for the
+      # length of the job: sign, then the release gate must pass it, and must refuse an unsigned file, a file changed
+      # after signing, and a file signed by another publisher. Nothing signed here is ever published.
+      - name: Signing rehearsal (sign, verify, and prove the gate refuses bad files)
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $exe = (Get-ChildItem src/BBTech.LaptopTool/bin/Release -Recurse -Filter *.exe | Where-Object { $_.FullName -notmatch 'obj' } | Select-Object -First 1).FullName
+          $w = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/sign-rehearsal"
+          $pw = [guid]::NewGuid().ToString('N')
+          function New-TestCert($org) {
+            $c = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=$org, O=$org, C=MY" -CertStoreLocation Cert:\CurrentUser\My -KeyExportPolicy Exportable -NotAfter (Get-Date).AddDays(2)
+            Export-PfxCertificate -Cert $c -FilePath "$w/$($c.Thumbprint).pfx" -Password (ConvertTo-SecureString $pw -AsPlainText -Force) | Out-Null
+            Export-Certificate -Cert $c -FilePath "$w/$($c.Thumbprint).cer" | Out-Null
+            Import-Certificate -FilePath "$w/$($c.Thumbprint).cer" -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+            return "$w/$($c.Thumbprint).pfx"
+          }
+          $ours = New-TestCert 'BBTech CI Rehearsal (not a release certificate)'
+          $theirs = New-TestCert 'Someone Else CI Rehearsal'
+          Copy-Item (Split-Path $exe) "$w/app" -Recurse; Rename-Item (Join-Path "$w/app" (Split-Path $exe -Leaf)) 'good.exe'
+          Copy-Item $exe "$w/unsigned.exe"; Copy-Item $exe "$w/other.exe"
+          $env:BBTECH_SIGN_PROVIDER = 'PKCS12'; $env:BBTECH_SIGN_STOREPASS = $pw
+          $env:BBTECH_SIGN_KEYSTORE = $ours;   bash build/sign.sh "$w/app/good.exe";  if ($LASTEXITCODE) { throw 'signing failed' }
+          $env:BBTECH_SIGN_KEYSTORE = $theirs; bash build/sign.sh "$w/other.exe"; if ($LASTEXITCODE) { throw 'signing failed' }
+          Copy-Item "$w/app/good.exe" "$w/changed.exe"; $b = [IO.File]::ReadAllBytes("$w/changed.exe"); $b[0x1000] = $b[0x1000] -bxor 1; [IO.File]::WriteAllBytes("$w/changed.exe", $b)
+          $pub = 'BBTech CI Rehearsal (not a release certificate)'
+          pwsh build/verify-release.ps1 -Files "$w/app/good.exe" -Publisher $pub -AllowTestRoot -Commit $env:GITHUB_SHA -Report "$w/release-verification.md"
+          if ($LASTEXITCODE) { throw 'The gate refused a correctly signed file.' }
+          foreach ($bad in 'unsigned', 'changed', 'other') {
+            pwsh build/verify-release.ps1 -Files "$w/$bad.exe" -Publisher $pub -AllowTestRoot -Report "$w/$bad.md" 2>$null
+            if ($LASTEXITCODE -eq 0) { throw "The gate accepted '$bad.exe'. It must refuse it." } else { "refused as it must: $bad.exe" }
+          }
+          # The release mode refuses a certificate file, and an unconfigured signer says so instead of signing nothing quietly.
+          $env:BBTECH_SIGN_RELEASE = '1'; bash build/sign.sh "$w/unsigned.exe" 2>$null; if ($LASTEXITCODE -eq 0) { throw 'A release was signed from a certificate file.' }
+          Remove-Item Env:BBTECH_SIGN_PROVIDER, Env:BBTECH_SIGN_KEYSTORE, Env:BBTECH_SIGN_STOREPASS, Env:BBTECH_SIGN_RELEASE
+          bash build/sign.sh "$w/unsigned.exe" 2>$null; if ($LASTEXITCODE -ne 2) { throw 'An unconfigured signer must stop with exit code 2.' }
+          # The program signed here still starts.
+          $p = Start-Process "$w/app/good.exe" -PassThru; Start-Sleep 8; $p.Refresh(); if ($p.HasExited) { throw 'The signed program did not stay open.' }; $p.CloseMainWindow() | Out-Null; if (-not $p.WaitForExit(10000)) { $p.Kill() }
+          Get-Content "$w/release-verification.md"
+          Get-ChildItem Cert:\LocalMachine\Root | Where-Object { $_.Subject -match 'CI Rehearsal' } | Remove-Item
+
       # The file that was just started: a release publishes this one.
       - name: Keep the application
         uses: actions/upload-artifact@v4

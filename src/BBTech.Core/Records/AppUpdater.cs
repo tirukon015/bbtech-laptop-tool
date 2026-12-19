@@ -38,8 +38,12 @@ namespace BBTech.Core.Records
         private readonly string _historyFile;
         private readonly Func<DateTime> _clock;
 
-        public AppUpdater(string exePath, string usbRoot, Func<DateTime> clock = null)
+        private readonly Func<string, BBTech.Core.Security.AuthenticodeResult> _inspect;
+
+        /// <param name="inspect">How a program's digital signature is read; by default the full check, which on Windows includes the system's own verdict.</param>
+        public AppUpdater(string exePath, string usbRoot, Func<DateTime> clock = null, Func<string, BBTech.Core.Security.AuthenticodeResult> inspect = null)
         {
+            _inspect = inspect ?? (x => BBTech.Core.Security.Authenticode.Inspect(x));
             _exePath = Path.GetFullPath(exePath);
             _stagingRoot = Path.Combine(usbRoot, "updates");
             _historyFile = Path.Combine(_stagingRoot, "update-history.jsonl");
@@ -96,9 +100,25 @@ namespace BBTech.Core.Records
                 Log("REJECTED", release.Version, "downloaded file does not match the published size and SHA-256");
                 throw new UpdateVerificationException("The downloaded update does not match what the bbtech Inspection Hub published. It was deleted and not installed.");
             }
+            // A signed program is replaced only by a program signed by the same publisher. (An unsigned program has no
+            // publisher to compare with; the Hub's stable channel refuses unsigned files at publication.)
+            string signer = "";
+            var mine = File.Exists(_exePath) ? _inspect(_exePath) : null;
+            if (mine != null && mine.Valid)
+            {
+                var next = _inspect(temp);
+                if (!next.Valid || !next.IsBy(mine.Publisher))
+                {
+                    string why = !next.Signed ? "it is not digitally signed" : !next.Valid ? "its digital signature does not hold (" + next.Problem + ")" : "it is signed by \"" + next.Publisher + "\", not by \"" + mine.Publisher + "\"";
+                    TryDelete(temp);
+                    Log("REJECTED", release.Version, "signature: " + why);
+                    throw new UpdateVerificationException("The update was not installed: " + why + ". This program is signed by " + mine.Publisher + " and only takes updates from the same publisher. The file was deleted.");
+                }
+                signer = "; signed by " + next.Publisher;
+            }
             if (File.Exists(final)) File.Delete(final);
             File.Move(temp, final);
-            Log("STAGED", release.Version, "verified sha256 " + hash);
+            Log("STAGED", release.Version, "verified sha256 " + hash + signer);
             return final;
         }
 

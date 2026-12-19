@@ -345,20 +345,21 @@ public static partial class HubPages
             : CompareVersions((string)r["version"], offered) > 0 ? "<span class=\"muted\">newer than the offered version (copied by hand); nothing is offered</span>"
             : "<span class=\"good\">up to date</span>",
             ("version", "Program version"), ("usbs", "USBs"), ("last_seen", "Last connected"), ("state", "Update")));
-        return sb.Append("<p class=\"muted\">An update is offered, never forced: staff accept it in USB &amp; Sync, and not while an inspection is open. The file is checked by size and SHA-256 before it replaces the program, and the replaced program is kept on the USB.</p><h3>Published versions</h3>").ToString();
+        return sb.Append("<p class=\"muted\">An update is offered, never forced: staff accept it in USB &amp; Sync, and not while an inspection is open. The file is checked by size and SHA-256 before it replaces the program, and the replaced program is kept on the USB. A program that is itself digitally signed installs only an update signed by the same publisher.</p><h3>Published versions</h3>").ToString();
     }
 
     public static string Updates(string csrf, string message, bool good, List<Dictionary<string, object>> releases, List<Dictionary<string, object>> inUse = null) =>
         "<h2>Application updates</h2>" + Notice(message, good) + VersionsInUse(releases, inUse ?? new List<Dictionary<string, object>>()) +
         "<p class=\"muted\">A USB offers the highest ACTIVE version in its channel. It downloads the file from this Hub, checks its size and SHA-256 against this list and refuses anything that does not match. " +
         "Withdrawing a version makes USBs on it offer the previous ACTIVE version (rollback). The desktop keeps the replaced EXE so an update can also be undone on the USB.</p>" +
-        "<p>Publish a release on the server: <code>BBTech.Api publish-release &lt;path-to-exe&gt; &lt;x.y.z&gt; [channel] [\"notes\"]</code></p>" +
+        "<p class=\"muted\">The stable channel takes only a program that is digitally signed by BBTech's certificate. An unsigned build can be published to the preview channel for a trial; Windows shows a warning for it.</p>" +
         Table(releases, (k, r) => k == "status"
             ? E(r[k]) + " " + ((string)r[k] == "ACTIVE"
                 ? Form("/dashboard/updates/" + U((string)r["version"]) + "/status", csrf, "<input type=\"hidden\" name=\"status\" value=\"WITHDRAWN\">" + Field("reason", "Reason", "", "required"), "Withdraw", "danger", "Withdraw version " + r["version"] + "? USBs stop offering it.")
                 : Form("/dashboard/updates/" + U((string)r["version"]) + "/status", csrf, "<input type=\"hidden\" name=\"status\" value=\"ACTIVE\">", "Make active again"))
-            : k == "size_bytes" ? E(Bytes(r[k])) : k == "sha256" ? "<code>" + E(r[k]) + "</code>" : null,
-            ("version", "Version"), ("channel", "Channel"), ("size_bytes", "Size"), ("sha256", "SHA-256"), ("notes", "Notes"), ("published_at", "Published"), ("status_reason", "Reason"), ("status", "Status"));
+            : k == "size_bytes" ? E(Bytes(r[k])) : k == "sha256" ? "<code>" + E(r[k]) + "</code>"
+            : k == "signed" ? (r.GetValueOrDefault(k) is true ? "<span class=\"pill ok\">Signed</span> " + E(r["publisher"]) : "<span class=\"pill warn\">Unsigned</span> <span class=\"muted\">Windows will warn</span>") : null,
+            ("version", "Version"), ("channel", "Channel"), ("signed", "Digital signature"), ("size_bytes", "Size"), ("sha256", "SHA-256"), ("notes", "Notes"), ("published_at", "Published"), ("status_reason", "Reason"), ("status", "Status"));
 
     // ---------------------------------------------------------------- Employees
 

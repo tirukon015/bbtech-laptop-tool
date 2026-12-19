@@ -22,7 +22,29 @@ if (args.Length > 0 && args[0] == "check-auth-config")
     foreach (var (good, text) in findings) Console.WriteLine((good ? "ok       " : "PROBLEM  ") + text);
     return findings.All(f => f.Ok) ? 0 : 1;
 }
-if (args.Length > 0 && args[0] is "migrate" or "create-user" or "create-workstation" or "assign-operators" or "set-dashboard-password" or "publish-release")
+// verify-release <exe> ["expected publisher"]: checks a program's digital signature without a database. Exit 0 only when it holds.
+if (args.Length >= 2 && args[0] == "verify-release")
+{
+    if (!File.Exists(args[1])) { Console.Error.WriteLine("No such file: " + args[1]); return 2; }
+    var s = BBTech.Core.Security.Authenticode.Inspect(args[1]);
+    string want = args.Length > 2 ? args[2] : "";
+    bool ok = s.Valid && (want.Length == 0 || s.IsBy(want));
+    Console.WriteLine("file        : " + Path.GetFileName(args[1]));
+    Console.WriteLine("sha256      : " + BBTech.Core.Records.AppUpdater.HashFile(args[1]));
+    Console.WriteLine("signed      : " + (s.Signed ? "yes" : "NO"));
+    Console.WriteLine("intact      : " + (s.Intact ? "yes" : "NO"));
+    Console.WriteLine("digest      : " + s.DigestAlgorithm);
+    Console.WriteLine("publisher   : " + s.Publisher + (want.Length == 0 ? "" : s.IsBy(want) ? " (as expected)" : " (EXPECTED " + want + ")"));
+    Console.WriteLine("certificate : " + s.Subject);
+    Console.WriteLine("issuer      : " + s.Issuer);
+    Console.WriteLine("thumbprint  : " + s.Thumbprint);
+    Console.WriteLine("valid until : " + (s.NotAfterUtc?.ToString("yyyy-MM-dd") ?? ""));
+    Console.WriteLine("timestamp   : " + (s.Timestamped ? s.TimestampUtc?.ToString("yyyy-MM-dd HH:mm:ss") + " UTC" : "NONE"));
+    Console.WriteLine("chain trust : " + (s.TrustedByWindows == null ? "not checked here (Windows decides; see build/verify-release.ps1)" : s.TrustedByWindows == true ? "trusted by Windows" : "NOT TRUSTED by Windows"));
+    Console.WriteLine("result      : " + (ok ? "PASS" : "FAIL" + (s.Problem.Length > 0 ? ": " + s.Problem : want.Length > 0 && !s.IsBy(want) ? ": wrong publisher" : "")));
+    return ok ? 0 : 1;
+}
+if (args.Length > 0 && args[0] is "migrate" or "create-user" or "create-workstation" or "assign-operators" or "set-dashboard-password" or "publish-release" or "set-release-publisher")
 {
     var config = new ConfigurationBuilder().AddJsonFile("appsettings.json", optional: true).AddEnvironmentVariables().Build();
     var db = new Database(config.GetConnectionString("Postgres"));
@@ -62,7 +84,14 @@ if (args.Length > 0 && args[0] is "migrate" or "create-user" or "create-workstat
         await using var conn = await db.OpenAsync();
         var r = await AppReleases.PublishAsync(conn, AppReleases.StoreDir(config), args[1], args[2], args.Length > 3 ? args[3] : "stable", args.Length > 4 ? args[4] : "", "cli");
         if (r.Status >= 300) { Console.Error.WriteLine(r.Body.GetValueOrDefault("message")); return 1; }
-        Console.WriteLine("Release " + args[2] + " published (sha256 " + r.Body["sha256"] + ", " + r.Body["size_bytes"] + " bytes).");
+        Console.WriteLine("Release " + args[2] + " published (sha256 " + r.Body["sha256"] + ", " + r.Body["size_bytes"] + " bytes, " + ((bool)r.Body["signed"] ? "signed by " + r.Body["publisher"] : "UNSIGNED") + ").");
+    }
+    else if (args[0] == "set-release-publisher" && args.Length >= 2)
+    {
+        await using var conn = await db.OpenAsync();
+        var r = await AppReleases.SetPublisherAsync(conn, args[1], "cli");
+        if (r.Status >= 300) { Console.Error.WriteLine(r.Body.GetValueOrDefault("message")); return 1; }
+        Console.WriteLine("Stable releases must now be signed by: " + r.Body["publisher"]);
     }
     else if (args[0] == "create-workstation" && args.Length >= 2)
     {
