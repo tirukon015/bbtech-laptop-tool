@@ -83,6 +83,7 @@ namespace BBTech.LaptopTool.Services
         {
             try
             {
+                if (!UsbSyncService.LegacyInUse) return LegacyApi.NotUsedMessage + " Software list: " + SourceDescription + ".";
                 var api = UsbSyncService.CreateClient();
                 if (!api.IsConfigured) return "bbtech Inspection Hub not configured; using " + SourceDescription + ".";
                 var cfg = await api.FetchMasterConfigAsync().ConfigureAwait(false);

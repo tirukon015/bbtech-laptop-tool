@@ -13,6 +13,9 @@ namespace BBTech.LaptopTool.Services
     /// </summary>
     public static class UsbSyncService
     {
+        /// <summary>False for a USB registered with the Hub: it sends through /v2 only (see <see cref="LegacyApi"/>).</summary>
+        public static bool LegacyInUse => LegacyApi.InUse(PlatformRecordService.Registration != null);
+
         public static IBBTechApiClient CreateClient()
         {
             var s = SettingsService.Store;
@@ -22,6 +25,7 @@ namespace BBTech.LaptopTool.Services
         /// <summary>One sync pass now, with the outcome (for the admin "Sync now" button).</summary>
         public static async Task<SyncRunOutcome> RunNowAsync(OperatorRecord actor)
         {
+            if (!LegacyInUse) return new SyncRunOutcome { Success = true, Message = LegacyApi.NotUsedMessage };
             try
             {
                 var coordinator = new SyncCoordinator(CreateClient(), new UsbSyncQueue(AppPaths.SyncQueuePath), new AuditStore(AppPaths.AuditLogPath));
@@ -37,6 +41,7 @@ namespace BBTech.LaptopTool.Services
         /// <summary>Starts one sync pass in the background; never throws, never blocks the UI.</summary>
         public static void TriggerInBackground(OperatorRecord actor)
         {
+            if (!LegacyInUse) return;
             Task.Run(async () =>
             {
                 try
