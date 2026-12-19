@@ -117,13 +117,13 @@ public static class PerformancePages
             "failed" => L(r[k]) > 0 ? "<span class=\"bad\">" + E(r[k]) + "</span>" : E(r[k]),
             "per_day" => L(r["active_days"]) == 0 ? "" : (L(r["inspections"]) / (double)L(r["active_days"])).ToString("0.0", CultureInfo.InvariantCulture),
             _ => null,
-        }, ("name", "Employee"), ("inspections", "Inspections"), ("unique_laptops", "Unique laptops"), ("passed", "Passed"), ("failed", "Failed"), ("incomplete", "Incomplete"),
-           ("departmental", "Departmental"), ("general_testing", "General Testing"), ("cross_department", "Cross-department"), ("active_days", "Active days"), ("per_day", "Per active day"), ("last_completed", "Last inspection")));
+        }, ("name", "Employee"), ("inspections", "Inspections"), ("unique_laptops", "Laptops"), ("passed", "Passed"), ("failed", "Failed"), ("incomplete", "Incomplete"),
+           ("active_days", "Active days"), ("per_day", "Per day"), ("last_completed", "Last inspection")));
         sb.Append("<p class=\"muted\">").Append(total.ToString("#,0", CultureInfo.InvariantCulture)).Append(" inspections in ").Append(E(p.Label))
           .Append(" (the Dashboard counts ").Append(E(f["total_inspections"])).Append("). Latest revision of each inspection only, so a correction never counts twice. ")
           .Append("Each inspection belongs to the employee chosen at Finish, by the employee reference sealed in the record; older records without one are matched by the sealed employee ID.");
         if (unlinked > 0) sb.Append(" ").Append(unlinked).Append(" inspection(s) name no employee the Hub knows, so they are listed separately.");
-        sb.Append(" Unique laptops are counted per employee and do not add up across rows. The employee is the one chosen on the shared USB, not a separate sign-in.</p>");
+        sb.Append(" Laptops are unique per employee and do not add up across rows. Departmental, General Testing and cross-department counts are on each employee's page. The employee is the one chosen on the shared USB, not a separate sign-in.</p>");
         return sb.ToString();
     }
 
