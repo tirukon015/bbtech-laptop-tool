@@ -913,7 +913,7 @@ async Task<IResult> UsbPage(HttpContext ctx, ServerUser u, Npgsql.NpgsqlConnecti
     string csrf = DashboardAuth.Csrf(ctx);
     return DashboardPages.Page(id, HubPages.UsbDetail(usb, csrf, code, codeExpires, message, good,
         await HubQueries.UsbEventsAsync(c, id, null, 200), await HubQueries.SyncLogAsync(c, id, 50), await HubQueries.RecentReceiptsAsync(c, id, 25), cfg) +
-        HubPages.UsbItms(usb, csrf, IntegrationStore.MayManage(u), await ItmsPermission.RecentAsync(c, id, 25)) +
+        HubPages.UsbItms(usb, csrf, IntegrationStore.MayManage(u), await ItmsPermission.RecentAsync(c, id, 25), await IntegrationStore.ListAsync(c)) +
         HubPages.UsbSecurity(id, csrf, await Installations.ListAsync(c, id), hw, pinResetCode, hold), u);
 }
 web.MapGet("/usbs/{id}", (HttpContext ctx, string id, Database db) => Signed(ctx, db, (u, c, p, tz) => UsbPage(ctx, u, c, id, null, null, Msg(ctx), Good(ctx))));
@@ -932,22 +932,56 @@ web.MapPost("/usbs/{id}/itms", (HttpContext ctx, string id, Database db) => Post
     Back("/dashboard/usbs/" + Uri.EscapeDataString(id), await ItmsPermission.SetAsync(c, id, f["allow"] == "true", f["reason"], u),
         f["allow"] == "true" ? "This USB may now send to ITMS." : "Permission withdrawn. The USB stops sending at its next contact with the Hub.")));
 web.MapGet("/api", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
-    DashboardPages.Page("API management", HubPages.ApiManagement(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), await IntegrationStore.ListAsync(c),
+    DashboardPages.Page("API & Environments", HubPages.ApiManagement(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), await IntegrationStore.ListAsync(c, true),
         await IntegrationStore.PermissionHoursAsync(c),
-        await Sql.RowsAsync(c, null, "SELECT registration_id, label, status, itms_granted_by, itms_granted_at, itms_reason, last_seen_at FROM usb_devices WHERE itms_submit ORDER BY registration_id"),
+        await Sql.RowsAsync(c, null,
+            @"SELECT u.registration_id, u.label, u.status, u.itms_granted_by, u.itms_granted_at, u.itms_reason, u.last_seen_at, u.integration_code,
+                     i.name AS profile_name, i.environment AS profile_environment
+              FROM usb_devices u LEFT JOIN integrations i ON i.kind = 'ITMS' AND i.archived_at IS NULL AND (i.code = u.integration_code OR (u.integration_code IS NULL AND i.is_default))
+              WHERE u.itms_submit ORDER BY u.registration_id"),
         await ItmsPermission.RecentAsync(c, "", 50),
         await Sql.RowsAsync(c, null, "SELECT occurred_at, actor_name, action, target, old_value, new_value, details FROM audit_logs WHERE action LIKE 'API\\_%' OR action LIKE 'ITMS\\_PERMISSION\\_%' ORDER BY occurred_at DESC LIMIT 100"),
-        IntegrationStore.MayManage(u)), u)));
+        IntegrationStore.MayManage(u), await IntegrationStore.PathAsync(c),
+        PlatformSettings.IsTrue(await PlatformSettings.AllAsync(c), PlatformSettings.RelayEnabled),
+        (long)await Sql.ScalarAsync(c, null, "SELECT count(*) FROM itms_outbox WHERE state IN ('PENDING', 'FAILED', 'UNCONFIRMED')"),
+        (long)await Sql.ScalarAsync(c, null, "SELECT count(*) FROM usb_devices WHERE status = 'ACTIVE'")), u)));
 web.MapPost("/api/permission-hours", (HttpContext ctx, Database db) => Posted(ctx, db, async (u, c, f) =>
     Back("/dashboard/api", await IntegrationStore.SetPermissionHoursAsync(c, f["hours"], u), "Saved.")));
+web.MapPost("/api/path", (HttpContext ctx, Database db) => Posted(ctx, db, async (u, c, f) =>
+    Back("/dashboard/api", await IntegrationStore.SetPathAsync(c, f["path"], u), "Saved. Only the chosen way sends to ITMS from now on.")));
+web.MapPost("/api/new", (HttpContext ctx, Database db) => Posted(ctx, db, async (u, c, f) =>
+{
+    var r = await IntegrationStore.CreateAsync(c, f["name"], f["kind"], f["environment"], u);
+    return Back(r.Status == 200 ? "/dashboard/api/" + Uri.EscapeDataString((string)r.Body["code"]) : "/dashboard/api", r, "Profile created, switched off. Enter its address and credential.");
+}));
+web.MapGet("/api/{code}", (HttpContext ctx, string code, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+{
+    var r = await IntegrationStore.FindAsync(c, code);
+    if (r == null) return DashboardPages.Page("API & Environments", HubPages.Notice("No such profile.", false) + "<p><a href=\"/dashboard/api\">All profiles</a></p>", u);
+    return DashboardPages.Page((string)r["name"], HubPages.ApiProfile(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), r,
+        await Sql.RowsAsync(c, null, "SELECT registration_id, label, status, itms_submit, last_seen_at FROM usb_devices WHERE integration_code = @c ORDER BY registration_id", ("c", code)),
+        await Sql.RowsAsync(c, null, "SELECT occurred_at, actor_name, action, old_value, new_value FROM audit_logs WHERE action LIKE 'API\\_%' AND target = @c ORDER BY occurred_at DESC LIMIT 50", ("c", code)),
+        IntegrationStore.MayManage(u)), u);
+}));
+// A form of 2.4 sends only address, environment and state: the other fields then keep their values.
 web.MapPost("/api/{code}", (HttpContext ctx, string code, Database db) => Posted(ctx, db, async (u, c, f) =>
-    Back("/dashboard/api", await IntegrationStore.SaveAsync(c, code, f["base_url"], f["environment"], f["enabled"] == "true", u), "Saved.")));
+    Back("/dashboard/api/" + Uri.EscapeDataString(code), await IntegrationStore.SaveAsync(c, code, f["base_url"], f["environment"], f["enabled"] == "true", u,
+        f.ContainsKey("name") ? new IntegrationStore.ProfileEdit(f["name"], f["api_version"], f["auth_type"], f["auth_header"], f["auth_user"], f["timeout_seconds"], f.ContainsKey("test_path") ? f["test_path"].ToString() : null) : null), "Saved.")));
 web.MapPost("/api/{code}/credential", (HttpContext ctx, string code, Database db) => Posted(ctx, db, async (u, c, f) =>
-    Back("/dashboard/api", await IntegrationStore.RotateAsync(c, code, f["secret"], u), "Credential saved. It will not be shown again.")));
+    Back("/dashboard/api/" + Uri.EscapeDataString(code), await IntegrationStore.RotateAsync(c, code, f["secret"], u), "Credential saved. It will not be shown again.")));
 web.MapPost("/api/{code}/credential/remove", (HttpContext ctx, string code, Database db) => Posted(ctx, db, async (u, c, f) =>
-    Back("/dashboard/api", await IntegrationStore.ClearAsync(c, code, u), "Credential removed and integration disabled.")));
+    Back("/dashboard/api/" + Uri.EscapeDataString(code), await IntegrationStore.ClearAsync(c, code, u), "Credential removed and profile switched off.")));
 web.MapPost("/api/{code}/test", (HttpContext ctx, string code, Database db, IntegrationHttp http) => Posted(ctx, db, async (u, c, f) =>
-    Back("/dashboard/api", await IntegrationStore.TestAsync(c, code, http.Client, u), "The connection works and the credential was accepted.")));
+    Back("/dashboard/api/" + Uri.EscapeDataString(code), await IntegrationStore.TestAsync(c, code, http.Client, u), "The connection works and the credential was accepted.")));
+web.MapPost("/api/{code}/default", (HttpContext ctx, string code, Database db) => Posted(ctx, db, async (u, c, f) =>
+    Back("/dashboard/api/" + Uri.EscapeDataString(code), await IntegrationStore.SetDefaultAsync(c, code, u), "This is now the default profile.")));
+web.MapPost("/api/{code}/archive", (HttpContext ctx, string code, Database db) => Posted(ctx, db, async (u, c, f) =>
+{
+    var r = await IntegrationStore.ArchiveAsync(c, code, u);
+    return Back(r.Status == 200 ? "/dashboard/api" : "/dashboard/api/" + Uri.EscapeDataString(code), r, "Profile archived and its credential erased.");
+}));
+web.MapPost("/usbs/{id}/itms-profile", (HttpContext ctx, string id, Database db) => Posted(ctx, db, async (u, c, f) =>
+    Back("/dashboard/usbs/" + Uri.EscapeDataString(id), await IntegrationStore.AssignAsync(c, id, f["profile"], u), "Profile changed. It applies at the USB's next sync.")));
 web.MapPost("/usbs/{id}/revoke", (HttpContext ctx, string id, Database db) => Posted(ctx, db, async (u, c, f) =>
 {
     if (string.IsNullOrWhiteSpace(f["reason"])) return Back("/dashboard/usbs/" + Uri.EscapeDataString(id), ApiReply.Error(400, "REASON_REQUIRED", "Give a reason."), "");

@@ -60,7 +60,23 @@ public sealed class ItmsRelay
         await using var conn = await _db.OpenAsync(ct);
         var settings = await PlatformSettings.AllAsync(conn);
         if (!PlatformSettings.IsTrue(settings, PlatformSettings.RelayEnabled)) return new(0, 0, 0, 0, "relay switched off");
+        // One way of sending to ITMS: while laptops send directly, the relay sends nothing.
+        if (await IntegrationStore.PathAsync(conn) != IntegrationStore.Relay) return new(0, 0, 0, 0, "laptops send directly to ITMS; the relay is not the chosen way");
+        // Where to: the default ITMS profile of API & Environments. The server's own Itms settings (older installations)
+        // are used only when they are complete.
+        string baseUrl = _opt.BaseUrl, apiKey = _opt.ApiKey, authType = "API_KEY", authHeader = "x-itms-api-key", authUser = "";
+        int timeoutSeconds = _opt.TimeoutSeconds;
         string problem = _opt.Problem();
+        if (problem != null)
+        {
+            var profile = (await Sql.RowsAsync(conn, null, "SELECT * FROM integrations WHERE kind = 'ITMS' AND is_default AND archived_at IS NULL")).FirstOrDefault();
+            string key = profile == null ? null : IntegrationStore.KeyOf(profile);
+            if (profile != null && (bool)profile["enabled"] && key != null && IntegrationStore.AddressProblem((string)profile["base_url"]) == null)
+            {
+                baseUrl = (string)profile["base_url"]; apiKey = key; authType = (string)profile["auth_type"]; authHeader = (string)profile["auth_header"];
+                authUser = (string)profile["auth_user"]; timeoutSeconds = (int)(long)profile["timeout_seconds"]; problem = null;
+            }
+        }
         if (problem != null) return new(0, 0, 0, 0, problem);
 
         int attempted = 0, accepted = 0, unconfirmed = 0, failed = 0;
@@ -85,12 +101,12 @@ public sealed class ItmsRelay
             int status = 0; string body = null, failure = null;
             try
             {
-                using var req = new HttpRequestMessage(HttpMethod.Post, _opt.BaseUrl.TrimEnd('/') + "/api/devices/requests");
-                req.Headers.Add("x-itms-api-key", _opt.ApiKey);
+                using var req = new HttpRequestMessage(HttpMethod.Post, baseUrl.TrimEnd('/') + "/api/devices/requests");
+                IntegrationStore.Authorize(req, authType, authHeader, authUser, apiKey);
                 req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
                 req.Content = new StringContent(ItmsPayloadBuilder.ToJson(record), new UTF8Encoding(false), "application/json");
                 using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                cts.CancelAfter(TimeSpan.FromSeconds(Math.Max(5, _opt.TimeoutSeconds)));
+                cts.CancelAfter(TimeSpan.FromSeconds(Math.Max(5, timeoutSeconds)));
                 using var resp = await _http.SendAsync(req, cts.Token);
                 status = (int)resp.StatusCode;
                 body = await resp.Content.ReadAsStringAsync(cts.Token);
