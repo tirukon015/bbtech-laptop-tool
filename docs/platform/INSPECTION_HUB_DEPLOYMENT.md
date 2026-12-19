@@ -279,3 +279,17 @@ Rollback: `sudo cp -a /root/nginx-backup-20261206T031443/sites-available/inspect
 8. Rollback: `sudo ln -sfn /srv/apps/bbtech-inspection-hub/releases/v2.4.3 /srv/apps/bbtech-inspection-hub/current.new && sudo mv -T
    /srv/apps/bbtech-inspection-hub/current.new /srv/apps/bbtech-inspection-hub/current && sudo systemctl restart bbtech-inspection-hub`.
    Migration 021 only adds; 2.4.3 runs on it (checked).
+
+## v2.6.0 update (2026-12-19, asked for by the owner)
+
+1. Before: `releases/v2.5.0`, healthy, 21 migrations. 2.6.0 changes the interface only and has no migration.
+2. Rehearsal: every page opened signed in on a copy of the production database at four widths (all 200, no script errors).
+3. Backup as the service account: `hub-20261219T063102Z.dump` and `releases-20261219T063102Z.tar.gz`, checksums verified. `hub.env` not changed.
+4. `bbtech-inspection-hub-v2.6.0-linux-x64.tar.gz` (SHA-256 `939d7ca5...b52a072c`, commit 2281f68, tag v2.6.0) extracted to `releases/v2.6.0`,
+   switched with the health guard: healthy after 1 s.
+5. After: the same row counts and the same checksum over all inspections as before.
+6. Outside: `/health` 200, sign-in page 200 with the new stylesheet, the font served as `font/woff2`, `/dashboard` 302 to sign-in, every `/v2` route 401
+   without a key. ITMS, mvp-bbtech and erthone answered as before.
+7. Not done: the signed-in pages were not opened on the live site after this update.
+8. Rollback: `sudo ln -sfn /srv/apps/bbtech-inspection-hub/releases/v2.5.0 /srv/apps/bbtech-inspection-hub/current.new && sudo mv -T
+   /srv/apps/bbtech-inspection-hub/current.new /srv/apps/bbtech-inspection-hub/current && sudo systemctl restart bbtech-inspection-hub`. No database step.
