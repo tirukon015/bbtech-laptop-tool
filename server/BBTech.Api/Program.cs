@@ -103,6 +103,7 @@ builder.Services.AddSingleton<HubEmail>();
 builder.Services.AddSingleton<IEmailTransport, SmtpTransport>();
 builder.Services.AddSingleton(sp => new GoogleSignIn(authOptions, new HttpClient { Timeout = TimeSpan.FromSeconds(15) }, sp.GetRequiredService<ILogger<GoogleSignIn>>()));
 builder.Services.AddHostedService<EmailWorker>();
+builder.Services.AddSingleton(new IntegrationHttp(new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(20) }));
 HardwareApi.AddRateLimit(builder.Services);
 
 var app = builder.Build();
@@ -110,6 +111,8 @@ foreach (var (good, text) in authOptions.Report())
     if (good) app.Logger.LogInformation("{Setting}", text); else app.Logger.LogError("{Setting}", text);
 WifiStore.Protector = Microsoft.AspNetCore.DataProtection.DataProtectionCommonExtensions.CreateProtector(
     app.Services.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(), "bbtech.wifi-password.v1");
+IntegrationStore.Protector = Microsoft.AspNetCore.DataProtection.DataProtectionCommonExtensions.CreateProtector(
+    app.Services.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(), "bbtech.integration-secret.v1");
 await app.Services.GetRequiredService<Database>().MigrateAsync();
 
 if (!app.Environment.IsDevelopment()) app.UseHsts();
@@ -425,6 +428,42 @@ v2.MapGet("/wifi-networks", async (HttpContext ctx, Database db) =>
     ctx.Response.Headers["X-BBTech-Sha256"] = w.Sha256;
     ctx.Response.Headers.CacheControl = "no-store";
     return Results.Text(w.ToJson(), "application/json", System.Text.Encoding.UTF8);
+});
+// Sending to ITMS: the permission is separate from activation. The specifications go from the laptop straight to ITMS;
+// the Hub only says whether this USB may send, hands a permitted USB the address and key, and records the outcome.
+v2.MapGet("/itms/permission", async (HttpContext ctx, Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    var usb = await UsbRegistry.ForWorkstationAsync(conn, null, WorkstationAuth.Current(ctx).Id);
+    ctx.Response.Headers.CacheControl = "no-store";
+    return ApiReply.Ok(ItmsPermission.Public(await ItmsPermission.StateAsync(conn, usb))).ToResult();
+});
+v2.MapGet("/itms/credential", async (HttpContext ctx, Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    var usb = await UsbRegistry.ForWorkstationAsync(conn, null, WorkstationAuth.Current(ctx).Id);
+    ctx.Response.Headers.CacheControl = "no-store";
+    return (await ItmsPermission.CredentialAsync(conn, usb)).ToResult();
+});
+v2.MapPost("/itms/submissions", async (HttpContext ctx, Database db) =>
+{
+    var b = await V2.ReadObjectAsync(ctx) ?? new();
+    await using var conn = await db.OpenAsync();
+    var usb = await UsbRegistry.ForWorkstationAsync(conn, null, WorkstationAuth.Current(ctx).Id);
+    return (await ItmsPermission.ReportAsync(conn, usb, b)).ToResult();
+});
+v2.MapPost("/laptops/work-events", async (HttpContext ctx, Database db) =>
+{
+    var b = await V2.ReadObjectAsync(ctx) ?? new();
+    await using var conn = await db.OpenAsync();
+    var usb = await UsbRegistry.ForWorkstationAsync(conn, null, WorkstationAuth.Current(ctx).Id);
+    return (await LaptopWork.RecordWorkEventAsync(conn, usb, b)).ToResult();
+});
+v2.MapGet("/laptops/work-status", async (string identity_key, HttpContext ctx, Database db) =>
+{
+    await using var conn = await db.OpenAsync();
+    var usb = await UsbRegistry.ForWorkstationAsync(conn, null, WorkstationAuth.Current(ctx).Id);
+    return (await LaptopWork.StatusForUsbAsync(conn, usb, identity_key)).ToResult();
 });
 v2.MapGet("/config", async (HttpContext ctx, Database db) =>
 {
@@ -745,10 +784,21 @@ async Task<IResult> Signed(HttpContext ctx, Database db, Func<ServerUser, Npgsql
 }
 
 web.MapGet("", (HttpContext ctx, Database db, IConfiguration cfg, ItmsRelayOptions itms) => Signed(ctx, db, async (u, c, p, tz) =>
-    DashboardPages.Page("Overview", DashboardPages.Overview(p, await Dashboard.SummaryAsync(c, p, tz), await Dashboard.UsbTableAsync(c, p, tz), await OverviewData.LoadAsync(c, p, tz, cfg, itms)), u)));
+    DashboardPages.Page("Dashboard", DashboardPages.Overview(p, await Dashboard.SummaryAsync(c, p, tz), await OverviewData.LoadAsync(c, p, tz, cfg, itms)), u)));
 web.MapGet("/usbs", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
-    DashboardPages.Page("USB devices", "<h2>USB devices</h2>" + HubPages.Notice(V2.Q(ctx, "msg"), V2.Q(ctx, "ok") != "0") +
-        DashboardPages.UsbTable(await Dashboard.UsbTableAsync(c, p, tz)) + HubPages.RegisterUsbForm(DashboardAuth.Csrf(ctx), await StaffDirectoryStore.DepartmentsAsync(c)), u)));
+{
+    bool retired = V2.Q(ctx, "retired") == "1"; string q = (V2.Q(ctx, "q") ?? "").Trim();
+    var all = await Dashboard.UsbTableAsync(c, p, tz);
+    return DashboardPages.Page("USB devices", HubPages.UsbList(all, retired, q, V2.Q(ctx, "msg"), V2.Q(ctx, "ok") != "0") +
+        HubPages.RegisterUsbForm(DashboardAuth.Csrf(ctx), await StaffDirectoryStore.DepartmentsAsync(c)), u);
+}));
+// One page that asks for the reason and confirms a lifecycle action; it posts to the same /status and /revoke routes as the USB's own page.
+web.MapGet("/usbs/{id}/action", (HttpContext ctx, string id, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+{
+    var usb = await HubQueries.UsbAsync(c, id);
+    string body = usb == null ? null : HubPages.UsbAction(usb, V2.Q(ctx, "do"), DashboardAuth.Csrf(ctx));
+    return body == null ? Results.NotFound() : DashboardPages.Page(id, body, u);
+}));
 web.MapGet("/list", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
 {
     string figure = V2.Q(ctx, "figure") ?? "total_inspections";
@@ -762,8 +812,59 @@ web.MapGet("/list", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, 
 web.MapGet("/laptops/{id:guid}", (HttpContext ctx, Guid id, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
 {
     var l = await Dashboard.LaptopAsync(c, id, tz);
-    return l == null ? Results.NotFound() : DashboardPages.Page("Laptop", DashboardPages.Laptop(l), u);
+    return l == null ? Results.NotFound() : DashboardPages.Page("Laptop", HubPages.Notice(Msg(ctx), Good(ctx)) + DashboardPages.Laptop(l) +
+        HubPages.LaptopWorkBlock(DashboardAuth.Csrf(ctx), await LaptopWork.StateAsync(c, id), await LaptopWork.TimelineAsync(c, id), await LaptopWork.ChangesAsync(c, id, false),
+            await ActiveEmployeesAsync(c), u.UserId, await LaptopWork.InspectionSessionsAsync(c, id)), u);
 }));
+
+// ---- 2.4.0: laptop status, QC approvals, Final QC, hardware change approvals
+web.MapGet("/work", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+{
+    string status = V2.Q(ctx, "status") ?? "", q = V2.Q(ctx, "q") ?? "";
+    if (!LaptopWork.Statuses.Any(s => s.Code == status)) status = "";
+    string dept = V2.Q(ctx, "department") ?? "", state = V2.Q(ctx, "state") ?? "";
+    if (!LaptopWork.DepartmentColumns.Contains(dept) || !LaptopWork.DepartmentStates.Any(s => s.Code == state)) { dept = ""; state = ""; }
+    return DashboardPages.Page("Laptop status", HubPages.LaptopStatus(await LaptopWork.CountsAsync(c), await LaptopWork.ListAsync(c, status, q, dept, state), status, q,
+        await LaptopWork.DepartmentCountsAsync(c), dept, state), u);
+}));
+web.MapGet("/qc-approvals", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+{
+    var employees = await Sql.RowsAsync(c, null,
+        @"SELECT u.user_id, u.employee_number, u.name, u.qc_approver,
+                 coalesce((SELECT string_agg(d.name, ', ' ORDER BY d.name) FROM user_departments ud JOIN departments d ON d.code = ud.department_code WHERE ud.user_id = u.user_id), '') AS departments
+          FROM users u WHERE u.active AND u.deleted_at IS NULL AND u.employee_kind = 'EMPLOYEE' ORDER BY u.name");
+    return DashboardPages.Page("QC approvals", HubPages.QcApprovals(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), employees,
+        (await LaptopWork.QcApproverRefsAsync(c)).ToHashSet(StringComparer.Ordinal), employees.Any(e => (bool)e["qc_approver"]), await LaptopWork.QcDecisionsAsync(c, false)), u);
+}));
+web.MapPost("/qc-approvals/{id}", (HttpContext ctx, string id, Database db) => Posted(ctx, db, async (u, c, f) =>
+    Back("/dashboard/qc-approvals", await LaptopWork.SetQcApproverAsync(c, id, f["approver"] == "true", u), "Saved. USBs receive the list at their next sync.")));
+web.MapGet("/final-qc", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+    DashboardPages.Page("E-commerce Final QC", HubPages.FinalQcQueue(Msg(ctx), Good(ctx), await LaptopWork.ListAsync(c, "READY_FOR_FINAL_QC", ""),
+        await LaptopWork.ListAsync(c, "FINAL_QC_REWORK", ""), await LaptopWork.FinalQcHistoryAsync(c, null)), u)));
+web.MapGet("/laptops/{id:guid}/final-qc", (HttpContext ctx, Guid id, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+{
+    var state = await LaptopWork.StateAsync(c, id);
+    return state == null ? Results.NotFound() : DashboardPages.Page("Final QC", HubPages.FinalQcForm(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), state,
+        await ActiveEmployeesAsync(c), await LaptopWork.FinalQcHistoryAsync(c, id)), u);
+}));
+web.MapPost("/laptops/{id:guid}/final-qc", (HttpContext ctx, Guid id, Database db) => Posted(ctx, db, async (u, c, f) =>
+{
+    var results = LaptopWork.FinalItems.ToDictionary(i => i.Id, i => f["r_" + i.Id].ToString());
+    var notes = LaptopWork.FinalItems.ToDictionary(i => i.Id, i => f["n_" + i.Id].ToString());
+    var r = await LaptopWork.RecordFinalQcAsync(c, id, f["employee"], results, notes, f["notes"], f["order"], u);
+    return Back(r.Status < 300 ? "/dashboard/laptops/" + id : "/dashboard/laptops/" + id + "/final-qc", r, "Final QC recorded.");
+}));
+web.MapGet("/changes", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+    DashboardPages.Page("Change approvals", HubPages.ChangeApprovals(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), await LaptopWork.ChangesAsync(c, null, true),
+        await LaptopWork.ChangesAsync(c, null, false), await LaptopWork.RequiredApprovalsAsync(c), IntegrationStore.MayManage(u), u.UserId), u)));
+web.MapPost("/changes/required", (HttpContext ctx, Database db) => Posted(ctx, db, async (u, c, f) =>
+    Back("/dashboard/changes", await LaptopWork.SetRequiredApprovalsAsync(c, f["required"], u), "Saved. It applies to changes recorded from now on.")));
+web.MapPost("/laptops/{id:guid}/changes", (HttpContext ctx, Guid id, Database db) => Posted(ctx, db, async (u, c, f) =>
+    Back("/dashboard/laptops/" + id, await LaptopWork.RecordChangeAsync(c, id, f["component"], f["description"], f["reason"], f["old_part"], f["new_part"], f["performed_by"], u),
+        "Change recorded. Another administrator must approve it.")));
+web.MapPost("/changes/{id:guid}/decide", (HttpContext ctx, Guid id, Database db) => Posted(ctx, db, async (u, c, f) =>
+    Back(f["back"].ToString().StartsWith("/dashboard/laptops/", StringComparison.Ordinal) && !f["back"].ToString().Contains("//") ? f["back"].ToString() : "/dashboard/changes",
+        await LaptopWork.DecideChangeAsync(c, id, f["decision"] == "approve", f["note"], u), f["decision"] == "approve" ? "Approval recorded." : "Change rejected.")));
 web.MapGet("/inspections/{id:guid}", (HttpContext ctx, Guid id, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
 {
     var i = await Dashboard.InspectionAsync(c, id);
@@ -783,12 +884,15 @@ async Task<IResult> Posted(HttpContext ctx, Database db, Func<ServerUser, Npgsql
 }
 static string Msg(HttpContext ctx) => V2.Q(ctx, "msg");
 static bool Good(HttpContext ctx) => V2.Q(ctx, "ok") != "0";
+static Task<List<Dictionary<string, object>>> ActiveEmployeesAsync(Npgsql.NpgsqlConnection c) =>
+    Sql.RowsAsync(c, null, "SELECT user_id, employee_number, name FROM users WHERE active AND deleted_at IS NULL AND employee_kind = 'EMPLOYEE' ORDER BY name");
 static IResult Back(string path, ApiReply r, string okMessage) =>
     Results.Redirect(path + (path.Contains('?') ? "&" : "?") + "ok=" + (r.Status < 300 ? "1" : "0") + "&msg=" +
         Uri.EscapeDataString(r.Status < 300 ? okMessage : (r.Body.GetValueOrDefault("message") as string ?? "The change was refused.")));
 
 AccountRoutes.Map(web, Signed, Posted);
 HardwarePages.Map(web, Signed, Posted);
+PerformancePages.Map(web, Signed);
 
 web.MapPost("/usbs", (HttpContext ctx, Database db) => Posted(ctx, db, async (u, c, f) =>
 {
@@ -809,6 +913,7 @@ async Task<IResult> UsbPage(HttpContext ctx, ServerUser u, Npgsql.NpgsqlConnecti
     string csrf = DashboardAuth.Csrf(ctx);
     return DashboardPages.Page(id, HubPages.UsbDetail(usb, csrf, code, codeExpires, message, good,
         await HubQueries.UsbEventsAsync(c, id, null, 200), await HubQueries.SyncLogAsync(c, id, 50), await HubQueries.RecentReceiptsAsync(c, id, 25), cfg) +
+        HubPages.UsbItms(usb, csrf, IntegrationStore.MayManage(u), await ItmsPermission.RecentAsync(c, id, 25)) +
         HubPages.UsbSecurity(id, csrf, await Installations.ListAsync(c, id), hw, pinResetCode, hold), u);
 }
 web.MapGet("/usbs/{id}", (HttpContext ctx, string id, Database db) => Signed(ctx, db, (u, c, p, tz) => UsbPage(ctx, u, c, id, null, null, Msg(ctx), Good(ctx))));
@@ -823,6 +928,26 @@ web.MapPost("/usbs/{id}/enrollment", (HttpContext ctx, string id, Database db) =
 }));
 web.MapPost("/usbs/{id}/status", (HttpContext ctx, string id, Database db) => Posted(ctx, db, async (u, c, f) =>
     Back("/dashboard/usbs/" + Uri.EscapeDataString(id), await UsbRegistry.SetStatusAsync(c, id, f["status"], f["reason"], u.UserId), "Status changed.")));
+web.MapPost("/usbs/{id}/itms", (HttpContext ctx, string id, Database db) => Posted(ctx, db, async (u, c, f) =>
+    Back("/dashboard/usbs/" + Uri.EscapeDataString(id), await ItmsPermission.SetAsync(c, id, f["allow"] == "true", f["reason"], u),
+        f["allow"] == "true" ? "This USB may now send to ITMS." : "Permission withdrawn. The USB stops sending at its next contact with the Hub.")));
+web.MapGet("/api", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
+    DashboardPages.Page("API management", HubPages.ApiManagement(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), await IntegrationStore.ListAsync(c),
+        await IntegrationStore.PermissionHoursAsync(c),
+        await Sql.RowsAsync(c, null, "SELECT registration_id, label, status, itms_granted_by, itms_granted_at, itms_reason, last_seen_at FROM usb_devices WHERE itms_submit ORDER BY registration_id"),
+        await ItmsPermission.RecentAsync(c, "", 50),
+        await Sql.RowsAsync(c, null, "SELECT occurred_at, actor_name, action, target, old_value, new_value, details FROM audit_logs WHERE action LIKE 'API\\_%' OR action LIKE 'ITMS\\_PERMISSION\\_%' ORDER BY occurred_at DESC LIMIT 100"),
+        IntegrationStore.MayManage(u)), u)));
+web.MapPost("/api/permission-hours", (HttpContext ctx, Database db) => Posted(ctx, db, async (u, c, f) =>
+    Back("/dashboard/api", await IntegrationStore.SetPermissionHoursAsync(c, f["hours"], u), "Saved.")));
+web.MapPost("/api/{code}", (HttpContext ctx, string code, Database db) => Posted(ctx, db, async (u, c, f) =>
+    Back("/dashboard/api", await IntegrationStore.SaveAsync(c, code, f["base_url"], f["environment"], f["enabled"] == "true", u), "Saved.")));
+web.MapPost("/api/{code}/credential", (HttpContext ctx, string code, Database db) => Posted(ctx, db, async (u, c, f) =>
+    Back("/dashboard/api", await IntegrationStore.RotateAsync(c, code, f["secret"], u), "Credential saved. It will not be shown again.")));
+web.MapPost("/api/{code}/credential/remove", (HttpContext ctx, string code, Database db) => Posted(ctx, db, async (u, c, f) =>
+    Back("/dashboard/api", await IntegrationStore.ClearAsync(c, code, u), "Credential removed and integration disabled.")));
+web.MapPost("/api/{code}/test", (HttpContext ctx, string code, Database db, IntegrationHttp http) => Posted(ctx, db, async (u, c, f) =>
+    Back("/dashboard/api", await IntegrationStore.TestAsync(c, code, http.Client, u), "The connection works and the credential was accepted.")));
 web.MapPost("/usbs/{id}/revoke", (HttpContext ctx, string id, Database db) => Posted(ctx, db, async (u, c, f) =>
 {
     if (string.IsNullOrWhiteSpace(f["reason"])) return Back("/dashboard/usbs/" + Uri.EscapeDataString(id), ApiReply.Error(400, "REASON_REQUIRED", "Give a reason."), "");
@@ -934,12 +1059,6 @@ web.MapPost("/usbs/{id}/technician-code", (HttpContext ctx, string id, Database 
     return await UsbPage(ctx, u, c, id, null, null, "Technician code created.", true, (string)r.Body["code"]);
 }));
 
-web.MapGet("/employees/{id}/history", (HttpContext ctx, string id, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
-{
-    var user = (await HubQueries.UsersAsync(c)).FirstOrDefault(r => (string)r["user_id"] == id);
-    if (user == null) return Results.NotFound();
-    return DashboardPages.Page("Employee history", HubPages.EmployeeHistory(user, await HubHistory.EmployeeInspectionsAsync(c, id, (string)user["employee_number"])), u);
-}));
 web.MapGet("/departments/{code}/checklist", (HttpContext ctx, string code, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
 {
     var dept = (await StaffDirectoryStore.DepartmentsAsync(c)).FirstOrDefault(r => (string)r["code"] == code);
@@ -986,7 +1105,8 @@ web.MapGet("/inspections.csv", (HttpContext ctx, Database db) => Signed(ctx, db,
     var rows = await HubHistory.SearchAsync(c, InspectionFilter.Read(k => V2.Q(ctx, k)), tz, 50000, 0);
     await ServerAudit.WriteAsync(c, null, u.UserId, u.Name, "INSPECTIONS_EXPORTED", "", "", rows.Count + " rows", "dashboard", null);
     return HubCsv.File("inspections.csv", rows, ("completed_at", "Completed"), ("serial_number", "Serial number"), ("manufacturer", "Manufacturer"), ("model", "Model"), ("outcome", "Result"), ("mode", "Inspection"), ("work_category", "Work"),
-        ("department", "Department"), ("operator_name", "Performed by"), ("operator_employee_id", "Employee ID"), ("performer_department", "Performer's departments"), ("usb_registration_id", "USB"), ("receipt_id", "Receipt"), ("itms_status", "ITMS"), ("inspection_id", "Inspection ID"));
+        ("department", "Department"), ("operator_name", "Performed by"), ("operator_employee_id", "Employee ID"), ("performer_department", "Performer's departments"), ("usb_registration_id", "USB"), ("receipt_id", "Receipt"), ("itms_status", "ITMS"), ("inspection_id", "Inspection ID"),
+        ("revision", "Revision"), ("current", "Current revision"), ("operator_employee_ref", "Employee reference"));
 }));
 web.MapGet("/backups", (HttpContext ctx, Database db, IConfiguration cfg) => Signed(ctx, db, (u, c, p, tz) =>
 {

@@ -55,12 +55,15 @@ namespace BBTech.LaptopTool.Services
                 catch (UnauthorizedAccessException ex)
                 {
                     AppLog.Error("QC store access denied", ex);
-                    _open = new QcOpenResult { Message = "QC history storage on this laptop is not accessible (permission denied)." };
+                    _open = new QcOpenResult { Message = "The inspection history kept on this laptop cannot be read without administrator rights. Choose \"Run as administrator\" (top right) and open this screen again. History in the Inspection Hub is not affected." };
                 }
                 catch (Exception ex)
                 {
                     AppLog.Error("QC store open failed", ex);
-                    _open = new QcOpenResult { Message = "QC history storage on this laptop could not be opened." };
+                    string why = ex is System.Security.Cryptography.CryptographicException ? "it was written by another Windows installation and cannot be decrypted here"
+                        : ex is IOException ? "the file is in use or the disk reported an error"
+                        : "of an unexpected problem; the details are in the application log";
+                    _open = new QcOpenResult { Message = "The inspection history kept on this laptop could not be opened because " + why + ". Testing still works and new results are saved on the USB. History in the Inspection Hub is not affected." };
                 }
                 return _open;
             }
@@ -115,15 +118,10 @@ namespace BBTech.LaptopTool.Services
                     {
                         _store = SettingsStore.Load(FilePath);
                         if (_store.LoadFailed) AppLog.Warn("USB settings file is damaged or was modified; it was not used.");
-                        else
-                        {
-                            try
-                            {
-                                if (_store.RemoveStoredItmsCredential())
-                                    AppLog.Info("An ITMS address and key stored on this USB by an older version were removed. ITMS is reached through the bbtech Inspection Hub.");
-                            }
-                            catch (Exception ex) { AppLog.Warn("The old ITMS key could not be removed from the USB settings: " + ex.Message); }
-                        }
+                        // 2.4.0: an ITMS address and key saved by a 1.x version are left untouched (an update deletes nothing) and are
+                        // never used: this version sends only with the permission and the key the Inspection Hub gives.
+                        else if (!string.IsNullOrEmpty(_store.Settings.ItmsApiKey))
+                            AppLog.Info("This USB still holds ITMS settings saved by an older version. They are kept but not used; sending to ITMS is controlled by the Inspection Hub.");
                     }
                     return _store;
                 }

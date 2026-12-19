@@ -44,6 +44,7 @@ namespace BBTech.LaptopTool
             TaskScheduler.UnobservedTaskException += (s, a) => { AppLog.Error("Unobserved task exception", a.Exception); a.SetObserved(); };
 
             base.OnStartup(e);
+            UI.SmoothWheel.Install();
 
             // Windows 10/11 x64 are the supported targets; older systems get a clear notice.
             if (Environment.OSVersion.Version.Major < 10)

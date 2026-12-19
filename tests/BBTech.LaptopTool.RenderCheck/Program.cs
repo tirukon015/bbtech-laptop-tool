@@ -67,8 +67,66 @@ namespace BBTech.LaptopTool.RenderCheck
                 Screens(folder);
             }
 
+            try { QcPassRefusal(); } catch (Exception ex) { _current = "QC PASS refusal"; Fail(ex); }
+
             Console.WriteLine(Failures.Count == 0 ? "All screens were drawn: " + output : Failures.Count + " problem(s):\n" + string.Join("\n", Failures));
             return Failures.Count == 0 ? 0 : 1;
+        }
+
+        /// <summary>
+        /// The program's own QC PASS refusal, run for real on Windows: the Finish flow with the approvers and the employee
+        /// list as the program reads them from its data folder, then the save itself. An employee who is not a QC approver
+        /// is told why, cannot go on, and the save is refused even when the dialog is bypassed.
+        /// </summary>
+        private static void QcPassRefusal()
+        {
+            string root = PlatformRecordService.Root;
+            string directoryFile = Path.Combine(root, BBTech.Core.Records.UsbRecordStore.DirectoryFile), approversFile = Path.Combine(root, BBTech.Core.Records.QcApprovers.FileName);
+            if (File.Exists(directoryFile) || File.Exists(approversFile)) { Failures.Add("QC PASS refusal: not checked, this data folder already holds an employee list"); return; }
+            try
+            {
+                var qc = new BBTech.Core.Records.DirectoryDepartment { Code = "QC", Name = "QC", Workflow = BBTech.Core.Records.DepartmentWorkflow.Qc };
+                var dir = new BBTech.Core.Records.StaffDirectory
+                {
+                    Departments = { new BBTech.Core.Records.DirectoryDepartment { Code = "Hardware", Name = "Hardware", Workflow = BBTech.Core.Records.DepartmentWorkflow.Hardware }, qc },
+                    Employees =
+                    {
+                        new BBTech.Core.Records.DirectoryEmployee { EmployeeId = "S1", Ref = "sample-1", Name = "Sample Employee A", Departments = { "Hardware" } },
+                        new BBTech.Core.Records.DirectoryEmployee { EmployeeId = "S2", Ref = "sample-2", Name = "Sample Employee B", Departments = { "QC" } },
+                    },
+                };
+                PlatformRecordService.Store.WriteDirectory(dir);
+                BBTech.Core.Records.QcApprovers.FromHubList(new[] { "sample-2" }).Save(root);
+
+                var staff = PlatformRecordService.Staff; var approvers = PlatformRecordService.QcApprovers;
+                var notApprover = staff.Employee("S1"); var approver = staff.Employee("S2");
+                void Check(bool ok, string what) { if (!ok) Failures.Add("QC PASS refusal: " + what); }
+                Check(notApprover != null && approver != null, "the employee list was not read back");
+
+                var said = new List<string>();
+                var picks = new Queue<BBTech.Core.Records.DirectoryEmployee>(new[] { notApprover, null });
+                var refused = BBTech.Core.Records.FinishFlow.Decide(staff, staff.Department("QC"), approvers, true, () => picks.Dequeue(), (t, m) => said.Add(m), (t, m) => true);
+                Check(refused == null, "an employee who is not a QC approver was accepted in the Finish flow");
+                Check(said.Count == 1 && said[0].Contains("not authorised") && said[0].Contains("Sample Employee B"), "the refusal message is missing or does not name who may record QC PASS");
+
+                picks = new Queue<BBTech.Core.Records.DirectoryEmployee>(new[] { approver });
+                Check(BBTech.Core.Records.FinishFlow.Decide(staff, staff.Department("QC"), approvers, true, () => picks.Dequeue(), (t, m) => said.Add(m), (t, m) => true)?.Employee?.EmployeeId == "S2",
+                    "the QC approver was not accepted");
+
+                // The save itself refuses too, whatever the dialog did.
+                var mgr = new InspectionManager();
+                var forged = BBTech.Core.Records.FinishAttribution.Create(staff, staff.Department("QC"), notApprover, true, DateTime.UtcNow);   // as if the dialog had let them through
+                bool thrown = false;
+                try { mgr.RecordQcDecision("PASS", "", forged); }
+                catch (UnauthorizedAccessException ex) { thrown = ex.Message.Contains("not authorised"); }
+                catch (Exception ex) { Failures.Add("QC PASS refusal: the save failed in another way: " + ex.GetType().Name + ": " + ex.Message); thrown = true; }
+                Check(thrown, "the save accepted a QC PASS from an employee who is not a QC approver");
+                Console.WriteLine("QC PASS refusal: checked (Finish flow and save).");
+            }
+            finally
+            {
+                foreach (string f in new[] { directoryFile, approversFile }) { try { File.Delete(f); } catch (IOException) { } }
+            }
         }
 
         private static int _drawn;
@@ -107,6 +165,9 @@ namespace BBTech.LaptopTool.RenderCheck
             var views = new Dictionary<string, Func<UIElement>>
             {
                 ["start"] = () => new StartView(shell),
+                ["start-test"] = () => new StartView(shell, StartPage.Test),
+                ["start-general"] = () => new StartView(shell, StartPage.General),
+                ["start-departments"] = () => new StartView(shell, StartPage.Departments),
                 ["hardware"] = () => new HardwareDashboardView(shell),
                 ["qc"] = () => new QcDashboardView(shell),
                 ["software"] = () => new SoftwareDashboardView(shell),
@@ -117,13 +178,97 @@ namespace BBTech.LaptopTool.RenderCheck
                 ["overview"] = () => new OverviewPanel(() => System.Threading.Tasks.Task.CompletedTask),
             };
             foreach (var v in views) Draw(folder, v.Key, () => Host(v.Value()), 1240, 820);
+            // The same screens inside the real window (top bar, Back, specification strip), as the employee sees them.
+            // DETECT is shown with a made-up sample laptop, so the layout can be judged with realistic values.
+            DetectionSession.Set(Sample());
+            var shown = new List<(string Name, string Key, string Title, Func<UserControl> View)>
+            {
+                ("1-home", "start", "Home", () => new StartView(shell)),
+                ("2-detect", "detect", "DETECT", () => { var v = new DetectView(); v.ShowSample(Sample(), false); return v; }),
+                ("3-test", "start", "TEST", () => new StartView(shell, StartPage.Test)),
+                ("3b-general-testing", "start", "General Testing", () => new StartView(shell, StartPage.General)),
+                ("3c-departmental-testing", "start", "Departmental Testing", () => new StartView(shell, StartPage.Departments)),
+                ("4-hardware-testing", "hardware", "Hardware Testing", () => new HardwareDashboardView(shell)),
+                ("5-software-testing", "software", "Software Testing", () => new SoftwareDashboardView(shell)),
+                ("6-qc", "qc", "QC", () => new QcDashboardView(shell)),
+                ("7-detect-details", "detect", "DETECT", () => { var v = new DetectView(); v.ShowSample(Sample(), true); return v; }),
+                ("9-ecommerce", "ecommerce", "E-Commerce", () => new EcommerceDashboardView(shell)),
+                ("10-general-hardware-checks", "checklist", "General Testing: hardware checks", () => new ChecklistView(shell)),
+            };
+            foreach (var v in shown)
+            {
+                try { shell.Preview(v.Key, v.Title, v.View()); } catch (Exception ex) { _current = Path.GetFileName(folder) + "/screen-" + v.Name; Fail(ex); continue; }
+                Draw(folder, "screen-" + v.Name, () => shell, 1366, v.Name.StartsWith("7") ? 1500 : 860);
+            }
+            Draw(folder, "screen-8-inspection-history", () => SampleHistory(), 0, 0);
+            shell.Preview("start", "Home", new StartView(shell));
+            Draw(folder, "screen-1-home-1366x768-at-125", () => shell, 1092, 580);
+            shell.Preview("hardware", "Hardware Testing", new HardwareDashboardView(shell));
+            Draw(folder, "screen-4-hardware-testing-1366x768-at-125", () => shell, 1092, 580);
+
             Draw(folder, "hardware-1366x768-at-125", () => Host(new HardwareDashboardView(shell)), 1092, 580);
             Draw(folder, "about", () => new AboutWindow(), 0, 0);
             Draw(folder, "qr", () => new QrCodeWindow(new DetectionResult()), 0, 0);
+            Draw(folder, "itms-send", () => new ItmsSendWindow(new DetectionResult()), 0, 0);
             // The two activation results are recorded with buttons on the Software screen; they have no test window.
             foreach (HardwareTest kind in Enum.GetValues(typeof(HardwareTest)).Cast<HardwareTest>().Where(k => k != HardwareTest.SoftwareOfficeActivation && k != HardwareTest.SoftwareWindowsActivation))
                 Draw(folder, "test-" + kind.ToString().ToLowerInvariant(), () => new TestHostWindow(new TestItem(kind, TestText.Name(kind)), TestPanelFactory.Create(kind)), 1120, 720);
             shell.Close();
+        }
+
+        /// <summary>A made-up history: inspection 1 completed by three employees, inspection 2 started later with Hardware done.</summary>
+        private static Window SampleHistory()
+        {
+            var t = new DateTime(2026, 12, 10, 9, 0, 0); int n = 0;
+            var h = new List<BBTech.Core.Storage.TestResultRecord>();
+            void Add(string dept, string id, string status, string by, string details = null, string comment = null) => h.Add(new BBTech.Core.Storage.TestResultRecord
+            {
+                TestResultId = "s" + n, DeviceId = "sample", Department = dept, TestId = id, TestName = QcGate.Label(id), Status = status, Comment = comment, CompletedAt = t.AddMinutes(7 * n++), OperatorName = by,
+                Details = by == null ? details : InspectionSessions.WithEmployee(details, by, "BBE-0001", dept),
+            });
+            var req = QcRequirements.Default();
+            foreach (var id in req.Required(Departments.Hardware)) Add(Departments.Hardware, id, "PASS", null);
+            Add(Departments.Hardware, LifecycleEvents.HardwareInspectionSaved, "PASS", "Sample Employee A", "All default tests recorded");
+            foreach (var id in req.Required(Departments.Software)) Add(Departments.Software, id, "PASS", null);
+            Add(Departments.Software, InspectionSessions.SoftwareInspectionSaved, "PASS", "Sample Employee B", "All required checks passed");
+            Add(Departments.Qc, LifecycleEvents.QcDecision, "PASS", "Sample Employee C");
+            t = t.AddDays(4);
+            Add(Departments.Qc, InspectionSessions.NewInspection, "PASS", "Sample Employee D", InspectionSessions.MarkerDetails("7d0c2f4e-3b1a-4c8e-9f21-5a6b7c8d9e10", "first-s0"), "Returned by customer");
+            foreach (var id in req.Required(Departments.Hardware)) Add(Departments.Hardware, id, "PASS", null);
+            Add(Departments.Hardware, LifecycleEvents.HardwareInspectionSaved, "PASS", "Sample Employee A", "All default tests recorded");
+            Add(Departments.Software, req.Required(Departments.Software)[0], "PASS", null);
+            var w = new TimelineWindow("Lenovo ThinkPad T14 Gen 3 (sample)", "SAMPLE0001", InspectionSessions.Split(h, req), LaptopLifecycle.Timeline(h));
+            w.Width = 900; w.Height = 860;
+            return w;
+        }
+
+        /// <summary>A made-up laptop for the screen check. No value here was read from a machine.</summary>
+        private static DetectionResult Sample()
+        {
+            var r = new DetectionResult
+            {
+                Brand = "Lenovo", Model = "ThinkPad", ModelNumber = "T14 Gen 3", Cpu = "i5", Generation = "12th Gen", Ram = "16 GB", Storage = "512 GB SSD",
+                BatteryHealth = "81%", SsdHealth = "100% (Healthy)", DetectedAt = new DateTime(2026, 12, 15, 16, 58, 0),
+            };
+            r.System.RawManufacturer = "LENOVO"; r.System.RawModel = "21AHSAMPLE"; r.System.SystemFamily = "ThinkPad T14 Gen 3"; r.System.ProductVersion = "ThinkPad T14 Gen 3";
+            r.System.SerialNumber = "SAMPLE0001"; r.System.BiosVersion = "N3MET10W (1.09)"; r.System.ChassisType = "Notebook";
+            r.System.OperatingSystem = "Microsoft Windows 11 Pro"; r.System.WindowsVersion = "23H2"; r.System.WindowsBuild = "22631";
+            r.CpuDetails.FullName = "12th Gen Intel Core i5-1245U"; r.CpuDetails.ModelCode = "1245U"; r.CpuDetails.Cores = 10; r.CpuDetails.LogicalProcessors = 12; r.CpuDetails.MaxClockMhz = 1600;
+            r.Memory.TotalBytes = 16L << 30;
+            r.Memory.Modules.Add(new MemoryModule { CapacityBytes = 16L << 30, SpeedMhz = 3200, Type = "DDR4", Slot = "ChannelA-DIMM0", Manufacturer = "Sample" });
+            r.StorageDevices.Add(new StorageDevice
+            {
+                Model = "SAMPLE NVMe SSD 512GB", CapacityBytes = 512110190592, CapacityLabel = "512 GB", MediaType = "SSD", BusType = "NVMe", SerialNumber = "SAMPLE-DRIVE-01",
+                IsSystemDisk = true, HealthPercent = 100, WearPercentUsed = 2, PowerOnTime = "109 days, 13 hours", Temperature = "46 \u00B0C", HealthAssessment = "Healthy",
+                WindowsHealth = "Healthy", HealthSource = "Hard Disk Sentinel", FirmwareVersion = "1.0",
+            });
+            r.Battery.Present = true; r.Battery.BatteryCount = 1; r.Battery.HealthPercent = 81.1; r.Battery.DesignCapacityMWh = 39300; r.Battery.FullChargeCapacityMWh = 31890;
+            r.Battery.CurrentCapacityMWh = 31710; r.Battery.ChargePercent = 99; r.Battery.CycleCount = 350; r.Battery.Chemistry = "LiP"; r.Battery.PowerState = "AC Power"; r.Battery.Source = "BatteryInfoView";
+            r.Gpus.Add(new GpuDetails { Name = "Intel Iris Xe Graphics", DriverVersion = "31.0.101.4502" });
+            r.Display.Resolution = "1920 x 1200"; r.Display.RefreshRateHz = 60; r.Display.PhysicalSizeInches = 14;
+            r.Peripherals.WifiAdapter = "Intel Wi-Fi 6E AX211"; r.Peripherals.BluetoothAdapter = "Intel Wireless Bluetooth"; r.Peripherals.EthernetAdapter = "Intel Ethernet I219-V";
+            r.Firmware.BiosVendor = "LENOVO"; r.Firmware.BiosVersion = "N3MET10W (1.09)"; r.Firmware.SecureBoot = true; r.Firmware.TpmReady = true; r.Firmware.TpmVersion = "2.0";
+            return r;
         }
 
         private static Window Host(UIElement view) => new Window { Content = view, Background = (Brush)Application.Current.FindResource("AppBackground"), Foreground = (Brush)Application.Current.FindResource("TextPrimary"), FontFamily = new FontFamily("Segoe UI") };
@@ -142,7 +287,7 @@ namespace BBTech.LaptopTool.RenderCheck
                 w.Left = -20000; w.Top = -20000;
                 if (width > 0) { w.Width = width; w.Height = height; }
                 w.Show();
-                Wait(_current.EndsWith("/main") || _current.Contains("/hardware") || _current.EndsWith("/detect") || _current.EndsWith("/overview") ? 9000 : 700);   // these read the hardware first
+                Wait(_current.EndsWith("/main") || _current.Contains("/hardware") || _current.Contains("-testing") || _current.Contains("-qc") || _current.EndsWith("/detect") || _current.EndsWith("/overview") ? 9000 : 700);   // these read the hardware first
                 var root = (FrameworkElement)w.Content;
                 var size = new Size(Math.Max(1, root.ActualWidth), Math.Max(1, root.ActualHeight));
                 var image = new RenderTargetBitmap((int)Math.Ceiling(size.Width), (int)Math.Ceiling(size.Height), 96, 96, PixelFormats.Pbgra32);

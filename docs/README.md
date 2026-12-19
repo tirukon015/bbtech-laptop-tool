@@ -38,3 +38,15 @@ other document differs from it, ARCHITECTURE.md is right.
 [MASTER-BLUEPRINT-START-HERE.md](MASTER-BLUEPRINT-START-HERE.md) · [AUDIT-2026-11-25.md](AUDIT-2026-11-25.md) ·
 [IMPLEMENTATION_TRACKER.md](IMPLEMENTATION_TRACKER.md) · [TRACEABILITY-GAP-REPORT.md](TRACEABILITY-GAP-REPORT.md) ·
 [ITMS-INTEGRATION.md](ITMS-INTEGRATION.md) · [SINGLE-QR-AND-SSD-HEALTH.md](SINGLE-QR-AND-SSD-HEALTH.md) · [USB-SYNC.md](USB-SYNC.md)
+
+## 2.4.2
+
+- [RELEASE-2.4.2.md](RELEASE-2.4.2.md): the design correction, inspections per laptop, departments in the Hub, limits, files, how to test
+- [LAPTOP-STATUS-AND-FINAL-QC.md](LAPTOP-STATUS-AND-FINAL-QC.md): section "Inspections and departments", migration 020
+
+## 2.4.0
+
+- [RELEASE-2.4.0.md](RELEASE-2.4.0.md): what is new, known limits, files, how to install and test, production steps, test results
+- [ITMS-DIRECT-SUBMISSION.md](ITMS-DIRECT-SUBMISSION.md): sending to ITMS, API management, routes, security
+- [LAPTOP-STATUS-AND-FINAL-QC.md](LAPTOP-STATUS-AND-FINAL-QC.md): status, QC approvals, Final QC, hardware changes, migrations 018 and 019
+- [LOCALIZATION.md](LOCALIZATION.md): languages

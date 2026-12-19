@@ -124,7 +124,7 @@ namespace BBTech.Core.Records
         /// Returns null for anything but a saved event with a usable id, or when no Hardware test was recorded.
         /// </summary>
         public static (InspectionRecord Inspection, List<TestResultRecord> Results)? HardwareSession(
-            IEnumerable<TestResultRecord> history, TestResultRecord saved, string appVersion, IEnumerable<string> mandatoryIds)
+            IEnumerable<TestResultRecord> history, TestResultRecord saved, string appVersion, IEnumerable<string> mandatoryIds, bool carryForward = false)
         {
             if (saved == null || saved.TestId != LifecycleEvents.HardwareInspectionSaved || !InspectionId.TryParse(saved.TestResultId, out _)) return null;
             DateTime At(TestResultRecord r) => r.CompletedAt ?? r.StartedAt ?? DateTime.MinValue;
@@ -133,10 +133,12 @@ namespace BBTech.Core.Records
             DateTime after = all.Where(r => r.TestId == LifecycleEvents.HardwareInspectionSaved && r.TestResultId != saved.TestResultId && At(r) < end)
                                 .Select(At).DefaultIfEmpty(DateTime.MinValue).Max();
             var mandatory = new HashSet<string>(mandatoryIds ?? Enumerable.Empty<string>(), StringComparer.Ordinal);
-            var results = all.Where(r => string.Equals(r.Department, Departments.Hardware, StringComparison.OrdinalIgnoreCase)
-                                         && LifecycleEvents.IsPlainTest(r.TestId) && At(r) > after && At(r) <= end)
+            bool Hw(TestResultRecord r) => string.Equals(r.Department, Departments.Hardware, StringComparison.OrdinalIgnoreCase) && LifecycleEvents.IsPlainTest(r.TestId) && At(r) <= end;
+            if (!all.Any(r => Hw(r) && At(r) > after)) return null;
+            // carryForward: a test that was not run again since the previous save keeps its latest result from the same
+            // inspection (the history given), so a save after rework of one test describes the whole laptop, as the tool shows it.
+            var results = all.Where(r => Hw(r) && (carryForward || At(r) > after))
                              .GroupBy(r => r.TestId).Select(g => g.Last()).ToList();
-            if (results.Count == 0) return null;
             foreach (var r in results) r.Required = mandatory.Contains(r.TestId);
             foreach (string id in mandatory.Where(id => results.All(r => r.TestId != id)))
                 results.Add(new TestResultRecord

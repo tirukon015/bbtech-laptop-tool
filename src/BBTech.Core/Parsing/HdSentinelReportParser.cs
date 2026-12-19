@@ -61,7 +61,7 @@ namespace BBTech.Core.Parsing
                     SerialNumber = Val("Hard_Disk_Serial_Number", "Serial_Number"),
                     Interface = Val("Interface"),
                     TotalSize = Val("Total_Size"),
-                    Temperature = Val("Current_Temperature"),
+                    Temperature = BBTech.Core.Storage.ReportText.FixDegree(Val("Current_Temperature")),
                     PowerOnTime = Val("Power_On_Time"),
                     Description = Val("Description"),
                     HealthPercent = Percent(Val("Health")),

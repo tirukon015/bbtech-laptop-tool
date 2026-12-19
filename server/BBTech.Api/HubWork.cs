@@ -251,19 +251,24 @@ public static class HubHistory
               ORDER BY i.completed_at DESC LIMIT @l",
             ("q", q ?? ""), ("c", category ?? ""), ("m", mode ?? ""), ("l", Math.Clamp(limit, 1, 1000)));
 
-    /// <summary>Inspections that match the filter, newest first; "total" is the number of all matches. Every stored revision is listed.</summary>
+    /// <summary>
+    /// Inspections that match the filter, newest first; "total" is the number of all matches. The latest revision of each
+    /// inspection is listed (as every figure counts them); with AllRevisions every stored revision is, for traceability.
+    /// </summary>
     public static Task<List<Dictionary<string, object>>> SearchAsync(NpgsqlConnection conn, InspectionFilter f, string tz, int limit, int offset) =>
         Sql.RowsAsync(conn, null,
             @"SELECT i.inspection_id, i.revision, i.mode, i.work_category, i.outcome, i.department, i.operator_name, i.operator_employee_id,
                      i.performer_department, i.department_mismatch, i.department_override, i.usb_registration_id, i.manufacturer, i.model,
-                     i.serial_number, i.completed_at, i.received_at, i.receipt_id, o.state AS itms_status, count(*) OVER () AS total
+                     i.serial_number, i.completed_at, i.received_at, i.receipt_id, o.state AS itms_status, count(*) OVER () AS total,
+                     i.is_latest, CASE WHEN i.is_latest THEN 'yes' ELSE 'no (superseded)' END AS current, i.operator_employee_ref,
+                     (SELECT count(*) FROM inspections r WHERE r.inspection_id = i.inspection_id) AS revisions
               FROM inspections i LEFT JOIN itms_outbox o ON o.inspection_id = i.inspection_id AND o.revision = i.revision
               WHERE (@q = '' OR i.serial_number ILIKE '%' || @q || '%' OR i.model ILIKE '%' || @q || '%' OR i.operator_name ILIKE '%' || @q || '%' OR i.operator_employee_id ILIKE '%' || @q || '%'
                      OR i.department ILIKE '%' || @q || '%' OR i.usb_registration_id ILIKE '%' || @q || '%' OR i.inspection_id::text = @q)
-                AND (@c = '' OR i.work_category = @c) AND (@m = '' OR i.mode = @m) AND (@r = '' OR i.outcome = @r)
+                AND (@c = '' OR i.work_category = @c) AND (@m = '' OR i.mode = @m) AND (@r = '' OR i.outcome = @r) AND (@all OR i.is_latest)
                 AND (@from::text = '' OR i.completed_at >= (nullif(@from::text, '')::timestamp AT TIME ZONE @tz)) AND (@to::text = '' OR i.completed_at < ((nullif(@to::text, '')::date + 1)::timestamp AT TIME ZONE @tz))
               ORDER BY i.completed_at DESC, i.inspection_id LIMIT @l OFFSET @o",
-            ("q", f.Q), ("c", f.Category), ("m", f.Mode), ("r", f.Outcome), ("from", f.From), ("to", f.To), ("tz", tz), ("l", limit), ("o", offset));
+            ("q", f.Q), ("c", f.Category), ("m", f.Mode), ("r", f.Outcome), ("from", f.From), ("to", f.To), ("tz", tz), ("l", limit), ("o", offset), ("all", f.AllRevisions));
 
     public static async Task<(Dictionary<string, object> row, InspectionDocument doc)> InspectionAsync(NpgsqlConnection conn, Guid id)
     {
@@ -315,16 +320,16 @@ public static class HubHistory
 }
 
 /// <summary>The filters of the inspection history; dates are local days, both included. Anything that is not a valid value is ignored.</summary>
-public sealed record InspectionFilter(string Q, string Category, string Mode, string Outcome, string From, string To)
+public sealed record InspectionFilter(string Q, string Category, string Mode, string Outcome, string From, string To, bool AllRevisions = false)
 {
     public static InspectionFilter Read(Func<string, string> q)
     {
         string One(string k, params string[] allowed) => allowed.Contains(q(k)) ? q(k) : "";
         string Day(string k) => DateOnly.TryParseExact(q(k) ?? "", "yyyy-MM-dd", out _) ? q(k) : "";
-        return new((q("q") ?? "").Trim(), One("category", "GENERAL", "DEPARTMENTAL"), One("mode", "HARDWARE", "SOFTWARE_QC", "CHECKLIST"), One("outcome", "PASSED", "FAILED", "INCOMPLETE", "UNKNOWN"), Day("from"), Day("to"));
+        return new((q("q") ?? "").Trim(), One("category", "GENERAL", "DEPARTMENTAL"), One("mode", "HARDWARE", "SOFTWARE_QC", "CHECKLIST"), One("outcome", "PASSED", "FAILED", "INCOMPLETE", "UNKNOWN"), Day("from"), Day("to"), q("revisions") == "all");
     }
-    public bool Any => (Q + Category + Mode + Outcome + From + To).Length > 0;
-    public string Query => string.Join("&", new[] { ("q", Q), ("category", Category), ("mode", Mode), ("outcome", Outcome), ("from", From), ("to", To) }.Where(x => x.Item2.Length > 0).Select(x => x.Item1 + "=" + Uri.EscapeDataString(x.Item2)));
+    public bool Any => (Q + Category + Mode + Outcome + From + To).Length > 0 || AllRevisions;
+    public string Query => string.Join("&", new[] { ("q", Q), ("category", Category), ("mode", Mode), ("outcome", Outcome), ("from", From), ("to", To), ("revisions", AllRevisions ? "all" : "") }.Where(x => x.Item2.Length > 0).Select(x => x.Item1 + "=" + Uri.EscapeDataString(x.Item2)));
 }
 
 /// <summary>CSV downloads. Times are in the reporting time zone; text a spreadsheet would run as a formula is made harmless.</summary>

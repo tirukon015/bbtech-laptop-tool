@@ -18,7 +18,7 @@ public sealed record OverviewData(List<Dictionary<string, object>> Attention, Li
                    (SELECT count(*) FROM laptop_returns WHERE status = 'OPEN') AS open_returns,
                    (SELECT count(*) FROM itms_outbox WHERE state NOT IN ('SYSTEM_ACCEPTED', 'REVIEWER_APPROVED', 'REVIEWER_REJECTED')) AS itms_waiting,
                    (SELECT count(*) FROM usb_devices WHERE status = 'ACTIVE') AS active_usbs"))[0];
-        return new OverviewData(await Dashboard.AttentionAsync(c), await HubHistory.InspectionsAsync(c, "", "", "", 8), counts, chart, await Dashboard.DailyAsync(c, chart, tz),
+        return new OverviewData(await Dashboard.AttentionAsync(c), new List<Dictionary<string, object>>(), counts, chart, await Dashboard.DailyAsync(c, chart, tz),
             files.OrderByDescending(f => f.ModifiedUtc).FirstOrDefault(f => f.Name.EndsWith(".dump", StringComparison.Ordinal)), problem,
             !string.IsNullOrWhiteSpace(itms.BaseUrl), PlatformSettings.IsTrue(await PlatformSettings.AllAsync(c), PlatformSettings.RelayEnabled));
     }
@@ -31,10 +31,14 @@ public static partial class DashboardPages
     private static long L(object v) => v == null ? 0 : Convert.ToInt64(v, CultureInfo.InvariantCulture);
     private static string Count(long n, string one, string many) => n.ToString("#,0", CultureInfo.InvariantCulture) + " " + (n == 1 ? one : many);
 
-    public static string Overview(ReportPeriod p, Dictionary<string, object> summary, List<Dictionary<string, object>> usbs, OverviewData x)
+    /// <summary>
+    /// The Dashboard: the five figures that matter, what needs attention, and the trend. Every other figure is on
+    /// Reports, the latest inspections on Inspection history, USB details on USB Management and server state on System health.
+    /// </summary>
+    public static string Overview(ReportPeriod p, Dictionary<string, object> summary, OverviewData x)
     {
         var f = (Dictionary<string, object>)summary["figures"];
-        var sb = new StringBuilder("<div class=\"pagehead\"><div><h2>Overview</h2><p class=\"lead\">").Append(E(p.Label)).Append(" · last USB sync ").Append(E(summary["as_of"] ?? "never")).Append("</p></div>")
+        var sb = new StringBuilder("<div class=\"pagehead\"><div><h2>Dashboard</h2><p class=\"lead\">").Append(E(p.Label)).Append(" · last USB sync ").Append(E(summary["as_of"] ?? "never")).Append("</p></div>")
             .Append("<form class=\"inline\" method=\"get\" action=\"/dashboard/inspections\" role=\"search\"><label>Find a laptop or inspection <input type=\"search\" name=\"q\" placeholder=\"Serial number, employee or USB\" size=\"30\"></label><button>Search</button></form></div>")
             .Append(PeriodBar(p, "/dashboard"));
 
@@ -42,20 +46,21 @@ public static partial class DashboardPages
         foreach (string key in MainFigures) sb.Append(Figure(p, key, f));
         sb.Append("</div>");
         if (L(f["total_inspections"]) == 0) sb.Append("<p class=\"muted\">No inspection in this period has reached the Hub").Append(L(summary["usbs_not_synced_today"]) > 0 ? ". Inspections on USBs that have not synced yet are not counted" : "").Append(".</p>");
-        sb.Append("<details><summary>All figures for this period</summary><div class=\"grid\">");
-        foreach (var (key, _) in FigureOrder.Where(o => !MainFigures.Contains(o.Key))) sb.Append(Figure(p, key, f));
-        sb.Append("</div><p class=\"muted\">Counted from the inspections' own completion times in ").Append(E(summary["timezone"])).Append(". Unique laptops are counted per period, so a month is not the sum of its days.</p></details>");
+        sb.Append("<p class=\"muted\">Latest revision of each inspection, by its completion time in ").Append(E(summary["timezone"])).Append(". <a href=\"/dashboard/reports?").Append(E(PeriodQuery(p))).Append("\">All figures for this period</a> · <a href=\"/dashboard/performance?").Append(E(PeriodQuery(p))).Append("\">Employee performance</a></p>");
 
-        sb.Append("<div class=\"cols\"><section><h3>Needs attention</h3>").Append(Attention(p, f, summary, x)).Append("</section><section><h3>System status</h3>").Append(SystemStatus(summary, x)).Append("</section></div>");
+        sb.Append("<h3>Needs attention</h3>").Append(Attention(p, f, summary, x));
         sb.Append("<h3>Inspections ").Append(x.ChartPeriod.ToExclusive.DayNumber - x.ChartPeriod.From.DayNumber > 62 ? "per month" : "per day").Append(" <span class=\"muted\">").Append(E(x.ChartPeriod.Label)).Append("</span></h3>").Append(Chart(x.ChartPeriod, x.Chart));
-        sb.Append("<h3>Latest inspections</h3>").Append(HubPages.Table(x.Recent, (k, r) => k switch
-        {
-            "completed_at" => "<a href=\"/dashboard/inspections/" + E(r["inspection_id"]) + "\">" + E(r[k]) + "</a>",
-            "serial_number" => E(r["manufacturer"] + " " + r["model"]) + " <span class=\"muted\">" + E(r[k]) + "</span>",
-            _ => null,
-        }, ("completed_at", "Completed"), ("serial_number", "Laptop"), ("outcome", "Result"), ("mode", "Inspection"), ("operator_name", "Performed by"), ("usb_registration_id", "USB")));
-        sb.Append("<p><a href=\"/dashboard/inspections\">All inspections</a></p><h3>USB devices</h3>").Append(UsbTable(usbs));
         return sb.ToString();
+    }
+
+    /// <summary>Every figure of the period (Reports page), each opening its list.</summary>
+    public static string AllFigures(ReportPeriod p, Dictionary<string, object> summary)
+    {
+        var f = (Dictionary<string, object>)summary["figures"];
+        var sb = new StringBuilder("<div class=\"grid\">");
+        foreach (var (key, _) in FigureOrder) sb.Append(Figure(p, key, f));
+        return sb.Append("</div><p class=\"muted\">Counted from the inspections' own completion times in ").Append(E(summary["timezone"]))
+                 .Append(", latest revision of each inspection. Unique laptops are counted per period, so a month is not the sum of its days.</p>").ToString();
     }
 
     private static string Figure(ReportPeriod p, string key, Dictionary<string, object> f)
@@ -82,20 +87,8 @@ public static partial class DashboardPages
             (items.Count > 12 ? "<li>And " + (items.Count - 12) + " more: see <a href=\"/dashboard/sync\">Sync &amp; backup</a>.</li>" : "") + "</ul>";
     }
 
-    private static string SystemStatus(Dictionary<string, object> summary, OverviewData x)
-    {
-        static string Row(string name, string state, string value, string href) => "<tr><th scope=\"row\"><a href=\"" + href + "\">" + name + "</a></th><td>" + HubPages.Status(state) + " " + E(value) + "</td></tr>";
-        long waiting = L(summary["pending_backup_reported"]), itms = L(x.Counts["itms_waiting"]);
-        bool fresh = x.LastBackup != null && x.LastBackup.ModifiedUtc > DateTime.UtcNow.AddHours(-30);
-        return "<div class=\"tablewrap\"><table>" +
-            Row("Server backup", fresh ? "OK" : "FAILED", x.LastBackup == null ? "none found" : HubTime.Show(x.LastBackup.ModifiedUtc, HubText.Zone), "/dashboard/backups") +
-            Row("Records on USBs", waiting > 0 ? "WAITING" : "OK", waiting > 0 ? Count(waiting, "record not backed up yet", "records not backed up yet") : "all reported records are backed up", "/dashboard/sync") +
-            Row("Active USBs", "", N(x.Counts["active_usbs"]), "/dashboard/usbs") +
-            Row("ITMS delivery", x.ItmsOn && x.ItmsConfigured ? "ACTIVE" : "", !x.ItmsConfigured ? "not set up on this server" : (x.ItmsOn ? "" : "switched off · ") + Count(itms, "record waiting", "records waiting"), "/dashboard/itms") + "</table></div>";
-    }
-
     /// <summary>One series, so no legend. Each bar opens its inspections; the same numbers are in the table below it.</summary>
-    private static string Chart(ReportPeriod p, List<Dictionary<string, object>> daily)
+    internal static string Chart(ReportPeriod p, List<Dictionary<string, object>> daily)
     {
         var counts = daily.ToDictionary(d => DateOnly.ParseExact((string)d["day"], "yyyy-MM-dd", CultureInfo.InvariantCulture), d => L(d["total_inspections"]));
         if (counts.Count == 0) return "<div class=\"empty\">No inspections in this time.</div>";

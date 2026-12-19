@@ -41,21 +41,33 @@ namespace BBTech.LaptopTool.UI.Views
         }
 
         /// <summary>Adapts the layout to the available width (small laptops, DPI scaling).</summary>
-        private void ApplyLayout(double width)
+        private void ApplyLayout(double width) => FieldGrid.Columns = width >= 1040 ? 5 : width >= 700 ? 3 : 2;
+
+        private void Export_Click(object sender, RoutedEventArgs e) => ExportPopup.IsOpen = !ExportPopup.IsOpen;
+
+        /// <summary>The earlier inspections of this laptop are read by themselves after detection; this brings them into view.</summary>
+        private void History_Click(object sender, RoutedEventArgs e)
         {
-            bool narrowToolbar = width < 1250;
-            Grid.SetRow(ToolbarButtons, narrowToolbar ? 1 : 0);
-            Grid.SetColumn(ToolbarButtons, narrowToolbar ? 0 : 1);
-            Grid.SetColumnSpan(ToolbarButtons, narrowToolbar ? 2 : 1);
-            ToolbarButtons.Margin = new Thickness(0, narrowToolbar ? 12 : 0, 0, 0);
+            if (HistoryBox.Visibility == Visibility.Visible) HistoryBox.BringIntoView();
+            else Dialogs.Info(Window.GetWindow(this), "History", _result == null ? "The laptop is still being detected." : "No earlier inspection of this laptop was found on this laptop or this USB.");
+        }
 
-            FieldGrid.Columns = width >= 1200 ? 5 : width >= 850 ? 3 : 2;
+        /// <summary>
+        /// An inspection is saved on the test screens, under a department and the employee who did the work; DETECT only
+        /// reads the laptop. This opens TEST for the laptop just detected.
+        /// </summary>
+        /// <summary>For DETECT shown inside a department's work screen, where "Start inspection" has no meaning.</summary>
+        public void HideStartInspection() => InspectButton.Visibility = Visibility.Collapsed;
 
-            bool stackDetails = width < 900;
-            Grid.SetColumnSpan(DetailsLeft, stackDetails ? 3 : 1);
-            Grid.SetRow(DetailsRight, stackDetails ? 1 : 0);
-            Grid.SetColumn(DetailsRight, stackDetails ? 0 : 2);
-            Grid.SetColumnSpan(DetailsRight, stackDetails ? 3 : 1);
+        private void Inspect_Click(object sender, RoutedEventArgs e) => (Window.GetWindow(this) as MainWindow)?.ShowTest();
+
+        /// <summary>For the screen check only: shows a result without reading the hardware, with every detail opened or closed.</summary>
+        public void ShowSample(DetectionResult r, bool expanded)
+        {
+            _result = r;
+            Render(r);
+            SetActionsEnabled(true);
+            if (expanded) foreach (var e in DetailsLeft.Children.OfType<Border>().Select(x => x.Child).OfType<Expander>()) e.IsExpanded = true;
         }
 
         public async void StartDetection()
@@ -92,6 +104,7 @@ namespace BBTech.LaptopTool.UI.Views
         {
             JsonButton.IsEnabled = on;
             CsvButton.IsEnabled = on;
+            ExportButton.IsEnabled = on;
             CopyButton.IsEnabled = on;
             ItmsButton.IsEnabled = on;
             QrButton.IsEnabled = on;
@@ -99,25 +112,24 @@ namespace BBTech.LaptopTool.UI.Views
 
         private void Render(DetectionResult r)
         {
-            SubTitle.Text = "Detected " + DisplayFormat.DateTime(r.DetectedAt) + "  ·  values below are the ITMS fields";
+            SubTitle.Text = "Detected " + DisplayFormat.DateTime(r.DetectedAt);
 
             string fullName = ModelParser.BuildFullName(r);
-            if (!string.IsNullOrEmpty(fullName))
-            {
-                FullNameValue.Text = fullName;
-                FullNameBox.Visibility = Visibility.Visible;
-            }
-            else
-            {
-                FullNameBox.Visibility = Visibility.Collapsed;
-            }
+            FullNameValue.Text = string.IsNullOrEmpty(fullName) ? "This laptop" : fullName;
+            FullNameBox.Visibility = string.IsNullOrEmpty(fullName) ? Visibility.Collapsed : Visibility.Visible;
+            string serial = r.System?.SerialNumber;
+            if (!string.IsNullOrWhiteSpace(serial) && !BrandCatalog.IsPlaceholder(serial)) SubTitle.Text = "Serial " + serial + "  ·  " + SubTitle.Text;
 
             FieldGrid.Children.Clear();
+            // Each value is its own field. Where ITMS names a field differently, the ITMS name is shown beside the label,
+            // so nothing sent to ITMS changed: only the wording on this screen.
             AddField("Brand", r.Brand);
-            AddField("Model", r.Model);
-            AddField("Model Number", r.ModelNumber);
-            AddField("CPU", r.Cpu);
-            AddField("Generation", r.Generation);
+            AddField("Product Family", r.Model, hint: "ITMS: Model");
+            AddField("Model", r.ModelNumber, hint: "ITMS: Model Number", dashWhenUnknown: true);
+            string modelGeneration = BBTech.Core.Parsing.ModelGeneration.From(r.ModelNumber);
+            if (modelGeneration.Length > 0) AddField("Generation", modelGeneration, hint: "of the model");
+            AddField("Processor", r.Cpu, hint: "ITMS: CPU");
+            AddField("Processor Generation", r.Generation, hint: "ITMS: Generation");
             AddField("RAM", r.Ram);
             var internalDrives = r.StorageDevices.Where(d => !d.IsExternal).ToList();
             // The Windows system disk (by evidence) when known; see StorageOrdering.
@@ -146,7 +158,7 @@ namespace BBTech.LaptopTool.UI.Views
             WarningsBox.Visibility = r.Warnings.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
             DetailsLeft.Children.Clear();
-            DetailsRight.Children.Clear();
+            DetailsLeft.Children.Clear();
 
             var s = r.System;
             var sysSection = Section("System", new[]
@@ -199,25 +211,41 @@ namespace BBTech.LaptopTool.UI.Views
                 if (gpuSection != null) DetailsLeft.Children.Add(gpuSection);
             }
 
-            var storageRows = r.StorageDevices.Count == 0
-                ? new UIElement[0]
-                : r.StorageDevices.Select((d, i) => Row((d.IsExternal ? "External" : "Drive " + (i + 1)),
-                    d.DisplayValue + "  ·  " + (d.BusType.Length > 0 ? d.BusType + "  ·  " : "") + d.Model +
-                    (!string.IsNullOrEmpty(d.HealthAssessment) ? "  ·  Health: " + (d.HealthPercent.HasValue ? d.HealthPercent + "% (" + d.HealthAssessment + ")" : d.HealthAssessment) : (d.WindowsHealth.Length > 0 ? "  ·  Windows health: " + d.WindowsHealth : "")) +
-                    (!string.IsNullOrEmpty(d.Temperature) ? "  ·  " + d.Temperature : (d.TemperatureC.HasValue ? "  ·  " + d.TemperatureC + " °C" : "")) +
-                    (!string.IsNullOrEmpty(d.PowerOnTime) ? "  ·  " + d.PowerOnTime : (d.PowerOnHours.HasValue ? "  ·  " + d.PowerOnHours + " hrs" : "")) +
-                    (d.WearPercentUsed.HasValue ? "  ·  Wear: " + d.WearPercentUsed + "%" : "") +
-                    (!string.IsNullOrEmpty(d.HealthSource) ? "  ·  " + d.HealthSource : "")
-                    )).ToArray();
-            var storageSection = Section("Storage drives", storageRows);
-            if (storageSection != null) DetailsRight.Children.Add(storageSection);
+            // One block per drive, one value per row. A value the drive did not report is said to be not reported;
+            // nothing is estimated or filled in.
+            const string notReported = "Not reported by this drive";
+            for (int di = 0; di < r.StorageDevices.Count; di++)
+            {
+                var d = r.StorageDevices[di];
+                string status = BBTech.Core.Storage.SsdHealthStatusText.Normalize(!string.IsNullOrEmpty(d.HealthAssessment) ? d.HealthAssessment : d.WindowsHealth);
+                var rows = new List<UIElement>
+                {
+                    Row("Drive", d.DisplayValue + (d.BusType.Length > 0 ? "  ·  " + d.BusType : "") + (d.IsSystemDisk == true ? "  ·  Windows disk" : "")),
+                    Row("Model", d.Model),
+                    Row("Serial number", d.SerialNumber),
+                    Row("Firmware", d.FirmwareVersion),
+                    Row("Health", d.HealthPercent.HasValue ? d.HealthPercent + "%" : notReported),
+                    Row("Status", string.IsNullOrWhiteSpace(status) ? "Not read" : status),
+                    Row("Wear (life used)", d.WearPercentUsed.HasValue ? d.WearPercentUsed + "%" : notReported),
+                    Row("Remaining life", d.WearPercentUsed.HasValue ? Math.Max(0, 100 - d.WearPercentUsed.Value) + "%" : notReported),
+                    Row("Power-on time", !string.IsNullOrEmpty(d.PowerOnTime) ? d.PowerOnTime : d.PowerOnHours.HasValue ? d.PowerOnHours + " hours" : notReported),
+                    Row("Temperature", !string.IsNullOrEmpty(d.Temperature) ? BBTech.Core.Storage.ReportText.FixDegree(d.Temperature) : d.TemperatureC.HasValue ? d.TemperatureC + " \u00B0C" : notReported),
+                    d.PerformancePercent.HasValue ? Row("Performance", d.PerformancePercent + "%") : null,
+                    Row("SMART status (Windows)", string.IsNullOrWhiteSpace(d.WindowsHealth) ? notReported : d.WindowsHealth),
+                    Row("Source of the reading", string.IsNullOrWhiteSpace(d.HealthSource) ? "Not read" : d.HealthSource),
+                    Row("Read at", DisplayFormat.DateTime(r.DetectedAt)),
+                };
+                var driveSection = Section(d.IsExternal ? "External drive" : r.StorageDevices.Count(x => !x.IsExternal) > 1 ? "Storage drive " + (di + 1) : "Storage drive (SSD health)", rows.Where(x => x != null).ToArray());
+                if (driveSection != null) DetailsLeft.Children.Add(driveSection);
+            }
 
             var b = r.Battery;
             if (b.Present)
             {
                 var batSection = Section("Battery", new[]
                 {
-                    Row("Health", r.BatteryHealth + (b.HealthPercent != null ? "  (exact " + b.HealthPercent.Value.ToString("0.0") + "%)" : "")),
+                    Row("Health", r.BatteryHealth + (b.HealthPercent != null ? "  (exact " + b.HealthPercent.Value.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + "%)" : "")),
+                    Row("Wear", b.HealthPercent != null ? Math.Max(0, 100 - b.HealthPercent.Value).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + "%" : ""),
                     Row("Design capacity", Mwh(b.DesignCapacityMWh)),
                     Row("Full charge capacity", Mwh(b.FullChargeCapacityMWh)),
                     Row("Current capacity", Mwh(b.CurrentCapacityMWh) + (b.ChargePercent != null ? "  (" + b.ChargePercent.Value.ToString("0") + "%)" : "")),
@@ -227,7 +255,16 @@ namespace BBTech.LaptopTool.UI.Views
                     Row("Power state", b.PowerState),
                     Row("Source", b.Source),
                 });
-                if (batSection != null) DetailsRight.Children.Add(batSection);
+                if (batSection != null) DetailsLeft.Children.Add(batSection);
+            }
+
+            // Display, Windows and firmware, network: the same rows the work screens show.
+            foreach (var g in HardwareOverview.Build(r).Groups)
+            {
+                string title = g.Title == "Graphics and display" ? "Display" : g.Title == "Windows and firmware" || g.Title == "Network" ? g.Title : null;
+                if (title == null) continue;
+                var groupSection = Section(title, g.Rows.Where(x => x.Available && !(title == "Display" && x.Label == "Graphics")).Select(x => Row(x.Label, x.Value)).ToArray());
+                if (groupSection != null) DetailsLeft.Children.Add(groupSection);
             }
         }
 
@@ -262,9 +299,9 @@ namespace BBTech.LaptopTool.UI.Views
             return null;
         }
 
-        private void AddField(string label, string value, Brush accent = null, Func<TextBlock, Task> onSsdClick = null, string ssdTooltip = null)
+        private void AddField(string label, string value, Brush accent = null, Func<TextBlock, Task> onSsdClick = null, string ssdTooltip = null, string hint = null, bool dashWhenUnknown = false)
         {
-            bool isModelNumber = string.Equals(label, "Model Number", StringComparison.OrdinalIgnoreCase);
+            bool isModelNumber = dashWhenUnknown;
             bool unknown = value == DetectionResult.Unknown || string.IsNullOrEmpty(value) || value == "-" || value == "—";
             var card = new Border { Background = Brushes.Transparent, Margin = new Thickness(0, 8, 16, 8) };
             if (!string.IsNullOrEmpty(ssdTooltip))
@@ -288,6 +325,11 @@ namespace BBTech.LaptopTool.UI.Views
                 Style = (Style)FindResource("FieldLabel"),
                 VerticalAlignment = VerticalAlignment.Center
             };
+            if (!string.IsNullOrEmpty(hint))
+            {
+                lbl.ToolTip = hint;   // the ITMS name of the field: said on request, not printed on every tile
+                System.Windows.Automation.AutomationProperties.SetName(lbl, label);
+            }
             Grid.SetColumn(lbl, 0);
             headerGrid.Children.Add(lbl);
 
@@ -436,17 +478,23 @@ namespace BBTech.LaptopTool.UI.Views
             FieldGrid.Children.Add(card);
         }
 
+        /// <summary>One area of the details: a line with its most important value, opened on request.</summary>
         private Border Section(string title, UIElement[] rows)
         {
             var validRows = rows.Where(x => x != null).ToList();
             if (validRows.Count == 0) return null;
 
-            var card = new Border { Style = (Style)FindResource("Card"), Margin = new Thickness(0, 0, 0, 12) };
-            var sp = new StackPanel();
-            sp.Children.Add(new TextBlock { Text = title, FontSize = 15, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8) });
+            string lead = validRows[0] is Grid first && first.Children.Count > 1 && first.Children[1] is TextBlock value ? value.Text : "";
+            var header = new DockPanel();
+            var name = new TextBlock { Text = title, FontSize = 14, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, MinWidth = 190 };
+            DockPanel.SetDock(name, Dock.Left);
+            header.Children.Add(name);
+            header.Children.Add(new TextBlock { Text = lead, Style = (Style)FindResource("Muted"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap });
+            var sp = new StackPanel { Margin = new Thickness(20, 4, 0, 10) };
             foreach (var r in validRows) sp.Children.Add(r);
-            card.Child = sp;
-            return card;
+            var expander = new Expander { Header = header, Content = sp };
+            System.Windows.Automation.AutomationProperties.SetName(expander, title);
+            return new Border { Child = expander, Padding = new Thickness(20, 6, 20, 6), BorderBrush = (Brush)FindResource("CardBorder"), BorderThickness = new Thickness(0, 0, 0, 1) };
         }
 
         private UIElement Row(string label, string value)
@@ -456,7 +504,7 @@ namespace BBTech.LaptopTool.UI.Views
                 return null;
 
             var g = new Grid { Margin = new Thickness(0, 3, 0, 3) };
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(170) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(200) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             g.Children.Add(new TextBlock { Text = label, Style = (Style)FindResource("Muted") });
             var v = new TextBlock { Text = value, FontSize = 13 };
@@ -481,40 +529,18 @@ namespace BBTech.LaptopTool.UI.Views
         private void Csv_Click(object sender, RoutedEventArgs e) => Save("csv", DetectionExporter.ToCsv(_result));
 
         /// <summary>
-        /// "Send to ITMS" asks the BBTech server to relay the saved inspection. Nothing is sent to ITMS from this
-        /// laptop, and no ITMS credential is used here.
+        /// "Send to ITMS" opens the sending window. The laptop goes straight from this program to ITMS, and only while
+        /// the Inspection Hub allows this USB to send. No inspection or QC result is needed first.
         /// </summary>
-        private async void Itms_Click(object sender, RoutedEventArgs e)
+        private void Itms_Click(object sender, RoutedEventArgs e)
         {
             if (_result == null || _busy) return;
-            var sealedRecord = PlatformRecordService.LatestFor(_result);
-            if (sealedRecord == null)
-            {
-                MessageBox.Show("There is no saved inspection for this laptop yet. Complete an inspection first; it is then sent to ITMS through the bbtech Inspection Hub.",
-                    "Send to ITMS", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
-            var client = PlatformRecordService.CreateClient();
-            if (!client.IsConfigured)
-            {
-                MessageBox.Show("The bbtech Inspection Hub is not set up on this USB. The inspection is saved on the USB and will be sent when the server is configured.",
-                    "Send to ITMS", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
-            try
-            {
-                ItmsButton.IsEnabled = false;
-                await PlatformRecordService.SyncNowAsync();
-                var (queued, relay, message) = await client.RequestItmsAsync(sealedRecord.Record.InspectionId, SettingsService.Store.CurrentOperator?.Name);
-                MessageBox.Show(message, "Send to ITMS", MessageBoxButton.OK, queued || relay ? MessageBoxImage.Information : MessageBoxImage.Warning);
-            }
+            try { new ItmsSendWindow(_result) { Owner = Window.GetWindow(this) }.ShowDialog(); }
             catch (Exception ex)
             {
-                AppLog.Warn("Send to ITMS request failed: " + ex.Message);
-                MessageBox.Show("The bbtech Inspection Hub could not be reached. The inspection stays on the USB and is sent on the next sync.\n\n" + ex.Message,
-                    "Send to ITMS", MessageBoxButton.OK, MessageBoxImage.Warning);
+                AppLog.Warn("Send to ITMS window could not be opened: " + ex.Message);
+                MessageBox.Show("The Send to ITMS window could not be opened. Nothing was sent. Please try again.", "Send to ITMS", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
-            finally { ItmsButton.IsEnabled = true; }
         }
 
         private void QrCode_Click(object sender, RoutedEventArgs e)

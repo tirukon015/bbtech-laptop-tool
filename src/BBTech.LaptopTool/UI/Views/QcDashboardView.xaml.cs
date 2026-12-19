@@ -43,7 +43,16 @@ namespace BBTech.LaptopTool.UI.Views
             DeliveryHost.Content = _delivery = new DeliveryPanel(_mgr, this, shell, () => _saveBlocked, RefreshAll);
             TestsHost.Content = _list = new TestList(_items, Run, t => TestRunner.History(this, _mgr, t.Title + " results", new[] { t }, Departments.Qc, RefreshAll), "Inspect", "Inspect again");
             Loaded += async (s, e) => await ReloadAsync();
+            if (General)
+            {
+                // General Testing makes no QC decision: the buttons only save the result of this check.
+                FinalPassBtn.Content = "Save: no problem found";
+                FinalFailBtn.Content = "Save: problem found";
+            }
         }
+
+        /// <summary>True in General Testing: results are saved with their own history and never count as a department's work.</summary>
+        private static bool General => SettingsService.Store.InGeneralTesting;
 
         public async Task ReloadAsync()
         {
@@ -106,12 +115,19 @@ namespace BBTech.LaptopTool.UI.Views
                              "   ·   " + issues + (issues == 1 ? " problem" : " problems");
             SetGate(ready ? "PassBrush" : anyFail ? "FailBrush" : "WarnBrush", ready ? "" : "",
                 state.ReadyForItms ? "Ready" : report.CanPass ? "Ready for QC PASS" : "Not ready for QC PASS",
-                ready ? summary : summary + "\n" + string.Join("\n", report.BlockingReasons));
+                summary);
             FinalPassBtn.IsEnabled = report.CanPass;
             FinalPassBtn.ToolTip = report.CanPass ? null : "Not possible yet:\n" + string.Join("\n", report.BlockingReasons);
 
             AddDepartmentRows(report.Hardware, report.Hardware.Required);
             AddDepartmentRows(report.Software, report.Software.Required);
+            // What still stands in the way is part of the details, not of the one-line summary.
+            if (!ready && report.BlockingReasons.Count > 0)
+            {
+                var why = Ui.Text(string.Join("\n", report.BlockingReasons), 12, false, "TextMuted");
+                why.Margin = new Thickness(0, 10, 0, 0);
+                HwResultsList.Children.Insert(0, why);
+            }
         }
 
         private void SetGate(string brush, string glyph, string heading, string detail)
@@ -164,9 +180,10 @@ namespace BBTech.LaptopTool.UI.Views
             var final = _mgr.CanSave ? _mgr.Lifecycle()?.QcDecision : null;   // only a decision that still counts (not one superseded by rework)
             if (final == null)
             {
-                FinalSummaryText.Text = "No QC decision yet";
+                FinalSummaryText.Text = General ? "General Testing: no result saved yet" : "No QC decision yet";
                 FinalSummaryText.Foreground = (Brush)FindResource("TextPrimary");
-                FinalLastResultText.Text = "Finish the checklist, then record QC PASS, or QC FAIL to send the laptop back.";
+                FinalLastResultText.Text = General ? "This is General Testing. Saving the result is not a QC decision and does not count as any department's work."
+                    : "Finish the checklist, then record QC PASS, or QC FAIL to send the laptop back.";
                 return;
             }
             bool pass = final.Status == "PASS";
@@ -198,8 +215,10 @@ namespace BBTech.LaptopTool.UI.Views
             if (outcome == "PASS")
             {
                 if (!report.CanPass) { Dialogs.Info(owner, "QC PASS not possible yet", string.Join("\n", report.BlockingReasons)); return; }
-                if (Dialogs.Choice(owner, "QC", "Record QC PASS?", "This laptop becomes ready for E-Commerce / ITMS. It cannot be edited or deleted.", "Go back", "Record QC PASS") != 1) return;
-                var passedBy = FinishInspection.Ask(owner);   // who performed this inspection (Hub employee list)
+                if (General
+                        ? Dialogs.Choice(owner, "General Testing", "Save this General Testing result?", "It is saved as General Testing with its own history. It is not a QC decision and does not count as any department's work.", "Go back", "Save result") != 1
+                        : Dialogs.Choice(owner, "QC", "Record QC PASS?", "This laptop becomes ready for the E-commerce Final QC. It cannot be edited or deleted. Only a QC approver may record QC PASS.", "Go back", "Record QC PASS") != 1) return;
+                var passedBy = FinishInspection.Ask(owner, qcPass: !General);   // who performed this inspection (Hub employee list); QC PASS needs a QC approver
                 if (passedBy == null) return;
                 if (DashboardGuard.TrySave(this, () => _mgr.RecordQcDecision("PASS", "", passedBy))) { RefreshAll(); _shell.InspectionFinished(); }
                 return;

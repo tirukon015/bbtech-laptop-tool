@@ -10,7 +10,8 @@
             <DockPanel Margin="0,0,0,8" LastChildFill="True">
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button Style="{StaticResource LinkButton}" Content="All results" Click="AllHistory_Click" ToolTip="Every recorded Software test of this laptop" />
-                    <Button Style="{StaticResource LinkButton}" Content="Export…" Click="Export_Click" ToolTip="Save the latest results as a CSV or JSON file on the USB" />
+                    <Button Style="{StaticResource LinkButton}" Content="Export…" Click="Export_Click" ToolTip="Save the latest results as a CSV or JSON file on the USB" Margin="0,0,8,0" />
+                    <Button x:Name="SaveInspectionButton" Style="{StaticResource PrimaryButton}" Click="SaveInspection_Click" Content="Save inspection" IsEnabled="False" />
                 </StackPanel>
                 <StackPanel VerticalAlignment="Center">
                     <TextBlock Text="Device tests" Style="{StaticResource H2}" Margin="0" />

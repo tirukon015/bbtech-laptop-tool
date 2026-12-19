@@ -96,3 +96,29 @@ The hardware information of each laptop is kept on the USB and sent the same way
 | Results cannot be saved | The laptop could not be identified (no serial) or matches two laptops. Call an administrator. |
 
 You never need Device Manager, CMD or PowerShell.
+
+## New in 2.4.0
+
+- **Home** has two buttons. **DETECT** reads the laptop and can send it to ITMS. **TEST** is for checking it.
+- **TEST → General Testing**: a quick check of any laptop. It does not count as Hardware, Software or QC work.
+- **TEST → Departmental Testing**: choose the department the work is for. Choose your name when you finish.
+- **Send to ITMS** (in DETECT): works when your administrator has allowed this USB. "Received by ITMS" means ITMS
+  has the laptop. "Waiting to be sent" means it is saved on the USB and goes out by itself when the connection is
+  back; you do not need to send it again. If it says "Not allowed", ask your administrator.
+- **QC PASS** can be recorded only by a QC approver. Anyone may record QC FAIL.
+- You never type an address, a key or a password.
+
+## New in 2.4.2
+
+- **No menu at the side.** **Back** is at the top left (or press Alt+Left) and returns to the screen you came from.
+  **More** at the top right holds Wi-Fi, USB & Sync, the light or dark theme, and About.
+- **Every work screen shows the inspection**: its number, **Latest**, and the state of Hardware, Software, QC and
+  E-Commerce with who completed it and when. Pending = nothing saved yet. In progress = tested but not saved, or
+  tested again after saving. Completed = saved with every required test passed. Failed: rework = something failed.
+- **Save inspection** when your department's tests are done, and choose your own name. Hardware and Software each
+  have their own Save inspection. Your save completes only your department.
+- **QC PASS** is refused for anyone who is not a QC approver; nothing is saved and the message says who may record it.
+- **Save as new inspection** (on the work screen or in History): use it when a laptop comes back and must be
+  inspected again. Say who starts it and why. The earlier inspection stays as it was and stays in History; the new
+  one starts with every department Pending, and every test is done again.
+- **DETECT → Start inspection** opens TEST for the laptop you just read.

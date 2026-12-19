@@ -39,7 +39,8 @@ namespace BBTech.Core.Testing
         public const string HardwareInspectionSaved = "LC_HARDWARE_SAVED";
 
         /// <summary>Evidence records: never a test result, never deletable, allowed at any stage.</summary>
-        public static bool IsEvidence(string testId) => testId == DeviceSnapshot || testId == HardwareChanged || testId == HardwareInspectionSaved;
+        public static bool IsEvidence(string testId) => testId == DeviceSnapshot || testId == HardwareChanged || testId == HardwareInspectionSaved
+            || testId == InspectionSessions.NewInspection || testId == InspectionSessions.SoftwareInspectionSaved;
 
         public static bool IsRepair(string testId) => testId != null && testId.StartsWith(RepairPrefix, StringComparison.Ordinal);
         public static bool IsDeliveryItem(string testId) => testId != null && testId.StartsWith("Delivery", StringComparison.Ordinal);
@@ -361,7 +362,7 @@ namespace BBTech.Core.Testing
             var list = new List<TimelineEntry>();
             foreach (var r in all)
             {
-                var e = new TimelineEntry { At = r.CompletedAt ?? r.StartedAt, Department = r.Department, Operator = r.OperatorName, Notes = r.Comment, Result = r.Status, Evidence = r.Details };
+                var e = new TimelineEntry { At = r.CompletedAt ?? r.StartedAt, Department = r.Department, Operator = r.OperatorName, Notes = r.Comment, Result = r.Status, Evidence = InspectionSessions.ReadableDetails(r.Details) };
                 switch (r.TestId)
                 {
                     case LifecycleEvents.HardwareHandover: e.Kind = "HANDOVER"; e.Title = "Hardware finished → Software"; e.Result = "READY"; break;
@@ -374,6 +375,9 @@ namespace BBTech.Core.Testing
                     default:
                         if (r.TestId == LifecycleEvents.DeviceSnapshot) continue;        // shown in the evidence view, not as an event
                         if (r.TestId == LifecycleEvents.HardwareChanged) { e.Kind = "HARDWARE_CHANGE"; e.Title = "Hardware changed"; e.Result = "CHANGED"; e.Evidence = null; }
+                        else if (r.TestId == InspectionSessions.NewInspection) { e.Kind = "NEW_INSPECTION"; e.Title = "New inspection started"; e.Result = "NEW"; e.Evidence = null; }
+                        else if (r.TestId == LifecycleEvents.HardwareInspectionSaved) { e.Kind = "SAVED"; e.Title = "Hardware inspection saved"; e.Result = "SAVED"; e.Evidence = InspectionSessions.ReadableDetails(r.Details); }
+                        else if (r.TestId == InspectionSessions.SoftwareInspectionSaved) { e.Kind = "SAVED"; e.Title = "Software inspection saved"; e.Result = "SAVED"; e.Evidence = InspectionSessions.ReadableDetails(r.Details); }
                         else if (LifecycleEvents.IsRepair(r.TestId)) { e.Kind = "REPAIR"; e.Title = "Fixed: " + (r.TestName ?? r.TestId.Substring(LifecycleEvents.RepairPrefix.Length)); e.Result = "FIXED"; }
                         else if (LifecycleEvents.IsDeliveryItem(r.TestId)) { e.Kind = "DELIVERY"; e.Title = "Delivery check: " + (r.TestName ?? r.TestId); }
                         else { e.Kind = "TEST"; e.Title = r.TestName ?? QcGate.Label(r.TestId); }

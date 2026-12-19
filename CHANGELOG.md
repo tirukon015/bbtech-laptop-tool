@@ -2,6 +2,70 @@
 
 All notable changes to BBTech Laptop Tool. Dates are in YYYY-MM-DD format.
 
+## [2.4.3] - 2026-12-19 - Inspection Hub with seven sections; first release of the 2.4 line
+
+Contains everything of 2.4.0-rc1 and 2.4.2-rc2 (never released on their own) plus the Hub's minimal interface.
+Notes, limits and install steps: [docs/RELEASE-2.4.3.md](docs/RELEASE-2.4.3.md). Mapping of every earlier Hub page:
+[docs/HUB-MINIMAL-UI.md](docs/HUB-MINIMAL-UI.md).
+
+### Hub
+- Sidebar with seven sections (Dashboard, Employees & Performance, Laptop Inspections, USB Management, Workflow & QC,
+  Reports, System Settings); each section's pages are tabs. Every earlier address still works.
+- Dashboard: five figures, Needs attention and the trend. All other figures are on the new Reports page.
+- Employee performance by employee reference and latest revision, with a period and a daily trend.
+- Inspection history lists current revisions; superseded ones on request; the CSV names the revision.
+- USB devices: row actions (Open, Suspend, Mark lost, Retire, Revoke credential) with a confirmation page; retired
+  USBs hidden unless asked for; retire, revoke and Windows eject explained.
+- No route under `/v1`, `/v2`, `/v2/admin` or `/api/v1/hardware` changed. No new migration (001 to 020).
+
+### Desktop
+- No change since 2.4.2-rc2 except the version number.
+
+## [2.4.2-rc1] — 2026-12-15 — Minimal desktop design, inspections per laptop, departments counted in the Hub
+
+Release candidate on branch `design/v2.4.0-minimal-ui` (pull request 6). Contains 2.4.0-rc1. Not deployed; 2.3.1 is
+unchanged. There is no 2.4.1. Full notes, limits, test and install steps: [docs/RELEASE-2.4.2.md](docs/RELEASE-2.4.2.md).
+**Not yet run on a real laptop; nothing was sent to the real ITMS.**
+
+### Desktop
+- No sidebar: top bar with Back, title and a More menu. Home with DETECT and TEST only. Tests as tiles.
+- DETECT: name, key values, detail areas that open on request; Export menu; Start inspection.
+- Inspections per laptop: every department (Hardware, Software, QC, E-Commerce) has its own state from its own
+  saved record, with the employee and time. Software has its own Save inspection.
+- Save as new inspection: a new inspection ID for the same laptop, linked to the previous one; nothing copied,
+  nothing changed in earlier inspections.
+- General Testing saved by 2.4.0 or older no longer counts for a department.
+- QC PASS by someone who is not a QC approver is also refused at save, not only in the dialog.
+- A Hardware save after rework of one test carries the other tests' latest results of the same inspection.
+- Scrolling (rc2): two-finger and smooth-wheel scrolling moved a full step for every small wheel message and raced
+  through the page. The distance now follows the size of the message; one notch of an ordinary wheel moves as before.
+
+### Hub
+- Departments table on Overview and Laptop status; department columns and filter in the list; inspection number,
+  department states and all inspections on the laptop's page. Counted from each laptop's latest inspection.
+- New routes for the tool: `POST /v2/laptops/work-events`, `GET /v2/laptops/work-status`. Existing routes unchanged.
+- Migration 020, additive: table `laptop_work_events`; view `laptop_work_status` with new columns.
+
+## [2.4.0-rc1] — 2026-12-15 — Direct ITMS sending under Hub control, Home with DETECT and TEST, laptop status, Final QC
+
+Release candidate on branch `feat/v2.4.0`. Not deployed; 2.3.1 is unchanged. Full notes, limits, test and install steps:
+[docs/RELEASE-2.4.0.md](docs/RELEASE-2.4.0.md). **Not yet run on a real laptop; nothing was sent to the real ITMS.**
+
+### Desktop
+- Home with two modules, DETECT and TEST, and a status line. TEST → General Testing or Departmental Testing.
+- Send to ITMS sends directly to ITMS under the Hub's separate permission; the key is held in memory only. Waiting
+  laptops stay on the USB and are retried. ITMS settings saved by 1.x are kept and never used.
+- DETECT: temperature sign fixed, separate fields, full SSD details, clearer history message.
+- QC PASS only by a QC approver; General Testing makes no QC decision.
+- Bundled tools restored in the "with tools" package.
+- Translation layer for new screens.
+
+### Hub
+- API management (encrypted credential, masked, Super Admin only, connection test, audit) and the per-USB permission
+  to send to ITMS, off by default. Migration 018.
+- Laptop status from records, QC approvals, E-commerce Final QC, hardware change approval by a second person.
+  Migration 019. Both migrations are additive.
+
 ## [2.3.1] — 2026-12-13 — Security and remote scans
 
 Desktop and Hub. Older desktop versions keep working with Hub 2.3.1. Migration 017 adds one column. The same limit as 2.3.0: the

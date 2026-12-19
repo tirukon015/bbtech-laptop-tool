@@ -21,7 +21,7 @@ public static partial class HubPages
     private static string U(string v) => Uri.EscapeDataString(v ?? "");
 
     public static string Form(string action, string csrf, string inner, string button, string cls = "", string confirm = null) =>
-        "<form method=\"post\" action=\"" + E(action) + "\" class=\"" + (cls is "block" or "row" ? cls : ("inline " + cls).TrimEnd()) + "\"" + (confirm == null ? "" : " data-confirm=\"" + HubText.Raw(confirm) + "\"") + "><input type=\"hidden\" name=\"csrf\" value=\"" + E(csrf) + "\">" + inner +
+        "<form method=\"post\" action=\"" + E(action) + "\" class=\"" + (cls is "block" or "row" || cls.StartsWith("block ", StringComparison.Ordinal) ? cls : ("inline " + cls).TrimEnd()) + "\"" + (confirm == null ? "" : " data-confirm=\"" + HubText.Raw(confirm) + "\"") + "><input type=\"hidden\" name=\"csrf\" value=\"" + E(csrf) + "\">" + inner +
         "<button type=\"submit\" data-busy=\"Saving…\">" + E(button) + "</button></form>";
 
     /// <summary>A labelled input. Required fields are marked with a red asterisk; the browser and the server both validate.</summary>
@@ -110,6 +110,82 @@ public static partial class HubPages
              string.Concat((departments ?? Enumerable.Empty<Dictionary<string, object>>()).Where(d => d.GetValueOrDefault("active") is true)
                  .Select(d => "<option value=\"" + E(d["code"]) + "\">" + E(d["name"]) + "</option>")) + "</select></label> " + RequiredNote, "Register USB", "block");
 
+
+    /// <summary>The three things people mean by "removing" a USB, kept apart.</summary>
+    public const string UsbTerms =
+        "<div class=\"explain\"><div><b>Retire (remove from use)</b><p>Takes the USB out of the fleet for good. It can never sync or be enrolled again. Its record and every inspection made with it are kept; retired USBs are hidden from the list unless you tick Show retired. Nothing is ever deleted.</p></div>" +
+        "<div><b>Revoke credential</b><p>The key on the stick stops working at once; the USB stays registered with the same status. Create an enrollment code to use it again. Suspend and Mark lost are the reversible ways to stop a USB.</p></div>" +
+        "<div><b>Eject from Windows</b><p>Unplugging the stick is done on the laptop, not here: sync in the desktop app, close it, then use Windows \"Safely Remove Hardware / Eject\". It changes nothing in the Hub.</p></div></div>";
+
+    private static readonly Dictionary<string, (string Label, string Status, string Button, string What)> UsbActions = new()
+    {
+        ["suspend"] = ("Suspend", "SUSPENDED", "Suspend this USB", "Uploads from this USB are refused until it is made active again. Its key is kept, so nothing has to be enrolled again."),
+        ["lost"] = ("Mark lost", "LOST", "Mark this USB lost", "Uploads are refused and the key on the stick is disabled. If the stick is found, make it active again and enroll it with a new code."),
+        ["retire"] = ("Retire", "RETIRED", "Retire this USB permanently", "The USB is taken out of use for good: it can never sync, be enrolled or be made active again. Its record, history and inspections are kept and it is hidden from the list (Show retired brings it back into view). This cannot be undone."),
+        ["activate"] = ("Reactivate", "ACTIVE", "Make this USB active", "The USB may sync again. After Lost it needs a new enrollment code."),
+        ["revoke"] = ("Revoke credential", null, "Revoke the credential", "The key now on the stick stops working at once. The USB stays registered with its current status; create an enrollment code to use it again. Records already backed up are kept."),
+    };
+
+    private static IEnumerable<string> UsbActionsFor(string status) => status switch
+    {
+        "ACTIVE" => new[] { "suspend", "lost", "retire", "revoke" },
+        "SUSPENDED" => new[] { "activate", "lost", "retire", "revoke" },
+        "LOST" => new[] { "activate", "retire" },
+        _ => Array.Empty<string>(),
+    };
+
+    /// <summary>The USB list: search, retired hidden unless asked for, and each USB's lifecycle actions in its row.</summary>
+    public static string UsbList(List<Dictionary<string, object>> all, bool showRetired, string q, string message, bool good)
+    {
+        int retired = all.Count(u => (string)u["status"] == "RETIRED");
+        var rows = all.Where(u => (showRetired || (string)u["status"] != "RETIRED") &&
+            (q.Length == 0 || ((string)u["registration_id"] + " " + u["label"] + " " + u["status"] + " " + u["department"]).Contains(q, StringComparison.OrdinalIgnoreCase))).ToList();
+        var sb = new StringBuilder("<h2>USB devices</h2>").Append(Notice(message, good));
+        sb.Append("<form class=\"filters\" method=\"get\" action=\"/dashboard/usbs\" role=\"search\">").Append(Field("q", "Search", q, "type=\"search\" placeholder=\"USB id, label or status\" size=\"24\""))
+          .Append("<label class=\"check\"><input type=\"checkbox\" name=\"retired\" value=\"1\"").Append(showRetired ? " checked" : "").Append("> Show retired (").Append(retired).Append(")</label><button>Show</button>")
+          .Append(q.Length > 0 || showRetired ? "<a class=\"btn\" href=\"/dashboard/usbs\">Clear</a>" : "").Append("</form>");
+        if (all.Count == 0) sb.Append("<div class=\"empty\">No USB is registered yet. Register the first one below, then enter its enrollment code in the desktop app.</div>");
+        else if (rows.Count == 0) sb.Append("<div class=\"empty\">No USB matches.").Append(retired > 0 && !showRetired ? " Retired USBs are hidden: tick Show retired to include them." : "").Append("</div>");
+        else
+        {
+            sb.Append("<div class=\"tablewrap\"><table><tr><th scope=\"col\">USB</th><th scope=\"col\">Label</th><th scope=\"col\">Status</th><th scope=\"col\">Last sync</th><th scope=\"col\" class=\"num\">Inspections</th><th scope=\"col\" class=\"num\">Laptops</th><th scope=\"col\" class=\"num\">Waiting</th><th scope=\"col\">Actions</th></tr>");
+            foreach (var u in rows)
+            {
+                string id = (string)u["registration_id"], status = (string)u["status"], open = "/dashboard/usbs/" + U(id);
+                long itms = Convert.ToInt64(u["pending_itms"], CultureInfo.InvariantCulture);
+                sb.Append("<tr><td class=\"nw\"><a href=\"").Append(open).Append("\">").Append(E(id)).Append("</a></td><td class=\"lbl\">").Append(E(u["label"])).Append("</td><td class=\"nw\">").Append(Status(status))
+                  .Append("</td><td class=\"nw\">").Append(E(u["last_sync_at"] ?? "never")).Append(u["not_synced_today"] is true && status == "ACTIVE" ? " <span class=\"warn\">not today</span>" : "")
+                  .Append("</td><td class=\"num\">").Append(E(u["inspections"])).Append("</td><td class=\"num\">").Append(E(u["unique_laptops"]))
+                  .Append("</td><td class=\"num nw\">").Append(u["pending_records"] == null ? "<span class=\"muted\">not reported</span>" : E(u["pending_records"]) + " upload").Append(itms > 0 ? " · " + itms + " ITMS" : "")
+                  .Append("</td><td class=\"act\"><span class=\"rowacts\"><a href=\"").Append(open).Append("\">Open</a>");
+                foreach (string a in UsbActionsFor(status))
+                    sb.Append("<a").Append(a is "retire" or "revoke" or "lost" ? " class=\"danger\"" : "").Append(" href=\"").Append(open).Append("/action?do=").Append(a).Append("\">").Append(E(UsbActions[a].Label)).Append("</a>");
+                sb.Append("</span></td></tr>");
+            }
+            sb.Append("</table></div><p class=\"muted\">Inspections and laptops are for the chosen period (today unless a period is in the address). Waiting is what the USB last reported as not uploaded, and records not yet accepted by ITMS. App version, storage and history are on each USB's page. Every action asks for a reason and is written to the audit log.");
+            if (retired > 0 && !showRetired) sb.Append(" ").Append(retired).Append(" retired USB(s) hidden.");
+            sb.Append("</p>");
+        }
+        return sb.Append(UsbTerms).ToString();
+    }
+
+    /// <summary>Reason and confirmation for one lifecycle action. Null when the action does not apply to the USB as it is now.</summary>
+    public static string UsbAction(Dictionary<string, object> u, string action, string csrf)
+    {
+        string id = (string)u["registration_id"], status = (string)u["status"], back = "/dashboard/usbs/" + U(id);
+        if (action == null || !UsbActions.TryGetValue(action, out var a)) return null;
+        var sb = new StringBuilder("<h2>").Append(E(a.Label)).Append(": ").Append(E(id)).Append(" <span class=\"muted\">").Append(E(u["label"])).Append("</span></h2>");
+        if (!UsbActionsFor(status).Contains(action))
+            return sb.Append("<p class=\"bad notice\" role=\"alert\">").Append(HubIcons.Svg("bad")).Append("<span>This USB is ").Append(E(HubText.Plain(status))).Append(", so this action does not apply.")
+                     .Append(status == "RETIRED" ? " A retired USB cannot be changed; register a new one." : "").Append("</span></p><p><a class=\"btn\" href=\"").Append(back).Append("\">Open the USB</a> <a class=\"btn\" href=\"/dashboard/usbs\">USB devices</a></p>").ToString();
+        bool danger = action != "activate";
+        sb.Append("<div class=\"confirm").Append(danger ? " danger" : "").Append("\"><p>Status now: ").Append(Status(status)).Append("</p><p>").Append(E(a.What)).Append("</p>");
+        string inner = (a.Status == null ? "" : "<input type=\"hidden\" name=\"status\" value=\"" + a.Status + "\">") + Field("reason", "Reason (kept in the audit log)", "", "required maxlength=\"200\" size=\"40\" autofocus");
+        sb.Append(Form(back + (a.Status == null ? "/revoke" : "/status"), csrf, inner, a.Button, danger ? "block danger" : "block"))
+          .Append("<p><a href=\"/dashboard/usbs\">Cancel</a></p></div>");
+        return sb.ToString();
+    }
+
     public static string UsbDetail(Dictionary<string, object> u, string csrf, string code, string codeExpires, string message, bool good,
         List<Dictionary<string, object>> events, List<Dictionary<string, object>> sync, List<Dictionary<string, object>> receipts, EffectiveConfig config)
     {
@@ -138,11 +214,11 @@ public static partial class HubPages
         Row("Open enrollment code", u["open_code_expires"] == null ? "none" : "valid until " + u["open_code_expires"]);
         sb.Append("</table></div><p><a href=\"/dashboard/list?period=year&figure=total_inspections&usb=").Append(U(id)).Append("\">This year's inspections from this USB</a></p>");
 
-        sb.Append("<h3>Actions</h3><div class=\"actions\">");
+        sb.Append("<h3>Actions</h3>").Append(UsbTerms).Append("<div class=\"actions\">");
         if (status is "ACTIVE" or "SUSPENDED")
             sb.Append(Form("/dashboard/usbs/" + U(id) + "/enrollment", csrf, Field("minutes", "Valid for (minutes)", "15", "type=\"number\" min=\"1\" max=\"60\""), "Create enrollment code"));
         sb.Append(Form("/dashboard/usbs/" + U(id) + "/status", csrf,
-            Select("status", "Status", new[] { "ACTIVE", "SUSPENDED", "LOST", "RETIRED" }, status) + Field("reason", "Reason", "", "required maxlength=\"200\""), "Change status", "", "Change the status of " + id + "? A suspended, lost or retired USB can no longer sync."));
+            Select("status", "Status", new[] { "ACTIVE", "SUSPENDED", "LOST", "RETIRED" }, status) + Field("reason", "Reason", "", "required maxlength=\"200\""), "Change status", "", "Change the status of " + id + "? A suspended, lost or retired USB can no longer sync. Retired is permanent."));
         sb.Append(Form("/dashboard/usbs/" + U(id) + "/revoke", csrf, Field("reason", "Reason", "", "required maxlength=\"200\""),
             "Revoke credential", "danger", "Revoke the credential of " + id + "? The USB stops syncing at once and needs a new enrollment code."));
         sb.Append("</div><p class=\"muted\">Revoking issues a new credential generation: the key now on the USB stops working at once. " +
@@ -165,13 +241,13 @@ public static partial class HubPages
         var testCols = new[] { ("test_id", "Test"), ("recorded", "Recorded"), ("passed", "Passed"), ("warning", "Warning"), ("failed", "Failed"), ("not_tested", "Not tested"), ("other", "Other") };
         var groupCols = new[] { ("name", "Name"), ("inspections", "Inspections"), ("unique_laptops", "Unique laptops"), ("repeat_inspections", "Repeats"), ("hardware", "Hardware"), ("software_qc", "Software/QC"),
                                 ("checklist", "Checklist"), ("passed", "Passed"), ("failed", "Failed"), ("incomplete", "Incomplete"), ("department_mismatches", "Dept. mismatch") };
-        return "<h2>Analytics</h2>" + PeriodLinks(p, "/dashboard/analytics") +
+        return "<h2>Testing analytics</h2>" + PeriodLinks(p, "/dashboard/analytics") +
             "<p class=\"muted\">Latest revision of each inspection. Unique laptops are counted within each row and do not add up across rows.</p>" +
             "<h3>General Testing vs Departmental Work</h3>" + Table(work ?? new(), groupCols) +
             "<h3>Hardware tests</h3>" + Table(hw, testCols) + "<h3>Software/QC tests</h3>" + Table(sw, testCols) +
             "<h3>By inspection department (work context)</h3>" + Table(depts, groupCols) +
             "<h3>By the performer's registered department</h3><p class=\"muted\">Where the people who did the work belong; compare with the table above to see cross-department help.</p>" + Table(performerDepts ?? new(), groupCols) +
-            "<h3>By employee</h3>" + Table(ops, (k, r) => k == "name" ? "<a href=\"/dashboard/list?figure=total_inspections&period=" + p.Name + PeriodTail(p) + "&operator=" + U((string)r[k]) + "\">" + E(r[k]) + "</a>" : null, groupCols) +
+            "<h3>By employee</h3><p>Employee figures are on <a href=\"/dashboard/performance?period=" + p.Name + PeriodTail(p) + "\">Employee performance</a>, counted by employee reference.</p>" +
             "<h3>By laptop model</h3>" + Table(models, groupCols);
     }
 
@@ -345,7 +421,7 @@ public static partial class HubPages
             "actions" => (string)r["status"] != "ACTIVE"
                 ? Form("/dashboard/activations/" + U((string)r["installation_id"]) + "/status", csrf, "<input type=\"hidden\" name=\"status\" value=\"ACTIVE\">", "Approve")
                 : Form("/dashboard/activations/" + U((string)r["installation_id"]) + "/status", csrf,
-                       "<input type=\"hidden\" name=\"status\" value=\"REVOKED\">" + Field("reason", "Reason", "", "required maxlength=\"200\""), "Revoke", "danger", "Revoke " + r["computer_name"] + "? The app stops working on that computer at its next connection."),
+                       "<input type=\"hidden\" name=\"status\" value=\"REVOKED\">" + Field("reason", "Reason", "", "required maxlength=\"200\""), "Block this computer", "danger", "Block " + r["computer_name"] + "? The USB itself stays registered. The app stops working on that computer at its next connection."),
             _ => null,
         }, showUsb
             ? new[] { ("reference", "Computer"), ("registration_id", "USB"), ("computer_name", "Computer name"), ("computer_model", "Model"), ("status", "Status"), ("activated_by", "Activated by"), ("last_seen_at", "Last seen"), ("app_version", "App"), ("actions", "") }

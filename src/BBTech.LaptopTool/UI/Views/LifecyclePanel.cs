@@ -28,8 +28,12 @@ namespace BBTech.LaptopTool.UI.Views
         {
             _mgr = mgr; _department = department; _changed = changed;
             Style = (Style)Application.Current.FindResource("Card");
-            Padding = new Thickness(16, 12, 16, 12);
+            Padding = new Thickness(16, 10, 16, 10);
             Child = _root;
+            // A Final QC entered in the Hub arrives with a sync: show it without leaving the screen.
+            Action hubChanged = () => Dispatcher.BeginInvoke(new Action(() => { try { Refresh(); } catch (Exception ex) { BBTech.LaptopTool.Logging.AppLog.Warn("Status not refreshed: " + ex.Message); } }));
+            Loaded += (s, e) => PlatformRecordService.HubLaptopStatusChanged += hubChanged;
+            Unloaded += (s, e) => PlatformRecordService.HubLaptopStatusChanged -= hubChanged;
         }
 
         public LifecycleState State { get; private set; }
@@ -57,11 +61,19 @@ namespace BBTech.LaptopTool.UI.Views
             top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            string tone = s.Status == LifecycleStatus.HardwareRework || s.Status == LifecycleStatus.SoftwareRework || s.Status == LifecycleStatus.QcRework || s.Status == LifecycleStatus.DeliveryHold ? "Fail"
-                        : s.ReadyForItms ? "Pass" : "Neutral";
+            // The inspection being worked on, and what the departments have saved in it. Derived from the records every time.
+            var session = _mgr.LatestInspection();
+            string tone = session.Overall == DepartmentState.Failed ? "Fail" : session.Overall == DepartmentState.Completed ? "Pass" : "Neutral";
             var status = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             string mark = tone == "Pass" ? "\u2713 " : tone == "Fail" ? "\u2715 " : "";
-            status.Children.Add(new TextBlock { Text = mark + s.Label, FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Res(tone == "Neutral" ? "TextPrimary" : tone + "Brush") });
+            status.Children.Add(new TextBlock { Text = "Inspection " + session.Number, FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Res("TextPrimary") });
+            status.Children.Add(new Border
+            {
+                Background = Res("BrandSoft"), CornerRadius = new CornerRadius(9), Padding = new Thickness(8, 1, 8, 2), Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock { Text = "Latest", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Res("AccentText") },
+                ToolTip = session.Number == 1 ? "This laptop has one inspection." : "Started " + When(session.StartedAt) + " by " + session.CreatedBy + ". The " + (session.Number - 1) + " earlier inspection(s) are in History.",
+            });
+            status.Children.Add(new TextBlock { Text = mark + session.OverallLabel, FontSize = 13, Foreground = Res(tone == "Neutral" ? "TextMuted" : tone + "Brush"), Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
             if (_mgr.RestoredRecords > 0)
                 status.Children.Add(new TextBlock { Text = "History restored", Foreground = Res("TextMuted"), FontSize = 12, Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
                     ToolTip = _mgr.RestoredRecords + " earlier record(s) for this laptop were restored from the USB or the server." });
@@ -70,12 +82,17 @@ namespace BBTech.LaptopTool.UI.Views
             var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             var historyBtn = new Button { Style = (Style)Application.Current.FindResource("LinkButton"), ToolTip = "Everything that happened to this laptop" };
             historyBtn.Content = IconText("", "History");
-            historyBtn.Click += (o, e) => new TimelineWindow(_mgr) { Owner = Window.GetWindow(this) }.ShowDialog();
+            historyBtn.Click += (o, e) => { if (new TimelineWindow(_mgr) { Owner = Window.GetWindow(this) }.ShowDialog() == true) { Refresh(); _changed?.Invoke(); } };
             actions.Children.Add(historyBtn);
             var evidenceBtn = new Button { Style = (Style)Application.Current.FindResource("LinkButton"), Margin = new Thickness(0, 0, 8, 0), ToolTip = "Real hardware data and measured health of this laptop" };
             evidenceBtn.Content = IconText("\uE9D9", "Technical record");
             evidenceBtn.Click += (o, e) => new EvidenceWindow(_mgr) { Owner = Window.GetWindow(this) }.ShowDialog();
             actions.Children.Add(evidenceBtn);
+            var newBtn = new Button { Style = (Style)Application.Current.FindResource("LinkButton"), Margin = new Thickness(0, 0, 8, 0),
+                ToolTip = "Start a new inspection of this laptop. Earlier inspections and their results are kept unchanged." };
+            newBtn.Content = IconText("\uE710", "Save as new inspection");
+            newBtn.Click += (o, e) => { if (NewInspection.Ask(Window.GetWindow(this), _mgr, _department)) { Refresh(); _changed?.Invoke(); } };
+            actions.Children.Add(newBtn);
 
             // Handovers exist only when BBTech switches the old Hardware → Software → QC order back on;
             // by default the two modes are independent and nothing is "sent" between them.
@@ -99,16 +116,12 @@ namespace BBTech.LaptopTool.UI.Views
             top.Children.Add(actions);
             _root.Children.Add(top);
 
-            // ---- row 2: the four stages
-            var steps = new UniformGrid2 { Margin = new Thickness(0, 12, 0, 0) };
-            steps.Add(Step("", "Hardware", StageTone(s.HardwareReady, s.Status == LifecycleStatus.HardwareRework, LifecycleStatus.Owner(s.Status) == Departments.Hardware),
-                s.Gate.Hardware, s.HardwareHandover));
-            steps.Add(Step("", "Software", StageTone(s.SoftwareReady, s.Status == LifecycleStatus.SoftwareRework, LifecycleStatus.Owner(s.Status) == Departments.Software),
-                s.Gate.Software, s.SoftwareHandover));
-            steps.Add(Step("", "QC", StageTone(s.ReadyForItms, s.Status == LifecycleStatus.QcRework, s.AtQcStage && !s.ReadyForItms), s.Gate.QcChecklist, s.QcDecision));
-            steps.Add(Step("", s.Status == LifecycleStatus.ReadyForDelivery ? "Delivery" : "Ready",
-                s.Status == LifecycleStatus.ReadyForDelivery || s.ReadyForItms && s.Status != LifecycleStatus.DeliveryHold ? "Pass" : s.Status == LifecycleStatus.DeliveryHold ? "Fail" : "Neutral",
-                null, s.DeliveryDecision ?? (s.ReadyForItms ? s.QcDecision : null)));
+            // ---- row 2: each department on its own, in any order
+            var steps = new UniformGrid2 { Margin = new Thickness(0, 10, 0, 0) };
+            steps.Add(Step("\uE950", session.Hardware));
+            steps.Add(Step("\uE74C", session.Software));
+            steps.Add(Step("\uE9D5", session.Qc));
+            steps.Add(Step("\uE7BF", session.Ecommerce));
             _root.Children.Add(steps);
 
             // ---- a part was swapped after QC PASS
@@ -150,19 +163,33 @@ namespace BBTech.LaptopTool.UI.Views
             return sp;
         }
 
-        /// <summary>One stage: icon, name with mark, who and when. Plain text, because the strip itself is already a panel.</summary>
-        private static FrameworkElement Step(string glyph, string name, string tone, DepartmentStatus dept, BBTech.Core.Storage.TestResultRecord evt)
+        /// <summary>One department: name, state in words with a mark, and who saved it and when.</summary>
+        internal static FrameworkElement Step(string glyph, DepartmentProgress d)
         {
-            var sp = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 8, 0) };
-            sp.Children.Add(new TextBlock { Text = glyph, FontFamily = Icons, FontSize = 18, Foreground = Res(tone == "Neutral" ? "TextMuted" : tone + "Brush"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) });
-            var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            string mark = tone == "Pass" ? "  \u2713" : tone == "Fail" ? "  \u2715" : tone == "Warn" ? "  (now)" : "";
-            text.Children.Add(new TextBlock { Text = name + mark, FontWeight = FontWeights.SemiBold, FontSize = 13, Foreground = Res(tone == "Neutral" ? "TextMuted" : "TextPrimary") });
-            string who = evt != null ? evt.OperatorName + ", " + When(evt.CompletedAt ?? evt.StartedAt)
-                       : dept != null && dept.Started ? string.Join(", ", dept.Operators) + ", " + dept.Passed.Count + " of " + dept.Required.Count
-                       : "Not started";
-            text.Children.Add(new TextBlock { Text = who, FontSize = 12, Foreground = Res("TextMuted"), TextTrimming = TextTrimming.CharacterEllipsis });
+            string tone = d.State == DepartmentState.Completed ? "Pass" : d.State == DepartmentState.Failed ? "Fail" : d.State == DepartmentState.InProgress ? "Warn" : "Neutral";
+            // Two columns, so a long name and time wrap inside the step instead of being cut off.
+            var sp = new Grid { Margin = new Thickness(0, 2, 12, 2) };
+            sp.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            sp.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            if (!string.IsNullOrEmpty(glyph))
+                sp.Children.Add(new TextBlock { Text = glyph, FontFamily = Icons, FontSize = 16, Foreground = Res("TextMuted"), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 3, 10, 0) });
+            var text = new StackPanel { VerticalAlignment = VerticalAlignment.Top };
+            Grid.SetColumn(text, 1);
+            var line = new StackPanel { Orientation = Orientation.Horizontal };
+            line.Children.Add(new TextBlock { Text = d.Department, FontWeight = FontWeights.SemiBold, FontSize = 13, Foreground = Res("TextPrimary") });
+            string mark = tone == "Pass" ? "\u2713 " : tone == "Fail" ? "\u2715 " : tone == "Warn" ? "\u25CF " : "\u25CB ";
+            line.Children.Add(new TextBlock { Text = mark + d.Label, FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(8, 1, 0, 0), Foreground = Res(tone == "Neutral" ? "TextMuted" : tone + "Brush") });
+            text.Children.Add(line);
+            string who;
+            if (d.Responsibility == InspectionSessions.ConfirmedByQc) who = "Confirmed by the QC PASS, " + When(d.CompletedAt);
+            else if (d.CompletedAt != null && (d.Closing != null || !string.IsNullOrEmpty(d.CompletedBy)))
+                who = (string.IsNullOrEmpty(d.CompletedBy) ? "" : d.CompletedBy + ", ") + When(d.CompletedAt) + (d.Closing == null ? " (Final QC in the Hub)" : "");
+            else who = d.Result == "RETEST" ? "Tested again, not saved yet" : d.Result == "RECHECK" ? "Hardware changed: check again"
+                     : d.State == DepartmentState.InProgress ? "Not saved yet" : "Not started";
+            if (d.Closing != null && d.Result == "INCOMPLETE") who += ", saved incomplete";
+            text.Children.Add(new TextBlock { Text = who, FontSize = 12, Foreground = Res("TextMuted"), TextWrapping = TextWrapping.Wrap });
             sp.Children.Add(text);
+            System.Windows.Automation.AutomationProperties.SetName(sp, d.Department + ": " + d.Label + ". " + who);
             return sp;
         }
 
@@ -178,10 +205,38 @@ namespace BBTech.LaptopTool.UI.Views
         }
 
         /// <summary>Equal-width cells that wrap to two rows on narrow / highly scaled screens.</summary>
-        private sealed class UniformGrid2 : WrapPanel
+        /// <summary>The department steps in one row of four; two rows of two when the window is narrow.</summary>
+        private sealed class UniformGrid2 : System.Windows.Controls.Primitives.UniformGrid
         {
-            public UniformGrid2() { SizeChanged += (o, e) => { double w = ActualWidth < 620 ? ActualWidth / 2 : ActualWidth / 4; foreach (FrameworkElement c in Children) c.Width = Math.Max(140, w - 1); }; }
+            public UniformGrid2() { Columns = 4; SizeChanged += (o, e) => { int c = e.NewSize.Width < 640 ? 2 : 4; if (Columns != c) Columns = c; }; }
             public void Add(UIElement e) => Children.Add(e);
+        }
+    }
+
+    /// <summary>"Save as new inspection": asks who and why, then starts a new inspection of the same laptop.</summary>
+    public static class NewInspection
+    {
+        public static bool Ask(Window owner, InspectionManager mgr, string department)
+        {
+            try
+            {
+                var latest = mgr.LatestInspection();
+                if (Dialogs.Choice(owner, "Save as new inspection", "Start inspection " + (latest.Number + 1) + " of this laptop?",
+                        "A new inspection with its own ID is created for the same laptop and serial number. Inspection " + latest.Number +
+                        " and all its results stay unchanged and stay in History.\n\nNo result is copied: Hardware, Software and QC start as Pending and are tested again.",
+                        "Cancel", "Start new inspection") != 1) return false;
+                var by = FinishInspection.Ask(owner);
+                if (by == null) return false;
+                string reason = Dialogs.TextInput(owner, "Save as new inspection", "Why is this laptop inspected again? (for example: returned by customer, part replaced)") ?? "";
+                var created = mgr.StartNewInspection(by, reason, department);
+                Dialogs.Info(owner, "New inspection started", "Inspection " + created.Number + " is now the latest inspection of this laptop.\nID " + created.Id + "\nStarted by " + by.Employee.Name + ".");
+                return true;
+            }
+            catch (Exception ex) when (ex is InvalidOperationException || ex is UnauthorizedAccessException)
+            {
+                Dialogs.Info(owner, "Save as new inspection", ex.Message);
+                return false;
+            }
         }
     }
 
@@ -192,7 +247,12 @@ namespace BBTech.LaptopTool.UI.Views
 
         private static string Sentence(string result) => string.IsNullOrEmpty(result) ? "" : char.ToUpperInvariant(result[0]) + result.Substring(1).ToLowerInvariant();
 
-        public TimelineWindow(InspectionManager mgr)
+        public TimelineWindow(InspectionManager mgr) : this(mgr, mgr.Device?.DisplayName, mgr.Device?.SerialNumber, mgr.Inspections(), mgr.Timeline()) { }
+
+        /// <summary>For the screen check: the same window from a given history, without a store.</summary>
+        public TimelineWindow(string laptop, string serial, List<InspectionSession> inspections, List<TimelineEntry> entries) : this(null, laptop, serial, inspections, entries) { }
+
+        private TimelineWindow(InspectionManager mgr, string laptop, string serial, List<InspectionSession> inspections, List<TimelineEntry> entries)
         {
             Title = "Laptop history - BBTech Laptop Tool";
             FontFamily = new FontFamily("Segoe UI");
@@ -203,16 +263,43 @@ namespace BBTech.LaptopTool.UI.Views
             PreviewKeyDown += (s, e) => { if (e.Key == System.Windows.Input.Key.Escape) Close(); };
             MainWindow.FitToScreen(this, 880, 680);
 
-            var state = mgr.Lifecycle();
-            var entries = mgr.Timeline();
-            var root = new StackPanel { Margin = new Thickness(20) };
-            var d = mgr.Device;
-            root.Children.Add(new TextBlock { Text = (d?.DisplayName ?? "Laptop") + "   ·   " + state.Label, FontSize = 20, FontWeight = FontWeights.SemiBold, Foreground = Res("TextPrimary") });
+            var latest = inspections[inspections.Count - 1];
+            var root = new StackPanel { Margin = new Thickness(24, 20, 24, 20) };
+            root.Children.Add(new TextBlock { Text = string.IsNullOrEmpty(laptop) ? "Laptop" : laptop, FontSize = 20, FontWeight = FontWeights.SemiBold, Foreground = Res("TextPrimary") });
             root.Children.Add(new TextBlock
             {
-                Text = "Serial " + (string.IsNullOrEmpty(d?.SerialNumber) ? "not available" : d.SerialNumber) + "   ·   " + entries.Count + " events   ·   returned by QC " + state.ReturnCount + " time(s)",
+                Text = "Serial " + (string.IsNullOrEmpty(serial) ? "not available" : serial) + "   ·   " + inspections.Count + (inspections.Count == 1 ? " inspection" : " inspections") + "   ·   " + entries.Count + " events",
                 Foreground = Res("TextMuted"), FontSize = 12, Margin = new Thickness(0, 2, 0, 14),
             });
+
+            // Every inspection of this laptop, newest first: old ones stay readable, the latest is marked.
+            var newBtn = new Button { Content = "Save as new inspection…", Style = (Style)Application.Current.FindResource("BaseButton"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 12),
+                ToolTip = "Start a new inspection of this laptop. Earlier inspections and their results are kept unchanged." };
+            newBtn.Click += (o, a) => { if (mgr != null && NewInspection.Ask(this, mgr, Departments.Qc)) { DialogResult = true; } };
+            root.Children.Add(newBtn);
+            root.Children.Add(new TextBlock { Text = "Inspections", FontWeight = FontWeights.SemiBold, FontSize = 14, Foreground = Res("TextPrimary"), Margin = new Thickness(0, 0, 0, 6) });
+            foreach (var i in Enumerable.Reverse(inspections))
+            {
+                var box = new StackPanel();
+                var head = new StackPanel { Orientation = Orientation.Horizontal };
+                head.Children.Add(new TextBlock { Text = "Inspection " + i.Number, FontWeight = FontWeights.SemiBold, FontSize = 13, Foreground = Res("TextPrimary") });
+                if (i.IsLatest) head.Children.Add(new Border { Background = Res("BrandSoft"), CornerRadius = new CornerRadius(9), Padding = new Thickness(8, 1, 8, 2), Margin = new Thickness(8, 0, 0, 0),
+                    Child = new TextBlock { Text = "Latest", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Res("AccentText") } });
+                head.Children.Add(new TextBlock { Text = i.OverallLabel, FontSize = 12, Foreground = Res(i.Overall == DepartmentState.Failed ? "FailBrush" : i.Overall == DepartmentState.Completed ? "PassBrush" : "TextMuted"), Margin = new Thickness(12, 1, 0, 0) });
+                box.Children.Add(head);
+                box.Children.Add(new TextBlock
+                {
+                    FontSize = 12, Foreground = Res("TextMuted"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 6),
+                    Text = (i.StartedAt.HasValue ? "Started " + DisplayFormat.DateTime(i.StartedAt.Value) : "Not started") + (string.IsNullOrEmpty(i.CreatedBy) ? "" : " by " + i.CreatedBy) +
+                           (string.IsNullOrEmpty(i.Reason) ? "" : "  ·  " + i.Reason) + (string.IsNullOrEmpty(i.PreviousId) ? "" : "  ·  follows inspection " + (i.Number - 1)) + "\nID " + i.Id,
+                });
+                var depts = new System.Windows.Controls.Primitives.UniformGrid { Columns = 4 };
+                foreach (var dp in i.Departments) depts.Children.Add(LifecyclePanel.Step("", dp));
+                box.Children.Add(depts);
+                root.Children.Add(new Border { Child = box, Padding = new Thickness(12, 10, 12, 8), Margin = new Thickness(0, 0, 0, 8), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6),
+                    BorderBrush = Res("CardBorder"), Background = Res("CardBackground") });
+            }
+            root.Children.Add(new TextBlock { Text = "Everything that happened", FontWeight = FontWeights.SemiBold, FontSize = 14, Foreground = Res("TextPrimary"), Margin = new Thickness(0, 10, 0, 0) });
 
             string lastDay = null;
             foreach (var e in entries)
@@ -220,7 +307,7 @@ namespace BBTech.LaptopTool.UI.Views
                 string day = e.At.HasValue ? DisplayFormat.Date(e.At.Value) : "";
                 if (day != lastDay) { root.Children.Add(new TextBlock { Text = day, FontWeight = FontWeights.SemiBold, FontSize = 12, Foreground = Res("TextMuted"), Margin = new Thickness(0, 8, 0, 4) }); lastDay = day; }
 
-                string tone = e.Result == "PASS" || e.Result == "READY" || e.Result == "READY FOR DELIVERY" || e.Result == "FIXED" ? "Pass"
+                string tone = e.Result == "PASS" || e.Result == "READY" || e.Result == "READY FOR DELIVERY" || e.Result == "FIXED" || e.Result == "SAVED" ? "Pass"
                             : e.Result == "FAIL" || e.Result == "RETURNED" || e.Result == "HOLD" ? "Fail" : e.Result == "SKIPPED" ? "Warn" : "Neutral";
                 var row = new Grid { Margin = new Thickness(0, 2, 0, 2) };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(52) });

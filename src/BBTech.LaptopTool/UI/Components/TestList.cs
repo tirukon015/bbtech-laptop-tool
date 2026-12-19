@@ -53,59 +53,72 @@ namespace BBTech.LaptopTool.UI.Components
     }
 
     /// <summary>
-    /// The tests of a screen as rows of one panel: what it is, the latest result (mark and word), who and when, and one
-    /// button. Used by Hardware, Software and QC, so a test looks and works the same everywhere.
+    /// The tests of a screen as a grid of tiles: what it is, the latest result (mark and word), who and when. The whole
+    /// tile starts the test. Used by Hardware, Software and QC, so a test looks and works the same everywhere.
     /// </summary>
     public sealed class TestList : UserControl
     {
-        private sealed class Row { public TestEntry Entry; public TextBlock Status, Latest; public Button Run, History; }
+        private sealed class Row { public TestEntry Entry; public TextBlock Status, Latest, Action; public Button Run, History; }
 
+        private const double TileWidth = 250;
         private readonly List<Row> _rows = new List<Row>();
         private readonly string _first, _again;
+        private readonly System.Windows.Controls.Primitives.UniformGrid _grid = new System.Windows.Controls.Primitives.UniformGrid { Margin = new Thickness(-6, 0, -6, 0), VerticalAlignment = VerticalAlignment.Top };
 
         public TestList(IEnumerable<TestEntry> entries, Action<TestEntry> run, Action<TestEntry> history, string first = "Start", string again = "Test again")
         {
             _first = first; _again = again;
-            var sp = new StackPanel();
+            var icons = (FontFamily)Application.Current.FindResource("IconFont");
             foreach (var entry in entries)
             {
                 var e = entry;
                 var row = new Row { Entry = e };
-                var g = new Grid();
-                foreach (var w in new[] { new GridLength(32), new GridLength(1.2, GridUnitType.Star), new GridLength(130), new GridLength(1.4, GridUnitType.Star), GridLength.Auto, new GridLength(104) })
-                    g.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
-                void Add(FrameworkElement x, int column) { x.VerticalAlignment = VerticalAlignment.Center; Grid.SetColumn(x, column); g.Children.Add(x); }
+                var body = new DockPanel { LastChildFill = true };
 
-                Add(new TextBlock { Text = e.Glyph ?? TestEntry.GlyphFor(e.Kind), FontFamily = (FontFamily)Application.Current.FindResource("IconFont"), FontSize = 16, Foreground = Ui.Res("TextMuted") }, 0);
-                var name = new StackPanel { Margin = new Thickness(0, 0, 12, 0) };
-                name.Children.Add(new TextBlock { Text = e.Title, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = Ui.Res("TextPrimary") });
-                if (!string.IsNullOrEmpty(e.Description)) name.Children.Add(new TextBlock { Text = e.Description, FontSize = 12, Foreground = Ui.Res("TextMuted") });
-                Add(name, 1);
-                row.Status = new TextBlock { FontSize = 13, FontWeight = FontWeights.SemiBold };
-                Add(row.Status, 2);
-                row.Latest = new TextBlock { FontSize = 12, Foreground = Ui.Res("TextMuted"), TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 0, 12, 0) };
-                Add(row.Latest, 3);
-                row.History = new Button { Style = Ui.St("LinkButton"), FontSize = 12, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 6, 0) };
+                var foot = new DockPanel { Margin = new Thickness(0, 12, 0, 0) };
+                DockPanel.SetDock(foot, Dock.Bottom);
+                row.Action = new TextBlock { Text = first, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Ui.Res("AccentText"), VerticalAlignment = VerticalAlignment.Center };
+                DockPanel.SetDock(row.Action, Dock.Right);
+                foot.Children.Add(row.Action);
+                row.Status = new TextBlock { FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+                foot.Children.Add(row.Status);
+                body.Children.Add(foot);
+
+                var top = new StackPanel();
+                var head = new DockPanel();
+                row.History = new Button { Style = Ui.St("LinkButton"), FontSize = 12, Visibility = Visibility.Collapsed, VerticalAlignment = VerticalAlignment.Top, Padding = new Thickness(4, 0, 0, 0) };
                 AutomationProperties.SetName(row.History, "History of " + e.Title);
-                row.History.Click += (s, a) => history?.Invoke(e);
-                Add(row.History, 4);
-                row.Run = new Button { Content = first, Style = Ui.St("BaseButton") };
-                row.Run.Click += (s, a) => run(e);
-                Add(row.Run, 5);
-
-                var line = new Border
+                row.History.Click += (s, a) => { a.Handled = true; history?.Invoke(e); };
+                DockPanel.SetDock(row.History, Dock.Right);
+                head.Children.Add(row.History);
+                head.Children.Add(new Border
                 {
-                    Child = g, Background = Brushes.Transparent, BorderBrush = Ui.Res("CardBorder"), Padding = new Thickness(14, 9, 12, 9),
-                    BorderThickness = new Thickness(0, _rows.Count == 0 ? 0 : 1, 0, 0), Cursor = Cursors.Hand,
-                };
-                line.MouseEnter += (s, a) => line.Background = Ui.Res("NeutralSoft");
-                line.MouseLeave += (s, a) => line.Background = Brushes.Transparent;
-                // The whole row starts the test; its buttons handle their own clicks.
-                line.MouseLeftButtonUp += (s, a) => { if (!a.Handled) run(e); };
-                sp.Children.Add(line);
+                    Width = 38, Height = 38, CornerRadius = new CornerRadius(8), Background = Ui.Res("NeutralSoft"), HorizontalAlignment = HorizontalAlignment.Left,
+                    Child = new TextBlock { Text = e.Glyph ?? TestEntry.GlyphFor(e.Kind), FontFamily = icons, FontSize = 17, Foreground = Ui.Res("TextSecondary"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+                });
+                top.Children.Add(head);
+                top.Children.Add(new TextBlock { Text = e.Title, FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Ui.Res("TextPrimary"), Margin = new Thickness(0, 12, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis });
+                if (!string.IsNullOrEmpty(e.Description))
+                    top.Children.Add(new TextBlock { Text = e.Description, FontSize = 12, Foreground = Ui.Res("TextMuted"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
+                row.Latest = new TextBlock { FontSize = 12, Foreground = Ui.Res("TextMuted"), TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 6, 0, 0), Visibility = Visibility.Collapsed };
+                top.Children.Add(row.Latest);
+                body.Children.Add(top);
+
+                row.Run = new Button { Content = body, Style = Ui.St("TileButton"), Margin = new Thickness(6), Padding = new Thickness(16), MinHeight = 148 };
+                row.Run.Click += (s, a) => run(e);
+                _grid.Children.Add(row.Run);
                 _rows.Add(row);
             }
-            Content = new Border { Style = Ui.St("Card"), Padding = new Thickness(0), Child = sp };
+            Content = _grid;
+            SizeChanged += (s, e) => { if (e.WidthChanged) Fit(e.NewSize.Width); };
+            Fit(1100);
+        }
+
+        /// <summary>As many equal columns as fit; one column on a very narrow window.</summary>
+        private void Fit(double width)
+        {
+            int columns = Math.Max(1, Math.Min(Math.Max(1, _rows.Count), (int)((width + 12) / TileWidth)));
+            if (_grid.Columns != columns) _grid.Columns = columns;
         }
 
         /// <summary>Shows the latest result per test and returns how many are done, passed and failed.</summary>
@@ -120,11 +133,12 @@ namespace BBTech.LaptopTool.UI.Components
                 row.Status.Foreground = Ui.Res(d.Tone == "Neutral" ? "TextMuted" : d.Tone + "Brush");
                 row.Latest.Text = d.Done ? HistoryWindow.Who(r) + (string.IsNullOrWhiteSpace(r.Comment) ? "" : "  ·  " + r.Comment) : "";
                 row.Latest.ToolTip = row.Latest.Text.Length == 0 ? null : row.Latest.Text;
-                row.Run.Content = d.Done ? _again : _first;
-                AutomationProperties.SetName(row.Run, row.Run.Content + ": " + row.Entry.Title + ", " + d.Word);
+                row.Latest.Visibility = row.Latest.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+                row.Action.Text = d.Done ? _again : _first;
+                AutomationProperties.SetName(row.Run, row.Action.Text + ": " + row.Entry.Title + ", " + d.Word);
                 int n = historyCount?.Invoke(row.Entry.Id) ?? 0;
                 row.History.Content = "History (" + n + ")";
-                row.History.Visibility = n > 1 ? Visibility.Visible : Visibility.Collapsed;   // one result is already in the row
+                row.History.Visibility = n > 1 ? Visibility.Visible : Visibility.Collapsed;   // one result is already on the tile
                 if (!d.Done) continue;
                 done++;
                 if (r.Status == "PASS") passed++; else if (r.Status == "FAIL") failed++;

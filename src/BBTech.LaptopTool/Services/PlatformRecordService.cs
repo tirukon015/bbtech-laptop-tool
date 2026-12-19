@@ -51,6 +51,50 @@ namespace BBTech.LaptopTool.Services
             return new PlatformSyncClient(s.EffectiveBbtechApiUrl, s.EffectiveBbtechApiKey) { UsbIdentity = MachineIdentity.Usb, KnownWifiSha256 = s.Settings.HubWifiSha256 };
         }
 
+        /// <summary>Who may record a Departmental QC PASS (the Hub's list; the QC department's employees until a 2.4.0 Hub has answered).</summary>
+        /// <summary>
+        /// New inspections and saved Software inspections waiting for the Hub, oldest first. One that the Hub confirmed is
+        /// removed; the rest wait for the next sync. A Hub older than 2.4.2 does not know them: they wait quietly.
+        /// </summary>
+        private static async Task SendWorkEventsAsync(PlatformSyncClient client, CancellationToken ct)
+        {
+            try
+            {
+                var box = new WorkEventOutbox(Root);
+                foreach (var e in box.All())
+                {
+                    bool old = false;
+                    if (await client.SendWorkEventAsync(e, u => old = u, ct).ConfigureAwait(false)) { box.Remove(e.EventId); continue; }
+                    if (old) AppLog.Info("The Inspection Hub is older than 2.4.2: " + box.Count + " note(s) about inspections wait on the USB.");
+                    break;   // keep the order: nothing later is sent before this one
+                }
+            }
+            catch (Exception ex) { AppLog.Warn("Notes about inspections were not sent to the Hub this time: " + ex.GetType().Name + ": " + ex.Message); }
+        }
+
+        /// <summary>Raised when the Hub's answer about the laptop on the bench changed what is shown (for example a Final QC entered in the Hub).</summary>
+        public static event Action HubLaptopStatusChanged;
+
+        /// <summary>Asks the Hub about the laptop being worked on and remembers the answer. Quiet when offline or when the Hub does not know the laptop.</summary>
+        private static async Task FetchHubLaptopStatusAsync(PlatformSyncClient client, CancellationToken ct)
+        {
+            try
+            {
+                var detection = DetectionSession.Current;
+                if (detection == null) return;
+                var identity = InspectionSealer.LaptopFrom(detection).Identity;
+                if (!identity.IsVerified) return;
+                var st = await client.GetLaptopWorkStatusAsync(identity.Key, ct).ConfigureAwait(false);
+                if (st == null) return;
+                var before = HubLaptopStatus.Load(Root, identity.Key);
+                st.Save(Root);
+                if (before == null || before.FinalQcAt != st.FinalQcAt || before.FinalQcOutcome != st.FinalQcOutcome || before.Overall != st.Overall) HubLaptopStatusChanged?.Invoke();
+            }
+            catch (Exception ex) { AppLog.Warn("The laptop's status was not read from the Hub this time: " + ex.GetType().Name + ": " + ex.Message); }
+        }
+
+        public static BBTech.Core.Records.QcApprovers QcApprovers => BBTech.Core.Records.QcApprovers.Load(Root);
+
         /// <summary>The departments and employees from the Hub (the built-in departments until the first sync).</summary>
         public static StaffDirectory Staff => Store.ReadDirectory() ?? StaffDirectory.BuiltIn();
 
@@ -301,6 +345,14 @@ namespace BBTech.LaptopTool.Services
                 }
                 if (result.SnapshotsUploaded > 0 || result.SnapshotMessage != null)
                     AppLog.Info("Hardware snapshots: " + result.SnapshotsUploaded + " sent, " + result.SnapshotsPending + " waiting" + (result.SnapshotMessage == null ? "" : " (" + result.SnapshotMessage + ")"));
+                if (result.Heartbeat?.QcApprovers != null)
+                {
+                    try { BBTech.Core.Records.QcApprovers.FromHubList(result.Heartbeat.QcApprovers).Save(Root); }
+                    catch (Exception ex) { AppLog.Warn("The list of QC approvers from the Hub could not be stored: " + ex.Message); }
+                }
+                await ItmsService.ApplySyncAsync(client, result, ct).ConfigureAwait(false);
+                await SendWorkEventsAsync(client, ct).ConfigureAwait(false);
+                await FetchHubLaptopStatusAsync(client, ct).ConfigureAwait(false);
                 Publish(result);
                 if (result.ScanRequested != null) RemoteScanService.Accept(result.ScanRequested);
                 return result;

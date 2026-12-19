@@ -8,13 +8,8 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- E-Commerce header -->
-        <Border Grid.Row="0" Background="{StaticResource CardBackground}" BorderBrush="{StaticResource CardBorder}" BorderThickness="0,0,0,1" Padding="24,12">
-            <StackPanel>
-                <TextBlock Text="E-Commerce" Style="{StaticResource H1}" />
-                <TextBlock Text="Read the specification, copy the listing name, and send the laptop to ITMS." Style="{StaticResource Muted}" />
-            </StackPanel>
-        </Border>
+        <!-- The page title is in the top bar; one quiet line says what this screen is for. -->
+        <TextBlock Grid.Row="0" Text="Read the specification, copy the listing name, and send the laptop to ITMS." Style="{StaticResource Muted}" Margin="32,14,32,0" />
 
         <!-- Detect / Intake View -->
         <views:DetectView x:Name="DetectViewInstance" Grid.Row="1" />

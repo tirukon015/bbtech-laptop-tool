@@ -94,3 +94,22 @@ registered USBs over HTTPS with a SHA-256 check, and kept on the USB only in its
 - Final QC decisions can never be deleted; a wrong checklist record can be deleted with a technician code (audited).
 - Backup states on the USB: Pending, Uploading, Backup confirmed, Retry required, Integrity failure, Server rejected.
   Only a verified Hub receipt counts as a backup. Local copies are cleaned only after a receipt and past retention.
+
+## New in 2.4.0
+
+- **API management** and **Allow direct ITMS submission** on a USB's page: [ITMS-DIRECT-SUBMISSION.md](ITMS-DIRECT-SUBMISSION.md).
+  Enter a credential only on this page, over HTTPS; never send it by chat or email. It is not shown again after saving.
+  If a permitted USB may be lost: withdraw its permission **and** replace the credential.
+- **Laptop status**, **QC approvals**, **E-commerce Final QC**, **Change approvals**:
+  [LAPTOP-STATUS-AND-FINAL-QC.md](LAPTOP-STATUS-AND-FINAL-QC.md). Keep at least two administrator accounts, or a
+  recorded hardware change can never be approved.
+
+## New in 2.4.2
+
+- **Departments** table on the Overview and on **Laptop status**: laptops per department (Hardware, Software, QC,
+  E-Commerce, all departments) and state, counted from each laptop's latest inspection. Click a figure for its list.
+- A laptop's page shows the inspection number, each department's state and record, and all inspections of the
+  laptop. **Save as new inspection** is done in the tool; the Hub then counts only the new inspection, and keeps
+  every earlier record. See [LAPTOP-STATUS-AND-FINAL-QC.md](LAPTOP-STATUS-AND-FINAL-QC.md).
+- Deploying Hub 2.4.2 applies migration 020 (one new table, the status view replaced by a wider one). Take the
+  backup first, as for every deployment. Desktop 2.3.1 and 2.4.0 keep working with Hub 2.4.2.

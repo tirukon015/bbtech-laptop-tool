@@ -212,6 +212,20 @@ namespace BBTech.Core.Tests
             Assert.Equal("NOT TESTED", session.Results.Single(r => r.TestId == "Battery").Status); // the Battery PASS came after the save
             Assert.Equal(mandatory.Count + 1, session.Results.Count);
 
+            // 2.4.2: a save after reworking one test describes the whole laptop: tests not run again keep their latest result.
+            var first = Rec(Departments.Hardware, LifecycleEvents.HardwareInspectionSaved, "PASS", 50);
+            var second = Rec(Departments.Hardware, LifecycleEvents.HardwareInspectionSaved, "PASS", 70);
+            var rework = new List<TestResultRecord>();
+            int minute = 41;
+            foreach (string id in mandatory) rework.Add(Rec(Departments.Hardware, id, id == "Keyboard" ? "FAIL" : "PASS", minute++ > 49 ? 49 : minute));
+            rework.Add(first); rework.Add(Rec(Departments.Hardware, "Keyboard", "PASS", 60)); rework.Add(second);
+            var alone = InspectionSealer.HardwareSession(rework, second, "2.4.2", mandatory).Value;
+            Assert.Equal("NOT TESTED", alone.Results.First(r => r.TestId != "Keyboard").Status);
+            var carried = InspectionSealer.HardwareSession(rework, second, "2.4.2", mandatory, carryForward: true).Value;
+            Assert.Equal(mandatory.Count, carried.Results.Count);
+            Assert.All(carried.Results, r => Assert.Equal("PASS", r.Status));
+            Assert.Null(InspectionSealer.HardwareSession(rework.Where(r => r.TestId != "Keyboard" || r.Status != "PASS").ToList(), second, "2.4.2", mandatory, carryForward: true));   // nothing new since the last save
+
             var doc = InspectionSealer.Build(session.Inspection, session.Results, Detection(), null, Op(), null, null, InspectionMode.Hardware, "2.0.0", 480);
             Assert.Equal(InspectionOutcome.Incomplete, SealedInspection.Seal(doc).Document.Outcome);
         }

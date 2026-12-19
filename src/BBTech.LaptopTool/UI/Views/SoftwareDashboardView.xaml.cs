@@ -80,6 +80,13 @@ namespace BBTech.LaptopTool.UI.Views
             _life.Refresh();
             _windows.Refresh();
             SummaryText.Text = TestList.Summary(_list.Refresh(id => _mgr.GetLatestTestResult(id, Departments.Software), id => _mgr.GetTestHistory(id, Departments.Software).Count), Tests.Count);
+            try
+            {
+                int unsaved = _mgr.CanSave ? _mgr.UnsavedSoftwareTests().Count : 0;
+                SaveInspectionButton.IsEnabled = unsaved > 0;
+                SaveInspectionButton.ToolTip = unsaved > 0 ? unsaved + " check(s) not yet in a saved Software inspection." : "Run at least one check first. Saved inspections are in the laptop's history.";
+            }
+            catch (Exception ex) { AppLog.Warn("Save state not refreshed: " + ex.Message); SaveInspectionButton.IsEnabled = false; }
         }
 
         private void Run(TestEntry t)
@@ -296,6 +303,21 @@ namespace BBTech.LaptopTool.UI.Views
                 ActivateWindowsBtn.Content = "Activate";
                 await RefreshSoftwareStatusAsync();
             }
+        }
+
+        /// <summary>Ends this Software inspection: who did it is chosen, and Software shows its own state from then on.</summary>
+        private void SaveInspection_Click(object sender, RoutedEventArgs e)
+        {
+            var owner = Window.GetWindow(this);
+            if (!DashboardGuard.CanStartTest(this, _shell, _saveBlocked)) return;
+            var performedBy = FinishInspection.Ask(owner);
+            if (performedBy == null) return;   // went back: nothing is saved
+            if (!DashboardGuard.TrySave(this, () => _mgr.SaveSoftwareInspection(performedBy))) return;
+            RefreshResults();
+            var software = _mgr.LatestInspection().Software;
+            Dialogs.Info(owner, "Software inspection saved", "Software: " + software.Label + (software.Result == "INCOMPLETE" ? " (required checks are still missing)" : "") + ".\nPerformed by " + performedBy.Employee.Name +
+                ".\nHardware and QC keep their own state.");
+            _shell.InspectionFinished();
         }
     }
 }
