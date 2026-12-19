@@ -70,6 +70,8 @@ namespace BBTech.Core.Records
     public sealed class HeartbeatInfo
     {
         public string RegistrationId { get; set; }
+        /// <summary>The USB's name in the Hub (administrators can rename it; the id never changes). Null from a Hub that does not send it.</summary>
+        public string Label { get; set; }
         public int Generation { get; set; }
         public string Status { get; set; }
         public string ServerTime { get; set; }
@@ -233,6 +235,7 @@ namespace BBTech.Core.Records
             return new HeartbeatInfo
             {
                 RegistrationId = b.TryGetValue("registration_id", out object id) ? id as string : null,
+                Label = b.TryGetValue("label", out object lb) ? lb as string : null,
                 Generation = b.TryGetValue("generation", out object g) && g is long gl ? (int)gl : 0,
                 Status = b.TryGetValue("status", out object st) ? st as string : null,
                 ServerTime = b.TryGetValue("server_time", out object t) ? t as string : null,

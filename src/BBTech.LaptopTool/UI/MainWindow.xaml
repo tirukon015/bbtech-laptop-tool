@@ -21,6 +21,9 @@
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                         <Button x:Name="RunAdminButton" Style="{StaticResource LinkButton}" Click="RunAdmin_Click" Margin="0,0,4,0" Content="Run as administrator"
                                 ToolTip="Restart with administrator rights. Full SSD health, TPM and some sensor values need them." />
+                        <!-- 2.10.0: the permanent id and name of the USB this program runs from. -->
+                        <TextBlock x:Name="UsbBadge" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,0" Visibility="Collapsed"
+                                   FontFamily="Consolas, Segoe UI" AutomationProperties.Name="USB id" />
                         <!-- One summary of the last real check; the tooltip has every detail and the button opens USB & Sync. -->
                         <Button x:Name="StatusButton" Style="{StaticResource BaseButton}" BorderBrush="Transparent" Background="Transparent" Click="NavUsbSync_Click">
                             <StackPanel Orientation="Horizontal">

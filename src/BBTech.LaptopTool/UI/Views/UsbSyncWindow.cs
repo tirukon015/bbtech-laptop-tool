@@ -124,7 +124,9 @@ namespace BBTech.LaptopTool.UI.Views
                 long minFree = RemoteSettings.Int(cfg?.Settings, RemoteSettings.StorageMinFreeMb) * 1048576L;
                 bool low = space.HasValue && space.Value.Free < minFree;
                 _status.Children.Add(Rows(
-                    ("USB id", reg == null ? "Not registered — enroll it with a code from an administrator (Recovery tab)" : reg.RegistrationId + " · credential generation " + reg.Generation + (string.IsNullOrEmpty(reg.Label) ? "" : " · " + reg.Label), reg == null ? "WarnBrush" : null),
+                    ("USB id", reg == null ? "Not registered — enroll it with a code from an administrator (Recovery tab)" : reg.RegistrationId + " · credential generation " + reg.Generation + (string.IsNullOrEmpty(UsbName(reg)) ? "" : " · " + UsbName(reg)), reg == null ? "WarnBrush" : null),
+                    ("ITMS permission", ItmsService.Authorization.PermissionText, ItmsService.Authorization.Permission == BBTech.Core.Integration.ItmsStatus.Authorised ? "PassBrush" : null),
+                    ("Sending to ITMS", ItmsService.StatusText() + " (Sync now also refreshes it)", ItmsService.StatusText() == "Ready to send" ? "PassBrush" : "WarnBrush"),
                     ("Records stored on", PlatformRecordService.OnUsb ? "this USB" : "this laptop's fallback folder (the USB is not writable)", PlatformRecordService.OnUsb ? null : "WarnBrush"),
                     ("bbtech Inspection Hub", client.IsConfigured ? SettingsService.Store.EffectiveBbtechApiUrl : "not set up on this USB", client.IsConfigured ? null : "WarnBrush"),
                     ("Inspection records", ready.TotalRecords + " (" + ready.OnUsb + " kept on the USB)", null),
@@ -156,6 +158,13 @@ namespace BBTech.LaptopTool.UI.Views
             int sent = all.Count(s => s.State == SnapshotState.Sent), refused = all.Count(s => s.State == SnapshotState.Refused), waiting = all.Count - sent - refused;
             if (all.Count == 0) return "none yet";
             return sent + " sent, " + waiting + " waiting" + (refused > 0 ? ", " + refused + " refused by the Hub (kept on the USB)" : "");
+        }
+
+        /// <summary>The name the Hub gives this USB (it can be renamed there), else the one from its enrollment.</summary>
+        private static string UsbName(BBTech.Core.Records.UsbRegistrationInfo reg)
+        {
+            string fromHub = PlatformRecordService.Status.UsbLabel;
+            return string.IsNullOrEmpty(fromHub) ? reg?.Label ?? "" : fromHub;
         }
 
         private async Task SyncNow(Button b)

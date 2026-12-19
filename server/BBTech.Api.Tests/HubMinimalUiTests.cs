@@ -227,7 +227,7 @@ public sealed class HubMinimalUiTests : IClassFixture<ApiFixture>
         var b = await SignedIn();
         var usb = await _f.NewUsb("Lifecycle stick 7Q");
         string open = "/dashboard/usbs/" + usb.Id;
-        string Row(string html) => Regex.Match(html, "<tr><td class=\"nw\"><a href=\"" + Regex.Escape(open) + "\">.*?</tr>", RegexOptions.Singleline).Value;
+        string Row(string html) => Regex.Match(html, "<tr><td><span class=\"usbcell\"><span class=\"usbid\"><span class=\"mono\">" + Regex.Escape(usb.Id) + "</span>.*?</tr>", RegexOptions.Singleline).Value;
 
         string list = await b.GetStringAsync("/dashboard/usbs");
         string row = Row(list);

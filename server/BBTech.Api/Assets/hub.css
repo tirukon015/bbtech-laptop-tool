@@ -245,3 +245,14 @@ p.callout{display:flex;gap:10px;align-items:flex-start;max-width:860px;margin:8p
 code.key{font-size:15px;letter-spacing:.06em;padding:3px 8px;border-radius:8px;background:var(--surface-2);user-select:all}
 ul.codes{list-style:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;max-width:640px;padding:0;margin:10px 0 16px}ul.codes code{display:block;text-align:center;font-size:15px;padding:8px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
 section.connsec{margin:28px 0 8px;padding-top:18px;border-top:1px solid var(--line)}section.connsec h3{margin:0 0 4px}section.connsec>p.acts{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 14px}
+/* 2.10.0 USB identity: the permanent id, copy, and printable stickers */
+.usbid{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}.usbid .mono{font-weight:700;font-size:13px;word-break:normal;letter-spacing:.02em}
+.usbid.big .mono{font-size:22px}.usbid .copy{min-height:26px;height:26px;width:26px;padding:0;display:inline-flex;align-items:center;justify-content:center;background:transparent;border:1px solid transparent;color:var(--muted);border-radius:6px;cursor:pointer}
+.usbid .copy:hover{border-color:var(--line);color:var(--text)}.usbid .copy.copied{color:var(--good);border-color:var(--good)}
+.usbhead{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;margin:0 0 8px}.usbhead .usbname{font-size:17px;font-weight:600;margin:4px 0}.usbhead .muted{max-width:640px}
+.usbcell{display:flex;flex-direction:column;gap:2px;min-width:150px}.usbcell .lname{color:var(--muted);font-size:12.5px}
+.labelsheet{display:grid;grid-template-columns:repeat(auto-fill,minmax(80mm,1fr));gap:6mm}
+.usblabel{display:flex;gap:4mm;align-items:center;border:1px dashed var(--line-strong);border-radius:3mm;padding:3mm;background:#fff;color:#000;break-inside:avoid;width:80mm;box-sizing:border-box}
+.usblabel .qr{width:28mm;height:28mm;flex:none}.usblabel div{display:flex;flex-direction:column;gap:1mm;min-width:0}
+.usblabel .brand{font-size:9pt;font-weight:700;letter-spacing:.08em}.usblabel .lid{font:700 15pt ui-monospace,Consolas,monospace}.usblabel .lname{font-size:10pt;overflow-wrap:anywhere}.usblabel .lnote{font-size:7pt}
+@media print{.noprint{display:none!important}.labelsheet{gap:4mm}.usblabel{border-color:#999}}

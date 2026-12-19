@@ -130,7 +130,8 @@ public sealed class ItmsPermissionTests : IClassFixture<ApiFixture>
 
         // Disabled or without a credential: nobody may send, permitted or not.
         Assert.Equal(200, (await IntegrationStore.SaveAsync(c, "itms", "https://itms.example.test", "test", false, Boss)).Status);
-        Assert.Equal("INTEGRATION_DISABLED", (await Permission(usb.Http))["reason"]);
+        Assert.Equal("TEST_REQUIRED", (await Permission(usb.Http))["reason"]);   // the rotated key was never tested
+        Assert.Equal("CONNECTION_TEST_REQUIRED", (await Permission(usb.Http))["status"]);
         Assert.Equal(200, (await IntegrationStore.ClearAsync(c, "itms", Boss)).Status);
         Assert.Equal(409, (await IntegrationStore.SaveAsync(c, "itms", "https://itms.example.test", "test", true, Boss)).Status);
         Assert.Equal(400, (await IntegrationStore.SaveAsync(c, "itms", "http://itms.example.test", "test", false, Boss)).Status);   // not HTTPS
@@ -201,7 +202,13 @@ public sealed class ItmsPermissionTests : IClassFixture<ApiFixture>
             b.PostAsync(url, new FormUrlEncodedContent(f.Append(("csrf", csrf)).Select(x => new KeyValuePair<string, string>(x.Item1, x.Item2))));
 
         Assert.Contains("ok=1", (await Post("/dashboard/api/itms/credential", ("secret", TestKey))).Headers.Location!.OriginalString);
+        // 2.10.0: this page cannot switch on a connection that has not passed a test (it could before; Connections never could).
+        Assert.Contains("ok=0", (await Post("/dashboard/api/itms", ("base_url", "https://itms.example.test/"), ("environment", "staging"), ("enabled", "true"))).Headers.Location!.OriginalString);
+        Assert.False(await _f.ScalarAsync<bool>("SELECT enabled FROM integrations WHERE code = 'itms'"));
+        Assert.Contains("ok=1", (await Post("/dashboard/api/itms", ("base_url", "https://itms.example.test/"), ("environment", "staging"), ("enabled", "false"))).Headers.Location!.OriginalString);
+        await using (var tc = await _f.Db.OpenAsync()) Assert.Equal(200, (await IntegrationStore.TestAsync(tc, "itms", new HttpClient(new Stub { Answer = (HttpStatusCode)422 }), Boss)).Status);
         Assert.Contains("ok=1", (await Post("/dashboard/api/itms", ("base_url", "https://itms.example.test/"), ("environment", "staging"), ("enabled", "true"))).Headers.Location!.OriginalString);
+        Assert.True(await _f.ScalarAsync<bool>("SELECT enabled FROM integrations WHERE code = 'itms'"));
         Assert.Equal(HttpStatusCode.Forbidden, (await b.PostAsync("/dashboard/api/itms/credential", new FormUrlEncodedContent(new Dictionary<string, string> { ["csrf"] = "0", ["secret"] = TestKey }))).StatusCode);
         page = await b.GetStringAsync("/dashboard/api");
         Assert.DoesNotContain(TestKey, page); Assert.Contains("ends in ••••abcd", page); Assert.Contains("https://itms.example.test", page);
@@ -303,7 +310,7 @@ public sealed class ItmsPermissionTests : IClassFixture<ApiFixture>
             string id3 = Guid.NewGuid().ToString("D");
             var third = await sender.SendAsync(box.Enqueue(id3, "sn:E2EITMS0003", "E2EITMS0003", "Lenovo ThinkPad", payload, "2.4.0"), revoked);
             Assert.True(third.IsPending); Assert.Equal(before, itms.Seen.Count);
-            Assert.Contains("Ask your administrator", third.LastMessage);
+            Assert.Contains("A Super Admin can grant it", third.LastMessage);   // 2.10.0: says who, and where
         }
         finally
         {

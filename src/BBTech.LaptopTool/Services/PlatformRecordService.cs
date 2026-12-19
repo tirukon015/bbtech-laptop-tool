@@ -166,6 +166,19 @@ namespace BBTech.LaptopTool.Services
             Activation = online;
         }
 
+        /// <summary>The name the Hub gives this USB now; offline, the last one it gave; before that, the name from enrollment.</summary>
+        private static string UsbName(SyncPassResult r)
+        {
+            string fromHub = r?.Heartbeat?.Label;
+            if (fromHub != null && r.Heartbeat.RegistrationId == Registration?.RegistrationId.ToString())
+            {
+                try { if (SettingsService.Store.RememberHubUsbLabel(fromHub)) AppLog.Info("USB name from the Hub: " + (fromHub.Length == 0 ? "(none)" : fromHub)); }
+                catch (Exception ex) { AppLog.Warn("The USB name could not be saved: " + ex.Message); }
+                return fromHub;
+            }
+            return SettingsService.Store.Settings.HubUsbLabel ?? Registration?.Label ?? "";
+        }
+
         private static void Publish(SyncPassResult r)
         {
             try
@@ -177,6 +190,7 @@ namespace BBTech.LaptopTool.Services
                     Offline = Activation?.State == ActivationState.OfflineAllowed,
                     UsbRecognized = Registration != null && OnUsb,
                     RegistrationId = Registration?.RegistrationId.ToString() ?? "",
+                    UsbLabel = UsbName(r),
                     Internet = r?.Reachable == true || System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable(),
                     HubConnected = r?.Heartbeat != null,
                     ConfigUpToDate = r?.Heartbeat != null && (string.IsNullOrEmpty(r.Heartbeat.ConfigSha256) || r.Heartbeat.ConfigSha256 == Store.ReadConfig()?.Sha256)

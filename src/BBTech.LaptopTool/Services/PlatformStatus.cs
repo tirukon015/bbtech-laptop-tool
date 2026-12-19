@@ -9,6 +9,8 @@ namespace BBTech.LaptopTool.Services
         public bool Offline { get; set; }
         public bool UsbRecognized { get; set; }
         public string RegistrationId { get; set; } = "";
+        /// <summary>2.10.0: the USB's name from the Hub (or from its enrollment when the Hub has not answered yet).</summary>
+        public string UsbLabel { get; set; } = "";
         public bool Internet { get; set; }
         public bool HubConnected { get; set; }
         public bool ConfigUpToDate { get; set; }

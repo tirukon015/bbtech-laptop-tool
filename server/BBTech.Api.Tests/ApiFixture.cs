@@ -113,6 +113,12 @@ public sealed class ApiFixture : IAsyncLifetime
         return await Sql.RowsAsync(conn, null, sql, p);
     }
 
+    public async Task<int> ExecAsync(string sql, params (string, object)[] p)
+    {
+        await using var conn = await Db.OpenAsync();
+        return await Sql.ExecAsync(conn, null, sql, p);
+    }
+
     public async Task<Dictionary<string, object>> RowAsync(string sql, params (string, object)[] p) => (await RowsAsync(sql, p)).Single();
 
     public async Task DisposeAsync()

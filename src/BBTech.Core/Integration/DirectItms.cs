@@ -55,6 +55,14 @@ namespace BBTech.Core.Integration
         public string AuthHeader { get; private set; } = "x-itms-api-key";
         public string AuthUser { get; private set; } = "";
         public int TimeoutSeconds { get; private set; } = 15;
+        /// <summary>2.10.0: the administrator's decision about this USB (<see cref="ItmsStatus"/>.Authorised, NotAuthorised, Suspended).</summary>
+        public string Permission { get; private set; } = "";
+        /// <summary>2.10.0: whether it can send right now (<see cref="ItmsStatus"/>.Ready, ConnectionNotConfigured ...).</summary>
+        public string Status { get; private set; } = "";
+        /// <summary>True when the Hub has answered whether this USB may send (as opposed to nothing known yet).</summary>
+        public bool Known => ConfirmedAtUtc != null;
+        public string PermissionText => Known ? ItmsStatus.PermissionText(Permission) : "Not confirmed yet";
+        public string StatusText => Known ? ItmsStatus.StatusText(Status) : "Not confirmed yet";
         public string BaseUrl { get; private set; } = "";
         public string ApiKey { get; private set; } = "";
         public bool HasCredential => BaseUrl.Length > 0 && ApiKey.Length > 0;
@@ -76,6 +84,10 @@ namespace BBTech.Core.Integration
             a.Environment = CanonicalJson.Str(body, "environment") ?? "";
             a.Profile = CanonicalJson.Str(body, "profile") ?? "";
             a.ProfileName = CanonicalJson.Str(body, "profile_name") ?? "";
+            // A 2.10 Hub says both; with an older Hub they follow from its reason code (the same table the Hub uses).
+            string reason = a.Allowed ? "" : a.Reason;
+            a.Permission = CanonicalJson.Str(body, "permission") ?? ItmsStatus.PermissionOf(reason);
+            a.Status = CanonicalJson.Str(body, "status") ?? ItmsStatus.StatusOf(reason);
             return a;
         }
 
@@ -126,7 +138,10 @@ namespace BBTech.Core.Integration
             switch (Check(nowUtc))
             {
                 case ItmsGate.Ready: return "This USB is allowed to send to ITMS.";
-                case ItmsGate.NotPermitted: return Message.Length > 0 ? Message + " Ask your administrator." : "This USB is not allowed to send to ITMS. Ask your administrator.";
+                case ItmsGate.NotPermitted:
+                    // A 2.10 Hub's sentence already says what is missing and where it is fixed; an older Hub's needs the hint.
+                    if (Message.Length == 0) return "This USB is not allowed to send to ITMS. Ask your administrator.";
+                    return Message.Contains("Inspection Hub (") || Message.Contains("A Super Admin") ? Message : Message + " Ask your administrator.";
                 case ItmsGate.Expired: return "The permission to send to ITMS was last confirmed more than " + ValidHours.ToString(CultureInfo.InvariantCulture) + " hours ago. Connect to the internet so the Inspection Hub can confirm it.";
                 case ItmsGate.ClockChanged: return "This computer's clock was changed. Connect to the internet so the Inspection Hub can confirm the permission to send to ITMS.";
                 case ItmsGate.NoCredential: return "The Inspection Hub allows this USB to send, but the ITMS connection details have not arrived yet. Connect to the internet and try again.";
