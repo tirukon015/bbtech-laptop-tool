@@ -262,3 +262,20 @@ Rollback: `sudo cp -a /root/nginx-backup-20261206T031443/sites-available/inspect
 8. Rollback: `sudo ln -sfn /srv/apps/bbtech-inspection-hub/releases/v2.3.1 /srv/apps/bbtech-inspection-hub/current.new && sudo mv -T
    /srv/apps/bbtech-inspection-hub/current.new /srv/apps/bbtech-inspection-hub/current && sudo systemctl restart bbtech-inspection-hub`.
    Migrations 018 to 020 only add; 2.3.1 runs on them.
+
+## v2.5.0 update (2026-12-19, asked for by the owner)
+
+1. Before: `releases/v2.4.3`, healthy, 20 migrations.
+2. Rehearsal on a fresh copy of the production database in a separate container: migration 021 applied; every row of all 62 tables unchanged
+   (checksums over the original columns); 2.4.3 still starts on the migrated copy. 33 pages opened signed in on the copy.
+3. Backup as the service account: `hub-20261219T054441Z.dump` and `releases-20261219T054441Z.tar.gz`, checksums verified. `hub.env` not changed.
+4. `bbtech-inspection-hub-v2.5.0-linux-x64.tar.gz` (SHA-256 `410fb2eb...9a815d52`, commit bb31171, tag v2.5.0) extracted to `releases/v2.5.0`,
+   switched with the health guard: healthy after 1 s. 21 migrations.
+5. After: the same checksums on the live database; only `platform_settings` (`itms.path` = DIRECT) and `schema_migrations` differ. The ITMS profile is
+   the default, disabled, without address or credential. No USB holds the ITMS permission. The relay is off.
+6. Outside: `/health` 200, sign-in page 200, `/dashboard` and `/dashboard/api` 302 to sign-in, every `/v2` route 401 without a key, the admin API 401,
+   HTTP to HTTPS 301. ITMS, mvp-bbtech and erthone answered as before. nginx, tunnel and DNS untouched.
+7. Not done: the signed-in pages were not opened on the live site; the desktop program was not published to the update channel.
+8. Rollback: `sudo ln -sfn /srv/apps/bbtech-inspection-hub/releases/v2.4.3 /srv/apps/bbtech-inspection-hub/current.new && sudo mv -T
+   /srv/apps/bbtech-inspection-hub/current.new /srv/apps/bbtech-inspection-hub/current && sudo systemctl restart bbtech-inspection-hub`.
+   Migration 021 only adds; 2.4.3 runs on it (checked).
