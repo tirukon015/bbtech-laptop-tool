@@ -293,3 +293,19 @@ Rollback: `sudo cp -a /root/nginx-backup-20261206T031443/sites-available/inspect
 7. Not done: the signed-in pages were not opened on the live site after this update.
 8. Rollback: `sudo ln -sfn /srv/apps/bbtech-inspection-hub/releases/v2.5.0 /srv/apps/bbtech-inspection-hub/current.new && sudo mv -T
    /srv/apps/bbtech-inspection-hub/current.new /srv/apps/bbtech-inspection-hub/current && sudo systemctl restart bbtech-inspection-hub`. No database step.
+
+## v2.7.0 update (2026-12-19, asked for by the owner)
+
+1. Before: `releases/v2.6.0`, healthy, 21 migrations.
+2. Rehearsal on a fresh copy of the production database: migration 022 applied; inspections and USB rows identical before and after; 2.6.0 still
+   starts on the migrated copy; every page opened signed in in Chromium, Firefox and WebKit.
+3. Backup as the service account: `hub-20261219T070928Z.dump` and `releases-20261219T070928Z.tar.gz`, checksums verified. `hub.env` not changed.
+4. `bbtech-inspection-hub-v2.7.0-linux-x64.tar.gz` (SHA-256 `87a76153...b5f95464`, commit 60169b4, tag v2.7.0) extracted to `releases/v2.7.0`,
+   switched with the health guard: healthy after 1 s. The running program reports `2.7.0+60169b4fb23f...`.
+5. After: 22 migrations (`022_usb_groups.sql`), the same row counts and the same checksums over inspections and USBs as before. No group exists.
+6. Outside: `/health` 200, sign-in page 200, `/dashboard` and `/dashboard/usb-groups` 302 to sign-in, every `/v2` route 401 without a key.
+   ITMS, mvp-bbtech and erthone answered as before.
+7. Not done: the signed-in pages were not opened on the live site after this update.
+8. Rollback: `sudo ln -sfn /srv/apps/bbtech-inspection-hub/releases/v2.6.0 /srv/apps/bbtech-inspection-hub/current.new && sudo mv -T
+   /srv/apps/bbtech-inspection-hub/current.new /srv/apps/bbtech-inspection-hub/current && sudo systemctl restart bbtech-inspection-hub`.
+   No database step: 2.6.0 ignores the new table and column.
