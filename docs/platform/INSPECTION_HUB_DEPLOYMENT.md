@@ -197,7 +197,7 @@ was rejected because nginx would then stop serving the other `listen 80` sites t
 2. Diff against the live file: only the header comment and the three access lines.
 3. `nginx -t` successful; `systemctl reload nginx`.
 4. Verified: Hub through Cloudflare 200 (`/health`, `/dashboard/login`), HTTP → HTTPS 301, through the tunnel path
-   (127.0.0.1) 200; direct over Tailscale (100.73.68.80) **403**, over the LAN (192.168.8.173) **403**.
+   (127.0.0.1) 200; direct over Tailscale (the server's Tailscale address) **403**, over the LAN (the server's LAN address) **403**.
    hoststg-itms, itms, erthone, mvp-erthone, mvp-bbtech: same status codes before and after (307/307/200/200/200),
    publicly and directly. nginx and cloudflared active. DNS, Cloudflare Tunnel and Tailscale unchanged.
 

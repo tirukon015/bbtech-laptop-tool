@@ -255,3 +255,12 @@ section.connsec{margin:28px 0 8px;padding-top:18px;border-top:1px solid var(--li
 .usblabel .qr{width:28mm;height:28mm;flex:none}.usblabel div{display:flex;flex-direction:column;gap:1mm;min-width:0}
 .usblabel .brand{font-size:9pt;font-weight:700;letter-spacing:.08em}.usblabel .lid{font:700 15pt ui-monospace,Consolas,monospace}.usblabel .lname{font-size:10pt;overflow-wrap:anywhere}.usblabel .lnote{font-size:7pt}
 @media print{.noprint{display:none!important}.labelsheet{gap:4mm}.usblabel{border-color:#999}}
+/* 2.10.0 USB list: lifecycle actions in a small menu; on phones each USB is a card */
+details.rowmenu{position:relative}details.rowmenu>summary{cursor:pointer;font-weight:600;color:var(--accent-text);list-style:none;white-space:nowrap}details.rowmenu>summary::-webkit-details-marker{display:none}
+details.rowmenu>summary::after{content:" \25BE"}details.rowmenu[open]>.rowacts{position:absolute;right:0;top:100%;z-index:20;flex-direction:column;gap:8px;min-width:170px;padding:10px 14px;background:var(--surface);border:1px solid var(--line-strong);border-radius:var(--r-ctl);box-shadow:var(--shadow-pop)}
+details.rowmenu:not([open])>.rowacts{display:none}
+@media (max-width:700px){table.usbtable tr:first-child{display:none}table.usbtable,table.usbtable tbody,table.usbtable tr,table.usbtable td{display:block;width:auto}
+table.usbtable tr{border-bottom:1px solid var(--line);padding:10px 12px}table.usbtable td{border:0;padding:3px 0;white-space:normal}table.usbtable td[data-l]::before{content:attr(data-l) ": ";color:var(--muted);font-size:12px}
+table.usbtable td.act{padding-top:6px}details.rowmenu[open]>.rowacts{left:0;right:auto}}
+table.usbtable td[data-l="Last sync"]{min-width:150px}table.usbtable td[data-l="Inspections"]{min-width:110px}
+@media (min-width:701px) and (max-width:1360px){table.usbtable tr>:nth-child(6){display:none}}

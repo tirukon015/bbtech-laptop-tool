@@ -2,7 +2,7 @@
   "prefetch": [{
     "source": "document",
     "where": { "and": [
-      { "href_matches": "/dashboard/*" },
+      { "or": [{ "href_matches": "/dashboard" }, { "href_matches": "/dashboard/*" }, { "href_matches": "/dashboard\\?*" }] },
       { "not": { "href_matches": "/dashboard/theme*" } },
       { "not": { "href_matches": "/dashboard/nav*" } },
       { "not": { "href_matches": "/dashboard/auth/*" } },

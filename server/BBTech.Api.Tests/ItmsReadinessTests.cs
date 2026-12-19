@@ -158,7 +158,7 @@ public sealed class ItmsReadinessTests : IClassFixture<ApiFixture>
         Assert.Contains("ITMS permission", page); Assert.Contains(">Authorised</span>", page); Assert.Contains("Connection not configured", page);
         Assert.Contains("href=\"/dashboard/connect/itms\"", page);   // straight to where it is fixed
         string list = await br.GetStringAsync("/dashboard/usbs?itms=attention");
-        Assert.Contains(usb.Id, list); Assert.Contains("Authorised: connection not configured", list);
+        Assert.Contains(usb.Id, list); Assert.Contains("Connection not configured</span><br><span class=\"muted\">Authorised", list);
         Assert.DoesNotContain(usb.Id, await br.GetStringAsync("/dashboard/usbs?itms=not"));
         Assert.DoesNotContain(usb.Id, await br.GetStringAsync("/dashboard/usbs?itms=ready"));
     }

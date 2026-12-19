@@ -140,7 +140,7 @@ public static partial class HubPages
     {
         string st = ItmsReadiness.StatusOf(reason);
         string tone = st == ItmsReadiness.Ready ? "ok" : st == ItmsReadiness.NotAuthorised ? "" : st == ItmsReadiness.Suspended ? "bad" : "warn";
-        string text = st is ItmsReadiness.Ready or ItmsReadiness.NotAuthorised or ItmsReadiness.Suspended ? ItmsReadiness.StatusText(st) : "Authorised: " + ItmsReadiness.StatusText(st).ToLowerInvariant();
+        string text = ItmsReadiness.StatusText(st);   // the permission is written beside it where it matters (list and page)
         return "<span class=\"pill " + tone + "\" title=\"" + E(ItmsReadiness.Message(reason)) + "\">" + (tone.Length == 0 ? "" : HubIcons.Svg(tone == "ok" ? "ok" : tone == "bad" ? "bad" : "warn", 13)) + E(text) + "</span>";
     }
 
@@ -181,22 +181,24 @@ public static partial class HubPages
         else if (rows.Count == 0) sb.Append("<div class=\"empty\">No USB matches.").Append(retired > 0 && !showRetired ? " Retired USBs are hidden: tick Show retired to include them." : "").Append("</div>");
         else
         {
-            sb.Append("<div class=\"tablewrap\"><table><tr><th scope=\"col\">USB id and name</th><th scope=\"col\">Status</th><th scope=\"col\">ITMS</th><th scope=\"col\">Group</th><th scope=\"col\">Last sync</th><th scope=\"col\">Last connected</th><th scope=\"col\">App</th><th scope=\"col\">Registered</th><th scope=\"col\" class=\"num\">Inspections</th><th scope=\"col\" class=\"num\">Laptops</th><th scope=\"col\" class=\"num\">Waiting</th><th scope=\"col\"><span class=\"vh\">Actions</span></th></tr>");
+            sb.Append("<div class=\"tablewrap\"><table class=\"usbtable\"><tr><th scope=\"col\">USB id and name</th><th scope=\"col\">Status</th><th scope=\"col\">ITMS</th><th scope=\"col\">Last sync and connection</th><th scope=\"col\">App</th><th scope=\"col\">Registered</th><th scope=\"col\">Inspections</th><th scope=\"col\"><span class=\"vh\">Actions</span></th></tr>");
             foreach (var u in rows)
             {
                 string id = (string)u["registration_id"], st = (string)u["status"], open = "/dashboard/usbs/" + U(id), conn = ConnOf(u);
                 long pendingItms = Convert.ToInt64(u["pending_itms"], CultureInfo.InvariantCulture);
-                sb.Append("<tr><td><span class=\"usbcell\">").Append(UsbIdChip(id)).Append("<a class=\"lname\" href=\"").Append(open).Append("\">").Append(string.IsNullOrEmpty(u["label"] as string) ? "Open" : E(u["label"])).Append("</a></span></td>")
-                  .Append("<td>").Append(Status(st)).Append("</td><td>").Append(ItmsListPill(ReasonOf(u))).Append(conn.Length > 0 && ItmsReadiness.PermissionOf(ReasonOf(u)) == "AUTHORISED" ? "<br><span class=\"muted\">" + E(conn) + "</span>" : "").Append("</td><td>")
-                  .Append(u.GetValueOrDefault("group_name") == null ? "" : "<a href=\"/dashboard/usb-groups/" + E(u["group_id"]) + "\">" + E(u["group_name"]) + "</a>")
-                  .Append("</td><td class=\"nw\">").Append(E(u["last_sync_at"] ?? "never")).Append(u["not_synced_today"] is true && st == "ACTIVE" ? " <span class=\"warn\">not today</span>" : "")
-                  .Append("</td><td class=\"nw\">").Append(E(u["last_seen_at"] ?? "never")).Append("</td><td class=\"nw\">").Append(E(u["app_version"])).Append("</td><td class=\"nw\">").Append(E(u.GetValueOrDefault("registered_at")))
-                  .Append("</td><td class=\"num\">").Append(E(u["inspections"])).Append("</td><td class=\"num\">").Append(E(u["unique_laptops"]))
-                  .Append("</td><td class=\"num nw\">").Append(u["pending_records"] == null ? "<span class=\"muted\">not reported</span>" : E(u["pending_records"]) + " upload").Append(pendingItms > 0 ? " · " + pendingItms + " ITMS" : "")
-                  .Append("</td><td class=\"act\"><span class=\"rowacts\"><a href=\"").Append(open).Append("\">Open</a><a href=\"").Append(open).Append("/label\">Label</a>");
+                sb.Append("<tr><td><span class=\"usbcell\">").Append(UsbIdChip(id)).Append("<a class=\"lname\" href=\"").Append(open).Append("\">").Append(string.IsNullOrEmpty(u["label"] as string) ? "Open" : E(u["label"])).Append("</a>")
+                  .Append(u.GetValueOrDefault("group_name") == null ? "" : "<span class=\"lname muted\">Group: <a href=\"/dashboard/usb-groups/" + E(u["group_id"]) + "\">" + E(u["group_name"]) + "</a></span>").Append("</span></td>")
+                  .Append("<td data-l=\"Status\">").Append(Status(st)).Append("</td><td data-l=\"ITMS\">").Append(ItmsListPill(ReasonOf(u)))
+                  .Append(ItmsReadiness.PermissionOf(ReasonOf(u)) == "AUTHORISED" && ItmsReadiness.StatusOf(ReasonOf(u)) != ItmsReadiness.Ready ? "<br><span class=\"muted\">Authorised" + (conn.Length > 0 ? " · " + E(conn) : "") + "</span>"
+                          : conn.Length > 0 && ItmsReadiness.PermissionOf(ReasonOf(u)) == "AUTHORISED" ? "<br><span class=\"muted\">" + E(conn) + "</span>" : "")
+                  .Append("</td><td data-l=\"Last sync\">Synced ").Append(E(u["last_sync_at"] ?? "never")).Append(u["not_synced_today"] is true && st == "ACTIVE" ? " <span class=\"warn\">not today</span>" : "")
+                  .Append("<br><span class=\"muted\">Seen ").Append(E(u["last_seen_at"] ?? "never")).Append("</span></td><td class=\"nw\" data-l=\"App\">").Append(E(u["app_version"])).Append("</td><td class=\"nw\" data-l=\"Registered\">").Append(E(HubText.Times(u.GetValueOrDefault("registered_at") as string ?? "")).Split(',')[0])
+                  .Append("</td><td data-l=\"Inspections\">").Append(E(u["inspections"])).Append(" <span class=\"muted\">(").Append(E(u["unique_laptops"])).Append(" laptops)</span>")
+                  .Append("<br><span class=\"muted\">Waiting: ").Append(u["pending_records"] == null ? "not reported" : E(u["pending_records"]) + " upload").Append(pendingItms > 0 ? " · " + pendingItms + " ITMS" : "").Append("</span>")
+                  .Append("</td><td class=\"act\"><details class=\"rowmenu\"><summary>Actions</summary><span class=\"rowacts\"><a href=\"").Append(open).Append("\">Open</a><a href=\"").Append(open).Append("/label\">Label</a>");
                 foreach (string a in UsbActionsFor(st))
                     sb.Append("<a").Append(a is "retire" or "revoke" or "lost" ? " class=\"danger\"" : "").Append(" href=\"").Append(open).Append("/action?do=").Append(a).Append("\">").Append(E(UsbActions[a].Label)).Append("</a>");
-                sb.Append("</span></td></tr>");
+                sb.Append("</span></details></td></tr>");
             }
             sb.Append("</table></div><p class=\"muted\">Each USB keeps its id for good; the name can be changed on its page. Inspections and laptops are for the chosen period (today unless a period is in the address). Waiting is what the USB last reported as not uploaded, and records not yet accepted by ITMS. ITMS shows whether the USB is authorised and, if so, whether its connection is ready. Every action asks for a reason and is written to the audit log.");
             if (retired > 0 && !showRetired) sb.Append(" ").Append(retired).Append(" retired USB(s) hidden.");
@@ -321,7 +323,7 @@ public static partial class HubPages
     {
         var counts = (List<Dictionary<string, object>>)data["counts"];
         return "<h2>ITMS delivery</h2>" +
-            "<p>Relay: " + (relayEnabled ? "<span class=\"good\">on</span>" : "<span class=\"warn\">off</span> — records wait in the queue") +
+            "<p>Relay: " + (relayEnabled ? "<span class=\"good\">on</span>" : "<span class=\"warn\">off</span>: records wait in the queue") +
             (relayProblem == null ? "" : " · <span class=\"bad\">" + E(relayProblem) + "</span>") + "</p>" +
             "<p class=\"muted\">Saved on USB → backed up here → submitted to ITMS → accepted by the ITMS system → accepted by an ITMS reviewer. A state is shown only when ITMS confirmed it.</p>" +
             "<p class=\"periods\"><a class=\"" + (state == null ? "on" : "") + "\" href=\"/dashboard/itms\">All</a>" +

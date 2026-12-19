@@ -19,7 +19,7 @@ server and pulls the newest backup set, verifies every SHA-256, optionally encry
 (`GPG_RECIPIENT`), keeps 30 sets and exits non-zero on failure (log: `DEST/offsite.log`, status: `DEST/LAST_RESULT`).
 
 ```bash
-HUB_SSH=bb@100.73.68.80 DEST=/path/to/offsite GPG_RECIPIENT=backup@example ./offsite-pull.sh
+HUB_SSH=<user>@<hub-server> DEST=/path/to/offsite GPG_RECIPIENT=backup@example ./offsite-pull.sh
 ```
 
 Verified 2026-12-06: a copy pulled to a separate PC restored into a scratch database there with all 43 tables
