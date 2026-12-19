@@ -124,7 +124,7 @@ builder.Services.AddSingleton(sp => new Database(builder.Configuration.GetConnec
 builder.Services.AddSingleton<SyncProcessor>();
 var itmsOptions = builder.Configuration.GetSection("Itms").Get<ItmsRelayOptions>() ?? new ItmsRelayOptions();
 builder.Services.AddSingleton(itmsOptions);
-builder.Services.AddSingleton(sp => new ItmsRelay(sp.GetRequiredService<Database>(), itmsOptions, new HttpClient(), sp.GetRequiredService<ILogger<ItmsRelay>>()));
+builder.Services.AddSingleton(sp => new ItmsRelay(sp.GetRequiredService<Database>(), itmsOptions, Outbound.Client(TimeSpan.FromSeconds(130)), sp.GetRequiredService<ILogger<ItmsRelay>>()));
 if (!string.Equals(builder.Configuration["Itms:RelayWorker"], "false", StringComparison.OrdinalIgnoreCase))
     builder.Services.AddHostedService<ItmsRelayService>();
 builder.WebHost.ConfigureKestrel(k => k.Limits.MaxRequestBodySize = 20 * 1024 * 1024);
@@ -147,7 +147,9 @@ builder.Services.AddSingleton<HubEmail>();
 builder.Services.AddSingleton<IEmailTransport, SmtpTransport>();
 builder.Services.AddSingleton(sp => new GoogleSignIn(authOptions, new HttpClient { Timeout = TimeSpan.FromSeconds(15) }, sp.GetRequiredService<ILogger<GoogleSignIn>>()));
 builder.Services.AddHostedService<EmailWorker>();
-builder.Services.AddSingleton(new IntegrationHttp(new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(20) }));
+if (!string.Equals(builder.Configuration["Integrations:Worker"], "false", StringComparison.OrdinalIgnoreCase))
+    builder.Services.AddHostedService<PerformanceWorker>();
+builder.Services.AddSingleton(new IntegrationHttp(Outbound.Client(TimeSpan.FromSeconds(130))));
 HardwareApi.AddRateLimit(builder.Services);
 
 var app = builder.Build();

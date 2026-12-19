@@ -121,58 +121,68 @@ public sealed class ConnectionsTests : IClassFixture<ApiFixture>
     }
 
     [Fact]
-    public async Task ThePages_WalkThroughTheFourSteps_AndNeverShowAKey()
+    public async Task ThePages_WalkThroughTheSixSteps_AndNeverShowAKey()
     {
         await using (var c = await _f.Db.OpenAsync()) await DashboardAuth.SetPasswordAsync(c, "touhidul", Password, "test");
         var b = _f.Factory.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = true });
         await b.PostAsync("/dashboard/login", new FormUrlEncodedContent(new Dictionary<string, string> { ["user"] = "touhidul", ["password"] = Password }));
         string list = await b.GetStringAsync("/dashboard/connect");
-        string csrf = Regex.Match(await b.GetStringAsync("/dashboard/connect/new?service=cloud"), "name=\"csrf\" value=\"([0-9a-f]+)\"").Groups[1].Value;
+        string csrf = Regex.Match(await b.GetStringAsync("/dashboard/connect/new?type=cloud"), "name=\"csrf\" value=\"([0-9a-f]+)\"").Groups[1].Value;
         async Task<string> Post(string url, params (string, string)[] f) =>
             Uri.UnescapeDataString((await b.PostAsync(url, new FormUrlEncodedContent(f.Append(("csrf", csrf)).Select(x => new KeyValuePair<string, string>(x.Item1, x.Item2))))).Headers.Location!.OriginalString);
 
-        Assert.Contains("<h2>Connections</h2>", list); Assert.Contains(">Connections</a>", list); Assert.Contains("Add a connection", list);
-        Assert.Contains("Laptops are sent to", list); Assert.Contains("Nowhere yet", list);          // nothing is live on a new Hub, and the page says so
+        Assert.Contains("<h2>Connections</h2>", list); Assert.Contains(">Connections</a>", list); Assert.Contains("Add connection</a>", list);
+        foreach (string section in new[] { "ITMS: laptop inspection submission", "Employee performance: reporting", "Cloud services", "Custom integrations" }) Assert.Contains("<h3>" + section + "</h3>", list);
+        Assert.Contains("Laptops are sent to", list); Assert.Contains("Delivery queue:", list);
         Assert.DoesNotContain(" style=", list);
 
-        // Step 1: the five services. Step 2: only name, address and key; the technical fields are not asked for.
+        // Step 1: the four kinds of integration. Step 2: name, environment and address only; no key and no technical field yet.
         string choose = await b.GetStringAsync("/dashboard/connect/new");
-        foreach (string s in new[] { "ITMS", "Staging server", "Production server", "Cloud API", "Custom service" }) Assert.Contains("<b>" + s + "</b>", choose);
-        string form = await b.GetStringAsync("/dashboard/connect/new?service=itms");
-        Assert.Contains("name=\"name\"", form); Assert.Contains("name=\"base_url\"", form); Assert.Contains("name=\"secret\"", form); Assert.Contains("production", form);
-        foreach (string technical in new[] { "auth_header", "timeout_seconds", "test_path", "api_version", "auth_type" }) Assert.DoesNotContain("name=\"" + technical + "\"", form);
-        Assert.Contains("name=\"auth_type\"", await b.GetStringAsync("/dashboard/connect/new?service=custom"));
+        foreach (string t in new[] { "ITMS: laptop inspection submission", "Employee performance reporting", "Cloud service", "Custom integration" }) Assert.Contains("<b>" + t + "</b>", choose);
+        string form = await b.GetStringAsync("/dashboard/connect/new?type=itms");
+        Assert.Contains("name=\"name\"", form); Assert.Contains("name=\"base_url\"", form); Assert.Contains("name=\"environment\"", form); Assert.Contains("Production: the live system", form);
+        foreach (string technical in new[] { "secret", "auth_header", "timeout_seconds", "test_path", "api_version", "auth_type", "endpoint_path" }) Assert.DoesNotContain("name=\"" + technical + "\"", form);
+        Assert.Contains("name=\"endpoint_path\"", await b.GetStringAsync("/dashboard/connect/new?type=performance"));
 
-        // A mistake comes back to the form with what was typed, but never with the key.
-        string back = await Post("/dashboard/connect/new", ("service", "cloud"), ("name", "Page cloud"), ("base_url", "page-cloud"), ("secret", Key), ("auth_type", ""), ("auth_user", ""));
-        Assert.Contains("ok=0", back); Assert.Contains("name=Page cloud", back); Assert.DoesNotContain(Key, back);
+        // A mistake comes back to the form with what was typed.
+        string back = await Post("/dashboard/connect/new", ("type", "cloud"), ("name", "Page cloud"), ("environment", "cloud"), ("base_url", "page-cloud"), ("endpoint_path", ""));
+        Assert.Contains("ok=0", back); Assert.Contains("name=Page cloud", back);
+        Assert.Contains("ok=0", await Post("/dashboard/connect/new", ("type", "cloud"), ("name", "Page cloud"), ("environment", "cloud"), ("base_url", "https://10.1.2.3"), ("endpoint_path", "")));   // an internal address
 
-        string at = await Post("/dashboard/connect/new", ("service", "cloud"), ("name", "Page cloud"), ("base_url", "https://page-cloud.example.test"), ("secret", Key), ("auth_type", ""), ("auth_user", ""));
+        Assert.Equal("/dashboard/connect/page-cloud/auth", await Post("/dashboard/connect/new", ("type", "cloud"), ("name", "Page cloud"), ("environment", "cloud"), ("base_url", "https://page-cloud.example.test"), ("endpoint_path", "")));
+        Assert.Null((await Row("page-cloud"))["saved_at"]);                                                                       // a draft until step 5
+
+        // Step 3: the sign-in. The key is stored encrypted and never comes back.
+        string auth = await b.GetStringAsync("/dashboard/connect/page-cloud/auth");
+        Assert.Contains("name=\"secret\"", auth); Assert.Contains("name=\"auth_type\"", auth);
+        Assert.Contains("ok=0", await Post("/dashboard/connect/page-cloud/auth", ("auth_type", "BEARER"), ("secret", "short"), ("auth_user", ""), ("auth_header", "")));
+        string at = await Post("/dashboard/connect/page-cloud/auth", ("auth_type", "BEARER"), ("secret", Key), ("auth_user", ""), ("auth_header", ""));
         Assert.StartsWith("/dashboard/connect/page-cloud?", at); Assert.Contains("ok=1", at); Assert.DoesNotContain(Key, at);
+
+        // Step 4: test. It cannot be saved as working, nor activated, around it.
         string detail = await b.GetStringAsync("/dashboard/connect/page-cloud");
-        Assert.Contains("TEST CONNECTION", detail); Assert.Contains("Not tested", detail); Assert.DoesNotContain("Save and activate", detail);
+        Assert.Contains("TEST CONNECTION", detail); Assert.Contains("Not tested", detail); Assert.Contains("Discard", detail);
         Assert.Contains("ends in ••••" + Key.Substring(Key.Length - 4), detail); Assert.DoesNotContain(Key, detail);
-        Assert.Contains("<details class=\"adv\"><summary>Advanced settings</summary>", detail);
-
-        // Step 4 cannot be reached around step 3.
-        Assert.Contains("Test the connection first", await Post("/dashboard/connect/page-cloud/activate"));
+        Assert.Contains("Save the connection first", await Post("/dashboard/connect/page-cloud/activate"));
         Assert.False((bool)(await Row("page-cloud"))["enabled"]);
-
-        // The test from the page makes a real request. The example address answers nothing, and the page says so in plain words.
         string tested = await Post("/dashboard/connect/page-cloud/test");
         Assert.Contains("ok=0", tested); Assert.Matches("Page cloud: (Server unavailable|Timeout)\\.", tested);
-        Assert.False((bool)(await Row("page-cloud"))["enabled"]);
-        Assert.Contains("What went wrong", await b.GetStringAsync("/dashboard/connect/page-cloud"));
+        Assert.Contains("Last error", await b.GetStringAsync("/dashboard/connect/page-cloud"));
 
-        // After a test that succeeded (recorded here as the other system would have), the next action is activation, and it is separate.
+        // After a test that succeeded (recorded here as the other system would have): step 5 save, then step 6 activate, each separate.
         await _f.ScalarAsync<object>("UPDATE integrations SET last_test_ok = true, last_test_at = now(), last_ok_at = now() WHERE code = 'page-cloud' RETURNING 1");
         detail = await b.GetStringAsync("/dashboard/connect/page-cloud");
-        Assert.Contains("Save and activate", detail); Assert.Contains("Disabled", detail);
+        Assert.Contains("Save connection", detail); Assert.DoesNotContain("page-cloud/activate\"", detail);
+        Assert.Contains("ok=1", await Post("/dashboard/connect/page-cloud/save"));
+        Assert.NotNull((await Row("page-cloud"))["saved_at"]); Assert.False((bool)(await Row("page-cloud"))["enabled"]);
+        Assert.Contains("page-cloud/activate\"", await b.GetStringAsync("/dashboard/connect/page-cloud"));
         Assert.Contains("ok=1", await Post("/dashboard/connect/page-cloud/activate"));
         Assert.True((bool)(await Row("page-cloud"))["enabled"]);
         list = await b.GetStringAsync("/dashboard/connect");
-        Assert.Contains("Connected", list); Assert.Contains("Edit connection", list); Assert.Contains("Test connection", list); Assert.Contains(">Disable<", list);
+        Assert.Contains("Connected", list); Assert.Contains(">Edit<", list); Assert.Contains(">Test<", list); Assert.Contains(">Deactivate<", list); Assert.Contains("View activity", list);
         Assert.DoesNotContain(Key, list); Assert.DoesNotContain("dp1:", list);
+        string activity = await b.GetStringAsync("/dashboard/connect/page-cloud/activity");
+        Assert.Contains("Creation and changes", activity); Assert.Contains("API_CONNECTION_SAVED", activity); Assert.Contains("API_CONNECTION_ACTIVATED", activity); Assert.DoesNotContain(Key, activity);
 
         // Editing: an empty key field keeps the key; a new address makes it "not tested".
         Assert.Contains("ok=1", await Post("/dashboard/connect/page-cloud", ("name", "Page cloud"), ("base_url", "https://page-cloud-2.example.test"), ("secret", ""), ("timeout_seconds", "15"), ("test_path", "/health")));
@@ -191,7 +201,7 @@ public sealed class ConnectionsTests : IClassFixture<ApiFixture>
         string seen = await v.GetStringAsync("/dashboard/connect");
         if (seen.Contains("<h2>Connections</h2>"))
         {
-            Assert.DoesNotContain("Add a connection</a>", seen); Assert.DoesNotContain("/test\"", seen);
+            Assert.DoesNotContain("Add connection</a>", seen); Assert.DoesNotContain("/test\"", seen);
             string vcsrf = Regex.Match(await v.GetStringAsync("/dashboard/connect/page-cloud"), "name=\"csrf\" value=\"([0-9a-f]+)\"").Groups[1].Value;
             Assert.DoesNotContain("name=\"secret\"", await v.GetStringAsync("/dashboard/connect/page-cloud"));
             var refused = await v.PostAsync("/dashboard/connect/page-cloud/activate", new FormUrlEncodedContent(new Dictionary<string, string> { ["csrf"] = vcsrf.Length > 0 ? vcsrf : csrf }));

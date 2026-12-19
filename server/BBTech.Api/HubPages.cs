@@ -84,7 +84,7 @@ public static partial class HubPages
         if (v.Length == 0) return "";
         string u = v.ToUpperInvariant();
         string cls = u is "ACTIVE" or "OK" or "VERIFIED" or "ACCEPTED" or "DELIVERED" or "PASS" or "PASSED" or "SYSTEM_ACCEPTED" or "REVIEWER_APPROVED" or "COMPLETED" or "CLOSED" ? "ok"
-                   : u is "LOST" or "RETIRED" or "REVOKED" or "REJECTED" or "FAILED" or "FAIL" or "WITHDRAWN" or "BLOCKED" or "INTEGRITY" or "REVIEWER_REJECTED" ? "bad"
+                   : u is "LOST" or "RETIRED" or "REVOKED" or "REJECTED" or "FAILED" or "FAIL" or "WITHDRAWN" or "BLOCKED" or "INTEGRITY" or "REVIEWER_REJECTED" or "GAVE_UP" ? "bad"
                    : u is "SUSPENDED" or "PENDING" or "RETRY" or "HELD" or "WAITING" or "DISABLED" or "INCOMPLETE" or "WARNING" or "OPEN" ? "warn" : "";
         string plain = HubText.Plain(v);
         return "<span class=\"pill " + cls + "\"" + (plain == v ? "" : " title=\"" + HubText.Raw(v) + "\"") + ">" + (cls == "" ? "" : HubIcons.Svg(cls, 13)) + HubText.Raw(plain) + "</span>";
