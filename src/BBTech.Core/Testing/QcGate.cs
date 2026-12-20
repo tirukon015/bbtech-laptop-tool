@@ -189,7 +189,8 @@ namespace BBTech.Core.Testing
                 if (!byTest.TryGetValue(id, out var r)) st.Missing.Add(id);
                 else if (r.Status == "FAIL") st.Failed.Add(r);
                 else if (r.Status == "SKIPPED" && !skipAllowed(id)) { st.Missing.Add(id); st.SkippedNotAllowed.Add(id); }
-                else if (r.Status != "PASS" && r.Status != "SKIPPED") st.Missing.Add(id);
+                // WARNING = works, with a noted condition (see OverallResultCalculator and InspectionOutcome): the test was done.
+                else if (r.Status != "PASS" && r.Status != "SKIPPED" && r.Status != "WARNING") st.Missing.Add(id);
             }
             // A failed optional test is still shown to QC as a failure.
             st.Failed.AddRange(st.Latest.Where(r => r.Status == "FAIL" && !st.Failed.Contains(r)));

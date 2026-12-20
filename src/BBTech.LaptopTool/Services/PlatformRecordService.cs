@@ -66,6 +66,9 @@ namespace BBTech.LaptopTool.Services
                     bool old = false;
                     if (await client.SendWorkEventAsync(e, u => old = u, ct).ConfigureAwait(false)) { box.Remove(e.EventId); continue; }
                     if (old) AppLog.Info("The Inspection Hub is older than 2.4.2: " + box.Count + " note(s) about inspections wait on the USB.");
+                    // A handover or issue report changes no department state, so it never holds the others back: a Hub older
+                    // than 2.11 refuses it, and it waits on the USB until the Hub is updated.
+                    if (WorkEvent.AddedIn211(e.Type)) continue;
                     break;   // keep the order: nothing later is sent before this one
                 }
             }

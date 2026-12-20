@@ -15,6 +15,18 @@ namespace BBTech.Core.Records
     public sealed class WorkEvent
     {
         public const string NewInspection = "NEW_INSPECTION", SoftwareSaved = "SOFTWARE_SAVED", DeliveryCheck = "DELIVERY_CHECK";
+        /// <summary>2.11: a handover between departments, and an issue a tester reported. A Hub older than 2.11 does not know them.</summary>
+        public const string Transfer = "TRANSFER", IssueReport = "ISSUE_REPORT";
+        /// <summary>True for the types a Hub older than 2.11 refuses: they wait on the USB without holding back the others.</summary>
+        public static bool AddedIn211(string type) => type == Transfer || type == IssueReport;
+        public string FromDepartment { get; set; } = "";
+        public string ToDepartment { get; set; } = "";
+        /// <summary>FORWARD, BACKWARD or TRANSFER.</summary>
+        public string Direction { get; set; } = "";
+        /// <summary>The person the laptop was handed to, when one was named.</summary>
+        public string ToPerson { get; set; } = "";
+        /// <summary>The test or inspection section a transfer or issue is about.</summary>
+        public string Section { get; set; } = "";
 
         public string EventId { get; set; }
         public string Type { get; set; }
@@ -42,6 +54,7 @@ namespace BBTech.Core.Records
             ["session_id"] = SessionId ?? "", ["previous_session_id"] = PreviousSessionId ?? "", ["session_number"] = (long)SessionNumber,
             ["occurred_at"] = OccurredAt ?? "", ["result"] = Result ?? "", ["employee_ref"] = EmployeeRef ?? "", ["employee_name"] = EmployeeName ?? "",
             ["department"] = Department ?? "", ["note"] = Note ?? "",
+            ["from_department"] = FromDepartment ?? "", ["to_department"] = ToDepartment ?? "", ["direction"] = Direction ?? "", ["to_person"] = ToPerson ?? "", ["section"] = Section ?? "",
         };
 
         public static WorkEvent FromMap(Dictionary<string, object> m)
@@ -54,6 +67,7 @@ namespace BBTech.Core.Records
                 SerialNumber = S("serial_number"), SessionId = S("session_id"), PreviousSessionId = S("previous_session_id"),
                 SessionNumber = m.TryGetValue("session_number", out object n) && n is long l ? (int)l : 0,
                 OccurredAt = S("occurred_at"), Result = S("result"), EmployeeRef = S("employee_ref"), EmployeeName = S("employee_name"), Department = S("department"), Note = S("note"),
+                FromDepartment = S("from_department"), ToDepartment = S("to_department"), Direction = S("direction"), ToPerson = S("to_person"), Section = S("section"),
             };
         }
     }

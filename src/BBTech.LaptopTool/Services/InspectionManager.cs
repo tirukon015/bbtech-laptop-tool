@@ -423,7 +423,9 @@ namespace BBTech.LaptopTool.Services
         /// <summary>Every inspection of this laptop, oldest first; the last one is the latest.</summary>
         public List<InspectionSession> Inspections()
         {
-            var all = InspectionSessions.Split(History(), MasterDataService.Requirements, LegacyGeneral());
+            // Hardware is complete with its own default checklist (the tests its sealed record is made of), not with the
+            // longer list of hardware checks QC wants to see before PASS.
+            var all = InspectionSessions.Split(History(), MasterDataService.Requirements, LegacyGeneral(), TestCatalog.RequiredTests.Select(t => t.ToString()).ToList());
             // A Final QC entered in the Hub counts for E-Commerce here too, so the tool and the Hub show the same.
             try
             {
@@ -461,7 +463,8 @@ namespace BBTech.LaptopTool.Services
         }
 
         /// <summary>Queues a note for the Hub (new inspection, Software saved). It is sent at the next sync and kept until confirmed.</summary>
-        private void TellHub(string type, TestResultRecord record, InspectionSession session, BBTech.Core.Records.FinishAttribution by, string result, string note)
+        private void TellHub(string type, TestResultRecord record, InspectionSession session, BBTech.Core.Records.FinishAttribution by, string result, string note,
+            (string From, string To, string Direction, string ToPerson, string Section)? extra = null)
         {
             try
             {
@@ -475,6 +478,7 @@ namespace BBTech.LaptopTool.Services
                     OccurredAt = BBTech.Core.Records.RecordTime.Utc((record.CompletedAt ?? record.StartedAt ?? DateTime.Now).ToUniversalTime()),
                     Result = result ?? "", EmployeeRef = by?.Employee?.EmployeeId ?? "", EmployeeName = by?.Employee?.Name ?? record.OperatorName ?? "",
                     Department = by?.InspectionDepartment?.Name ?? record.Department ?? "", Note = note ?? "",
+                    FromDepartment = extra?.From ?? "", ToDepartment = extra?.To ?? "", Direction = extra?.Direction ?? "", ToPerson = extra?.ToPerson ?? "", Section = extra?.Section ?? "",
                 });
                 UsbSyncService.TriggerInBackground(SettingsService.Store.CurrentOperator);
             }
@@ -575,6 +579,63 @@ namespace BBTech.LaptopTool.Services
             RecordQcDecision("FAIL", reason, performedBy);
             return RecordDepartmentTest(LifecycleEvents.QcReturn, "Returned to " + target, "FAIL", Departments.Qc, reason, target);
         }
+
+        // ------------------------------------------------------------------ 2.11: handover in any direction, issue reports, who tested
+
+        /// <summary>The department this session works for, by the names the lifecycle uses (Hardware, Software, QC, E-Commerce) or the Hub's own name for another department.</summary>
+        public static string SessionDepartment()
+        {
+            var store = SettingsService.Store;
+            return BBTech.Core.Security.ResultAuthorization.Normalize(BBTech.Core.Records.DepartmentWorkflow.ViewName(store.SessionWorkflow))
+                   ?? BBTech.Core.Security.ResultAuthorization.Normalize(store.SessionDepartmentName) ?? store.SessionDepartmentName ?? store.CurrentDepartment ?? "";
+        }
+
+        /// <summary>
+        /// Hands the laptop to another department: the next one, or back to any earlier one. One record is added (who,
+        /// from, to, direction, reason, the previous and the new responsible person, what it is about); nothing earlier is
+        /// changed. A department that had finished is open again until it saves its work once more.
+        /// </summary>
+        public TestResultRecord Transfer(string from, string to, string reason, BBTech.Core.Records.FinishAttribution initiatedBy, string toPerson = null, string related = null)
+        {
+            var op = SettingsService.Store.CurrentOperator;
+            if (op == null || !op.Active) throw new UnauthorizedAccessException("Choose a department before handing a laptop over.");
+            if (initiatedBy?.Employee == null) throw new InvalidOperationException("Choose who hands the laptop over.");
+            if (SettingsService.Store.InGeneralTesting) throw new InvalidOperationException("General Testing has no departments, so there is nothing to hand over. Use Departmental Testing.");
+            if (!CanSave) throw new InvalidOperationException("Results cannot be saved for this laptop. " + StoreMessage);
+            string why = DepartmentTransfers.Check(from, to, reason);
+            if (why != null) throw new ArgumentException(why);
+            var session = LatestInspection();
+            var sender = session.Departments.FirstOrDefault(d => string.Equals(d.Department, from, StringComparison.OrdinalIgnoreCase));
+            string direction = DepartmentTransfers.DirectionOf(from, to);
+            string details = Employee(initiatedBy, DepartmentTransfers.Details(from, to, sender?.CompletedBy, toPerson, related));
+            var rec = Save(op, LifecycleEvents.Transfer, (direction == DepartmentTransfers.Backward ? "Returned to " : "Handed over to ") + to,
+                direction == DepartmentTransfers.Backward ? "FAIL" : "PASS", from, (reason ?? "").Trim(), details, false);
+            TellHub(BBTech.Core.Records.WorkEvent.Transfer, rec, LatestInspection(), initiatedBy, "", (reason ?? "").Trim(), (from, to, direction, toPerson ?? "", related ?? ""));
+            AppLog.Info("Laptop handed over: " + from + " -> " + to + " (" + direction + ")");
+            return rec;
+        }
+
+        /// <summary>
+        /// A tester reports a problem with this laptop. It is kept in the laptop's history with the laptop, department,
+        /// inspection section, the test's result at that moment, the reporter and the time, and queued for the Inspection Hub.
+        /// </summary>
+        public TestResultRecord ReportIssue(string department, string section, string testId, string description, BBTech.Core.Records.FinishAttribution reportedBy)
+        {
+            var op = SettingsService.Store.CurrentOperator;
+            if (op == null || !op.Active) throw new UnauthorizedAccessException("Choose a department before reporting an issue.");
+            if (reportedBy?.Employee == null) throw new InvalidOperationException("Choose who reports the issue.");
+            if (string.IsNullOrWhiteSpace(description)) throw new ArgumentException("Describe the issue.");
+            if (!CanSave) throw new InvalidOperationException("Results cannot be saved for this laptop. " + StoreMessage);
+            var latest = string.IsNullOrEmpty(testId) ? null : GetLatestTestResult(testId, department);
+            var rec = Save(op, LifecycleEvents.IssueReport, "Issue reported" + (string.IsNullOrWhiteSpace(section) ? "" : ": " + section.Trim()), "FAIL", department,
+                description.Trim(), Employee(reportedBy, IssueReports.Details(section, testId, latest?.Status)), false);
+            TellHub(BBTech.Core.Records.WorkEvent.IssueReport, rec, LatestInspection(), reportedBy, latest?.Status == "PASS" || latest?.Status == "FAIL" ? latest.Status : "",
+                description.Trim(), ("", "", "", "", (section ?? "").Trim()));
+            return rec;
+        }
+
+        /// <summary>Who actually performed this test (the employee named when its work was saved), never the person looking at it now.</summary>
+        public TesterInfo TesterOf(TestResultRecord test) => TesterAttribution.For(test, History());
 
         /// <summary>Final check before delivery: READY FOR DELIVERY (PASS) or HOLD (FAIL, with reason). Linked to the ITMS order reference if given.</summary>
         public TestResultRecord RecordDeliveryDecision(bool ready, string orderReference, string reason)

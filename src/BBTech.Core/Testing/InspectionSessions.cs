@@ -14,6 +14,9 @@ namespace BBTech.Core.Testing
         /// <summary>Saved with a failure, or a QC FAIL / delivery hold: rework, never a successful completion.</summary>
         public const string Failed = "FAILED";
 
+        /// <summary>Result of a department whose finished work was opened again by a transfer back to it (2.11).</summary>
+        public const string Returned = "RETURNED";
+
         public static string Label(string state)
         {
             switch (state)
@@ -42,6 +45,12 @@ namespace BBTech.Core.Testing
         public DateTime? CompletedAt { get; set; }
         /// <summary>The record that ended the work (saved event or decision); null while open.</summary>
         public TestResultRecord Closing { get; set; }
+
+        /// <summary>
+        /// 2.11: the transfer that opened this department's finished work again; null otherwise. The earlier save
+        /// (<see cref="CompletedBy"/>, <see cref="CompletedAt"/>, <see cref="Closing"/>) is kept beside it.
+        /// </summary>
+        public DepartmentTransfer Reopened { get; set; }
     }
 
     /// <summary>
@@ -67,6 +76,11 @@ namespace BBTech.Core.Testing
         public DepartmentProgress Qc { get; set; }
         public DepartmentProgress Ecommerce { get; set; }
         public IEnumerable<DepartmentProgress> Departments => new[] { Hardware, Software, Qc, Ecommerce };
+
+        /// <summary>2.11: which department holds the laptop now (the latest transfer, otherwise the order of work).</summary>
+        public Responsibility Responsible { get; set; } = new Responsibility();
+        /// <summary>2.11: every handover between departments in this inspection, oldest first.</summary>
+        public List<DepartmentTransfer> Transfers { get; set; } = new List<DepartmentTransfer>();
 
         /// <summary>
         /// Derived from the required departments (Hardware, Software, QC): COMPLETED only when all three are completed,
@@ -116,6 +130,13 @@ namespace BBTech.Core.Testing
 
         private static string Clean(string s) => (s ?? "").Replace("|", "/").Replace("\r", " ").Replace("\n", " ").Trim();
 
+        /// <summary>The employee written by <see cref="WithEmployee"/>; empty values when the Details carry none.</summary>
+        public static (string Name, string EmployeeRef, string Department) PerformedBy(string details)
+        {
+            string[] by = Value(details, ById).Split('|');
+            return (by[0], by.Length > 1 ? by[1] : "", by.Length > 2 ? by[2] : "");
+        }
+
         private static string Value(string details, string key)
         {
             foreach (string line in (details ?? "").Split('\n'))
@@ -139,7 +160,12 @@ namespace BBTech.Core.Testing
 
         /// <summary>Every inspection of the laptop, oldest first. The last one is the latest.</summary>
         /// <param name="legacyGeneral">Ids of records that are General Testing although they carry no mark (see <see cref="LegacyGeneral"/>).</param>
-        public static List<InspectionSession> Split(IEnumerable<TestResultRecord> history, QcRequirements requirements = null, ICollection<string> legacyGeneral = null)
+        /// <param name="hardwareMandatory">
+        /// The tests the Hardware department must have done (its own checklist). When given, Hardware is complete
+        /// with exactly these, as its sealed record is; when null, the requirement list's Hardware tests apply.
+        /// </param>
+        public static List<InspectionSession> Split(IEnumerable<TestResultRecord> history, QcRequirements requirements = null, ICollection<string> legacyGeneral = null,
+            ICollection<string> hardwareMandatory = null)
         {
             var req = requirements != null && requirements.IsValid ? requirements : QcRequirements.Default();
             var all = (history ?? Enumerable.Empty<TestResultRecord>()).Where(r => r != null && !r.Deleted).OrderBy(T).ToList();
@@ -169,7 +195,7 @@ namespace BBTech.Core.Testing
             foreach (var s in sessions)
             {
                 if (s.StartedAt == null && s.Records.Count > 0) s.StartedAt = s.Records[0].CompletedAt ?? s.Records[0].StartedAt;
-                Evaluate(s, req, legacyGeneral);
+                Evaluate(s, req, legacyGeneral, hardwareMandatory);
             }
             sessions[sessions.Count - 1].IsLatest = true;
             return sessions;
@@ -240,7 +266,7 @@ namespace BBTech.Core.Testing
         public static bool IsGeneral(TestResultRecord r, ICollection<string> legacyGeneral) =>
             IsGeneral(r) || legacyGeneral != null && r?.TestResultId != null && legacyGeneral.Contains(r.TestResultId);
 
-        private static void Evaluate(InspectionSession s, QcRequirements req, ICollection<string> legacyGeneral)
+        private static void Evaluate(InspectionSession s, QcRequirements req, ICollection<string> legacyGeneral, ICollection<string> hardwareMandatory)
         {
             // General Testing has its own results; they never start, complete or fail a department.
             var records = s.Records.Where(r => !IsGeneral(r, legacyGeneral)).ToList();
@@ -249,7 +275,11 @@ namespace BBTech.Core.Testing
             var hw = Tests(Testing.Departments.Hardware); var sw = Tests(Testing.Departments.Software); var qc = Tests(Testing.Departments.Qc);
             var gate = QcGate.Evaluate(hw, sw, qc, req, hardwareFailuresOnly: !req.RequireHandoverOrder);
 
-            s.Hardware = Saved(records, Testing.Departments.Hardware, LifecycleEvents.HardwareInspectionSaved, hw, gate.Hardware);
+            // Each department is complete with its own required tests: Hardware is not asked for the Software or QC lists,
+            // nor for the hardware tests QC wants to see (those belong to the QC gate, not to Hardware's own completion).
+            var hardwareOwn = hardwareMandatory == null ? gate.Hardware
+                : QcGate.Evaluate(Testing.Departments.Hardware, hw, hardwareMandatory, id => req.SkipAllowed(Testing.Departments.Hardware, id));
+            s.Hardware = Saved(records, Testing.Departments.Hardware, LifecycleEvents.HardwareInspectionSaved, hw, hardwareOwn);
             s.Software = Saved(records, Testing.Departments.Software, SoftwareInspectionSaved, sw, gate.Software);
 
             // QC: only the decision completes it. PASS is completed; FAIL is rework. Checklist work without a decision is in progress.
@@ -287,6 +317,23 @@ namespace BBTech.Core.Testing
                 Attribute(s.Ecommerce, delivery, Testing.Departments.Ecommerce);
             }
             else if (decision != null && records.Any(r => LifecycleEvents.IsDeliveryItem(r.TestId) && T(r) > T(decision))) s.Ecommerce.State = DepartmentState.InProgress;
+
+            // 2.11 handovers: a transfer to a department that had finished opens its work again until it saves once more.
+            // The earlier save stays on the department (who, when, the closing record); nothing is removed.
+            s.Transfers = DepartmentTransfers.All(records);
+            foreach (var p in s.Departments)
+            {
+                if (p.Closing == null) continue;
+                var back = s.Transfers.LastOrDefault(t => string.Equals(t.To, p.Department, StringComparison.OrdinalIgnoreCase) && t.At > T(p.Closing));
+                if (back == null) continue;
+                p.Reopened = back;
+                p.State = DepartmentState.InProgress;
+                p.Result = DepartmentState.Returned;
+            }
+            string owner = s.Ecommerce.State != DepartmentState.Pending || s.Qc.State == DepartmentState.Completed ? Testing.Departments.Ecommerce
+                         : s.Qc.State != DepartmentState.Pending ? Testing.Departments.Qc
+                         : s.Software.State != DepartmentState.Pending ? Testing.Departments.Software : Testing.Departments.Hardware;
+            s.Responsible = DepartmentTransfers.Current(records, owner);
         }
 
         /// <summary>Hardware and Software: completed by their "saved" record. Results recorded after the last save reopen the work.</summary>
@@ -295,7 +342,7 @@ namespace BBTech.Core.Testing
             var p = new DepartmentProgress { Department = department };
             var saved = records.LastOrDefault(r => r.TestId == savedId);
             if (saved == null) { if (tests.Count > 0) p.State = DepartmentState.InProgress; return p; }
-            if (tests.Any(r => T(r) > T(saved))) { p.State = DepartmentState.InProgress; p.Result = "RETEST"; return p; }   // reopened: not saved again yet
+            if (tests.Any(r => T(r) > T(saved))) { p.State = DepartmentState.InProgress; p.Result = "RETEST"; p.Closing = saved; return p; }   // reopened: not saved again yet
             bool failed = gate.Failed.Count > 0 || gate.SkippedNotAllowed.Count > 0;
             bool incomplete = gate.Missing.Count > 0;
             p.State = failed ? DepartmentState.Failed : incomplete ? DepartmentState.InProgress : DepartmentState.Completed;

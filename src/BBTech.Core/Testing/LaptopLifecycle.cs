@@ -38,14 +38,23 @@ namespace BBTech.Core.Testing
         /// </summary>
         public const string HardwareInspectionSaved = "LC_HARDWARE_SAVED";
 
+        /// <summary>
+        /// 2.11: a laptop is handed from one department to any other, forward or back (Details = see
+        /// <see cref="DepartmentTransfers"/>, Comment = reason). It never changes or removes an earlier record.
+        /// </summary>
+        public const string Transfer = "LC_TRANSFER";
+
+        /// <summary>2.11: a tester reported a problem with this laptop (Comment = description, Details = see <see cref="IssueReports"/>).</summary>
+        public const string IssueReport = "LC_ISSUE_REPORT";
+
         /// <summary>Evidence records: never a test result, never deletable, allowed at any stage.</summary>
         public static bool IsEvidence(string testId) => testId == DeviceSnapshot || testId == HardwareChanged || testId == HardwareInspectionSaved
-            || testId == InspectionSessions.NewInspection || testId == InspectionSessions.SoftwareInspectionSaved;
+            || testId == InspectionSessions.NewInspection || testId == InspectionSessions.SoftwareInspectionSaved || testId == IssueReport;
 
         public static bool IsRepair(string testId) => testId != null && testId.StartsWith(RepairPrefix, StringComparison.Ordinal);
         public static bool IsDeliveryItem(string testId) => testId != null && testId.StartsWith("Delivery", StringComparison.Ordinal);
         public static bool IsStageEvent(string testId) =>
-            testId == HardwareHandover || testId == SoftwareHandover || testId == QcReturn || testId == QcDecision || testId == DeliveryDecision;
+            testId == HardwareHandover || testId == SoftwareHandover || testId == QcReturn || testId == QcDecision || testId == DeliveryDecision || testId == Transfer;
         /// <summary>True for an ordinary test/check result (not a lifecycle event, repair note or delivery item).</summary>
         public static bool IsPlainTest(string testId) => !IsStageEvent(testId) && !IsRepair(testId) && !IsDeliveryItem(testId) && !IsEvidence(testId);
     }
@@ -141,7 +150,7 @@ namespace BBTech.Core.Testing
         public TestResultRecord SoftwareHandover { get; set; }
         /// <summary>A QC return not yet answered by the target department's new handover.</summary>
         public TestResultRecord PendingReturn { get; set; }
-        public string PendingReturnTarget => PendingReturn?.Details;
+        public string PendingReturnTarget => DepartmentTransfers.ReturnTarget(PendingReturn);
         /// <summary>The QC decision that currently counts (null when superseded by rework).</summary>
         public TestResultRecord QcDecision { get; set; }
         public TestResultRecord DeliveryDecision { get; set; }
@@ -191,10 +200,11 @@ namespace BBTech.Core.Testing
             state.Gate = QcGate.Evaluate(hw, sw, qc, req, hardwareFailuresOnly: independent);
             state.PreviousIssues = Reworked(all);
 
-            var returns = all.Where(r => r.TestId == LifecycleEvents.QcReturn).ToList();
+            // A return is QC's own "send back" or, since 2.11, a transfer back to an earlier department by anyone.
+            var returns = all.Where(r => DepartmentTransfers.ReturnTarget(r) != null).ToList();
             state.ReturnCount = returns.Count;
-            var lastReturnHw = returns.LastOrDefault(r => string.Equals(r.Details, Departments.Hardware, StringComparison.OrdinalIgnoreCase));
-            var lastReturnSw = returns.LastOrDefault(r => string.Equals(r.Details, Departments.Software, StringComparison.OrdinalIgnoreCase));
+            var lastReturnHw = returns.LastOrDefault(r => string.Equals(DepartmentTransfers.ReturnTarget(r), Departments.Hardware, StringComparison.OrdinalIgnoreCase));
+            var lastReturnSw = returns.LastOrDefault(r => string.Equals(DepartmentTransfers.ReturnTarget(r), Departments.Software, StringComparison.OrdinalIgnoreCase));
             var lastReturn = returns.LastOrDefault();
 
             state.HardwareHandover = Last(LifecycleEvents.HardwareHandover);
@@ -300,6 +310,8 @@ namespace BBTech.Core.Testing
                     return Blocks(state.Gate.Software) ? "Software is not finished: " + Describe(state.Gate.Software) : null;
                 case LifecycleEvents.QcReturn:
                     return state.AtQcStage ? null : "The laptop is not at QC.";
+                case LifecycleEvents.Transfer:
+                    return null;                                                         // any department may hand a laptop to any other, at any stage
                 case LifecycleEvents.QcDecision:
                     if (status != "PASS") return null;                                   // QC FAIL can always be recorded
                     return state.Gate.CanPass ? null : "QC PASS is not possible yet: " + string.Join("; ", state.Gate.BlockingReasons);
@@ -368,6 +380,14 @@ namespace BBTech.Core.Testing
                     case LifecycleEvents.HardwareHandover: e.Kind = "HANDOVER"; e.Title = "Hardware finished → Software"; e.Result = "READY"; break;
                     case LifecycleEvents.SoftwareHandover: e.Kind = "HANDOVER"; e.Title = "Software finished → QC"; e.Result = "READY"; break;
                     case LifecycleEvents.QcReturn: e.Kind = "RETURN"; e.Title = "QC returned the laptop to " + r.Details; e.Result = "RETURNED"; e.Evidence = null; break;
+                    case LifecycleEvents.Transfer:
+                        var tr = DepartmentTransfers.Parse(r);
+                        e.Kind = tr.IsBackward ? "RETURN" : "HANDOVER";
+                        e.Title = (tr.IsBackward ? "Returned: " : "Handed over: ") + tr.From + " → " + tr.To + (tr.ToPerson.Length > 0 ? " (" + tr.ToPerson + ")" : "");
+                        e.Result = tr.IsBackward ? "RETURNED" : "HANDED OVER";
+                        e.Operator = tr.InitiatedBy.Length > 0 ? tr.InitiatedBy : r.OperatorName;
+                        e.Evidence = tr.Related.Length > 0 ? "About: " + tr.Related : null;
+                        break;
                     case LifecycleEvents.QcDecision: e.Kind = "QC_DECISION"; e.Title = "QC decision"; break;
                     case LifecycleEvents.DeliveryDecision:
                         e.Kind = "DELIVERY"; e.Title = "Final delivery check" + (string.IsNullOrWhiteSpace(r.Details) ? "" : " (order " + r.Details + ")");
@@ -375,6 +395,13 @@ namespace BBTech.Core.Testing
                     default:
                         if (r.TestId == LifecycleEvents.DeviceSnapshot) continue;        // shown in the evidence view, not as an event
                         if (r.TestId == LifecycleEvents.HardwareChanged) { e.Kind = "HARDWARE_CHANGE"; e.Title = "Hardware changed"; e.Result = "CHANGED"; e.Evidence = null; }
+                        else if (r.TestId == LifecycleEvents.IssueReport)
+                        {
+                            var issue = IssueReports.Parse(r);
+                            e.Kind = "ISSUE"; e.Title = "Issue reported" + (issue.Section.Length > 0 ? ": " + issue.Section : ""); e.Result = "REPORTED";
+                            e.Operator = issue.ReportedBy.Length > 0 ? issue.ReportedBy : r.OperatorName;
+                            e.Evidence = issue.RelatedResult.Length > 0 ? "Result at the time: " + issue.RelatedResult : null;
+                        }
                         else if (r.TestId == InspectionSessions.NewInspection) { e.Kind = "NEW_INSPECTION"; e.Title = "New inspection started"; e.Result = "NEW"; e.Evidence = null; }
                         else if (r.TestId == LifecycleEvents.HardwareInspectionSaved) { e.Kind = "SAVED"; e.Title = "Hardware inspection saved"; e.Result = "SAVED"; e.Evidence = InspectionSessions.ReadableDetails(r.Details); }
                         else if (r.TestId == InspectionSessions.SoftwareInspectionSaved) { e.Kind = "SAVED"; e.Title = "Software inspection saved"; e.Result = "SAVED"; e.Evidence = InspectionSessions.ReadableDetails(r.Details); }
