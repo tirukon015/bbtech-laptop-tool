@@ -42,12 +42,13 @@ namespace BBTech.LaptopTool.UI.Views
             LifecycleHost.Content = _life = new LifecyclePanel(_mgr, Departments.Qc, RefreshAll);
             DeliveryHost.Content = _delivery = new DeliveryPanel(_mgr, this, shell, () => _saveBlocked, RefreshAll);
             TestsHost.Content = _list = new TestList(_items, Run, t => TestRunner.History(this, _mgr, t.Title + " results", new[] { t }, Departments.Qc, RefreshAll), "Inspect", "Inspect again");
+            _list.Manager = _mgr;
             Loaded += async (s, e) => await ReloadAsync();
             if (General)
             {
                 // General Testing makes no QC decision: the buttons only save the result of this check.
-                FinalPassBtn.Content = "Save: no problem found";
-                FinalFailBtn.Content = "Save: problem found";
+                FinalPassBtn.Content = "Save: no problem found"; System.Windows.Automation.AutomationProperties.SetName(FinalPassBtn, "Save: no problem found");
+                FinalFailBtn.Content = "Save: problem found"; System.Windows.Automation.AutomationProperties.SetName(FinalFailBtn, "Save: problem found");
             }
         }
 

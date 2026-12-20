@@ -327,6 +327,54 @@ public sealed class DepartmentStatusTests : IClassFixture<ApiFixture>
     }
 
     /// <summary>
+    /// 2.11 (migration 028): a handover in any direction and an issue report are stored once, listed in the laptop's history
+    /// with who, from, to and why, and never change a department's state.
+    /// </summary>
+    [Fact]
+    public async Task Handovers_And_IssueReports_AreStoredAndListed_AndChangeNoDepartmentState()
+    {
+        await Employee("ho-hw", "Hw Hand", "Hardware");
+        var b = await NewBench("HAND");
+        b.Tests(H);
+        await b.SaveHardware("ho-hw", "Hw Hand");
+        var before = await HubRow(b);
+        Assert.Equal("COMPLETED", before["hardware_state"]);
+        string key = b.Laptop.Identity.Key;
+        async Task<(HttpStatusCode, Dictionary<string, object>)> Post(params (string, object)[] kv) =>
+            await b.Http.Send(HttpMethod.Post, "/v2/laptops/work-events", PlatformTestKit.Obj(kv));
+        (string, object)[] Event(string type, params (string, object)[] more) => new (string, object)[]
+        {
+            ("event_id", Guid.NewGuid().ToString()), ("type", type), ("identity_key", key), ("identity_method", "SERIAL"), ("occurred_at", RecordTime.Utc(DateTime.UtcNow)),
+            ("employee_ref", "ho-hw"), ("employee_name", "Hw Hand"), ("department", "Hardware"),
+        }.Concat(more).ToArray();
+
+        // Forward, then back from E-Commerce to Hardware (not the usual order), then an issue report.
+        var forward = Event("TRANSFER", ("from_department", "Hardware"), ("to_department", "Software"), ("direction", "FORWARD"), ("to_person", "Sw Person"));
+        Assert.Equal(HttpStatusCode.OK, (await Post(forward)).Item1);
+        Assert.Equal(false, (await Post(forward)).Item2["stored"]);                      // sent again: stored once
+        Assert.Equal(HttpStatusCode.OK, (await Post(Event("TRANSFER", ("from_department", "E-Commerce"), ("to_department", "Hardware"), ("direction", "BACKWARD"),
+            ("note", "Hinge is loose"), ("section", "Physical Inspection")))).Item1);
+        Assert.Equal(HttpStatusCode.OK, (await Post(Event("ISSUE_REPORT", ("note", "Three keys do not register"), ("section", "Keyboard"), ("result", "FAIL")))).Item1);
+
+        // What is refused.
+        Assert.Equal("REASON_REQUIRED", (await Post(Event("TRANSFER", ("from_department", "QC"), ("to_department", "Hardware"), ("direction", "BACKWARD")))).Item2["error"]);
+        Assert.Equal("DEPARTMENT_REQUIRED", (await Post(Event("TRANSFER", ("from_department", "QC"), ("direction", "FORWARD")))).Item2["error"]);
+        Assert.Equal("INVALID_DIRECTION", (await Post(Event("TRANSFER", ("from_department", "QC"), ("to_department", "Hardware"), ("direction", "UP"), ("note", "x")))).Item2["error"]);
+        Assert.Equal("DESCRIPTION_REQUIRED", (await Post(Event("ISSUE_REPORT", ("section", "Keyboard")))).Item2["error"]);
+
+        Assert.Equal(3L, await _f.ScalarAsync<long>("SELECT count(*) FROM laptop_work_events e JOIN laptops l ON l.laptop_id = e.laptop_id WHERE l.identity_key = @k AND e.type IN ('TRANSFER','ISSUE_REPORT')", ("k", key)));
+        var after = await HubRow(b);
+        foreach (string col in new[] { "hardware_state", "software_state", "qc_state", "ecommerce_state", "overall_state", "status" }) Assert.Equal(before[col], after[col]);
+
+        await using var c = await _f.Db.OpenAsync();
+        var id = await _f.ScalarAsync<Guid>("SELECT laptop_id FROM laptops WHERE identity_key = @k", ("k", key));
+        var timeline = await LaptopWork.TimelineAsync(c, id);
+        Assert.Contains(timeline, t => (string)t["what"] == "Handed over: Hardware → Software (Sw Person)" && (string)t["result"] == "HANDED OVER" && (string)t["who"] == "Hw Hand");
+        Assert.Contains(timeline, t => (string)t["what"] == "Returned: E-Commerce → Hardware" && (string)t["result"] == "RETURNED" && ((string)t["detail"]).StartsWith("[Physical Inspection] Hinge is loose"));
+        Assert.Contains(timeline, t => (string)t["what"] == "Issue reported: Keyboard (Hardware)" && (string)t["result"] == "REPORTED" && ((string)t["detail"]).StartsWith("Three keys do not register"));
+    }
+
+    /// <summary>
     /// Migration 020 on a database that already holds 2.4.0 data: the old status of every laptop is unchanged, no row is
     /// touched, and the migration can be undone and applied again.
     /// </summary>

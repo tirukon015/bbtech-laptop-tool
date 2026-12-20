@@ -5,6 +5,7 @@
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
@@ -12,6 +13,11 @@
         <TextBlock Grid.Row="0" Text="Read the specification, copy the listing name, and send the laptop to ITMS." Style="{StaticResource Muted}" Margin="32,14,32,0" />
 
         <!-- Detect / Intake View -->
-        <views:DetectView x:Name="DetectViewInstance" Grid.Row="1" />
+        <!-- 2.11: who has the laptop now; send it back to any department; report an issue. Shown once the laptop's records are read. -->
+        <Border x:Name="HandoverCard" Grid.Row="1" Style="{StaticResource Card}" Margin="32,10,32,0" Padding="16,2,16,12" Visibility="Collapsed">
+            <ContentControl x:Name="HandoverHost" Focusable="False" />
+        </Border>
+
+        <views:DetectView x:Name="DetectViewInstance" Grid.Row="2" />
     </Grid>
 </UserControl>

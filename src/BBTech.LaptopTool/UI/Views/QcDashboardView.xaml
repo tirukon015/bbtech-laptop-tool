@@ -6,8 +6,18 @@
         <Border DockPanel.Dock="Bottom" Background="{StaticResource CardBackground}" BorderBrush="{StaticResource CardBorder}" BorderThickness="0,1,0,0" Padding="24,12">
             <DockPanel LastChildFill="True">
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
-                    <Button x:Name="FinalFailBtn" Style="{StaticResource FailButton}" Content="QC FAIL" Click="FinalFail_Click" Margin="0,0,8,0" MinWidth="110" MinHeight="36" />
-                    <Button x:Name="FinalPassBtn" Style="{StaticResource PassButton}" Content="QC PASS" Click="FinalPass_Click" MinWidth="110" MinHeight="36" />
+                    <Button AutomationProperties.Name="QC FAIL" x:Name="FinalFailBtn" Style="{StaticResource FailButton}" Click="FinalFail_Click" Margin="0,0,8,0" MinWidth="110" MinHeight="36">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE711;" FontSize="12" VerticalAlignment="Center" />
+                            <TextBlock Text="QC FAIL" Margin="7,0,0,0" VerticalAlignment="Center" TextWrapping="NoWrap" />
+                        </StackPanel>
+                    </Button>
+                    <Button AutomationProperties.Name="QC PASS" x:Name="FinalPassBtn" Style="{StaticResource PassButton}" Click="FinalPass_Click" MinWidth="110" MinHeight="36">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE73E;" FontSize="12" VerticalAlignment="Center" />
+                            <TextBlock Text="QC PASS" Margin="7,0,0,0" VerticalAlignment="Center" TextWrapping="NoWrap" />
+                        </StackPanel>
+                    </Button>
                 </StackPanel>
                 <StackPanel VerticalAlignment="Center">
                     <TextBlock x:Name="FinalSummaryText" Text="No QC decision yet" FontSize="14" FontWeight="SemiBold" />
@@ -37,8 +47,18 @@
 
                 <DockPanel Margin="0,0,0,8" LastChildFill="True">
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button Style="{StaticResource LinkButton}" Content="All results" Click="AllHistory_Click" ToolTip="Every recorded QC check of this laptop" />
-                        <Button Style="{StaticResource LinkButton}" Content="Export…" Click="Export_Click" ToolTip="Save the latest results as a CSV or JSON file on the USB" />
+                        <Button AutomationProperties.Name="All results" Style="{StaticResource LinkButton}" Click="AllHistory_Click" ToolTip="Every recorded QC check of this laptop">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE81C;" FontSize="12" VerticalAlignment="Center" />
+                                <TextBlock Text="All results" Margin="7,0,0,0" VerticalAlignment="Center" TextWrapping="NoWrap" />
+                            </StackPanel>
+                        </Button>
+                        <Button AutomationProperties.Name="Export…" Style="{StaticResource LinkButton}" Click="Export_Click" ToolTip="Save the latest results as a CSV or JSON file on the USB">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xEDE1;" FontSize="12" VerticalAlignment="Center" />
+                                <TextBlock Text="Export…" Margin="7,0,0,0" VerticalAlignment="Center" TextWrapping="NoWrap" />
+                            </StackPanel>
+                        </Button>
                     </StackPanel>
                     <StackPanel VerticalAlignment="Center">
                         <TextBlock Text="QC checklist" Style="{StaticResource H2}" Margin="0" />

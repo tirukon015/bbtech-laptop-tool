@@ -108,6 +108,7 @@ namespace BBTech.LaptopTool.UI.Tests
         private readonly List<string> _ports = new List<string>(); // detected device per port ("" = waiting)
         private readonly TextBlock _events = new TextBlock { FontSize = 13, TextWrapping = TextWrapping.Wrap };
         private bool _usbStickPortCounted;
+        private readonly Dictionary<int, BBTech.Core.Testing.UsbDeviceInfo> _devices = new Dictionary<int, BBTech.Core.Testing.UsbDeviceInfo>();   // by port index
 
         public override string Instructions =>
             "Set the number of USB ports on this laptop. Plug a USB device (pendrive, mouse...) into each port one by one; each arrival marks the next port as working. " +
@@ -164,7 +165,12 @@ namespace BBTech.LaptopTool.UI.Tests
         {
             int idx = _ports.FindIndex(p => p.Length == 0);
             _events.Text = DisplayFormat.Time(DateTime.Now) + "  Detected: " + name + (idx >= 0 ? "  →  Port " + (idx + 1) + " OK" : "") + "\n" + _events.Text;
-            if (idx >= 0) _ports[idx] = name;
+            if (idx >= 0)
+            {
+                var info = _monitor.LastArrival;
+                if (info != null) { info.Port = idx + 1; _devices[idx] = info; name = info.Describe(); }
+                _ports[idx] = name;
+            }
             AppLog.Info("USB arrival detected" + (idx >= 0 ? " (port " + (idx + 1) + ")" : ""));
             RenderPorts();
         }
@@ -180,6 +186,7 @@ namespace BBTech.LaptopTool.UI.Tests
         private void ClearPorts()
         {
             for (int i = 0; i < _ports.Count; i++) _ports[i] = "";
+            _devices.Clear();
             if (_usbStickPortCounted) _ports[0] = "BBTech USB drive (this tool is running from it)";
             RenderPorts();
         }
@@ -214,6 +221,18 @@ namespace BBTech.LaptopTool.UI.Tests
         public override void Detach() => _monitor.Dispose();
 
         public override string Notes => _ports.Count(p => p.Length > 0) + "/" + _ports.Count + " ports detected a device" + (_usbStickPortCounted ? " (incl. BBTech USB port)" : "");
+
+        /// <summary>The devices that were plugged in, as Windows reported them (name, manufacturer, model, capacity, ids), per port.</summary>
+        public override string Evidence
+        {
+            get
+            {
+                var seen = _devices.Where(kv => kv.Key < _ports.Count && _ports[kv.Key].Length > 0).Select(kv => kv.Value).ToList();
+                if (_usbStickPortCounted && _ports.Count > 0 && _ports[0].Length > 0 && !_devices.ContainsKey(0))
+                    seen.Add(new BBTech.Core.Testing.UsbDeviceInfo { Port = 1, Name = "BBTech USB drive (this tool is running from it)" });
+                return BBTech.Core.Testing.UsbDeviceInfo.Evidence(seen, _ports.Count, _ports.Count(p => p.Length > 0));
+            }
+        }
     }
 }
 

@@ -20,6 +20,34 @@ namespace BBTech.LaptopTool.Test.Usb
         public event Action<string> DeviceArrived;
         public event Action DeviceRemoved;
 
+        /// <summary>
+        /// 2.11: what Windows reports about the device that just arrived (name, manufacturer, vendor and product id, serial;
+        /// for a drive also its model and capacity). Set before <see cref="DeviceArrived"/> is raised; values Windows does not
+        /// report stay empty.
+        /// </summary>
+        public BBTech.Core.Testing.UsbDeviceInfo LastArrival { get; private set; }
+
+        private static BBTech.Core.Testing.UsbDeviceInfo Describe(string deviceId, string name)
+        {
+            var info = BBTech.Core.Testing.UsbDeviceInfo.FromDeviceId(deviceId, name);
+            info.SeenAt = DateTime.Now;
+            try
+            {
+                foreach (var o in Wmi.Query("SELECT DeviceID, Manufacturer FROM Win32_PnPEntity WHERE DeviceID LIKE 'USB%'"))
+                    if (string.Equals(Wmi.Str(o, "DeviceID"), deviceId, StringComparison.OrdinalIgnoreCase))
+                        info.Manufacturer = BBTech.Core.Testing.UsbDeviceInfo.FromDeviceId(deviceId, name, Wmi.Str(o, "Manufacturer")).Manufacturer;
+                // A drive appears as a disk a moment after the USB device itself: look twice.
+                for (int attempt = 0; attempt < 2 && info.Serial.Length > 0 && info.CapacityBytes == 0; attempt++)
+                {
+                    if (attempt > 0) Thread.Sleep(1200);
+                    foreach (var d in Wmi.Query("SELECT Model, Size, PNPDeviceID FROM Win32_DiskDrive WHERE InterfaceType = 'USB'"))
+                        if (info.OwnsDisk(Wmi.Str(d, "PNPDeviceID"))) { info.Model = Wmi.Str(d, "Model"); info.CapacityBytes = Wmi.Long(d, "Size"); }
+                }
+            }
+            catch { }   // the arrival itself is the evidence; details are extra
+            return info;
+        }
+
         public static List<string> Controllers() =>
             Wmi.Query("SELECT Name FROM Win32_USBController").Select(o => Wmi.Str(o, "Name")).Where(n => n.Length > 0).Distinct().ToList();
 
@@ -45,7 +73,11 @@ namespace BBTech.LaptopTool.Test.Usb
 
                 if (added.Count > 0)
                 {
-                    string name = added.Select(a => a.Value).OrderBy(n => IsGeneric(n) ? 1 : 0).FirstOrDefault() ?? "USB device";
+                    var best = added.OrderBy(a => IsGeneric(a.Value) ? 1 : 0).First();
+                    string name = string.IsNullOrWhiteSpace(best.Value) ? "USB device" : best.Value;
+                    // The id with the device's own serial is the device itself (a composite device adds several entries).
+                    string id = added.Select(a => a.Key).FirstOrDefault(k => BBTech.Core.Testing.UsbDeviceInfo.FromDeviceId(k).Serial.Length > 0) ?? best.Key;
+                    LastArrival = Describe(id, name);
                     DeviceArrived?.Invoke(name);
                 }
                 else if (removed) DeviceRemoved?.Invoke();

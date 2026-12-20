@@ -22,15 +22,25 @@
 
                 <!-- Actions: one primary, the rest quiet -->
                 <WrapPanel x:Name="ToolbarButtons" Orientation="Horizontal" Margin="0,18,0,10">
-                    <Button x:Name="ItmsButton" Style="{StaticResource PrimaryButton}" Margin="0,0,8,8" Content="Send to ITMS" IsEnabled="False" MinHeight="34"
-                            ToolTip="Send this laptop's specifications directly to ITMS (needs the Inspection Hub's permission)" Click="Itms_Click" />
+                    <Button AutomationProperties.Name="Send to ITMS" x:Name="ItmsButton" Style="{StaticResource PrimaryButton}" Margin="0,0,8,8" IsEnabled="False" MinHeight="34"
+                            ToolTip="Send this laptop's specifications directly to ITMS (needs the Inspection Hub's permission)" Click="Itms_Click">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE724;" FontSize="12" VerticalAlignment="Center" />
+                            <TextBlock Text="Send to ITMS" Margin="7,0,0,0" VerticalAlignment="Center" TextWrapping="NoWrap" />
+                        </StackPanel>
+                    </Button>
                     <Button x:Name="RescanButton" Style="{StaticResource BaseButton}" Margin="0,0,8,8" Click="Rescan_Click" MinHeight="34" AutomationProperties.Name="Detect again">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE72C;" VerticalAlignment="Center" />
                             <TextBlock Text="Detect again" Margin="8,0,0,0" />
                         </StackPanel>
                     </Button>
-                    <Button x:Name="CopyButton" Style="{StaticResource BaseButton}" Margin="0,0,8,8" Click="Copy_Click" Content="Copy" MinHeight="34" ToolTip="Copy the ITMS fields to the clipboard" />
+                    <Button AutomationProperties.Name="Copy" x:Name="CopyButton" Style="{StaticResource BaseButton}" Margin="0,0,8,8" Click="Copy_Click" MinHeight="34" ToolTip="Copy the ITMS fields to the clipboard">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE8C8;" FontSize="12" VerticalAlignment="Center" />
+                            <TextBlock Text="Copy" Margin="7,0,0,0" VerticalAlignment="Center" TextWrapping="NoWrap" />
+                        </StackPanel>
+                    </Button>
                     <Button x:Name="ExportButton" Style="{StaticResource BaseButton}" Margin="0,0,8,8" Click="Export_Click" MinHeight="34" AutomationProperties.Name="Export">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="Export" />
@@ -49,18 +59,38 @@
                             </StackPanel>
                         </Border>
                     </Popup>
-                    <Button x:Name="QrButton" Style="{StaticResource BaseButton}" Margin="0,0,8,8" Content="QR Code" IsEnabled="False" MinHeight="34"
-                            ToolTip="Display an offline QR Code containing this laptop's inspection data" Click="QrCode_Click" />
-                    <Button x:Name="HistoryButton" Style="{StaticResource BaseButton}" Margin="0,0,8,8" Content="History" MinHeight="34"
-                            ToolTip="Earlier inspections found for this laptop" Click="History_Click" />
-                    <Button x:Name="InspectButton" Style="{StaticResource BaseButton}" Margin="0,0,8,8" Content="Start inspection" MinHeight="34"
-                            ToolTip="Test this laptop and save the inspection under the department and the employee who did the work" Click="Inspect_Click" />
+                    <Button AutomationProperties.Name="QR Code" x:Name="QrButton" Style="{StaticResource BaseButton}" Margin="0,0,8,8" IsEnabled="False" MinHeight="34"
+                            ToolTip="Display an offline QR Code containing this laptop's inspection data" Click="QrCode_Click">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xED14;" FontSize="12" VerticalAlignment="Center" />
+                            <TextBlock Text="QR Code" Margin="7,0,0,0" VerticalAlignment="Center" TextWrapping="NoWrap" />
+                        </StackPanel>
+                    </Button>
+                    <Button AutomationProperties.Name="History" x:Name="HistoryButton" Style="{StaticResource BaseButton}" Margin="0,0,8,8" MinHeight="34"
+                            ToolTip="Earlier inspections found for this laptop" Click="History_Click">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE81C;" FontSize="12" VerticalAlignment="Center" />
+                            <TextBlock Text="History" Margin="7,0,0,0" VerticalAlignment="Center" TextWrapping="NoWrap" />
+                        </StackPanel>
+                    </Button>
+                    <Button AutomationProperties.Name="Start inspection" x:Name="InspectButton" Style="{StaticResource BaseButton}" Margin="0,0,8,8" MinHeight="34"
+                            ToolTip="Test this laptop and save the inspection under the department and the employee who did the work" Click="Inspect_Click">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE768;" FontSize="12" VerticalAlignment="Center" />
+                            <TextBlock Text="Start inspection" Margin="7,0,0,0" VerticalAlignment="Center" TextWrapping="NoWrap" />
+                        </StackPanel>
+                    </Button>
                 </WrapPanel>
 
                 <!-- Saved-file notice -->
                 <Border x:Name="Notice" Visibility="Collapsed" Background="{StaticResource PassSoft}" CornerRadius="4" Padding="12,8" Margin="0,0,0,14">
                     <DockPanel>
-                        <Button DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Content="Open folder" Click="OpenExports_Click" />
+                        <Button AutomationProperties.Name="Open folder" DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Click="OpenExports_Click">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE8DA;" FontSize="12" VerticalAlignment="Center" />
+                                <TextBlock Text="Open folder" Margin="7,0,0,0" VerticalAlignment="Center" TextWrapping="NoWrap" />
+                            </StackPanel>
+                        </Button>
                         <TextBlock x:Name="NoticeText" VerticalAlignment="Center" Foreground="{StaticResource PassBrush}" FontWeight="SemiBold" />
                     </DockPanel>
                 </Border>

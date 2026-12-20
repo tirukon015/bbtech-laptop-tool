@@ -3,84 +3,102 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
+using BBTech.Core.Testing;
+using BBTech.LaptopTool.Services;
 
 namespace BBTech.LaptopTool.UI.Tests
 {
     /// <summary>
-    /// Keyboard test. Raw key messages are read from the window procedure so left/right
-    /// Shift/Ctrl/Alt, Enter vs keypad Enter, Windows and Print Screen keys are told apart,
-    /// and keys cannot trigger window shortcuts while testing.
+    /// Keyboard test. The keyboard drawn is the one of this laptop's model family when the catalogue has it
+    /// (<see cref="KeyboardLayoutCatalog"/>); otherwise a generic layout that is clearly marked as not verified and
+    /// expects only the keys every laptop has. Only the keys of the chosen layout count.
+    ///
+    /// Raw key messages are read from the window procedure so left/right Shift/Ctrl/Alt, Enter vs keypad Enter,
+    /// Windows and Print Screen keys are told apart, and keys cannot trigger window shortcuts while testing.
+    /// Which keys exist (the layout) and whether they work (the presses) are two separate things.
     /// </summary>
     public sealed class KeyboardTestPanel : TestPanelBase
     {
-        private sealed class KeyDef
-        {
-            public string Id; public string Label; public double Width; public bool Optional;
-            public KeyDef(string id, string label, double width = 1, bool optional = false) { Id = id; Label = label; Width = width; Optional = optional; }
-        }
-
         private const double Unit = 54;
         private readonly Dictionary<string, Border> _keys = new Dictionary<string, Border>();
-        private readonly HashSet<string> _required = new HashSet<string>();
-        private readonly HashSet<string> _tested = new HashSet<string>();
         private readonly HashSet<string> _down = new HashSet<string>();
-        private readonly SortedSet<string> _extra = new SortedSet<string>();
-        private readonly TextBlock _counter = new TextBlock { FontSize = 20, FontWeight = FontWeights.SemiBold };
-        private readonly TextBlock _extraText = new TextBlock { FontSize = 13, TextWrapping = TextWrapping.Wrap };
+        private readonly HashSet<string> _everPressed = new HashSet<string>();
+        private readonly TextBlock _counter = new TextBlock { FontSize = 20, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
         private readonly TextBlock _lastKey = new TextBlock { FontSize = 13 };
-        private readonly StackPanel _numpad;
-        
+        private readonly TextBlock _layoutNote = new TextBlock { FontSize = 13, TextWrapping = TextWrapping.Wrap };
+        private readonly Border _layoutBox = new Border { CornerRadius = new CornerRadius(4), Padding = new Thickness(12, 7, 12, 7), Margin = new Thickness(0, 0, 0, 10) };
+        private readonly StackPanel _board = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+        private readonly StackPanel _extraRow = new StackPanel { Margin = new Thickness(0, 14, 0, 0), HorizontalAlignment = HorizontalAlignment.Center, Visibility = Visibility.Collapsed };
+        private readonly ComboBox _layoutPick = new ComboBox { MinWidth = 300, FontSize = 13, Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
+        private readonly CheckBox _numpadCheck = new CheckBox { Content = "This laptop has a numeric keypad", Margin = new Thickness(0, 0, 16, 0), VerticalAlignment = VerticalAlignment.Center };
+        private readonly KeyboardLayoutChoice _detected;
+        private KeyboardLayout _layout;
+        private KeyboardRun _run;
+        private bool _chosenByTester;
+
         public override string Instructions =>
-            "Press every key once. Tested keys turn green; a key held down is blue. Use the touchpad or a mouse for the buttons. " +
-            "Fn and brightness keys are handled by the laptop itself and may not appear.";
+            "Press every key once. Tested keys turn green; a key held down is blue. Click a key that does not work to mark it red; right-click a drawn key that is not on this keyboard. " +
+            "Fn and brightness keys are handled by the laptop itself and cannot be tested.";
         public override bool PreferMaximized => true;
         public override bool CapturesKeys => true;
 
         public KeyboardTestPanel()
         {
-            var main = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
-            foreach (var row in MainRows()) main.Children.Add(BuildRow(row));
+            // The laptop was identified when the work screen opened (manufacturer, model, model number, family, SKU from the firmware).
+            var d = DetectionSession.Current;
+            _detected = KeyboardLayoutCatalog.Select(d?.Brand, d?.Model, d?.ModelNumber, d?.System?.SystemFamily, d?.System?.SystemSku);
 
-            var optional = new StackPanel { Margin = new Thickness(0, 14, 0, 0), HorizontalAlignment = HorizontalAlignment.Center };
-            optional.Children.Add(T("Extra keys (not required)", 12, false, "TextMuted"));
-            optional.Children.Add(BuildRow(new[]
+            AddLayoutChoice(_detected.Layout, (_detected.ModelMatched ? "This model: " : "") + _detected.Layout.Name + ", " + _detected.Layout.Region);
+            var iso = KeyboardLayoutCatalog.ById(_detected.Layout.Id + "-iso");
+            if (iso != null) AddLayoutChoice(iso, (_detected.ModelMatched ? "This model: " : "") + iso.Name + ", " + iso.Region);
+            if (_detected.ModelMatched)
             {
-                new KeyDef("VK2D", "Ins", 1, true), new KeyDef("VK24", "Home", 1, true), new KeyDef("VK23", "End", 1, true),
-                new KeyDef("VK21", "PgUp", 1, true), new KeyDef("VK22", "PgDn", 1, true), new KeyDef("VK90", "NumLk", 1, true),
-                new KeyDef("VK91", "ScrLk", 1, true), new KeyDef("VK13", "Pause", 1, true), new KeyDef("VK5C", "RWin", 1, true),
-            }));
+                AddLayoutChoice(KeyboardLayoutCatalog.Generic(), "Generic (not verified), US (ANSI)");
+                AddLayoutChoice(KeyboardLayoutCatalog.Generic(true), "Generic (not verified), ISO (UK / EU)");
+            }
+            foreach (var other in KeyboardLayoutCatalog.All.Where(l => l.Id != _detected.Layout.Id))
+                AddLayoutChoice(other, "Other model: " + other.Name + ", " + other.Region);
+            _layoutPick.ToolTip = "The physical keyboard drawn below. Change it only if this laptop's keyboard is different (for example a UK or EU keyboard with a tall Enter key).";
+            System.Windows.Automation.AutomationProperties.SetName(_layoutPick, "Keyboard layout");
+            _layoutPick.SelectedIndex = 0;
+            _layoutPick.SelectionChanged += (s, e) =>
+            {
+                if (!((_layoutPick.SelectedItem as ComboBoxItem)?.Tag is KeyboardLayout chosen)) return;
+                _chosenByTester = chosen.Id != _detected.Layout.Id;
+                Use(chosen);
+            };
+            _numpadCheck.Checked += (s, e) => Use(_layout);
+            _numpadCheck.Unchecked += (s, e) => Use(_layout);
 
-            _numpad = new StackPanel { Margin = new Thickness(0, 10, 0, 0), HorizontalAlignment = HorizontalAlignment.Center, Visibility = Visibility.Collapsed };
-            _numpad.Children.Add(T("Numeric keypad", 12, false, "TextMuted"));
-            _numpad.Children.Add(BuildRow(new[] { O("NP_DIV", "/"), O("NP_MUL", "*"), O("NP_SUB", "-"), O("NP_ADD", "+"), O("NumEnter", "Enter", 1.5), O("NP_DEC", ".") }));
-            _numpad.Children.Add(BuildRow(Enumerable.Range(0, 10).Select(i => O("NP" + i, i.ToString())).ToArray()));
-
-            var showNumpad = new CheckBox { Content = "This laptop has a numeric keypad", Margin = new Thickness(0, 0, 16, 0) };
-            showNumpad.Checked += (s, e) => { _numpad.Visibility = Visibility.Visible; SetNumpadRequired(true); };
-            showNumpad.Unchecked += (s, e) => { _numpad.Visibility = Visibility.Collapsed; SetNumpadRequired(false); };
-
-            var toolbar = new DockPanel { Margin = new Thickness(0, 0, 0, 12), LastChildFill = false };
+            var toolbar = new DockPanel { Margin = new Thickness(0, 0, 0, 10), LastChildFill = false };
             toolbar.Children.Add(_counter);
             var right = new StackPanel { Orientation = Orientation.Horizontal };
-            right.Children.Add(showNumpad);
-            right.Children.Add(B("Reset keys", (s, e) => ResetKeys()));
+            right.Children.Add(_numpadCheck);
+            right.Children.Add(_layoutPick);
+            var reset = B("Reset keys", (s, e) => ResetKeys());
+            reset.Margin = new Thickness(0);
+            right.Children.Add(reset);
             DockPanel.SetDock(right, Dock.Right);
             toolbar.Children.Add(right);
 
-            var info = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
+            _layoutBox.Child = _layoutNote;
+            var top = new StackPanel();
+            top.Children.Add(toolbar);
+            top.Children.Add(_layoutBox);
+
             // Empty lines take no space (more room for the keyboard on small screens).
             _lastKey.Visibility = Visibility.Collapsed;
-            _extraText.Visibility = Visibility.Collapsed;
+            var info = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
             info.Children.Add(_lastKey);
-            info.Children.Add(_extraText);
 
             // The keyboard scales to fit the available width AND height, so the whole layout is
             // always visible without scrolling (small screens, 125-175% scaling, large monitors).
             var layout = new DockPanel();
-            DockPanel.SetDock(toolbar, Dock.Top);
+            DockPanel.SetDock(top, Dock.Top);
             DockPanel.SetDock(info, Dock.Bottom);
-            layout.Children.Add(toolbar);
+            layout.Children.Add(top);
             layout.Children.Add(info);
             // Grayscale text keeps scaled key labels crisp (no ClearType colour fringes).
             TextOptions.SetTextRenderingMode(layout, TextRenderingMode.Grayscale);
@@ -88,79 +106,119 @@ namespace BBTech.LaptopTool.UI.Tests
             {
                 Style = (Style)Application.Current.FindResource("Card"),
                 Padding = new Thickness(10),
-                Child = new Viewbox { Stretch = Stretch.Uniform, MaxWidth = 1500, Child = new StackPanel { Children = { main, optional, _numpad } } },
+                Child = new Viewbox { Stretch = Stretch.Uniform, MaxWidth = 1500, Child = new StackPanel { Children = { _board, _extraRow } } },
             });
             Content = layout;
+            Use(_detected.Layout);
+        }
+
+        private void AddLayoutChoice(KeyboardLayout layout, string text) => _layoutPick.Items.Add(new ComboBoxItem { Content = text, Tag = layout });
+
+        /// <summary>Draws a layout and starts counting against it. Keys already pressed stay pressed.</summary>
+        private void Use(KeyboardLayout layout)
+        {
+            _layout = layout;
+            _run = new KeyboardRun(layout);
+            // A model whose layout has no keypad block: the tester can still add the standard one (and take it away again).
+            _numpadCheck.Visibility = layout.HasNumpad ? Visibility.Collapsed : Visibility.Visible;
+            var numpadRows = layout.HasNumpad ? layout.Numpad : _numpadCheck.IsChecked == true ? KeyboardLayoutCatalog.StandardNumpad.Select(KeyboardKeys.Row).ToList() : new List<List<KeySlot>>();
+            if (!layout.HasNumpad) _run.Expect(numpadRows.SelectMany(r => r).Where(s => s.Key != null).Select(s => s.Key.Id));
+            foreach (string id in _everPressed) _run.Press(id);
+
+            _keys.Clear();
+            _board.Children.Clear();
+            var main = new StackPanel();
+            foreach (var row in layout.Rows) main.Children.Add(BuildRow(row));
+            _board.Children.Add(main);
+            if (numpadRows.Count > 0)
+            {
+                var pad = new StackPanel { Margin = new Thickness(Unit * 0.5, 0, 0, 0), VerticalAlignment = VerticalAlignment.Bottom };
+                foreach (var row in numpadRows) pad.Children.Add(BuildRow(row));
+                _board.Children.Add(pad);
+            }
+
+            bool verified = layout.IsVerifiedForModel && !_chosenByTester && _detected.ModelMatched;
+            _layoutNote.Text = _chosenByTester
+                ? "Layout chosen by you: " + layout.Name + ", " + layout.Region + ". " + (string.IsNullOrEmpty(_detected.DetectedAs) ? "" : "This laptop was read as " + _detected.DetectedAs + ". ") + "Only the keys drawn here count."
+                : _detected.Explanation;
+            _layoutNote.Foreground = Res(verified ? "TextSecondary" : "WarnBrush");
+            _layoutBox.Background = Res(verified ? "NeutralSoft" : "WarnSoft");
+            RenderExtra();
             UpdateCounter();
         }
 
-        private static KeyDef K(string id, string label, double w = 1) => new KeyDef(id, label, w);
-        private static KeyDef O(string id, string label, double w = 1) => new KeyDef(id, label, w, true);
-        private static string Vk(int vk) => "VK" + vk.ToString("X2");
-
-        private static IEnumerable<KeyDef[]> MainRows()
+        private FrameworkElement BuildKey(KeyboardKey key, double width, double height)
         {
-            var r0 = new List<KeyDef> { K(Vk(0x1B), "Esc", 1.25) };
-            for (int i = 1; i <= 12; i++) r0.Add(K(Vk(0x6F + i), "F" + i));
-            r0.Add(K(Vk(0x2C), "PrtSc")); r0.Add(K(Vk(0x2E), "Del", 1.25));
-            yield return r0.ToArray();
-
-            var r1 = new List<KeyDef> { K(Vk(0xC0), "`") };
-            foreach (char c in "1234567890") r1.Add(K(Vk(c), c.ToString()));
-            r1.Add(K(Vk(0xBD), "-")); r1.Add(K(Vk(0xBB), "=")); r1.Add(K(Vk(0x08), "Backspace", 2));
-            yield return r1.ToArray();
-
-            var r2 = new List<KeyDef> { K(Vk(0x09), "Tab", 1.5) };
-            foreach (char c in "QWERTYUIOP") r2.Add(K(Vk(c), c.ToString()));
-            r2.Add(K(Vk(0xDB), "[")); r2.Add(K(Vk(0xDD), "]")); r2.Add(K(Vk(0xDC), "\\", 1.5));
-            yield return r2.ToArray();
-
-            var r3 = new List<KeyDef> { K(Vk(0x14), "Caps", 1.75) };
-            foreach (char c in "ASDFGHJKL") r3.Add(K(Vk(c), c.ToString()));
-            r3.Add(K(Vk(0xBA), ";")); r3.Add(K(Vk(0xDE), "'")); r3.Add(K("Enter", "Enter", 2.25));
-            yield return r3.ToArray();
-
-            var r4 = new List<KeyDef> { K("LShift", "Shift", 2.25) };
-            foreach (char c in "ZXCVBNM") r4.Add(K(Vk(c), c.ToString()));
-            r4.Add(K(Vk(0xBC), ",")); r4.Add(K(Vk(0xBE), ".")); r4.Add(K(Vk(0xBF), "/")); r4.Add(K("RShift", "Shift", 1.75)); r4.Add(K(Vk(0x26), "↑"));
-            yield return r4.ToArray();
-
-            yield return new[]
+            var b = new Border
             {
-                K("LCtrl", "Ctrl", 1.25), K(Vk(0x5B), "Win", 1.25), K("LAlt", "Alt", 1.25), K(Vk(0x20), "Space", 5.75),
-                K("RAlt", "Alt"), K(Vk(0x5D), "Menu"), K("RCtrl", "Ctrl"), K(Vk(0x25), "←"), K(Vk(0x28), "↓"), K(Vk(0x27), "→"),
+                Width = width * Unit - 6, Height = height, CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1),
+                Child = new TextBlock { Text = key.Label, FontSize = height < 30 ? 10 : key.Label.Length > 3 ? 12 : 16, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.NoWrap,
+                    HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+                Tag = key,
             };
+            if (key.Testable)
+            {
+                // Marks are made with the touchpad or a mouse, so they never interfere with the key presses being tested.
+                b.Cursor = Cursors.Hand;
+                b.MouseLeftButtonUp += (s, e) => { _run.SetFailed(key.Id, !_run.IsFailed(key.Id)); Paint(key.Id); UpdateCounter(); };
+                b.MouseRightButtonUp += (s, e) => { _run.SetAbsent(key.Id, !_run.IsAbsent(key.Id)); Paint(key.Id); UpdateCounter(); e.Handled = true; };
+                _keys[key.Id] = b;
+            }
+            else
+            {
+                b.Background = Res("NeutralSoft"); b.BorderBrush = Res("CardBorder");
+                ((TextBlock)b.Child).Foreground = Res("TextMuted");
+                b.ToolTip = key.Id == KeyboardKeys.Fn ? "Fn is handled by the laptop itself and sends nothing to Windows, so it cannot be tested here."
+                    : key.Label + ": this key is on the keyboard, but what it sends to Windows is not documented, so it is not counted. If Windows receives it, it appears under \"Other keys pressed\".";
+            }
+            if (key.Testable) Paint(key.Id);
+            return b;
         }
 
-        private StackPanel BuildRow(IEnumerable<KeyDef> defs)
+        private StackPanel BuildRow(IEnumerable<KeySlot> slots)
         {
             var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 3, 0, 3) };
-            foreach (var d in defs)
+            foreach (var s in slots)
             {
-                var b = new Border
+                FrameworkElement cell;
+                if (s.IsGap) cell = new Border { Width = s.Width * Unit - 6, Height = Unit - 6 };
+                else if (s.Lower != null)
                 {
-                    Width = d.Width * Unit - 6,
-                    Height = Unit - 6,
-                    Margin = new Thickness(3, 0, 3, 0),
-                    CornerRadius = new CornerRadius(4),
-                    BorderThickness = new Thickness(1),
-                    Child = new TextBlock { Text = d.Label, FontSize = d.Label.Length > 3 ? 12 : 16, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
-                };
-                _keys[d.Id] = b;
-                if (!d.Optional) _required.Add(d.Id);
-                Paint(d.Id);
-                row.Children.Add(b);
+                    double half = (Unit - 6 - 2) / 2;
+                    var stack = new StackPanel();
+                    var upper = BuildKey(s.Key, s.Width, half); upper.Margin = new Thickness(0, 0, 0, 2);
+                    stack.Children.Add(upper);
+                    stack.Children.Add(BuildKey(s.Lower, s.Width, half));
+                    cell = stack;
+                }
+                else cell = BuildKey(s.Key, s.Width, Unit - 6);
+                cell.Margin = new Thickness(3, 0, 3, 0);
+                row.Children.Add(cell);
             }
             return row;
         }
 
-        private void SetNumpadRequired(bool on)
+        /// <summary>Keys that were pressed although the layout does not draw them: they exist, they are shown, they are not counted.</summary>
+        private void RenderExtra()
         {
-            foreach (var id in _keys.Keys.Where(k => k.StartsWith("NP") || k == "NumEnter").ToList())
+            _extraRow.Children.Clear();
+            var extra = _run.Extra;
+            _extraRow.Visibility = extra.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (extra.Count == 0) return;
+            _extraRow.Children.Add(T("Other keys pressed (they work; not part of this layout, not counted)", 12, false, "TextMuted"));
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 3, 0, 3), HorizontalAlignment = HorizontalAlignment.Center };
+            foreach (string id in extra)
             {
-                if (on) _required.Add(id); else _required.Remove(id);
+                string name = KeyboardKeys.Name(id);
+                row.Children.Add(new Border
+                {
+                    MinWidth = Unit - 6, Height = Unit - 6, Padding = new Thickness(8, 0, 8, 0), Margin = new Thickness(3, 0, 3, 0), CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1),
+                    Background = _down.Contains(id) ? Res("Brand") : Res("PassSoft"), BorderBrush = Res("PassBrush"),
+                    Child = new TextBlock { Text = name, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = _down.Contains(id) ? Brushes.White : Res("PassBrush"),
+                        HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+                });
             }
-            UpdateCounter();
+            _extraRow.Children.Add(row);
         }
 
         public override void Attach(TestHostWindow host)
@@ -189,125 +247,89 @@ namespace BBTech.LaptopTool.UI.Tests
             int scan = (int)((lp >> 16) & 0xFF);
             bool extended = ((lp >> 24) & 1) != 0;
             bool down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
-            string id = KeyId(vk, scan, extended);
+            string id = KeyboardKeys.IdFor(vk, scan, extended);
 
             if (down)
             {
-                if (_down.Add(id)) OnPressed(id, vk);
+                if (_down.Add(id)) OnPressed(id);
             }
             else
             {
                 _down.Remove(id);
-                if (vk == 0x2C) OnPressed(id, vk); // Print Screen only reports key-up
+                if (vk == 0x2C) OnPressed(id); // Print Screen only reports key-up
                 Paint(id);
+                if (!_keys.ContainsKey(id)) RenderExtra();
             }
         }
 
-        private static readonly Dictionary<int, string> NumpadByScan = new Dictionary<int, string>
+        private void OnPressed(string id)
         {
-            { 0x47, "NP7" }, { 0x48, "NP8" }, { 0x49, "NP9" }, { 0x4B, "NP4" }, { 0x4C, "NP5" }, { 0x4D, "NP6" },
-            { 0x4F, "NP1" }, { 0x50, "NP2" }, { 0x51, "NP3" }, { 0x52, "NP0" }, { 0x53, "NP_DEC" },
-        };
-
-        internal static string KeyId(int vk, int scan, bool extended)
-        {
-            switch (vk)
-            {
-                case 0x10: return scan == 0x36 ? "RShift" : "LShift";
-                case 0x11: return extended ? "RCtrl" : "LCtrl";
-                case 0x12: return extended ? "RAlt" : "LAlt";
-                case 0x0D: return extended ? "NumEnter" : "Enter";
-                case 0x6A: return "NP_MUL";
-                case 0x6B: return "NP_ADD";
-                case 0x6D: return "NP_SUB";
-                case 0x6E: return "NP_DEC";
-                case 0x6F: return "NP_DIV";
-            }
-            if (vk >= 0x60 && vk <= 0x69) return "NP" + (vk - 0x60);
-            // Navigation keys without the extended flag come from the keypad (NumLock off).
-            if (!extended && NumpadByScan.TryGetValue(scan, out string np) && (vk == 0x0C || (vk >= 0x21 && vk <= 0x28) || vk == 0x2D || vk == 0x2E)) return np;
-            return Vk(vk);
-        }
-
-        private void OnPressed(string id, int vk)
-        {
-            _tested.Add(id);
-            if (!_keys.ContainsKey(id)) _extra.Add(ExtraName(vk));
+            _everPressed.Add(id);
+            bool expected = _run.Press(id);
             Paint(id);
-            _lastKey.Text = "Last key: " + (_keys.TryGetValue(id, out var b) ? ((TextBlock)b.Child).Text : ExtraName(vk));
-            _extraText.Text = _extra.Count > 0 ? "Other keys detected: " + string.Join(", ", _extra) : "";
+            if (!expected) RenderExtra();
+            _lastKey.Text = "Last key: " + _layout.Label(id);
             _lastKey.Visibility = Visibility.Visible;
-            _extraText.Visibility = _extra.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             UpdateCounter();
-        }
-
-        private static string ExtraName(int vk)
-        {
-            switch (vk)
-            {
-                case 0xAD: return "Mute"; case 0xAE: return "Volume down"; case 0xAF: return "Volume up";
-                case 0xB0: return "Next track"; case 0xB1: return "Previous track"; case 0xB2: return "Stop"; case 0xB3: return "Play/Pause";
-                case 0xA6: return "Browser back"; case 0xA7: return "Browser forward"; case 0xAC: return "Browser home";
-                case 0xB4: return "Mail"; case 0xB7: return "Calculator"; case 0x0C: return "Clear";
-                case 0x5F: return "Sleep";
-                default: return "Key 0x" + vk.ToString("X2");
-            }
         }
 
         private void Paint(string id)
         {
             if (!_keys.TryGetValue(id, out var b)) return;
             var tb = (TextBlock)b.Child;
-            if (_down.Contains(id)) { b.Background = Res("Brand"); b.BorderBrush = Res("Brand"); tb.Foreground = Brushes.White; }
-            else if (_tested.Contains(id)) { b.Background = Res("PassFill"); b.BorderBrush = Res("PassFill"); tb.Foreground = Brushes.White; }
-            else { b.Background = Res("CardBackground"); b.BorderBrush = Res("LineStrong"); tb.Foreground = Res("TextPrimary"); }
+            tb.TextDecorations = null;
+            string name = _layout.Label(id);
+            if (_down.Contains(id)) { b.Background = Res("Brand"); b.BorderBrush = Res("Brand"); tb.Foreground = Brushes.White; b.ToolTip = name + ": held down"; }
+            else if (_run.IsFailed(id)) { b.Background = Res("FailFill"); b.BorderBrush = Res("FailFill"); tb.Foreground = Brushes.White; b.ToolTip = name + ": marked as NOT WORKING. Click to take the mark back."; }
+            else if (_run.IsAbsent(id)) { b.Background = Brushes.Transparent; b.BorderBrush = Res("CardBorder"); tb.Foreground = Res("TextMuted"); tb.TextDecorations = TextDecorations.Strikethrough; b.ToolTip = name + ": not on this keyboard (not counted). Right-click to take the mark back."; }
+            else if (_run.IsPressed(id)) { b.Background = Res("PassFill"); b.BorderBrush = Res("PassFill"); tb.Foreground = Brushes.White; b.ToolTip = name + ": pressed. Click if it does not work properly."; }
+            else { b.Background = Res("CardBackground"); b.BorderBrush = Res("LineStrong"); tb.Foreground = Res("TextPrimary"); b.ToolTip = name + ": not pressed yet. Click = does not work, right-click = not on this keyboard."; }
+            System.Windows.Automation.AutomationProperties.SetName(b, (string)b.ToolTip);
         }
 
         private void UpdateCounter()
         {
-            int done = _required.Count(k => _tested.Contains(k));
-            _counter.Text = "Tested " + done + " / " + _required.Count + " keys";
+            int failed = _run.Failed.Count, untested = _run.Untested.Count;
+            _counter.Text = "Tested " + _run.Done + " / " + _run.Total + " keys" + (failed > 0 ? "  ·  " + failed + " not working" : "");
             if (Host == null) return;
-            if (done == _required.Count) Host.SetSuggestion("All keys registered. Choose PASS if every key also felt normal.", SuggestionKind.Good);
-            else if (done > 0) Host.SetSuggestion((_required.Count - done) + " key(s) not pressed yet.", SuggestionKind.Info);
+            if (failed > 0) Host.SetSuggestion(failed + " key(s) marked as not working: " + string.Join(", ", _run.Failed.Select(_layout.Label)) + ".", SuggestionKind.Bad);
+            else if (_run.Complete) Host.SetSuggestion("All " + _run.Total + " keys of this layout registered. Choose PASS if every key also felt normal.", SuggestionKind.Good);
+            else if (_run.Done > 0) Host.SetSuggestion(untested + " key(s) not pressed yet.", SuggestionKind.Info);
         }
 
         private void ResetKeys()
         {
-            _tested.Clear();
+            _everPressed.Clear();
             _down.Clear();
-            _extra.Clear();
-            _extraText.Text = "";
+            _run.Reset();
             _lastKey.Text = "";
             _lastKey.Visibility = Visibility.Collapsed;
-            _extraText.Visibility = Visibility.Collapsed;
-            foreach (var id in _keys.Keys) Paint(id);
+            foreach (var id in _keys.Keys.ToList()) Paint(id);
+            RenderExtra();
             UpdateCounter();
         }
 
-        private List<string> Names(IEnumerable<string> ids) => ids.Select(k => _keys.TryGetValue(k, out var b) ? ((TextBlock)b.Child).Text : k).ToList();
+        private List<string> Names(IEnumerable<string> ids) => ids.Select(_layout.Label).ToList();
 
-        // Some keyboards really lack a key (Print Screen, Menu), so a missing key is confirmed instead of forbidden.
-        public override string ConfirmReason(BBTech.Core.Testing.TestState state)
+        // The tester decides; the panel only says what it saw. A key the layout draws may be missing on this unit
+        // (the tester marks it), so an unpressed key is confirmed instead of forbidden.
+        public override string ConfirmReason(TestState state)
         {
-            if (state != BBTech.Core.Testing.TestState.Pass) return null;
-            var missing = Names(_required.Where(k => !_tested.Contains(k)));
+            if (state != TestState.Pass) return null;
+            var missing = Names(_run.Untested);
+            var failed = Names(_run.Failed);
             var held = Names(_down);
-            if (missing.Count == 0 && held.Count == 0) return null;
-            return (missing.Count == 0 ? "" : missing.Count + " key(s) were not pressed: " + string.Join(", ", missing.Take(20)) + (missing.Count > 20 ? " …" : "") + ".\n") +
+            if (missing.Count == 0 && held.Count == 0 && failed.Count == 0) return null;
+            return (failed.Count == 0 ? "" : failed.Count + " key(s) are marked as NOT WORKING: " + string.Join(", ", failed) + ".\n") +
+                   (missing.Count == 0 ? "" : missing.Count + " key(s) were not pressed: " + string.Join(", ", missing.Take(20)) + (missing.Count > 20 ? " …" : "") + ".\n") +
                    (held.Count == 0 ? "" : "Still held down, possibly stuck: " + string.Join(", ", held) + ".\n") +
-                   "Choose PASS only if this keyboard does not have these keys, or if you know that they work.";
+                   "Choose PASS only if every key of this keyboard works. A drawn key that this keyboard does not have: go back and right-click it.";
         }
 
-        public override string Notes
-        {
-            get
-            {
-                int done = _required.Count(k => _tested.Contains(k));
-                var missing = _required.Where(k => !_tested.Contains(k)).Select(k => ((TextBlock)_keys[k].Child).Text).Take(15).ToList();
-                return "Keys " + done + "/" + _required.Count + (missing.Count > 0 ? "; not pressed: " + string.Join(" ", missing) : "") +
-                       (_down.Count > 0 ? "; still held down at the end: " + string.Join(" ", Names(_down)) : "");
-            }
-        }
+        public override string Notes =>
+            _run.Summary() + (_chosenByTester ? " (layout chosen by the tester)" : "") +
+            (_down.Count > 0 ? "; still held down at the end: " + string.Join(" ", Names(_down)) : "");
+
+        public override string Evidence => _run.Evidence(_detected.DetectedAs) + (_chosenByTester ? "\nlayout_chosen_by=tester" : "\nlayout_chosen_by=model detection");
     }
 }
