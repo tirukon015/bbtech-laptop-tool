@@ -4,6 +4,8 @@ All notable changes to BBTech Laptop Tool. Dates are in YYYY-MM-DD format.
 
 ## [2.11.0] - 2026-12-21 - Handover in both directions, keyboard layouts per model, who tested what
 
+Notes: [docs/RELEASE-2.11.0.md](docs/RELEASE-2.11.0.md).
+
 Not deployed. Migration `028` (additive) has run only on a test database. Nothing in this version has been run on a
 real laptop yet: the automated tests simulate the hardware.
 
