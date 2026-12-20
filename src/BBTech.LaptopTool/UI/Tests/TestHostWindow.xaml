@@ -41,13 +41,38 @@
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button Style="{StaticResource LinkButton}" Content="Close" Click="Cancel_Click" Margin="0,0,12,0" AutomationProperties.Name="Close without result" FontSize="12" />
-                    <Button Style="{StaticResource BaseButton}" Content="Skip" Click="Skip_Click" Margin="0,0,8,0" MinWidth="64" Height="36" />
-                    <Button Style="{StaticResource BaseButton}" Content="Could not check" Click="CouldNotCheck_Click" Margin="0,0,8,0" Height="36"
-                            ToolTip="The test was attempted but the value could not be measured. This is not a pass and not a failure." />
-                    <Button Style="{StaticResource BaseButton}" Content="Warning" Click="Warning_Click" Margin="0,0,8,0" MinWidth="84" Height="36"
-                            Foreground="{StaticResource WarnBrush}" ToolTip="Works, with a condition the next person should know about (say what in the note)." />
-                    <Button Style="{StaticResource FailButton}" Content="FAIL" Click="Fail_Click" Margin="0,0,8,0" MinWidth="96" Height="36" />
-                    <Button Style="{StaticResource PassButton}" Content="PASS" Click="Pass_Click" MinWidth="96" Height="36" />
+                    <Button AutomationProperties.Name="Skip" ToolTip="Leave this test out. It is recorded as skipped, not as passed." Style="{StaticResource BaseButton}" Click="Skip_Click" Margin="0,0,8,0" MinWidth="64" Height="36">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE893;" FontSize="12" VerticalAlignment="Center" />
+                            <TextBlock Text="Skip" Margin="7,0,0,0" VerticalAlignment="Center" TextWrapping="NoWrap" />
+                        </StackPanel>
+                    </Button>
+                    <Button AutomationProperties.Name="Could not check" Style="{StaticResource BaseButton}" Click="CouldNotCheck_Click" Margin="0,0,8,0" Height="36"
+                            ToolTip="The test was attempted but the value could not be measured. This is not a pass and not a failure.">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE9CE;" FontSize="12" VerticalAlignment="Center" />
+                            <TextBlock Text="Could not check" Margin="7,0,0,0" VerticalAlignment="Center" TextWrapping="NoWrap" />
+                        </StackPanel>
+                    </Button>
+                    <Button AutomationProperties.Name="Warning" Style="{StaticResource BaseButton}" Click="Warning_Click" Margin="0,0,8,0" MinWidth="84" Height="36"
+                            Foreground="{StaticResource WarnBrush}" ToolTip="Works, with a condition the next person should know about (say what in the note).">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE7BA;" FontSize="12" VerticalAlignment="Center" />
+                            <TextBlock Text="Warning" Margin="7,0,0,0" VerticalAlignment="Center" TextWrapping="NoWrap" />
+                        </StackPanel>
+                    </Button>
+                    <Button AutomationProperties.Name="FAIL" ToolTip="The part does not work as it should." Style="{StaticResource FailButton}" Click="Fail_Click" Margin="0,0,8,0" MinWidth="96" Height="36">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE711;" FontSize="12" VerticalAlignment="Center" />
+                            <TextBlock Text="FAIL" Margin="7,0,0,0" VerticalAlignment="Center" TextWrapping="NoWrap" />
+                        </StackPanel>
+                    </Button>
+                    <Button AutomationProperties.Name="PASS" ToolTip="The part works." Style="{StaticResource PassButton}" Click="Pass_Click" MinWidth="96" Height="36">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE73E;" FontSize="12" VerticalAlignment="Center" />
+                            <TextBlock Text="PASS" Margin="7,0,0,0" VerticalAlignment="Center" TextWrapping="NoWrap" />
+                        </StackPanel>
+                    </Button>
                 </StackPanel>
             </Grid>
         </Border>

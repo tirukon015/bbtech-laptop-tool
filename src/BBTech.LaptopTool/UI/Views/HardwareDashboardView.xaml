@@ -8,9 +8,24 @@
 
             <DockPanel Margin="0,0,0,8" LastChildFill="True">
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Style="{StaticResource LinkButton}" Content="All results" Click="AllHistory_Click" ToolTip="Every recorded Hardware test of this laptop" />
-                    <Button Style="{StaticResource LinkButton}" Content="Export…" Click="Export_Click" ToolTip="Save the latest results as a CSV or JSON file on the USB" Margin="0,0,8,0" />
-                    <Button x:Name="SaveInspectionButton" Style="{StaticResource PrimaryButton}" Click="SaveInspection_Click" Content="Save inspection" IsEnabled="False" />
+                    <Button AutomationProperties.Name="All results" Style="{StaticResource LinkButton}" Click="AllHistory_Click" ToolTip="Every recorded Hardware test of this laptop">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE81C;" FontSize="12" VerticalAlignment="Center" />
+                            <TextBlock Text="All results" Margin="7,0,0,0" VerticalAlignment="Center" TextWrapping="NoWrap" />
+                        </StackPanel>
+                    </Button>
+                    <Button AutomationProperties.Name="Export…" Style="{StaticResource LinkButton}" Click="Export_Click" ToolTip="Save the latest results as a CSV or JSON file on the USB" Margin="0,0,8,0">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xEDE1;" FontSize="12" VerticalAlignment="Center" />
+                            <TextBlock Text="Export…" Margin="7,0,0,0" VerticalAlignment="Center" TextWrapping="NoWrap" />
+                        </StackPanel>
+                    </Button>
+                    <Button AutomationProperties.Name="Save inspection" ToolTip="Save these results as this department's inspection of the laptop" x:Name="SaveInspectionButton" Style="{StaticResource PrimaryButton}" Click="SaveInspection_Click" IsEnabled="False">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE74E;" FontSize="12" VerticalAlignment="Center" />
+                            <TextBlock Text="Save inspection" Margin="7,0,0,0" VerticalAlignment="Center" TextWrapping="NoWrap" />
+                        </StackPanel>
+                    </Button>
                 </StackPanel>
                 <StackPanel VerticalAlignment="Center">
                     <TextBlock Text="Hardware tests" Style="{StaticResource H2}" Margin="0" />

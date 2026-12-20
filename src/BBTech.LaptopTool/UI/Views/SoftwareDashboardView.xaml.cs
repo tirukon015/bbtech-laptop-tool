@@ -47,6 +47,7 @@ namespace BBTech.LaptopTool.UI.Views
             LifecycleHost.Content = _life = new LifecyclePanel(_mgr, Departments.Software, RefreshResults);
             WindowsHost.Content = _windows = new WindowsInstallPanel(_mgr, this, shell, () => _saveBlocked, RefreshResults);
             TestsHost.Content = _list = new TestList(Tests, Run, t => TestRunner.History(this, _mgr, t.Title + " results", new[] { t }, Departments.Software, RefreshResults));
+            _list.Manager = _mgr;
             Loaded += async (s, e) => await ReloadAsync();
         }
 

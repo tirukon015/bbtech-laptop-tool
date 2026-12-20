@@ -9,9 +9,24 @@
 
             <DockPanel Margin="0,0,0,8" LastChildFill="True">
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Style="{StaticResource LinkButton}" Content="All results" Click="AllHistory_Click" ToolTip="Every recorded Software test of this laptop" />
-                    <Button Style="{StaticResource LinkButton}" Content="Export…" Click="Export_Click" ToolTip="Save the latest results as a CSV or JSON file on the USB" Margin="0,0,8,0" />
-                    <Button x:Name="SaveInspectionButton" Style="{StaticResource PrimaryButton}" Click="SaveInspection_Click" Content="Save inspection" IsEnabled="False" />
+                    <Button AutomationProperties.Name="All results" Style="{StaticResource LinkButton}" Click="AllHistory_Click" ToolTip="Every recorded Software test of this laptop">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE81C;" FontSize="12" VerticalAlignment="Center" />
+                            <TextBlock Text="All results" Margin="7,0,0,0" VerticalAlignment="Center" TextWrapping="NoWrap" />
+                        </StackPanel>
+                    </Button>
+                    <Button AutomationProperties.Name="Export…" Style="{StaticResource LinkButton}" Click="Export_Click" ToolTip="Save the latest results as a CSV or JSON file on the USB" Margin="0,0,8,0">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xEDE1;" FontSize="12" VerticalAlignment="Center" />
+                            <TextBlock Text="Export…" Margin="7,0,0,0" VerticalAlignment="Center" TextWrapping="NoWrap" />
+                        </StackPanel>
+                    </Button>
+                    <Button AutomationProperties.Name="Save inspection" ToolTip="Save these results as this department's inspection of the laptop" x:Name="SaveInspectionButton" Style="{StaticResource PrimaryButton}" Click="SaveInspection_Click" IsEnabled="False">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE74E;" FontSize="12" VerticalAlignment="Center" />
+                            <TextBlock Text="Save inspection" Margin="7,0,0,0" VerticalAlignment="Center" TextWrapping="NoWrap" />
+                        </StackPanel>
+                    </Button>
                 </StackPanel>
                 <StackPanel VerticalAlignment="Center">
                     <TextBlock Text="Device tests" Style="{StaticResource H2}" Margin="0" />
@@ -34,8 +49,13 @@
                         <TextBlock x:Name="OfficeInstallBadgeText" Grid.Column="1" Text="Checking…" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource TextMuted}" VerticalAlignment="Center" />
                         <TextBlock x:Name="OfficeDetailsText" Grid.Column="2" Style="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center" Margin="0,0,12,0" />
                         <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
-                            <Button Style="{StaticResource BaseButton}" Content="Check" Click="CheckOfficeInstall_Click" MinWidth="80" Margin="0,0,8,0" />
-                            <Button x:Name="InstallOfficeBtn" Style="{StaticResource BaseButton}" Content="Install" Click="InstallOffice_Click" MinWidth="90" />
+                            <Button AutomationProperties.Name="Check" ToolTip="Read the current state from this laptop" Style="{StaticResource BaseButton}" Click="CheckOfficeInstall_Click" MinWidth="80" Margin="0,0,8,0">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE721;" FontSize="12" VerticalAlignment="Center" />
+                                    <TextBlock Text="Check" Margin="7,0,0,0" VerticalAlignment="Center" TextWrapping="NoWrap" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="InstallOfficeBtn" Style="{StaticResource BaseButton}" Click="InstallOffice_Click" MinWidth="90" Content="Install" />
                         </StackPanel>
                     </Grid>
                     <Grid Margin="0,8,0,0">
@@ -49,8 +69,13 @@
                         <TextBlock x:Name="OfficeActivationBadgeText" Grid.Column="1" Text="Checking…" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource TextMuted}" VerticalAlignment="Center" />
                         <TextBlock x:Name="OfficeActivationDetailsText" Grid.Column="2" Style="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center" Margin="0,0,12,0" />
                         <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
-                            <Button Style="{StaticResource BaseButton}" Content="Check" Click="CheckOfficeActivation_Click" MinWidth="80" Margin="0,0,8,0" />
-                            <Button x:Name="ActivateOfficeBtn" Style="{StaticResource BaseButton}" Content="Activate" Click="ActivateOffice_Click" MinWidth="90" />
+                            <Button AutomationProperties.Name="Check" ToolTip="Read the current state from this laptop" Style="{StaticResource BaseButton}" Click="CheckOfficeActivation_Click" MinWidth="80" Margin="0,0,8,0">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE721;" FontSize="12" VerticalAlignment="Center" />
+                                    <TextBlock Text="Check" Margin="7,0,0,0" VerticalAlignment="Center" TextWrapping="NoWrap" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="ActivateOfficeBtn" Style="{StaticResource BaseButton}" Click="ActivateOffice_Click" MinWidth="90" Content="Activate" />
                         </StackPanel>
                     </Grid>
                 </StackPanel>
@@ -70,8 +95,13 @@
                         <TextBlock x:Name="WindowsActivationBadgeText" Grid.Column="1" Text="Checking…" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource TextMuted}" VerticalAlignment="Center" />
                         <TextBlock x:Name="WindowsDetailsText" Grid.Column="2" Style="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center" Margin="0,0,12,0" />
                         <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
-                            <Button Style="{StaticResource BaseButton}" Content="Check" Click="CheckWindowsActivation_Click" MinWidth="80" Margin="0,0,8,0" />
-                            <Button x:Name="ActivateWindowsBtn" Style="{StaticResource BaseButton}" Content="Activate" Click="ActivateWindows_Click" MinWidth="90" />
+                            <Button AutomationProperties.Name="Check" ToolTip="Read the current state from this laptop" Style="{StaticResource BaseButton}" Click="CheckWindowsActivation_Click" MinWidth="80" Margin="0,0,8,0">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE721;" FontSize="12" VerticalAlignment="Center" />
+                                    <TextBlock Text="Check" Margin="7,0,0,0" VerticalAlignment="Center" TextWrapping="NoWrap" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="ActivateWindowsBtn" Style="{StaticResource BaseButton}" Click="ActivateWindows_Click" MinWidth="90" Content="Activate" />
                         </StackPanel>
                     </Grid>
                 </StackPanel>

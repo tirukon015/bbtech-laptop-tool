@@ -637,6 +637,13 @@ namespace BBTech.LaptopTool.Services
         /// <summary>Who actually performed this test (the employee named when its work was saved), never the person looking at it now.</summary>
         public TesterInfo TesterOf(TestResultRecord test) => TesterAttribution.For(test, History());
 
+        /// <summary>The same lookup for many records, reading the history once.</summary>
+        public Func<TestResultRecord, TesterInfo> TesterLookup()
+        {
+            var history = History();
+            return r => TesterAttribution.For(r, history);
+        }
+
         /// <summary>Final check before delivery: READY FOR DELIVERY (PASS) or HOLD (FAIL, with reason). Linked to the ITMS order reference if given.</summary>
         public TestResultRecord RecordDeliveryDecision(bool ready, string orderReference, string reason)
         {

@@ -376,7 +376,9 @@ namespace BBTech.LaptopTool.UI.Views
     {
         /// <summary>The attribution, or null when the employee went back (nothing is saved then).</summary>
         /// <param name="qcPass">True when the work being finished is a Departmental QC PASS: only a QC approver may be chosen, with no override.</param>
-        public static FinishAttribution Ask(Window owner, bool qcPass = false)
+        /// <param name="heading">Asked instead of "Who performed this inspection?" (handover, issue report).</param>
+        /// <param name="action">The confirm button's text instead of "Finish inspection".</param>
+        public static FinishAttribution Ask(Window owner, bool qcPass = false, string heading = null, string action = null)
         {
             var store = SettingsService.Store;
             if (PlatformRecordService.SessionDepartmentWithdrawn)
@@ -394,7 +396,7 @@ namespace BBTech.LaptopTool.UI.Views
                     "Connect to the internet and wait for the sync, or ask an administrator to register employees in the Hub.");
                 return null;
             }
-            return FinishFlow.Decide(dir, dept, PlatformRecordService.QcApprovers, qcPass, () => Pick(owner, dir, dept),
+            return FinishFlow.Decide(dir, dept, PlatformRecordService.QcApprovers, qcPass, () => Pick(owner, dir, dept, heading, action),
                 (title, message) => Dialogs.Info(owner, title, message),
                 (title, message) => Dialogs.Choice(owner, title, title, message, "Go back", "Proceed anyway") == 1,
                 (warning, text) => { if (warning) AppLog.Warn(text); else AppLog.Info(text); });
@@ -406,25 +408,25 @@ namespace BBTech.LaptopTool.UI.Views
                 ? "No employees have been received from the bbtech Inspection Hub yet. An administrator registers employees on the Hub's Employees page; they appear here after the next automatic sync."
                 : "Nobody matches \"" + search + "\". Check the spelling, or clear the search to see all " + employeesInDirectory + " employee(s). Employees are registered in the bbtech Inspection Hub, not here.";
 
-        private static DirectoryEmployee Pick(Window owner, StaffDirectory dir, DirectoryDepartment dept)
+        private static DirectoryEmployee Pick(Window owner, StaffDirectory dir, DirectoryDepartment dept, string heading = null, string action = null)
         {
             var w = new Window
             {
-                Title = "Finish inspection", Width = Math.Min(520, SystemParameters.WorkArea.Width * 0.95), Height = Math.Min(620, SystemParameters.WorkArea.Height * 0.9),
+                Title = heading == null ? "Finish inspection" : "Choose your name", Width = Math.Min(520, SystemParameters.WorkArea.Width * 0.95), Height = Math.Min(620, SystemParameters.WorkArea.Height * 0.9),
                 WindowStartupLocation = owner != null ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen, ShowInTaskbar = false,
                 FontFamily = new FontFamily("Segoe UI"), Background = Ui.Res("AppBackground"), Foreground = Ui.Res("TextPrimary"), Owner = owner, ResizeMode = ResizeMode.NoResize,
             };
             DirectoryEmployee result = null;
             var root = new DockPanel { Margin = new Thickness(22) };
             var top = new StackPanel();
-            top.Children.Add(Ui.Text("Who performed this inspection?", 20, true));
+            top.Children.Add(Ui.Text(heading ?? "Who performed this inspection?", 20, true));
             top.Children.Add(Ui.Text((WorkCategory.IsGeneral(dept.Code) ? "General Testing" : "Department: " + dept.Name) + ". Choose your name.", 13, false, "TextMuted"));
             var search = new TextBox { FontSize = 15, Padding = new Thickness(8, 6, 8, 6), Margin = new Thickness(0, 0, 0, 8), ToolTip = "Type to search" };
             top.Children.Add(search);
             DockPanel.SetDock(top, Dock.Top);
             root.Children.Add(top);
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
-            var ok = new Button { Content = "Finish inspection", Style = Ui.St("PrimaryButton"), MinWidth = 150, MinHeight = 36, IsEnabled = false, IsDefault = true };
+            var ok = new Button { Content = action ?? "Finish inspection", Style = Ui.St("PrimaryButton"), MinWidth = 150, MinHeight = 36, IsEnabled = false, IsDefault = true };
             var back = new Button { Content = "Go back", Style = Ui.St("BaseButton"), MinWidth = 100, MinHeight = 36, IsCancel = true, Margin = new Thickness(8, 0, 0, 0) };
             buttons.Children.Add(ok); buttons.Children.Add(back);
             DockPanel.SetDock(buttons, Dock.Bottom);

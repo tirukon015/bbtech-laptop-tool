@@ -63,6 +63,7 @@ namespace BBTech.LaptopTool.UI.Views
             LifecycleHost.Content = _life = new LifecyclePanel(_mgr, Departments.Hardware, RefreshResults);
             TestsHost.Content = _tests = new TestList(Defaults, Run, History);
             AdvancedHost.Content = _advanced = new TestList(Advanced, Run, History);
+            _tests.Manager = _advanced.Manager = _mgr;
             AdvancedExpander.Visibility = BBTech.Core.Records.RemoteSettings.Bool(RemoteConfig(), BBTech.Core.Records.RemoteSettings.AdvancedTestsVisible)
                 ? Visibility.Visible : Visibility.Collapsed;
             Loaded += async (s, e) => await ReloadAsync();

@@ -21,6 +21,12 @@ namespace BBTech.LaptopTool.UI.Tests
         /// <summary>Evidence recorded with the result (e.g. "84/84 keys").</summary>
         public virtual string Notes => ChecklistNotes();
 
+        /// <summary>
+        /// 2.11: facts recorded with the result as "key=value" lines (the layout used, the device that was plugged in…),
+        /// shown under "View more details". Only what was really read or done; null when the panel has none.
+        /// </summary>
+        public virtual string Evidence => null;
+
         /// <summary>Why PASS is not allowed (a measured result the technician cannot override), or null.</summary>
         public virtual string PassBlockedReason => null;
 

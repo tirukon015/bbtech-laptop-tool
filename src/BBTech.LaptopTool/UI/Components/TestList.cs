@@ -58,7 +58,13 @@ namespace BBTech.LaptopTool.UI.Components
     /// </summary>
     public sealed class TestList : UserControl
     {
-        private sealed class Row { public TestEntry Entry; public TextBlock Status, Latest, Action; public Button Run, History; }
+        private sealed class Row { public TestEntry Entry; public TextBlock Status, Latest, Action; public Button Run, History, Details; public TestResultRecord Record; }
+
+        /// <summary>
+        /// 2.11: the laptop's records. When set, each tile names the employee who actually performed the test and offers
+        /// "Details" (tester, employee ID, department, time, result and what was recorded with it).
+        /// </summary>
+        public BBTech.LaptopTool.Services.InspectionManager Manager { get; set; }
 
         private const double TileWidth = 250;
         private readonly List<Row> _rows = new List<Row>();
@@ -91,6 +97,16 @@ namespace BBTech.LaptopTool.UI.Components
                 row.History.Click += (s, a) => { a.Handled = true; history?.Invoke(e); };
                 DockPanel.SetDock(row.History, Dock.Right);
                 head.Children.Add(row.History);
+                row.Details = new Button { Style = Ui.St("LinkButton"), FontSize = 12, Content = "Details", Visibility = Visibility.Collapsed, VerticalAlignment = VerticalAlignment.Top, Padding = new Thickness(4, 0, 0, 0),
+                    ToolTip = "View more details: who tested, employee ID, department, time and what was recorded" };
+                AutomationProperties.SetName(row.Details, "View more details of " + e.Title);
+                row.Details.Click += (s, a) =>
+                {
+                    a.Handled = true;
+                    if (row.Record != null && Manager != null) new TestDetailsWindow(Window.GetWindow(this), row.Record, Manager.TesterOf(row.Record), Manager.Device).ShowDialog();
+                };
+                DockPanel.SetDock(row.Details, Dock.Right);
+                head.Children.Add(row.Details);
                 head.Children.Add(new Border
                 {
                     Width = 38, Height = 38, CornerRadius = new CornerRadius(8), Background = Ui.Res("NeutralSoft"), HorizontalAlignment = HorizontalAlignment.Left,
@@ -125,13 +141,21 @@ namespace BBTech.LaptopTool.UI.Components
         public (int Done, int Passed, int Failed, int Other) Refresh(Func<string, TestResultRecord> latest, Func<string, int> historyCount)
         {
             int done = 0, passed = 0, failed = 0;
+            var tester = Manager?.TesterLookup();
             foreach (var row in _rows)
             {
                 var r = latest(row.Entry.Id);
                 var d = ResultDisplay.For(r?.Status);
-                row.Status.Text = d.Text;
+                row.Record = d.Done ? r : null;
+                row.Details.Visibility = d.Done && Manager != null ? Visibility.Visible : Visibility.Collapsed;
+                // "Pass (Riyad)": the employee who actually performed this test, not whoever is looking at it now.
+                var by = d.Done && tester != null ? tester(r) : null;
+                row.Status.Text = d.Text + (by == null ? "" : " (" + TesterAttribution.Short(by) + ")");
+                row.Status.TextTrimming = TextTrimming.CharacterEllipsis;
+                row.Status.ToolTip = by == null ? null : by.Known ? "Tested by " + by.Name + (by.EmployeeRef.Length > 0 ? " (" + by.EmployeeRef + ")" : "") + ", " + by.Department
+                    : "The tester's name is chosen when the inspection is saved.";
                 row.Status.Foreground = Ui.Res(d.Tone == "Neutral" ? "TextMuted" : d.Tone + "Brush");
-                row.Latest.Text = d.Done ? HistoryWindow.Who(r) + (string.IsNullOrWhiteSpace(r.Comment) ? "" : "  ·  " + r.Comment) : "";
+                row.Latest.Text = d.Done ? HistoryWindow.Who(r, by) + (string.IsNullOrWhiteSpace(r.Comment) ? "" : "  ·  " + r.Comment) : "";
                 row.Latest.ToolTip = row.Latest.Text.Length == 0 ? null : row.Latest.Text;
                 row.Latest.Visibility = row.Latest.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
                 row.Action.Text = d.Done ? _again : _first;
@@ -153,10 +177,12 @@ namespace BBTech.LaptopTool.UI.Components
     /// <summary>Every stored run of one test, or of all tests of a department, newest first.</summary>
     public sealed class HistoryWindow : Window
     {
-        public static string Who(TestResultRecord r)
+        /// <param name="tester">The employee who performed it, when looked up; otherwise the session the record was made in.</param>
+        public static string Who(TestResultRecord r, TesterInfo tester = null)
         {
             var at = r.CompletedAt ?? r.StartedAt;
-            return (string.IsNullOrEmpty(r.OperatorName) ? "Not recorded" : r.OperatorName) + (at.HasValue ? ", " + DisplayFormat.DateTime(at.Value) : "");
+            string name = tester != null ? (tester.Known ? tester.Name : "") : string.IsNullOrEmpty(r.OperatorName) ? "Not recorded" : r.OperatorName;
+            return name + (at.HasValue ? (name.Length > 0 ? ", " : "") + DisplayFormat.DateTime(at.Value) : "");
         }
 
         private readonly StackPanel _rows = new StackPanel();
@@ -165,9 +191,14 @@ namespace BBTech.LaptopTool.UI.Components
         private readonly Func<Window, TestResultRecord, bool> _delete;
 
         /// <param name="delete">Deletes a wrong record after the technician unlock; offered only to operators who may delete.</param>
-        public HistoryWindow(Window owner, string title, Func<List<TestResultRecord>> read, Func<Window, TestResultRecord, bool> delete = null)
+        private readonly Func<Func<TestResultRecord, TesterInfo>> _testers;
+        private readonly Action<Window, TestResultRecord> _details;
+        /// <param name="testers">Looks up who performed a record (read again after a delete); null shows the session name as before.</param>
+        public HistoryWindow(Window owner, string title, Func<List<TestResultRecord>> read, Func<Window, TestResultRecord, bool> delete = null,
+            Func<Func<TestResultRecord, TesterInfo>> testers = null, Action<Window, TestResultRecord> details = null)
         {
             _read = read;
+            _testers = testers; _details = details;
             _delete = delete != null && BBTech.LaptopTool.Services.SettingsService.Store.CurrentOperator?.CanDeleteRecords == true ? delete : null;
             Title = title;
             Owner = owner;
@@ -202,11 +233,12 @@ namespace BBTech.LaptopTool.UI.Components
             _count.Text = list.Count + (list.Count == 1 ? " record" : " records") + ", newest first.";
             if (list.Count == 0) rows.Children.Add(Ui.Text("Nothing has been recorded for this laptop yet.", 13, false, "TextMuted"));
             bool several = list.Select(r => r.TestId).Distinct().Count() > 1;
+            var tester = _testers?.Invoke();
             foreach (var r in list)
             {
                 var d = ResultDisplay.For(r.Status);
                 var g = new Grid();
-                foreach (var w in new[] { new GridLength(130), new GridLength(several ? 130 : 0), new GridLength(130), new GridLength(1, GridUnitType.Star), GridLength.Auto }) g.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
+                foreach (var w in new[] { new GridLength(130), new GridLength(several ? 130 : 0), new GridLength(130), new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto }) g.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
                 void Add(string text, int column, bool bold, string brush)
                 {
                     var t = Ui.Text(text, 13, bold, brush);
@@ -218,14 +250,26 @@ namespace BBTech.LaptopTool.UI.Components
                 Add(at.HasValue ? DisplayFormat.DateTime(at.Value) : "", 0, false, "TextMuted");
                 if (several) Add(r.TestName ?? r.TestId, 1, true, "TextPrimary");
                 Add(d.Text, 2, true, d.Tone == "Neutral" ? "TextMuted" : d.Tone + "Brush");
-                Add((string.IsNullOrEmpty(r.OperatorName) ? "Not recorded" : r.OperatorName) + (string.IsNullOrWhiteSpace(r.Comment) ? "" : "\n" + r.Comment), 3, false, "TextPrimary");
+                var by = tester?.Invoke(r);
+                string who = by == null ? (string.IsNullOrEmpty(r.OperatorName) ? "Not recorded" : r.OperatorName)
+                           : by.Known ? by.Name + (by.EmployeeRef.Length > 0 ? " (" + by.EmployeeRef + ")" : "") : "Not saved under a name yet";
+                Add(who + (string.IsNullOrWhiteSpace(r.Comment) ? "" : "\n" + r.Comment), 3, false, "TextPrimary");
+                if (_details != null)
+                {
+                    var record = r;
+                    var more = new Button { Content = "Details", Style = Ui.St("LinkButton"), FontSize = 12, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 0, 10, 0) };
+                    AutomationProperties.SetName(more, "View more details of this " + (r.TestName ?? r.TestId) + " record");
+                    more.Click += (s, e) => _details(this, record);
+                    Grid.SetColumn(more, 4);
+                    g.Children.Add(more);
+                }
                 if (_delete != null)
                 {
                     var record = r;
                     var del = new Button { Content = "Delete…", Style = Ui.St("LinkButton"), Foreground = Ui.Res("FailBrush"), FontSize = 12, VerticalAlignment = VerticalAlignment.Top };
                     AutomationProperties.SetName(del, "Delete this " + (r.TestName ?? r.TestId) + " record");
                     del.Click += (s, e) => { if (_delete(this, record)) Fill(); };
-                    Grid.SetColumn(del, 4);
+                    Grid.SetColumn(del, 5);
                     g.Children.Add(del);
                 }
                 rows.Children.Add(new Border { Child = g, Padding = new Thickness(0, 8, 0, 8), BorderBrush = Ui.Res("CardBorder"), BorderThickness = new Thickness(0, 0, 0, 1) });

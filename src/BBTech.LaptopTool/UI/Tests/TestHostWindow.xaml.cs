@@ -12,6 +12,8 @@ namespace BBTech.LaptopTool.UI.Tests
     {
         public TestState State { get; set; }
         public string Notes { get; set; } = "";
+        /// <summary>The panel's evidence lines (see <see cref="TestPanelBase.Evidence"/>); null when there are none.</summary>
+        public string Details { get; set; }
     }
 
     public enum SuggestionKind { Info, Good, Bad }
@@ -111,7 +113,9 @@ namespace BBTech.LaptopTool.UI.Tests
             string notes = _panel.Notes ?? "";
             string comment = CommentBox.Text.Trim();
             if (comment.Length > 0) notes = notes.Length > 0 ? notes + "; " + comment : comment;
-            Outcome = new TestOutcome { State = state, Notes = notes };
+            string evidence = null;
+            try { evidence = _panel.Evidence; } catch (Exception ex) { BBTech.LaptopTool.Logging.AppLog.Warn("Test evidence not recorded: " + ex.Message); }
+            Outcome = new TestOutcome { State = state, Notes = notes, Details = string.IsNullOrWhiteSpace(evidence) ? null : evidence };
             Close();
         }
 

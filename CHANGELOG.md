@@ -2,6 +2,32 @@
 
 All notable changes to BBTech Laptop Tool. Dates are in YYYY-MM-DD format.
 
+## [2.11.0] - 2026-12-21 - Handover in both directions, keyboard layouts per model, who tested what
+
+Not deployed. Migration `028` (additive) has run only on a test database. Nothing in this version has been run on a
+real laptop yet: the automated tests simulate the hardware.
+
+### Laptop Tool
+- **Handover**: hand a laptop forward, send it back, or transfer it to any department (Hardware, Software, QC,
+  E-Commerce) with a reason. A department that gets a laptop back is open again; its earlier results are kept and
+  who reopened it, and why, is recorded. Every transfer is added to the laptop's history.
+- **Issue reports**: a problem with a laptop is recorded in its history and sent to the Hub. ITMS has no endpoint
+  for issues, so they stop at the Hub.
+- **Keyboard test**: draws and counts only the keys of the detected model. Catalogue of 11 model families (Lenovo
+  ThinkPad, Dell Latitude and XPS 13, HP EliteBook and ProBook) taken from manufacturer guides and photos of genuine
+  parts. Any other model gets a generic layout marked "NOT verified" that expects only keys every laptop has. A key
+  can be marked not working, or not on this keyboard.
+- **Who tested**: test tiles show the employee who saved the result ("Pass (Riyad)"), with a Details window.
+- **USB port test**: records name, manufacturer, model, capacity, vendor/product id and serial of the device as
+  Windows reports them; a value Windows does not report stays empty.
+- Hardware completes on its six configured tests; WARNING counts as done in the QC gate.
+- Main actions show an icon beside their label and a tooltip. The top bar stays; there is no sidebar.
+
+### Hub
+- Stores handovers and issue reports (migration `028`) and lists them in the laptop's timeline. A Hub older than
+  2.11 refuses these two event types; they wait on the USB without holding back other events.
+- A transfer is shown in the history at once, but the department is shown as open again only when new work is saved.
+
 ## [2.10.0] - 2026-12-19 - ITMS readiness, permanent USB identity, speed
 
 Notes: [docs/RELEASE-2.10.0.md](docs/RELEASE-2.10.0.md). Measurements: [docs/PERFORMANCE-2.10.0.md](docs/PERFORMANCE-2.10.0.md).

@@ -72,7 +72,7 @@ public static class LaptopWork
         return list;
     }
 
-    private static readonly string[] WorkEventTypes = { "NEW_INSPECTION", "SOFTWARE_SAVED", "DELIVERY_CHECK" };
+    private static readonly string[] WorkEventTypes = { "NEW_INSPECTION", "SOFTWARE_SAVED", "DELIVERY_CHECK", WorkEvent.Transfer, WorkEvent.IssueReport };
 
     /// <summary>
     /// A USB reports a new inspection, a saved Software inspection or a delivery check. Stored once per event id;
@@ -91,7 +91,22 @@ public static class LaptopWork
         if (!RecordTime.TryParse(S("occurred_at", 40), out DateTime at)) return ApiReply.Error(400, "INVALID_TIME", "occurred_at must be a UTC time.");
         if (at > DateTime.UtcNow.AddDays(1)) return ApiReply.Error(422, "TIME_IN_FUTURE", "occurred_at is in the future.");
         string result = S("result", 20).ToUpperInvariant();
+        string toDepartment = S("to_department", 80), fromDepartment = S("from_department", 80), direction = S("direction", 20).ToUpperInvariant();
         if (type == "NEW_INSPECTION") result = "";
+        else if (type == WorkEvent.Transfer)
+        {
+            // 2.11: a handover between departments. It has no result; where it goes and where it came from are required.
+            result = "";
+            if (toDepartment.Length == 0 || fromDepartment.Length == 0) return ApiReply.Error(400, "DEPARTMENT_REQUIRED", "A handover needs the sending and the receiving department.");
+            if (direction is not ("FORWARD" or "BACKWARD" or "TRANSFER")) return ApiReply.Error(400, "INVALID_DIRECTION", "direction must be FORWARD, BACKWARD or TRANSFER.");
+            if (direction == "BACKWARD" && S("note", 500).Length == 0) return ApiReply.Error(400, "REASON_REQUIRED", "A return needs its reason.");
+        }
+        else if (type == WorkEvent.IssueReport)
+        {
+            // 2.11: an issue a tester reported. The result is the test's result at that moment, when there was one.
+            if (result is not ("PASS" or "FAIL" or "")) result = "";
+            if (S("note", 500).Length == 0) return ApiReply.Error(400, "DESCRIPTION_REQUIRED", "An issue report needs its description.");
+        }
         else if (result is not ("PASS" or "FAIL" or "INCOMPLETE")) return ApiReply.Error(400, "INVALID_RESULT", "result must be PASS, FAIL or INCOMPLETE.");
         string session = S("session_id", 80);
         if (type == "NEW_INSPECTION" && session.Length == 0) return ApiReply.Error(400, "SESSION_REQUIRED", "A new inspection needs its id.");
@@ -106,10 +121,13 @@ public static class LaptopWork
             ("id", Guid.NewGuid()), ("k", key), ("m", method), ("mf", S("manufacturer", 120)), ("mo", S("model", 200)), ("sn", S("serial_number", 80)), ("t", at));
         int added = await Sql.ExecAsync(conn, tx,
             @"INSERT INTO laptop_work_events (event_id, laptop_id, type, session_id, previous_session_id, session_number, occurred_at, result,
-                                              employee_ref, employee_name, department, note, registration_id)
-              VALUES (@e, @l, @ty, @s, @p, @n, @at, @r, @er, @en, @d, @no, @reg) ON CONFLICT (event_id) DO NOTHING",
+                                              employee_ref, employee_name, department, note, registration_id,
+                                              from_department, to_department, direction, to_person, section)
+              VALUES (@e, @l, @ty, @s, @p, @n, @at, @r, @er, @en, @d, @no, @reg, @fd, @td, @dir, @tp, @sec) ON CONFLICT (event_id) DO NOTHING",
             ("e", eventId), ("l", laptopId), ("ty", type), ("s", session), ("p", S("previous_session_id", 80)), ("n", number), ("at", at), ("r", result),
-            ("er", S("employee_ref", 80)), ("en", S("employee_name", 120)), ("d", S("department", 80)), ("no", S("note", 500)), ("reg", usb.RegistrationId));
+            ("er", S("employee_ref", 80)), ("en", S("employee_name", 120)), ("d", S("department", 80)), ("no", S("note", 500)), ("reg", usb.RegistrationId),
+            ("fd", type == WorkEvent.Transfer ? fromDepartment : ""), ("td", type == WorkEvent.Transfer ? toDepartment : ""), ("dir", type == WorkEvent.Transfer ? direction : ""),
+            ("tp", type == WorkEvent.Transfer ? S("to_person", 120) : ""), ("sec", S("section", 120)));
         await tx.CommitAsync();
         return ApiReply.Ok(new Dictionary<string, object> { ["event_id"] = eventId.ToString(), ["stored"] = added > 0, ["laptop_id"] = laptopId.ToString() });
     }
@@ -169,8 +187,14 @@ public static class LaptopWork
                 UNION ALL
                 SELECT e.occurred_at,
                        CASE e.type WHEN 'NEW_INSPECTION' THEN 'New inspection started (inspection ' || e.session_number || ')'
-                                   WHEN 'SOFTWARE_SAVED' THEN 'Software inspection saved' ELSE 'E-Commerce delivery check' END,
-                       CASE e.type WHEN 'NEW_INSPECTION' THEN 'STARTED' ELSE e.result END, e.employee_name,
+                                   WHEN 'SOFTWARE_SAVED' THEN 'Software inspection saved'
+                                   WHEN 'TRANSFER' THEN CASE e.direction WHEN 'BACKWARD' THEN 'Returned: ' ELSE 'Handed over: ' END || e.from_department || ' → ' || e.to_department
+                                                        || CASE WHEN e.to_person = '' THEN '' ELSE ' (' || e.to_person || ')' END
+                                   WHEN 'ISSUE_REPORT' THEN 'Issue reported' || CASE WHEN e.section = '' THEN '' ELSE ': ' || e.section END || ' (' || e.department || ')'
+                                   ELSE 'E-Commerce delivery check' END,
+                       CASE e.type WHEN 'NEW_INSPECTION' THEN 'STARTED' WHEN 'TRANSFER' THEN CASE e.direction WHEN 'BACKWARD' THEN 'RETURNED' ELSE 'HANDED OVER' END
+                                   WHEN 'ISSUE_REPORT' THEN 'REPORTED' ELSE e.result END, e.employee_name,
+                       CASE WHEN e.type = 'TRANSFER' AND e.section <> '' THEN '[' || e.section || '] ' ELSE '' END ||
                        CASE WHEN e.note = '' THEN 'USB ' || e.registration_id ELSE e.note || ' (USB ' || e.registration_id || ')' END, NULL
                 FROM laptop_work_events e WHERE e.laptop_id = @l
                 UNION ALL

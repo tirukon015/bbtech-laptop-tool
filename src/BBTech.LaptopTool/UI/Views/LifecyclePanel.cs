@@ -124,6 +124,10 @@ namespace BBTech.LaptopTool.UI.Views
             steps.Add(Step("\uE7BF", session.Ecommerce));
             _root.Children.Add(steps);
 
+            // ---- 2.11: who has the laptop now, hand over forward, send back to any department, report an issue
+            var handover = new HandoverPanel(_mgr, _department, () => { Refresh(); _changed?.Invoke(); });
+            handover.Refresh(session);
+            _root.Children.Add(handover);
             // ---- a part was swapped after QC PASS
             if (s.HardwareChangedAfterQc != null)
                 _root.Children.Add(Banner("Fail", "\uE7BA", "Hardware changed after QC PASS: " + s.HardwareChangedAfterQc.Comment + ". QC must check again.",
@@ -131,8 +135,8 @@ namespace BBTech.LaptopTool.UI.Views
 
             // ---- returned by QC
             if (s.PendingReturn != null)
-                _root.Children.Add(Banner("Fail", "", "Returned by QC to " + s.PendingReturnTarget + ": " + s.PendingReturn.Comment,
-                    s.PendingReturn.OperatorName + ", " + When(s.PendingReturn.CompletedAt)));
+                _root.Children.Add(Banner("Fail", "", "Returned" + (s.PendingReturn.TestId == LifecycleEvents.QcReturn ? " by QC" : "") + " to " + s.PendingReturnTarget + ": " + s.PendingReturn.Comment,
+                    (DepartmentTransfers.Parse(s.PendingReturn)?.InitiatedBy ?? s.PendingReturn.OperatorName) + ", " + When(s.PendingReturn.CompletedAt)));
 
             // ---- earlier problems (QC must see that a laptop was repaired, not "always perfect")
             if (_department == Departments.Qc && s.PreviousIssues.Count > 0)
@@ -181,7 +185,8 @@ namespace BBTech.LaptopTool.UI.Views
             line.Children.Add(new TextBlock { Text = mark + d.Label, FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(8, 1, 0, 0), Foreground = Res(tone == "Neutral" ? "TextMuted" : tone + "Brush") });
             text.Children.Add(line);
             string who;
-            if (d.Responsibility == InspectionSessions.ConfirmedByQc) who = "Confirmed by the QC PASS, " + When(d.CompletedAt);
+            if (d.Reopened != null) who = HandoverPanel.ReopenedText(d) + (string.IsNullOrEmpty(d.CompletedBy) ? "" : ". Earlier: " + d.CompletedBy + ", " + When(d.CompletedAt));
+            else if (d.Responsibility == InspectionSessions.ConfirmedByQc) who = "Confirmed by the QC PASS, " + When(d.CompletedAt);
             else if (d.CompletedAt != null && (d.Closing != null || !string.IsNullOrEmpty(d.CompletedBy)))
                 who = (string.IsNullOrEmpty(d.CompletedBy) ? "" : d.CompletedBy + ", ") + When(d.CompletedAt) + (d.Closing == null ? " (Final QC in the Hub)" : "");
             else who = d.Result == "RETEST" ? "Tested again, not saved yet" : d.Result == "RECHECK" ? "Hardware changed: check again"

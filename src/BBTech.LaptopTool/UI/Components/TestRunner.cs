@@ -25,7 +25,7 @@ namespace BBTech.LaptopTool.UI.Components
                 host.ShowDialog();
                 var outcome = host.Outcome;
                 if (outcome == null || outcome.State == TestState.NotTested) return false;
-                return DashboardGuard.TrySave(view, () => mgr.RecordDepartmentTest(test.Id, test.Title, TestText.Label(outcome.State), department, outcome.Notes));
+                return DashboardGuard.TrySave(view, () => mgr.RecordDepartmentTest(test.Id, test.Title, TestText.Label(outcome.State), department, outcome.Notes, outcome.Details));
             }
             catch (Exception ex)
             {
@@ -38,7 +38,8 @@ namespace BBTech.LaptopTool.UI.Components
         public static void History(FrameworkElement view, InspectionManager mgr, string title, IEnumerable<TestEntry> tests, string department, Action changed)
         {
             List<TestResultRecord> Read() => tests.SelectMany(t => mgr.GetTestHistory(t.Id, department)).ToList();
-            new HistoryWindow(Window.GetWindow(view), title, Read, (owner, r) => Delete(owner, view, mgr, r, changed)).ShowDialog();
+            new HistoryWindow(Window.GetWindow(view), title, Read, (owner, r) => Delete(owner, view, mgr, r, changed), mgr.TesterLookup,
+                (owner, r) => new TestDetailsWindow(owner, r, mgr.TesterOf(r), mgr.Device).ShowDialog()).ShowDialog();
         }
 
         private static bool Delete(Window owner, FrameworkElement view, InspectionManager mgr, TestResultRecord rec, Action changed)
