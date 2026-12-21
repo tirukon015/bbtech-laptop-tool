@@ -57,13 +57,20 @@ Windows CI machine (a virtual machine in a data centre; no battery, no USB stick
 | What | 2.12.0 | 2.12.1 |
 |---|---|---|
 | Requests to the Hub before the window opens, activated USB | at least 3, one after the other | 0 |
-| Hardware read before the window opens, activated USB | 207 ms (computer and stick) | 53 ms (volume serial and decision) |
-| Computer and USB identity, complete | 207 ms | 88 ms |
-| USB evidence sent to the Hub | | identical, 6 fields |
-| Hardware detection, first run / later runs | 176 ms / about 100 ms | 169 ms / about 93 ms |
-| One request to the Hub on a new connection (median of 6) | 804 ms and 746 ms | |
-| One request to the Hub on the open connection (median of 6) | | 352 ms (first run of the harness: 742 ms) |
+| Hardware read before the window opens, activated USB | 207 ms (computer and stick) | 55 ms (volume serial and decision) |
+| Computer and USB identity, complete | 207 ms | 87 ms |
+| USB evidence sent to the Hub | | identical to 2.12.0, 6 fields |
+| Hardware detection, first run / later runs | 176 ms / 94 to 109 ms | 159 ms / 78 ms |
 | Requests waited for after pressing Send | 3, each on a new connection | 1 (2 when the permission is older than 15 s) |
+
+One request from that machine to the Hub, three runs of six requests each: 760 to 1,120 ms on a new connection
+(medians 804, 746, 826); on the open connection either about 300 ms or about 750 ms (medians 742, 352, 745). The
+Hub itself answers in under 1 ms; the rest is the way there. So the gain at the start and when sending comes mainly
+from the requests that are no longer waited for, and less from keeping the connection open.
+
+The detection times are from a machine without a battery and without real drives, on which detection was never
+slow; the three runs were on different CI machines. They show that nothing became slower, not how much faster a
+real laptop is.
 
 Not measured: any of this on a real laptop with a USB stick, and a sending to a real ITMS website. The request
 times above are from a data centre to the Hub and vary from run to run.
