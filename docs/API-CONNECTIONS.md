@@ -227,6 +227,34 @@ ITMS accepted this connection's key: a test, a laptop a USB reported as received
 error**, Enable or Disable, **Test connection**, Edit and Remove. Several connections stand side by side, each with
 its own key, stored encrypted as before.
 
+## Laptop history from ITMS and references to ITMS (2.15.0)
+
+The laptop history page of the Hub (Laptop Traceability, see `docs/platform/TRACEABILITY.md`) shows what ITMS
+knows about a laptop beside the Hub's own records. Two more addresses of the ITMS website are used for that, with
+the same connection and the same key as everything else:
+
+| Address | Used for | When |
+|---|---|---|
+| `POST /api/devices/traceability` | Read the ITMS record of one laptop: Stock ID, stage, inspection reviews, Final Testing rounds with their answers, Final QC decisions, stage changes | A Super Admin presses **Refresh from ITMS** on a laptop's page, or the scheduled refresh when it is switched on |
+| `POST /api/devices/traceability/references` | Leave a short reference on the ITMS laptop that points back to the Hub record | Only when a Super Admin confirms it on the confirmation page |
+
+Rules:
+
+- A laptop is asked only on a connection it was submitted through, or on a connection where a Super Admin linked
+  it by its Stock ID. It is never asked on another website, and never by its model name.
+- The answer is stored as received, with the time and the connection's environment. The same answer is not stored
+  twice. Nothing of it changes the Hub's own records; where the two differ, both values are shown.
+- An ITMS website without these addresses answers 404: the page says "This ITMS does not provide this yet" and
+  everything else keeps working.
+- A reference is sent once. It is refused when the connection's environment is not the one shown on the
+  confirmation page, so a reference prepared for one environment cannot reach another.
+- Every question, answer and reference is logged (time, who, connection, result, hash of the answer). The key and
+  the address are never written to the log or shown.
+
+**Scheduled refresh.** Off for every connection. On the connection's page a Super Admin can switch on "Refresh
+laptop history from ITMS" with an interval from 30 minutes to 7 days. A round asks about at most 20 laptops,
+only reads, and backs off after failures. It runs in the same worker as the stage checks (`Itms:StatusWorker`).
+
 ## Upgrade from 2.11 (migration 029)
 
 - Every USB that was allowed to send gets, as its own, the connection it used until now (its own choice, else its

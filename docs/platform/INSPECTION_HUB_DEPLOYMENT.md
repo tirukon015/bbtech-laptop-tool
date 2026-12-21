@@ -497,3 +497,46 @@ Rollback: `sudo cp -a /root/nginx-backup-20261206T031443/sites-available/inspect
     compared per table, the three rollbacks run, and the migrations applied again. The backup of the live Hub
     could not be read by the account that did the work, so the rehearsal did **not** use real data: repeat the
     row count check on a restored copy of the live backup before deploying.
+
+### 2.15.0, third part: laptop history and traceability (prepared 2026-12-22, not deployed)
+
+11. Change: the Hub stores every attempt of every test (sent by Laptop Tool 2.15 and copied from the sealed
+    inspections it already holds), shows the full history of a laptop on one page, shows what each employee
+    recorded, and can show what ITMS knows about a laptop beside its own records. Described in
+    `docs/platform/TRACEABILITY.md`. The sidebar keeps its design; its entries are now the owner's nine:
+    Overview, Laptop Traceability, Laptop Lifecycle, Employee Activity, USB Management, Submissions, ITMS API
+    Connections, Activity History, System Settings. The pages that were entries of their own are tabs now:
+    Inspection history, Laptop status, Laptops in period, Hardware history and Returns under Laptop Traceability;
+    QC approvals, E-commerce Final QC and Change approvals under Laptop Lifecycle; Performance, Employees,
+    Departments, Reports and Testing analytics under Employee Activity; General Testing under System Settings.
+    Every address is unchanged.
+12. Migrations, both additive, run by themselves when the Hub starts. Expect 36 afterwards.
+    - `035_test_attempts.sql`: tables `test_attempts`, `test_attempt_deletions`, `test_attempt_conflicts`,
+      `traceability_backfill_runs`, `traceability_backfill_items`, two functions with their triggers, and three
+      indexes on existing tables (`ix_laptops_serial_upper`, `ix_inspections_system_uuid`,
+      `ix_inspections_board_serial`).
+    - `036_itms_traceability.sql`: tables `itms_laptop_links`, `itms_history_snapshots` with seven child tables,
+      `correction_events`, `traceability_sync_log`, `hub_references_sent`, and five columns on `integrations`
+      for the scheduled refresh (off by default).
+13. Check after the migration: the row count of every existing table is unchanged except `schema_migrations`
+    (36). The new tables are empty.
+14. After the deployment, a Super Admin opens **Laptop Traceability > Backfill** and presses the button. It copies
+    the test results of the sealed inspections into the new table in steps; press again while it says paused.
+    It can be run again at any time and does not count anything twice. Until it has run, laptops inspected before
+    2.15 show a note instead of their tests.
+15. No new setting. The scheduled refresh of laptop history from ITMS is off for every connection and uses the
+    same worker as the stage checks (`Itms:StatusWorker`) when a Super Admin switches it on. An ITMS website
+    needs `POST /api/devices/traceability` and `/api/devices/traceability/references`; one without them is shown
+    as "This ITMS does not provide this yet".
+16. Rollback: switch `current` back and restart. The previous release runs on the migrated database. Laptop Tools
+    on 2.15 then get 404 for their test records, keep them and send them later. To remove the additions:
+    `deploy/inspection-hub/rollback/036_itms_traceability.down.sql`, then `035_test_attempts.down.sql`. They
+    leave every earlier table as it is. Test records received from Laptop Tools are dropped with their table and
+    the USBs will not send them again: dump `test_attempts`, `test_attempt_deletions` and
+    `test_attempt_conflicts` first.
+17. Rehearsal done on 2026-12-22 on a throwaway PostgreSQL 18 with test-only data put in through the Hub's own
+    addresses (3 laptops, 3 sealed inspections, 141 test records, 1 USB): the two rollbacks run on the migrated
+    copy (17 tables, 5 columns and 2 functions removed, every other table's row count unchanged), then 035 and
+    036 applied again by the Hub's own migration command (row counts unchanged, second run "up to date"). The
+    rehearsal did **not** use real data: repeat the row count check on a restored copy of the live backup before
+    deploying.
