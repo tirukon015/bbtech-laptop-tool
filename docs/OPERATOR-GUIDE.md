@@ -122,3 +122,51 @@ You never need Device Manager, CMD or PowerShell.
   inspected again. Say who starts it and why. The earlier inspection stays as it was and stays in History; the new
   one starts with every department Pending, and every test is done again.
 - **DETECT → Start inspection** opens TEST for the laptop you just read.
+
+## New in 2.15.0
+
+### Final Testing before delivery
+
+For a laptop that is **already in ITMS** and is about to go to a customer. It is a workflow of its own, not Hardware,
+Software or QC work, and it never makes a new request in ITMS. Open it with **Final Testing before delivery** on
+Home, under TEST, or on the DETECT screen. The four steps are always shown at the top:
+Final Testing > Approval > Ready for Shipment > Shipped.
+
+1. **Find the laptop.** Type or scan the ITMS laptop ID or the Stock ID on the label, or press **Find by this
+   computer's serial**. Never search by model name.
+2. **Check it is the right one.** The screen shows the ITMS record. Tick **This is the laptop on the bench**.
+   - "Identity check passed": the serial of this computer is the one ITMS has.
+   - "Confirmation needed": type or scan the Stock ID from the label.
+   - "Stop": ITMS has another serial for this record, or nothing matches. Do not go on. Call an administrator.
+3. **Tester sign-in**: your ITMS login and your personal Laptop Tool code. Never use another person's code.
+4. **Answer the checklist**: Pass, Fail, Not tested, and N/A only where it is offered. Add a remark where it helps.
+   Where the tool already has a result, it is shown under the item; press **Use this** only if you agree.
+5. **Choose the result.** Passed is possible only when every item is Pass (or N/A). Failed needs the issues and
+   where the laptop goes back to. Needs correction needs remarks.
+6. **Update Existing Laptop.** This sends the test to the laptop ITMS already has. Do not use Send as New Request
+   for a laptop that is already in ITMS.
+7. **Approval.** "Waiting for Final QC approval in ITMS (by a different person)". Someone else approves in ITMS.
+   Press **Check approval** to ask again.
+8. **Mark as Shipped**, when the screen says Ready for Shipment. The person who ships signs in. Read the laptop's
+   identity in the question, then confirm. The screen says **Shipped** only after ITMS confirms.
+
+| Message | What it means and what to do |
+| --- | --- |
+| Not confirmed by ITMS yet. Retry is safe. | ITMS did not answer. Nothing is lost. Press Update Existing Laptop again when the connection is back; it cannot be recorded twice. |
+| This ITMS does not support Final Testing updates yet | ITMS must be updated first. Tell an administrator. Nothing was changed. |
+| ITMS did not recognise this login and personal code | Check both and try again. After several wrong tries the code is locked; ask an administrator. |
+| ... is not allowed to do Final Testing / record shipments in ITMS | This person does not have the permission in ITMS. Ask an administrator. |
+| Final QC has not approved this laptop yet | Shipping is not possible yet. Wait for the approval, then Check approval. |
+| This is not the same laptop | The laptop on the bench is not the one in the ITMS record. Stop and find the right record. |
+
+Work that is not finished is listed on the first screen under "Saved on this USB, not finished".
+
+### Every test is now kept in the Inspection Hub
+
+You do nothing differently. Each time a test is run, the result, who tested and when are sent to the Inspection Hub
+by the normal sync, also when the same test is run several times. Before, the Hub only had the last result.
+
+- USB & Sync shows "test records sent". "Waiting" means they are on the USB and go out at the next sync.
+- "Test records the Hub refused" means the Hub did not take some records. They stay on the USB. Tell an
+  administrator; testing goes on as normal.
+- Earlier records of a laptop are sent the next time that laptop is on the bench.

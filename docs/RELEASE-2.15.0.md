@@ -76,6 +76,34 @@ else approves it in ITMS. **Check approval** asks ITMS again and shows its answe
 
 Unfinished work is listed on the first screen under "Saved on this USB, not finished".
 
+## Every test attempt goes to the Inspection Hub
+
+Until now the Hub received the sealed inspection: the last result of each test and one name. From 2.15.0 the tool
+also sends every record of the laptop's history, one by one:
+
+- every time a test was run, with its result, the tester named for it (or the signed-in operator), and the time;
+- repair notes, the selected test list, handovers, decisions, issue reports;
+- a deleted record, as "this attempt was deleted" (the attempt itself stays in the Hub).
+
+For staff nothing changes: tests are run and saved as before. The records are sent by the normal sync, after
+everything else. USB & Sync shows "test records sent" and, if the Hub refused one, how many and why. A refused record
+is kept on the USB and is not sent again by itself.
+
+- **Earlier records**: when the tool meets a laptop, the records already in its history are sent too, also those
+  that came back from the USB's copy after Windows was installed again. A laptop's earlier records are sent when
+  that laptop is on the bench again with a registered USB.
+- **An older Inspection Hub** does not take test records yet. Then they wait on the USB, the tool asks again an hour
+  later, nothing is shown as a fault, and the rest of the sync is not slowed down.
+- **Start time**: a test run in a test window now records the moment the window opened. Records made with buttons
+  (Windows and Office activation, software installation results), repair notes and decisions have no measured start,
+  and neither has any record made before 2.15.0. How a result is decided did not change.
+- **Not applicable**: the tool has no "not applicable" result. A test the laptop cannot do is SKIPPED, as before.
+- **Unchanged**: sealed inspections and what is sent to ITMS are byte for byte the same (there is a test for it).
+
+The format, with examples, is in [platform/TEST-EVENTS.md](platform/TEST-EVENTS.md). Its first section lists where the
+tool sends something else than the first draft of the contract said; the Hub must follow that section, in particular:
+a deletion is an event of its own, and "the same event" is decided by `event_id` and `content_sha256`.
+
 ## What did not change
 
 - Hardware Testing, Software, QC, the first inspection and its Send to ITMS request are unchanged.
@@ -108,23 +136,35 @@ Unfinished work is listed on the first screen under "Saved on this USB, not fini
 
 ## Tests
 
-- New unit tests (`FinalTestingTests`, 47 cases): the identity rules, the checklist rules, the request bodies
-  field by field, that the personal code is in no file, log line or text form, the same record id and event id on
-  every retry, no second shipment event on a second click or while a sending is on its way, every refusal and
-  failure against a stand-in ITMS (already recorded, serial mismatch, not permitted, not approved, wrong code,
-  locked code, server error, no connection, time-out, unreadable answers, an older ITMS), and the record store.
+- `FinalTestingTests` (54 cases): the identity rules, the checklist rules, the request bodies field by field, that
+  the personal code is in no file, log line or text form, the same record id and event id on every retry, no second
+  shipment event on a second click or while a sending is on its way, every refusal and failure against a stand-in
+  ITMS, the record store, and the answers a real ITMS gave (`tests/fixtures/final-testing`, ids and names replaced).
+- `TestEventTests` (25 cases): every field of a test record, the tester source, statuses never changed, unknown
+  values left empty, the queue on the USB (sending again after a failure, partial acceptance, a conflict kept with
+  its reason, a Hub without the route), earlier records sent once only, and sealed inspections and the ITMS request
+  unchanged. The examples in `tests/fixtures/test-events` are what the tests compare against.
 - The whole solution and the screen check program compile in Release on Linux.
 
-## What was and was not checked on real Windows
+## What was and was not checked
 
 Stated plainly: **the screens of this release were written and compiled on Linux and have not been opened on
 Windows yet.**
 
-- Checked on Linux: the rules and the ITMS client by unit tests; that every new screen compiles.
+- **Checked against a real ITMS (the test website, Host STG) on 2026-12-22**, with the tool's own client, rules,
+  workflow and record store (`tests/BBTech.FinalTesting.StgCheck`), 45 checks, all passed: finding a laptop by Stock
+  ID, hardware serial and laptop ID; sign-in right and wrong; the identity rules on the real record (same serial,
+  other serial stops, no serial on record needs the Stock ID); a failed mandatory item blocks Passed in the tool and
+  in ITMS; submit, then "waiting for Final QC"; sending the same record again makes no second round; shipping before
+  approval is refused with the right sentence; after approval the laptop can be shipped; a person without the
+  Shipment permission is refused; shipped; a second Mark as Shipped answers the first shipment; an unknown laptop; a
+  wrong key; an unreachable address. The test laptops, roles and codes were removed again and the row counts of the
+  test website were the same as before.
+- That run found no fault in the client. One field ITMS sends was not read (`shipment_status`); it is read now.
+- Checked on Linux: the rules, the ITMS client and the test records by unit tests; that every new screen compiles.
 - Added to the Windows screen check (`tests/BBTech.LaptopTool.RenderCheck`), which CI runs on Windows: every state
-  of the new screens from made-up ITMS answers (find, confirm, serial mismatch, no serial on record, several
-  matches, no match, the checklist empty and in progress, waiting for approval, ready for shipment, shipment not
-  confirmed, shipped, both sign-in windows, the Update Existing Laptop window). It had **not** been run when these
-  notes were written. Until it has, layout faults are possible.
-- Not checked anywhere yet: a real ITMS with the Final Testing routes, a real sign-in with a personal code, a real
-  shipment, scanning a Stock ID label, and a physical laptop.
+  of the new Final Testing screens from made-up ITMS answers. It had **not** been run when these notes were written.
+  Until it has, layout faults are possible.
+- Not checked anywhere yet: the screens on Windows, a sign-in typed by a person, scanning a Stock ID label, a
+  physical laptop, a Sold laptop through the tool's client, and the upload of test records to a real Inspection Hub
+  (the Hub's side was being built at the same time; the tool was tested against a stand-in and the shared examples).

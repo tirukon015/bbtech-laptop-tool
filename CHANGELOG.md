@@ -23,6 +23,14 @@ Testing updates yet" and changes nothing.
 - **Mark as Shipped**: only when ITMS allows it and a person who may ship has signed in. One shipment event per
   laptop round: a second click or a retry sends the same ids. "Shipped" is shown only after ITMS confirms.
 - Everything is saved on the USB before it is sent. The first inspection flow and its ITMS request are unchanged.
+- **Every test attempt goes to the Inspection Hub** ([docs/platform/TEST-EVENTS.md](docs/platform/TEST-EVENTS.md)):
+  each time a test is run, by whom and when, repair notes, the selected test list, decisions and deleted records, not
+  only the last result of each test in a sealed inspection. Earlier records of a laptop are sent when the laptop is
+  on the bench again. Sealed inspections and what ITMS receives are unchanged. It needs an Inspection Hub that takes
+  test records; with an older Hub they wait on the USB and nothing else is affected.
+- A test run in a test window now also records when it began. How a result is decided did not change.
+- The Final Testing client was run against the ITMS test website (Host STG): 45 checks, all passed
+  (`tests/BBTech.FinalTesting.StgCheck`).
 
 ## [2.14.0] - 2026-12-22 - Blue top bar, minimal inspection overview, speaker test media
 
