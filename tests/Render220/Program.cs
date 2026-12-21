@@ -30,6 +30,38 @@ namespace Render220
 
         private static Window _mine;
 
+        [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc cb, IntPtr l);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, EnumProc cb, IntPtr l);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] private static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
+        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] private static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int n);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr h);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+        private delegate bool EnumProc(IntPtr h, IntPtr l);
+
+        /// <summary>System message boxes are not WPF windows: they are found and closed here, and what they said is printed.</summary>
+        private static void CloseSystemDialogs()
+        {
+            uint me = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
+            while (true)
+            {
+                Thread.Sleep(1500);
+                EnumWindows((h, l) =>
+                {
+                    GetWindowThreadProcessId(h, out uint pid);
+                    if (pid != me || !IsWindowVisible(h)) return true;
+                    var cls = new System.Text.StringBuilder(128); GetClassName(h, cls, 128);
+                    if (cls.ToString() != "#32770") return true;
+                    var title = new System.Text.StringBuilder(256); GetWindowText(h, title, 256);
+                    var text = new System.Text.StringBuilder();
+                    EnumChildWindows(h, (c, x) => { var t = new System.Text.StringBuilder(600); GetWindowText(c, t, 600); if (t.Length > 0) text.Append(t).Append(" | "); return true; }, IntPtr.Zero);
+                    Console.WriteLine("closed a system message: " + title + ": " + text);
+                    PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero);   // WM_CLOSE
+                    return true;
+                }, IntPtr.Zero);
+            }
+        }
+
         private static void InDomain()
         {
             string output = (string)AppDomain.CurrentDomain.GetData("output");
@@ -37,6 +69,7 @@ namespace Render220
             // Never hang: after six minutes keep what was drawn and stop.
             new Thread(() => { Thread.Sleep(360000); Console.WriteLine("time limit reached"); Environment.Exit(0); }) { IsBackground = true }.Start();
 
+            new Thread(CloseSystemDialogs) { IsBackground = true }.Start();
             Application.ResourceAssembly = typeof(App).Assembly;
             var app = new App();
             app.InitializeComponent();
@@ -85,12 +118,12 @@ namespace Render220
             Window w = null;
             try
             {
-                w = create(); _mine = w;
+                w = create(); _mine = w; Console.WriteLine("  created");
                 w.WindowState = WindowState.Normal; w.WindowStartupLocation = WindowStartupLocation.Manual;
                 w.ShowInTaskbar = false; w.ShowActivated = false; w.Left = -20000; w.Top = -20000;
                 w.Width = width; w.Height = height;
-                w.Show();
-                Wait(wait);
+                w.Show(); Console.WriteLine("  shown");
+                Wait(wait); Console.WriteLine("  waited");
                 var root = (FrameworkElement)w.Content;
                 var size = new Size(Math.Max(1, root.ActualWidth), Math.Max(1, root.ActualHeight));
                 var image = new RenderTargetBitmap((int)Math.Ceiling(size.Width), (int)Math.Ceiling(size.Height), 96, 96, PixelFormats.Pbgra32);
