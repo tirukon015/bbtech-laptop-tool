@@ -249,6 +249,18 @@ namespace BBTech.Core.Tests
             Assert.Equal("SATA SSD", new StorageDevice { MediaType = "SSD", BusType = "SATA" }.Kind);
         }
 
+        [Fact]
+        public void UpdateRequest_NamesTheRequestItReplaces_AndIsLeftOutOtherwise()
+        {
+            const string earlier = "436175de-684f-4be4-ab5e-435adf28e0db";
+            string update = Flat(ItmsPayload.BuildInspectionPayload(Laptop(), Id, updatesRequestId: earlier));
+            Assert.Contains("\"updates_request_id\":\"" + earlier + "\"", update);
+            Assert.Contains("\"request_id\":\"" + Id + "\"", update);
+            Assert.DoesNotContain("updates_request_id", ItmsPayload.BuildInspectionPayload(Laptop(), Id));
+            Assert.DoesNotContain("updates_request_id", ItmsPayload.BuildInspectionPayload(Laptop(), Id, updatesRequestId: "  "));
+            Assert.DoesNotContain("updates_request_id", ItmsPayload.BuildInspectionPayload(Laptop(), Id, updatesRequestId: Id));   // a request cannot replace itself
+        }
+
         private static MemoryModule Module(int gb, string type, int rated, int configured) =>
             new MemoryModule { CapacityBytes = (long)gb << 30, Type = type, RatedMts = rated, ConfiguredMts = configured, SpeedMhz = configured > 0 ? configured : rated };
 

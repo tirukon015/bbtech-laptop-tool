@@ -51,6 +51,9 @@ namespace BBTech.LaptopTool.UI.Views
         // Buttons
         private readonly Button _btnPrimary;
         private readonly Button _btnResend;
+        private readonly Button _btnUpdate;
+        private readonly StackPanel _again;
+        private readonly TextBlock _againText;
         private readonly Button _btnClose;
         private readonly Button _btnRefresh;
 
@@ -179,12 +182,25 @@ namespace BBTech.LaptopTool.UI.Views
             resultText.Children.Add(_progress);
             var moreBody = new StackPanel();
             moreBody.Children.Add(_moreText);
-            _btnResend = new Button { Content = "Send again as a new request…", Style = St("LinkButton"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed,
-                                      ToolTip = "Only when ITMS no longer has this laptop. It can add the laptop to the ITMS Registration Queue a second time." };
-            _btnResend.Click += async (s, e) => await SendAsync(true);
-            moreBody.Children.Add(_btnResend);
             _more.Content = moreBody;
             resultText.Children.Add(_more);
+            // 2.14: after ITMS has the laptop there are two ways to send it again, side by side and said in words.
+            _again = new StackPanel { Margin = new Thickness(0, 14, 0, 0), Visibility = Visibility.Collapsed };
+            _again.Children.Add(new Border { Height = 1, Background = Res("CardBorder"), Margin = new Thickness(0, 0, 0, 12) });
+            _again.Children.Add(new TextBlock { Text = "Send this laptop again", FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Res("TextPrimary") });
+            _againText = new TextBlock { FontSize = 12, Foreground = Res("TextMuted"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 8) };
+            _again.Children.Add(_againText);
+            var againButtons = new WrapPanel();
+            _btnUpdate = new Button { Content = AgainContent("\uE72C", "Update the request in ITMS"), Style = St("PrimaryButton"), Margin = new Thickness(0, 0, 8, 6), MinHeight = 32, Padding = new Thickness(12, 4, 14, 4),
+                                      ToolTip = "Sends the laptop as it is now and tells ITMS that it replaces the request above. ITMS shows it as an update." };
+            _btnUpdate.Click += async (s, e) => await SendAsync(true, update: true);
+            _btnResend = new Button { Content = AgainContent("\uE710", "Send as a new request"), Style = St("BaseButton"), Margin = new Thickness(0, 0, 8, 6), MinHeight = 32, Padding = new Thickness(12, 4, 14, 4),
+                                      ToolTip = "Adds the laptop to the ITMS Inspection Queue one more time. The earlier request stays as it is." };
+            _btnResend.Click += async (s, e) => await SendAsync(true);
+            againButtons.Children.Add(_btnUpdate);
+            againButtons.Children.Add(_btnResend);
+            _again.Children.Add(againButtons);
+            resultText.Children.Add(_again);
             Grid.SetColumn(resultText, 1);
             resultGrid.Children.Add(resultText);
             _resultBox.Child = resultGrid;
@@ -349,7 +365,8 @@ namespace BBTech.LaptopTool.UI.Views
         private void ShowEntry()
         {
             var e = _entry;
-            _btnResend.Visibility = Visibility.Collapsed;
+            _again.Visibility = Visibility.Collapsed;
+            _btnUpdate.Visibility = Visibility.Collapsed;
             _btnPrimary.Visibility = Visibility.Visible;
             _steps.Children.Clear();
             _resultFacts.Children.Clear();
@@ -367,7 +384,9 @@ namespace BBTech.LaptopTool.UI.Views
                 if (e.ReceivedUtc != null) Fact("Received", e.ReceivedUtc.Value.ToLocalTime().ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture));
                 Fact("Destination", Destination(e));
                 _btnPrimary.Visibility = Visibility.Collapsed;
-                _btnResend.Visibility = Visibility.Visible;
+                _again.Visibility = Visibility.Visible;
+                _btnUpdate.Visibility = Visibility.Visible;
+                _againText.Text = "Changed or tested something since? Update replaces " + (string.IsNullOrEmpty(e.Receipt) ? "the request" : e.Receipt) + " in the ITMS Inspection Queue and marks it as updated. Send as a new request adds a second one.";
                 Details(e);
             }
             else if (e.State == ItmsOutboxState.Rejected)
@@ -375,7 +394,8 @@ namespace BBTech.LaptopTool.UI.Views
                 Show("Fail", "\uE783", "ITMS did not accept this laptop", Plain(e.LastMessage, "ITMS did not accept this laptop's details.") + " Detect the laptop again and send it as a new request, or tell your administrator.");
                 Fact("Destination", Destination(e));
                 _btnPrimary.Visibility = Visibility.Collapsed;
-                _btnResend.Visibility = Visibility.Visible;
+                _again.Visibility = Visibility.Visible;
+                _againText.Text = "Detect the laptop again first, then send it as a new request.";
                 Details(e, open: true);
             }
             else if (e.Attempts == 0 && string.IsNullOrEmpty(e.LastCategory))
@@ -394,6 +414,7 @@ namespace BBTech.LaptopTool.UI.Views
             }
             _btnPrimary.IsEnabled = !_busy && MaySend;
             _btnResend.IsEnabled = !_busy && MaySend;
+            _btnUpdate.IsEnabled = !_busy && MaySend;
             _btnClose.IsDefault = _btnPrimary.Visibility != Visibility.Visible;
         }
 
@@ -421,10 +442,27 @@ namespace BBTech.LaptopTool.UI.Views
 
         // ------------------------------------------------------------------ sending
 
-        private async Task SendAsync(bool asNew)
+        private static UIElement AgainContent(string glyph, string text)
+        {
+            var sp = new StackPanel { Orientation = Orientation.Horizontal };
+            sp.Children.Add(new TextBlock { Text = glyph, FontFamily = (FontFamily)Application.Current.FindResource("IconFont"), FontSize = 13, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 1, 8, 0) });
+            sp.Children.Add(new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center });
+            return sp;
+        }
+
+        private async Task SendAsync(bool asNew, bool update = false)
         {
             if (_busy || _preview) return;
-            if (asNew && Dialogs.Choice(this, "Send to ITMS", "Send this laptop again as a new request?",
+            // The request this one replaces: the one ITMS confirmed for this laptop.
+            string replaces = update && _entry != null && _entry.State == ItmsOutboxState.Received ? _entry.RequestId : null;
+            string replacesLabel = _entry != null && !string.IsNullOrEmpty(_entry.Receipt) ? _entry.Receipt : "the earlier request";
+            if (update && replaces == null) return;
+            if (update)
+            {
+                if (Dialogs.Choice(this, "Send to ITMS", "Update " + replacesLabel + " in ITMS?",
+                        "The laptop is sent as it is now. If " + replacesLabel + " is still waiting in the ITMS Inspection Queue it is replaced; if it was already registered, the reviewer sees the update next to the registered laptop.", "Cancel", "Update the request") != 1) return;
+            }
+            else if (asNew && Dialogs.Choice(this, "Send to ITMS", "Send this laptop again as a new request?",
                     "This laptop was already handled as one request. A new request can add it to the ITMS Registration Queue a second time.", "Cancel", "Send as a new request") != 1) return;
             SetBusy(true);
             _more.Visibility = Visibility.Collapsed;
@@ -440,7 +478,7 @@ namespace BBTech.LaptopTool.UI.Views
             try
             {
                 // Each line is ticked only when that step has really finished.
-                var entry = await Task.Run(() => ItmsService.Prepare(_detection, asNew));
+                var entry = await Task.Run(() => ItmsService.Prepare(_detection, asNew, replaces));
                 _entry = entry;
                 Mark(saving, StepState.Done);
                 var progress = new Progress<ItmsService.SendStep>(step =>
@@ -473,6 +511,7 @@ namespace BBTech.LaptopTool.UI.Views
             _busy = busy;
             _btnPrimary.IsEnabled = !busy && MaySend;
             _btnResend.IsEnabled = !busy && MaySend;
+            _btnUpdate.IsEnabled = !busy && MaySend;
             _btnClose.IsEnabled = !busy;
             _btnRefresh.IsEnabled = !busy;
         }

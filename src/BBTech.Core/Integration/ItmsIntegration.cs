@@ -409,7 +409,8 @@ namespace BBTech.Core.Integration
             AccessoryDetails accessories = null,
             bool indent = true,
             JsonObject traceability = null,
-            string salesChannel = null)
+            string salesChannel = null,
+            string updatesRequestId = null)
         {
             var d = detection ?? new DetectionResult();
             var deviceObj = DetectionExporter.ToItmsObject(d);
@@ -440,6 +441,9 @@ namespace BBTech.Core.Integration
             // not chosen one: ITMS then asks its reviewer, exactly as before. Never a default.
             string channel = BBTech.Core.Testing.SalesChannels.Normalize(salesChannel);
             if (channel != null) root.Add("fc_shp", channel);
+            // 2.14: this request replaces an earlier one of the same laptop (the employee chose "Update the request in
+            // ITMS"). ITMS puts it in the place of that request when it is still waiting, and marks it as an update.
+            if (!string.IsNullOrWhiteSpace(updatesRequestId) && updatesRequestId.Trim() != requestId) root.Add("updates_request_id", updatesRequestId.Trim());
 
             root.Add("device", deviceObj);
 
