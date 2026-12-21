@@ -2,7 +2,8 @@
 
 How it works and how to set it up: [API-CONNECTIONS.md](API-CONNECTIONS.md).
 
-The Windows program is an unsigned preview ([CODE-SIGNING.md](CODE-SIGNING.md)). Nothing in this release was run on a
+State on 2026-12-21: published on GitHub, and **the Inspection Hub in production runs 2.12.0** (migrations `028` and
+`029` applied; record in [platform/INSPECTION_HUB_DEPLOYMENT.md](platform/INSPECTION_HUB_DEPLOYMENT.md)). The Windows program is an unsigned preview ([CODE-SIGNING.md](CODE-SIGNING.md)). Nothing in this release was run on a
 real laptop or against a real ITMS key: see "What was tested" below.
 
 ## What changed
@@ -55,7 +56,7 @@ real laptop or against a real ITMS key: see "What was tested" below.
 | Check | Result |
 |---|---|
 | Hub tests (`server/BBTech.Api.Tests`, PostgreSQL 18) | 323 passed, 0 failed. Before the change: 313 passed |
-| Core tests on Linux (mono) | 1372 passed; 10 need Windows (none about ITMS) and are run by CI |
+| Laptop Tool tests on Windows CI, tagged commit | 1,382 passed, 0 failed; Release build; every screen drawn; the program started |
 | Three ITMS websites with three keys (in-process stand-in): add, test, enable | Passed (`ApiConnections212Tests`) |
 | Wrong key, unreachable address, plain-HTTP production, address with a path or user name | Refused or reported as expected |
 | Each USB receives only its own connection's address and key; a USB without one receives nothing | Passed |
