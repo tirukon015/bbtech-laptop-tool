@@ -231,19 +231,31 @@ namespace BBTech.LaptopTool.UI
         }
 
         /// <summary>
-        /// "+ Add Tests": choose additional tests (the four required tests are always included and not listed).
+        /// "Add More Tests" for the built-in tests: choose additional tests (required tests are always included and not listed).
         /// choices: (test, name, description, currently selected). Returns the chosen tests, or null if cancelled.
         /// </summary>
         public static System.Collections.Generic.HashSet<Core.Testing.HardwareTest> SelectTests(Window owner,
             System.Collections.Generic.IList<Tuple<Core.Testing.HardwareTest, string, string, bool>> choices)
         {
-            var w = Frame(owner, "Add tests", 520);
-            System.Collections.Generic.HashSet<Core.Testing.HardwareTest> result = null;
-            var sp = new StackPanel { Margin = new Thickness(22) };
-            sp.Children.Add(Text("Additional tests", 18, true));
-            sp.Children.Add(Text("Display, Sound, Keyboard and Battery are always required. Tick the extra tests to run on this laptop."));
+            var chosen = SelectTestIds(owner, choices.Select(c => Tuple.Create(c.Item1.ToString(), c.Item2, c.Item3, c.Item4)).ToList());
+            if (chosen == null) return null;
+            return new System.Collections.Generic.HashSet<Core.Testing.HardwareTest>(choices.Where(c => chosen.Contains(c.Item1.ToString())).Select(c => c.Item1));
+        }
 
-            var boxes = new System.Collections.Generic.List<Tuple<CheckBox, Core.Testing.HardwareTest>>();
+        /// <summary>
+        /// "Add More Tests": tick the tests to add to this inspection. choices: (test id, name, description, currently
+        /// ticked). Returns the ticked ids, or null if cancelled. It only chooses what is shown; it records nothing.
+        /// </summary>
+        public static System.Collections.Generic.HashSet<string> SelectTestIds(Window owner,
+            System.Collections.Generic.IList<Tuple<string, string, string, bool>> choices, string intro = null)
+        {
+            var w = Frame(owner, "Add More Tests", 520);
+            System.Collections.Generic.HashSet<string> result = null;
+            var sp = new StackPanel { Margin = new Thickness(22) };
+            sp.Children.Add(Text("Add More Tests", 18, true));
+            sp.Children.Add(Text(intro ?? "The required tests are always part of the inspection. Tick the extra tests to run on this laptop. Results already recorded are kept."));
+
+            var boxes = new System.Collections.Generic.List<Tuple<CheckBox, string>>();
             var list = new StackPanel();
             foreach (var c in choices)
             {
@@ -251,6 +263,7 @@ namespace BBTech.LaptopTool.UI
                 content.Children.Add(new TextBlock { Text = c.Item2, FontSize = 15, FontWeight = FontWeights.SemiBold });
                 if (!string.IsNullOrEmpty(c.Item3)) content.Children.Add(new TextBlock { Text = c.Item3, FontSize = 12, Foreground = Res("TextMuted"), TextWrapping = TextWrapping.Wrap });
                 var cb = new CheckBox { Content = content, IsChecked = c.Item4, Margin = new Thickness(0, 4, 0, 6), VerticalContentAlignment = VerticalAlignment.Top };
+                System.Windows.Automation.AutomationProperties.SetName(cb, c.Item2);
                 boxes.Add(Tuple.Create(cb, c.Item1));
                 list.Children.Add(cb);
             }
@@ -265,16 +278,83 @@ namespace BBTech.LaptopTool.UI
             sp.Children.Add(quick);
 
             var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };
-            var ok = new Button { Content = "Apply", Style = St("PrimaryButton"), MinWidth = 100 };
-            var cancel = new Button { Content = "Cancel", Style = St("BaseButton"), MinWidth = 90, Margin = new Thickness(8, 0, 0, 0) };
+            var ok = new Button { Content = "Add to inspection", Style = St("PrimaryButton"), MinWidth = 140, IsDefault = true };
+            var cancel = new Button { Content = "Cancel", Style = St("BaseButton"), MinWidth = 90, Margin = new Thickness(8, 0, 0, 0), IsCancel = true };
             ok.Click += (s, e) =>
             {
-                result = new System.Collections.Generic.HashSet<Core.Testing.HardwareTest>(boxes.Where(b => b.Item1.IsChecked == true).Select(b => b.Item2));
+                result = new System.Collections.Generic.HashSet<string>(boxes.Where(b => b.Item1.IsChecked == true).Select(b => b.Item2));
                 w.Close();
             };
             cancel.Click += (s, e) => w.Close();
             row.Children.Add(ok); row.Children.Add(cancel);
             sp.Children.Add(row);
+            w.Content = sp;
+            w.ShowDialog();
+            return result;
+        }
+
+        /// <summary>
+        /// Asks for one line of ordinary text (the name of a new test). <paramref name="check"/> returns why the text
+        /// cannot be used, or null; the reason is shown and the window stays open. Returns null if cancelled.
+        /// </summary>
+        public static string Line(Window owner, string title, string heading, string message, string action, int maxLength, Func<string, string> check = null)
+        {
+            var w = Frame(owner, title, 480);
+            string result = null;
+            var sp = new StackPanel { Margin = new Thickness(22) };
+            sp.Children.Add(Text(heading, 18, true));
+            if (!string.IsNullOrEmpty(message)) sp.Children.Add(Text(message));
+            var box = new TextBox { FontSize = 15, Padding = new Thickness(8, 6, 8, 6), MaxLength = maxLength };
+            System.Windows.Automation.AutomationProperties.SetName(box, heading);
+            sp.Children.Add(box);
+            var problem = Text("", 13);
+            problem.Foreground = Res("FailBrush"); problem.Margin = new Thickness(0, 6, 0, 0); problem.Visibility = Visibility.Collapsed;
+            sp.Children.Add(problem);
+            var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
+            var ok = new Button { Content = action, Style = St("PrimaryButton"), MinWidth = 120, IsDefault = true };
+            var cancel = new Button { Content = "Cancel", Style = St("BaseButton"), MinWidth = 90, Margin = new Thickness(8, 0, 0, 0), IsCancel = true };
+            ok.Click += (s, e) =>
+            {
+                string why = check?.Invoke(box.Text);
+                if (why != null) { problem.Text = why; problem.Visibility = Visibility.Visible; box.Focus(); return; }
+                result = box.Text; w.Close();
+            };
+            cancel.Click += (s, e) => w.Close();
+            row.Children.Add(ok); row.Children.Add(cancel);
+            sp.Children.Add(row);
+            w.Content = sp;
+            w.Loaded += (s, e) => box.Focus();
+            w.ShowDialog();
+            return result;
+        }
+
+        /// <summary>
+        /// Chooses one of several named things with one button each (the department to continue in). options: (name,
+        /// what it is). Returns the index, or -1 if cancelled.
+        /// </summary>
+        public static int Pick(Window owner, string title, string heading, string message, System.Collections.Generic.IList<Tuple<string, string>> options)
+        {
+            var w = Frame(owner, title, 480);
+            int result = -1;
+            var sp = new StackPanel { Margin = new Thickness(22) };
+            sp.Children.Add(Text(heading, 18, true));
+            if (!string.IsNullOrEmpty(message)) sp.Children.Add(Text(message));
+            var list = new StackPanel();
+            for (int i = 0; i < options.Count; i++)
+            {
+                int index = i;
+                var content = new StackPanel();
+                content.Children.Add(new TextBlock { Text = options[i].Item1, FontSize = 15, FontWeight = FontWeights.SemiBold });
+                if (!string.IsNullOrEmpty(options[i].Item2)) content.Children.Add(new TextBlock { Text = options[i].Item2, FontSize = 12, Foreground = Res("TextMuted"), TextWrapping = TextWrapping.Wrap });
+                var b = new Button { Content = content, Style = St("BaseButton"), HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(12, 8, 12, 8), Margin = new Thickness(0, 0, 0, 8) };
+                System.Windows.Automation.AutomationProperties.SetName(b, options[i].Item1);
+                b.Click += (s, e) => { result = index; w.Close(); };
+                list.Children.Add(b);
+            }
+            sp.Children.Add(new ScrollViewer { Content = list, MaxHeight = Math.Max(160, SystemParameters.WorkArea.Height * 0.55), VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+            var cancel = new Button { Content = "Cancel", Style = St("BaseButton"), MinWidth = 90, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 6, 0, 0), IsCancel = true };
+            cancel.Click += (s, e) => w.Close();
+            sp.Children.Add(cancel);
             w.Content = sp;
             w.ShowDialog();
             return result;

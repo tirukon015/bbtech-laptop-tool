@@ -129,6 +129,26 @@ namespace BBTech.LaptopTool.Services
             }
         }
 
+        /// <summary>
+        /// 2.14: the speaker test sequence the program makes itself, written once into the private work folder.
+        /// Null (with the reason in the log) only when the file cannot be written there.
+        /// </summary>
+        public static string GetGeneratedSpeakerSequence()
+        {
+            lock (Sync)
+            {
+                try
+                {
+                    string target = Path.Combine(ExtractRoot, "media", Core.Testing.SpeakerTestSequence.FileName);
+                    if (Core.Testing.SpeakerTestSequence.IsValidFile(target)) return target;
+                    Directory.CreateDirectory(Path.GetDirectoryName(target));
+                    File.WriteAllBytes(target, Core.Testing.SpeakerTestSequence.Wav());
+                    return target;
+                }
+                catch (Exception ex) { Logging.AppLog.Warn("Speaker test sequence could not be written: " + ex.Message); return null; }
+            }
+        }
+
         public static bool HasMedia(string name) =>
             File.Exists(Path.Combine(AppPaths.BaseDir, "tests", name)) ||
             Assembly.GetExecutingAssembly().GetManifestResourceInfo(ResourceName(name)) != null;

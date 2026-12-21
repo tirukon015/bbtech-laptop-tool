@@ -420,10 +420,30 @@ namespace BBTech.LaptopTool.UI.Views
                     "Connect to the internet and wait for the sync, or ask an administrator to register employees in the Hub.");
                 return null;
             }
-            return FinishFlow.Decide(dir, dept, PlatformRecordService.QcApprovers, qcPass, () => Pick(owner, dir, dept, heading, action),
+            // 2.14: the employee who is testing now (Add Tester) is offered first, so the two names agree unless someone else finishes.
+            return FinishFlow.Decide(dir, dept, PlatformRecordService.QcApprovers, qcPass, () => Pick(owner, dir, dept, heading, action, TesterSession.Current),
                 (title, message) => Dialogs.Info(owner, title, message),
                 (title, message) => Dialogs.Choice(owner, title, title, message, "Go back", "Proceed anyway") == 1,
                 (warning, text) => { if (warning) AppLog.Warn(text); else AppLog.Info(text); });
+        }
+
+        /// <summary>
+        /// 2.14 "Add Tester": the employee who tests from now on, from the same list of the Hub. Null when nobody was
+        /// chosen. Nothing is saved by it and no department is checked here: that question belongs to saving the inspection.
+        /// </summary>
+        public static DirectoryEmployee AskTester(Window owner)
+        {
+            var store = SettingsService.Store;
+            var dir = PlatformRecordService.Staff;
+            if (dir.Employees.Count == 0)
+            {
+                Dialogs.Info(owner, "Add Tester", "No employees have been received from the bbtech Inspection Hub yet, so no tester can be chosen. " +
+                    "Connect to the internet and wait for the sync, or ask an administrator to register employees in the Hub.");
+                return null;
+            }
+            var dept = store.InGeneralTesting ? WorkCategory.GeneralContext() : dir.Department(store.SessionDepartmentCode)
+                       ?? new DirectoryDepartment { Code = store.SessionDepartmentCode ?? store.CurrentDepartment ?? "Hardware", Name = store.SessionDepartmentName ?? store.CurrentDepartment ?? "Hardware" };
+            return Pick(owner, dir, dept, "Who is testing now?", "Set as tester", TesterSession.Current);
         }
 
         /// <summary>What the Finish dialog says when no name is listed.</summary>
@@ -432,7 +452,7 @@ namespace BBTech.LaptopTool.UI.Views
                 ? "No employees have been received from the bbtech Inspection Hub yet. An administrator registers employees on the Hub's Employees page; they appear here after the next automatic sync."
                 : "Nobody matches \"" + search + "\". Check the spelling, or clear the search to see all " + employeesInDirectory + " employee(s). Employees are registered in the bbtech Inspection Hub, not here.";
 
-        private static DirectoryEmployee Pick(Window owner, StaffDirectory dir, DirectoryDepartment dept, string heading = null, string action = null)
+        private static DirectoryEmployee Pick(Window owner, StaffDirectory dir, DirectoryDepartment dept, string heading = null, string action = null, DirectoryEmployee preselect = null)
         {
             var w = new Window
             {
@@ -481,6 +501,9 @@ namespace BBTech.LaptopTool.UI.Views
                 }
             }
             Fill();
+            if (preselect != null)
+                foreach (ListBoxItem item in list.Items)
+                    if (item.Tag is DirectoryEmployee e && e.EmployeeId == preselect.EmployeeId) { list.SelectedItem = item; ok.IsEnabled = true; list.ScrollIntoView(item); break; }
             // When the search leaves one name, it is selected: type a name and press Enter.
             search.TextChanged += (s, e) => { Fill(); if (search.Text.Trim().Length > 0 && list.Items.Count == 1) list.SelectedIndex = 0; };
             search.PreviewKeyDown += (s, e) => { if (e.Key == System.Windows.Input.Key.Down && list.Items.Count > 0) { list.SelectedIndex = Math.Max(0, list.SelectedIndex); (list.SelectedItem as ListBoxItem)?.Focus(); e.Handled = true; } };

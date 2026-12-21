@@ -39,6 +39,22 @@ namespace BBTech.LaptopTool.UI.Views
         public LifecycleState State { get; private set; }
         private bool _snapshotStarted;
 
+        /// <summary>
+        /// 2.14: the overview is minimal unless the employee opened it: one line (inspection, status, stage) and the
+        /// sales channel. Open, it also shows the departments, who has the laptop, the handover actions and the links.
+        /// The choice is remembered on the USB and is the same on every department screen. It changes what is shown,
+        /// never any data.
+        /// </summary>
+        public static bool Expanded
+        {
+            get { try { return SettingsService.Store.Settings.InspectionCollapsed == false; } catch { return false; } }
+            set
+            {
+                try { SettingsService.Store.Settings.InspectionCollapsed = !value; SettingsService.Store.Save(); }
+                catch (Exception ex) { BBTech.LaptopTool.Logging.AppLog.Warn("Overview choice not remembered: " + ex.Message); }
+            }
+        }
+
         /// <summary>Background capture of the technical record (identity, inventory, measured health); never blocks the technician.</summary>
         private async void CaptureSnapshot()
         {
@@ -78,7 +94,11 @@ namespace BBTech.LaptopTool.UI.Views
                 Background = Res(tone + "Soft"), CornerRadius = new CornerRadius(9), Padding = new Thickness(9, 2, 9, 3), Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
                 Child = Ui.State(Ui.StateGlyph(tone, true), session.OverallLabel, Res(tone + "Brush")),
             });
-            if (_mgr.RestoredRecords > 0)
+            bool expanded = Expanded;
+            // The stage in words, always in the first line: where the laptop is now.
+            if (!expanded && !SettingsService.Store.InGeneralTesting && !string.IsNullOrEmpty(session.Responsible?.Department))
+                status.Children.Add(new TextBlock { Text = "Now with " + session.Responsible.Department, Foreground = Res("TextSecondary"), FontSize = 13, Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
+            if (_mgr.RestoredRecords > 0 && expanded)
                 status.Children.Add(new TextBlock { Text = "History restored", Foreground = Res("TextMuted"), FontSize = 12, Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
                     ToolTip = _mgr.RestoredRecords + " earlier record(s) for this laptop were restored from the USB or the server." });
             top.Children.Add(status);
@@ -87,16 +107,16 @@ namespace BBTech.LaptopTool.UI.Views
             var historyBtn = new Button { Style = (Style)Application.Current.FindResource("LinkButton"), Margin = new Thickness(0, 0, 4, 0), ToolTip = "Everything that happened to this laptop" };
             historyBtn.Content = IconText("", "History");
             historyBtn.Click += (o, e) => { if (new TimelineWindow(_mgr) { Owner = Window.GetWindow(this) }.ShowDialog() == true) { Refresh(); _changed?.Invoke(); } };
-            actions.Children.Add(historyBtn);
+            if (expanded) actions.Children.Add(historyBtn);
             var evidenceBtn = new Button { Style = (Style)Application.Current.FindResource("LinkButton"), Margin = new Thickness(0, 0, 4, 0), ToolTip = "Real hardware data and measured health of this laptop" };
             evidenceBtn.Content = IconText("\uE9D9", "Technical record");
             evidenceBtn.Click += (o, e) => new EvidenceWindow(_mgr) { Owner = Window.GetWindow(this) }.ShowDialog();
-            actions.Children.Add(evidenceBtn);
+            if (expanded) actions.Children.Add(evidenceBtn);
             var newBtn = new Button { Style = (Style)Application.Current.FindResource("LinkButton"), Margin = new Thickness(0, 0, 8, 0),
                 ToolTip = "Start a new inspection of this laptop. Earlier inspections and their results are kept unchanged." };
             newBtn.Content = IconText("\uE710", "Save as new inspection");
             newBtn.Click += (o, e) => { if (NewInspection.Ask(Window.GetWindow(this), _mgr, _department)) { Refresh(); _changed?.Invoke(); } };
-            actions.Children.Add(newBtn);
+            if (expanded) actions.Children.Add(newBtn);
 
             // Handovers exist only when BBTech switches the old Hardware → Software → QC order back on;
             // by default the two modes are independent and nothing is "sent" between them.
@@ -116,6 +136,16 @@ namespace BBTech.LaptopTool.UI.Views
                 handBtn.Click += (o, e) => { if (DashboardGuard.TrySave(this, () => _mgr.HandOver(_department))) { Refresh(); _changed?.Invoke(); } };
                 actions.Children.Add(handBtn);
             }
+            // The control that opens and closes the overview: a chevron and a word, last in the row.
+            var toggle = new Button { Style = (Style)Application.Current.FindResource("BaseButton"), MinHeight = 30, Padding = new Thickness(10, 3, 10, 3), Margin = new Thickness(4, 0, 0, 0),
+                ToolTip = expanded ? "Show only the inspection, its status and the sales channel" : "Show the departments, who has the laptop, handover and history" };
+            var toggleContent = new StackPanel { Orientation = Orientation.Horizontal };
+            toggleContent.Children.Add(new TextBlock { Text = expanded ? "Less" : "Details", VerticalAlignment = VerticalAlignment.Center });
+            toggleContent.Children.Add(new TextBlock { Text = expanded ? "\uE70E" : "\uE70D", FontFamily = Icons, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(7, 1, 0, 0) });
+            toggle.Content = toggleContent;
+            System.Windows.Automation.AutomationProperties.SetName(toggle, expanded ? "Collapse the inspection overview" : "Expand the inspection overview");
+            toggle.Click += (o, e) => { Expanded = !expanded; Refresh(); };
+            actions.Children.Add(toggle);
             Grid.SetColumn(actions, 1);
             top.Children.Add(actions);
             _root.Children.Add(top);
@@ -123,18 +153,38 @@ namespace BBTech.LaptopTool.UI.Views
             // ---- 2.13: the sales channel QC chose, always in view at the top; QC chooses it here and nowhere else
             _root.Children.Add(ChannelRow(s));
 
-            // ---- row 2: each department on its own, in any order
-            var steps = new UniformGrid2 { Margin = new Thickness(0, 12, 0, 0) };
-            steps.Add(Step("\uE950", session.Hardware));
-            steps.Add(Step("\uE943", session.Software));
-            steps.Add(Step("\uE9D5", session.Qc));
-            steps.Add(Step("\uE7BF", session.Ecommerce));
-            _root.Children.Add(steps);
+            if (expanded)
+            {
+                // ---- row 2: each department on its own, in any order
+                var steps = new UniformGrid2 { Margin = new Thickness(0, 12, 0, 0) };
+                steps.Add(Step("\uE950", session.Hardware));
+                steps.Add(Step("\uE943", session.Software));
+                steps.Add(Step("\uE9D5", session.Qc));
+                steps.Add(Step("\uE7BF", session.Ecommerce));
+                _root.Children.Add(steps);
 
-            // ---- 2.11: who has the laptop now, hand over forward, send back to any department, report an issue
-            var handover = new HandoverPanel(_mgr, _department, () => { Refresh(); _changed?.Invoke(); });
-            handover.Refresh(session);
-            _root.Children.Add(handover);
+                // ---- 2.11: who has the laptop now, hand over forward, send back to any department, report an issue
+                var handover = new HandoverPanel(_mgr, _department, () => { Refresh(); _changed?.Invoke(); });
+                handover.Refresh(session);
+                _root.Children.Add(handover);
+
+                // ---- 2.14: everyone who contributed results to this inspection (Add Tester), from the records
+                try
+                {
+                    var testers = _mgr.Testers(out int unnamed);
+                    if (testers.Count > 0 || unnamed > 0)
+                    {
+                        string line = "Testers in this inspection: " + (testers.Count == 0 ? "nobody is named yet" : string.Join("  ·  ", testers.Select(t => t.Label))) +
+                                      (unnamed > 0 ? "  ·  " + unnamed + (unnamed == 1 ? " result" : " results") + " not named yet" : "");
+                        var people = new TextBlock { Text = line, FontSize = 12, Foreground = Res("TextSecondary"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0),
+                            ToolTip = "A result belongs to the tester set with Add Tester when it was recorded, otherwise to the employee who saved the inspection." };
+                        System.Windows.Automation.AutomationProperties.SetName(people, line);
+                        _root.Children.Add(people);
+                    }
+                }
+                catch (Exception ex) { BBTech.LaptopTool.Logging.AppLog.Warn("Testers not shown: " + ex.Message); }
+            }
+            // Problems are never folded away: the two banners below show in both views.
             // ---- a part was swapped after QC PASS
             if (s.HardwareChangedAfterQc != null)
                 _root.Children.Add(Banner("Fail", "\uE7BA", "Hardware changed after QC PASS: " + s.HardwareChangedAfterQc.Comment + ". QC must check again.",
@@ -146,7 +196,7 @@ namespace BBTech.LaptopTool.UI.Views
                     (DepartmentTransfers.Parse(s.PendingReturn)?.InitiatedBy ?? s.PendingReturn.OperatorName) + ", " + When(s.PendingReturn.CompletedAt)));
 
             // ---- earlier problems (QC must see that a laptop was repaired, not "always perfect")
-            if (_department == Departments.Qc && s.PreviousIssues.Count > 0)
+            if (expanded && _department == Departments.Qc && s.PreviousIssues.Count > 0)
             {
                 var list = new StackPanel { Margin = new Thickness(0, 10, 0, 0) };
                 list.Children.Add(new TextBlock { Text = "Fixed earlier (" + s.PreviousIssues.Count + ")", FontWeight = FontWeights.SemiBold, FontSize = 12, Foreground = Res("TextMuted"), Margin = new Thickness(0, 0, 0, 4) });

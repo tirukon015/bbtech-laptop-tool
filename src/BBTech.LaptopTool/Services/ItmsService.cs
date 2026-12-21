@@ -144,9 +144,11 @@ namespace BBTech.LaptopTool.Services
         /// Saves the laptop on the USB as one request (or returns the request it already has). The request id is the one
         /// the QR Code uses for this laptop, so scanning and sending can never make two entries in ITMS.
         /// </summary>
-        public static ItmsOutboxEntry Prepare(DetectionResult d, bool asNewRequest = false)
+        public static ItmsOutboxEntry Prepare(DetectionResult d, bool asNewRequest = false, string updatesRequestId = null)
         {
             if (d == null) throw new ArgumentNullException(nameof(d));
+            // 2.14: an update is a request of its own (ITMS never changes a request it has stored) that names the one it replaces.
+            if (!string.IsNullOrWhiteSpace(updatesRequestId)) asNewRequest = true;
             string key = LaptopKey(d);
             var box = Outbox;
             if (!asNewRequest)
@@ -165,7 +167,7 @@ namespace BBTech.LaptopTool.Services
             string requestId = RequestIdFor(d, asNewRequest);
             if (box.Find(requestId) != null) { requestId = Guid.NewGuid().ToString("D"); }
             d.SubmissionId = requestId;
-            string payload = ItmsPayload.BuildInspectionPayload(d, requestId, salesChannel: SalesChannelFor(d));
+            string payload = ItmsPayload.BuildInspectionPayload(d, requestId, salesChannel: SalesChannelFor(d), updatesRequestId: updatesRequestId);
             var e = box.Enqueue(requestId, key, ItmsDevicePayload.From(d).SerialNumber, ((d.Brand ?? "") + " " + (d.Model ?? "")).Trim(), payload, AppPaths.Version, Authorization);
             Notify();
             return e;

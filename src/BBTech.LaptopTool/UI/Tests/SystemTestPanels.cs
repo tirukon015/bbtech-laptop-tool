@@ -515,6 +515,27 @@ namespace BBTech.LaptopTool.UI.Tests
     }
 
     /// <summary>
+    /// 2.14: a test created on the laptop ("Add New Test"). Nothing is measured: the employee checks what the title says,
+    /// writes what was seen in the remarks and records the result with the buttons below.
+    /// </summary>
+    public sealed class CustomTestPanel : TestPanelBase
+    {
+        public override string Instructions => "Check what this test names, write what you saw in the remarks, then record the result.";
+        public override string Notes => "";
+
+        public CustomTestPanel(string title)
+        {
+            var sp = new StackPanel();
+            sp.Children.Add(T(title, 18, true));
+            var about = T("This test was added on this laptop. The program measures nothing for it: the result is your own check. " +
+                          "It is saved with your department, the time and the tester, like every other test.", 13, false, "TextMuted");
+            about.Margin = new Thickness(0, 8, 0, 0);
+            sp.Children.Add(about);
+            Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = new StackPanel { Children = { Card("Test added on this laptop", sp) } } };
+        }
+    }
+
+    /// <summary>
     /// A short visual confirmation list (QC checklist confirmations and the final delivery check).
     /// The technician looks, ticks, and presses PASS or FAIL: no typing needed.
     /// </summary>

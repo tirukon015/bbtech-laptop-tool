@@ -18,7 +18,17 @@ namespace BBTech.LaptopTool.UI.Components
         public string Title { get; set; }
         public string Glyph { get; set; }
         public string Description { get; set; }
-        public string Id => Kind.ToString();
+        /// <summary>2.14: the id of a test created on the laptop ("Add New Test"); null for a built-in test.</summary>
+        public string CustomId { get; set; }
+        public bool IsCustom => CustomId != null;
+        public string Id => CustomId ?? Kind.ToString();
+
+        /// <summary>The tile of a custom test: its title is its name, its result is recorded by hand.</summary>
+        public static TestEntry Custom(string customId) => new TestEntry
+        {
+            Kind = HardwareTest.OtherInspection, CustomId = customId, Title = CustomTests.Title(customId), Glyph = "\uE932",
+            Description = "Added on this laptop. Pass, fail and remarks are recorded by hand.",
+        };
 
         /// <summary>
         /// 2.13: the colour of a test's icon tile, the same in the light and the dark theme (the icon itself is white).
@@ -97,6 +107,9 @@ namespace BBTech.LaptopTool.UI.Components
     {
         private sealed class Row { public TestEntry Entry; public TextBlock Status, Latest, Action, Mark; public Border Badge; public Button Run, History, Details; public TestResultRecord Record; }
 
+        /// <summary>The ids of the tests shown, in order.</summary>
+        public IReadOnlyList<string> Ids => _rows.Select(r => r.Entry.Id).ToList();
+
         /// <summary>
         /// 2.11: the laptop's records. When set, each tile names the employee who actually performed the test and offers
         /// "Details" (tester, employee ID, department, time, result and what was recorded with it).
@@ -108,7 +121,10 @@ namespace BBTech.LaptopTool.UI.Components
         private readonly string _first, _again;
         private readonly System.Windows.Controls.Primitives.UniformGrid _grid = new System.Windows.Controls.Primitives.UniformGrid { Margin = new Thickness(-6, 0, -6, 0), VerticalAlignment = VerticalAlignment.Top };
 
-        public TestList(IEnumerable<TestEntry> entries, Action<TestEntry> run, Action<TestEntry> history, string first = "Start", string again = "Test again")
+        /// <param name="removable">2.14: true for a test that may be taken out of the selection; such a tile gets a small "Remove from selection" action.</param>
+        /// <param name="remove">Called for that action. It only changes what is shown: results are never deleted by it.</param>
+        public TestList(IEnumerable<TestEntry> entries, Action<TestEntry> run, Action<TestEntry> history, string first = "Start", string again = "Test again",
+            Func<TestEntry, bool> removable = null, Action<TestEntry> remove = null)
         {
             _first = first; _again = again;
             var icons = (FontFamily)Application.Current.FindResource("IconFont");
@@ -141,6 +157,16 @@ namespace BBTech.LaptopTool.UI.Components
                 row.History = new Button { Style = Ui.St("LinkButton"), FontSize = 12, Visibility = Visibility.Collapsed, VerticalAlignment = VerticalAlignment.Top, Padding = new Thickness(4, 0, 0, 0) };
                 AutomationProperties.SetName(row.History, "History of " + e.Title);
                 row.History.Click += (s, a) => { a.Handled = true; history?.Invoke(e); };
+                if (remove != null && removable != null && removable(e))
+                {
+                    var take = new Button { Style = Ui.St("LinkButton"), FontSize = 12, VerticalAlignment = VerticalAlignment.Top, Padding = new Thickness(6, 0, 0, 0),
+                        Content = new TextBlock { Text = "\uE738", FontFamily = icons, FontSize = 12 },
+                        ToolTip = "Remove from selection. The test is no longer shown; its results stay in the history and in the saved inspection." };
+                    AutomationProperties.SetName(take, "Remove from selection: " + e.Title);
+                    take.Click += (s, a) => { a.Handled = true; remove(e); };
+                    DockPanel.SetDock(take, Dock.Right);
+                    head.Children.Add(take);
+                }
                 DockPanel.SetDock(row.History, Dock.Right);
                 head.Children.Add(row.History);
                 row.Details = new Button { Style = Ui.St("LinkButton"), FontSize = 12, Content = "Details", Visibility = Visibility.Collapsed, VerticalAlignment = VerticalAlignment.Top, Padding = new Thickness(4, 0, 0, 0),
@@ -149,7 +175,7 @@ namespace BBTech.LaptopTool.UI.Components
                 row.Details.Click += (s, a) =>
                 {
                     a.Handled = true;
-                    if (row.Record != null && Manager != null) new TestDetailsWindow(Window.GetWindow(this), row.Record, Manager.TesterOf(row.Record), Manager.Device).ShowDialog();
+                    if (row.Record != null && Manager != null) new TestDetailsWindow(Window.GetWindow(this), row.Record, Manager.TesterOf(row.Record), Manager.Device, Manager.InspectionNumberOf(row.Record)).ShowDialog();
                 };
                 DockPanel.SetDock(row.Details, Dock.Right);
                 head.Children.Add(row.Details);
@@ -202,7 +228,7 @@ namespace BBTech.LaptopTool.UI.Components
                 row.Mark.Foreground = Ui.Res(d.Tone + "Brush");
                 row.Status.TextTrimming = TextTrimming.CharacterEllipsis;
                 row.Status.ToolTip = by == null ? null : by.Known ? "Tested by " + by.Name + (by.EmployeeRef.Length > 0 ? " (" + by.EmployeeRef + ")" : "") + ", " + by.Department
-                    : "The tester's name is chosen when the inspection is saved.";
+                    : "No tester is named yet. Use Add Tester, or choose the name when the inspection is saved.";
                 row.Status.Foreground = Ui.Res(d.Tone + "Brush");
                 row.Badge.Background = Ui.Res(d.Tone + "Soft");
                 row.Latest.Text = d.Done ? HistoryWindow.Who(r, by) + (string.IsNullOrWhiteSpace(r.Comment) ? "" : "  ·  " + r.Comment) : "";
@@ -239,6 +265,10 @@ namespace BBTech.LaptopTool.UI.Components
         private readonly TextBlock _count = Ui.Text("", 13, false, "TextMuted");
         private readonly Func<List<TestResultRecord>> _read;
         private readonly Func<Window, TestResultRecord, bool> _delete;
+        /// <summary>2.14: "All testers" or one name; only shown when the window knows who performed each record.</summary>
+        private readonly ComboBox _testerFilter = new ComboBox { MinWidth = 200, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+        private const string AllTesters = "All testers", NoTester = "Not named yet";
+        private bool _filling;
 
         /// <param name="delete">Deletes a wrong record after the technician unlock; offered only to operators who may delete.</param>
         private readonly Func<Func<TestResultRecord, TesterInfo>> _testers;
@@ -264,6 +294,15 @@ namespace BBTech.LaptopTool.UI.Components
             var head = new StackPanel();
             head.Children.Add(new TextBlock { Text = title, Style = Ui.St("H1") });
             head.Children.Add(_count);
+            if (_testers != null)
+            {
+                var filter = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
+                filter.Children.Add(new TextBlock { Text = "Tester", FontSize = 13, Foreground = Ui.Res("TextMuted"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) });
+                AutomationProperties.SetName(_testerFilter, "Show the results of one tester");
+                _testerFilter.SelectionChanged += (s, e) => { if (!_filling) Fill(); };
+                filter.Children.Add(_testerFilter);
+                head.Children.Add(filter);
+            }
             DockPanel.SetDock(head, Dock.Top);
             var close = new Button { Content = "Close", Style = Ui.St("BaseButton"), MinWidth = 100, IsCancel = true, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
             close.Click += (s, e) => Close();
@@ -280,10 +319,26 @@ namespace BBTech.LaptopTool.UI.Components
             var list = (_read() ?? new List<TestResultRecord>()).Where(r => r != null).OrderByDescending(r => r.CompletedAt ?? r.StartedAt ?? DateTime.MinValue).ToList();
             var rows = _rows;
             rows.Children.Clear();
-            _count.Text = list.Count + (list.Count == 1 ? " record" : " records") + ", newest first.";
-            if (list.Count == 0) rows.Children.Add(Ui.Text("Nothing has been recorded for this laptop yet.", 13, false, "TextMuted"));
             bool several = list.Select(r => r.TestId).Distinct().Count() > 1;
             var tester = _testers?.Invoke();
+            int total = list.Count;
+            if (tester != null)
+            {
+                // The names are those of the records themselves; the choice survives a refill (after a delete).
+                string NameOf(TestResultRecord r) { var by = tester(r); return by != null && by.Known ? by.Name : NoTester; }
+                string chosen = _testerFilter.SelectedItem as string ?? AllTesters;
+                var names = list.Select(NameOf).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(n => n == NoTester ? 1 : 0).ThenBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
+                _filling = true;
+                _testerFilter.Items.Clear();
+                _testerFilter.Items.Add(AllTesters);
+                foreach (string n in names) _testerFilter.Items.Add(n);
+                _testerFilter.SelectedItem = names.Contains(chosen, StringComparer.OrdinalIgnoreCase) ? names.First(n => string.Equals(n, chosen, StringComparison.OrdinalIgnoreCase)) : AllTesters;
+                _filling = false;
+                chosen = (string)_testerFilter.SelectedItem;
+                if (chosen != AllTesters) list = list.Where(r => string.Equals(NameOf(r), chosen, StringComparison.OrdinalIgnoreCase)).ToList();
+            }
+            _count.Text = list.Count + (list.Count == 1 ? " record" : " records") + (list.Count != total ? " of " + total : "") + ", newest first.";
+            if (list.Count == 0) rows.Children.Add(Ui.Text("Nothing has been recorded for this laptop yet.", 13, false, "TextMuted"));
             foreach (var r in list)
             {
                 var d = ResultDisplay.For(r.Status);
@@ -302,7 +357,7 @@ namespace BBTech.LaptopTool.UI.Components
                 Add(d.Text, 2, true, d.Tone == "Neutral" ? "TextMuted" : d.Tone + "Brush");
                 var by = tester?.Invoke(r);
                 string who = by == null ? (string.IsNullOrEmpty(r.OperatorName) ? "Not recorded" : r.OperatorName)
-                           : by.Known ? by.Name + (by.EmployeeRef.Length > 0 ? " (" + by.EmployeeRef + ")" : "") : "Not saved under a name yet";
+                           : by.Known ? by.Name + (by.EmployeeRef.Length > 0 ? " (" + by.EmployeeRef + ")" : "") : NoTester;
                 Add(who + (string.IsNullOrWhiteSpace(r.Comment) ? "" : "\n" + r.Comment), 3, false, "TextPrimary");
                 if (_details != null)
                 {

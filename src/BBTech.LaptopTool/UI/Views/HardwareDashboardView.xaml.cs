@@ -16,7 +16,10 @@ namespace BBTech.LaptopTool.UI.Views
         private readonly MainWindow _shell;
         private readonly InspectionManager _mgr = new InspectionManager();
         private readonly LifecyclePanel _life;
-        private readonly TestList _tests, _advanced;
+        private readonly TestsToolbar _bar;
+        private readonly bool _advancedVisible;
+        /// <summary>The main list (required tests and the selection) and the tests left under Advanced testing. Built again when the selection changes.</summary>
+        private TestList _tests, _advanced;
         private bool _busy;
 
         /// <summary>Why results cannot be saved for this laptop (null when they can).</summary>
@@ -61,12 +64,38 @@ namespace BBTech.LaptopTool.UI.Views
             InitializeComponent();
             _shell = shell;
             LifecycleHost.Content = _life = new LifecyclePanel(_mgr, Departments.Hardware, RefreshResults);
-            TestsHost.Content = _tests = new TestList(Defaults, Run, History);
-            AdvancedHost.Content = _advanced = new TestList(Advanced, Run, History);
-            _tests.Manager = _advanced.Manager = _mgr;
-            AdvancedExpander.Visibility = BBTech.Core.Records.RemoteSettings.Bool(RemoteConfig(), BBTech.Core.Records.RemoteSettings.AdvancedTestsVisible)
-                ? Visibility.Visible : Visibility.Collapsed;
+            // The Hub decides whether the optional tests are offered at all; when it hides them, only the required tests
+            // and tests created on the laptop can be selected.
+            _advancedVisible = BBTech.Core.Records.RemoteSettings.Bool(RemoteConfig(), BBTech.Core.Records.RemoteSettings.AdvancedTestsVisible);
+            ToolbarHost.Content = _bar = new TestsToolbar(this, shell, _mgr, Departments.Hardware, Defaults, _advancedVisible ? Advanced : null,
+                () => _saveBlocked, RefreshResults, () => AllHistory_Click(this, null));
+            RefreshSelection();
             Loaded += async (s, e) => await ReloadAsync();
+        }
+
+        /// <summary>The required tests and the optional tests this screen offers, in the order it shows them.</summary>
+        public static IReadOnlyList<string> RequiredTestIds => Defaults.Select(t => t.Id).ToList();
+        public static IReadOnlyList<string> OptionalTestIds => Advanced.Select(t => t.Id).ToList();
+
+        /// <summary>The ids of the tests in the main list, in order (the required tests, then the selection).</summary>
+        public IReadOnlyList<string> ShownTestIds => _tests.Ids;
+
+        /// <summary>Reads the selection again from the laptop's records and shows it. It changes what is shown, never a record.</summary>
+        public void RefreshSelection() { _bar.Refresh(); BuildLists(); }
+
+        /// <summary>
+        /// 2.14: the main list shows the required tests, the tests added to this inspection and, with "All tests", every
+        /// test. What is not in it stays under Advanced testing. A list is only built again when its tests changed.
+        /// </summary>
+        private void BuildLists()
+        {
+            var shown = _bar.Shown();
+            var rest = _bar.NotShown();
+            if (_tests == null || !_tests.Ids.SequenceEqual(shown.Select(t => t.Id)))
+                TestsHost.Content = _tests = new TestList(shown, Run, History, removable: _bar.CanRemove, remove: _bar.Remove) { Manager = _mgr };
+            if (_advanced == null || !_advanced.Ids.SequenceEqual(rest.Select(t => t.Id)))
+                AdvancedHost.Content = _advanced = new TestList(rest, Run, History) { Manager = _mgr };
+            AdvancedExpander.Visibility = _advancedVisible && rest.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
         public async Task ReloadAsync()
@@ -96,8 +125,9 @@ namespace BBTech.LaptopTool.UI.Views
         private void RefreshResults()
         {
             _life.Refresh();
-            SummaryText.Text = TestList.Summary(Refresh(_tests), Defaults.Count);
-            AdvancedSummary.Text = "Optional, " + Refresh(_advanced).Done + " of " + Advanced.Count + " done";
+            RefreshSelection();
+            SummaryText.Text = TestList.Summary(Refresh(_tests), _tests.Ids.Count);
+            AdvancedSummary.Text = "Optional, " + Refresh(_advanced).Done + " of " + _advanced.Ids.Count + " done";
             RefreshSaveState();
         }
 
@@ -106,7 +136,8 @@ namespace BBTech.LaptopTool.UI.Views
 
         private void Run(TestEntry t) { if (TestRunner.Run(this, _shell, _mgr, _saveBlocked, t, Departments.Hardware)) RefreshResults(); }
         private void History(TestEntry t) => TestRunner.History(this, _mgr, t.Title + " results", new[] { t }, Departments.Hardware, RefreshResults);
-        private void AllHistory_Click(object sender, RoutedEventArgs e) => TestRunner.History(this, _mgr, "All Hardware results", Tests, Departments.Hardware, RefreshResults);
+        private void AllHistory_Click(object sender, RoutedEventArgs e) =>
+            TestRunner.History(this, _mgr, "All Hardware results", Tests.Concat(_mgr.KnownCustomTests(Departments.Hardware).Select(TestEntry.Custom)), Departments.Hardware, RefreshResults);
         private void Export_Click(object sender, RoutedEventArgs e) => TestRunner.Export(this, _mgr, Departments.Hardware);
 
         private void RefreshSaveState()

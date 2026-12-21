@@ -16,6 +16,18 @@
     <SolidColorBrush x:Key="AppBackground" Color="#F5F6F8" />
     <SolidColorBrush x:Key="HeaderGradient" Color="#FFFFFF" />
     <SolidColorBrush x:Key="HeaderBackground" Color="#FFFFFF" />
+    <!-- 2.14: the BBTech blue top bar of the first version (commit f5918b4), taken from the logo: navy, royal blue, light blue.
+         The dark theme uses the same three blues one step deeper. Text and icons on it are white. -->
+    <Color x:Key="HeaderBlueStart">#061E63</Color>
+    <Color x:Key="HeaderBlueMid">#0B3FCB</Color>
+    <Color x:Key="HeaderBlueEnd">#0A86D6</Color>
+    <LinearGradientBrush x:Key="HeaderBlue" StartPoint="0,0" EndPoint="1,0">
+        <GradientStop Color="{StaticResource HeaderBlueStart}" Offset="0" />
+        <GradientStop Color="{StaticResource HeaderBlueMid}" Offset="0.55" />
+        <GradientStop Color="{StaticResource HeaderBlueEnd}" Offset="1" />
+    </LinearGradientBrush>
+    <SolidColorBrush x:Key="HeaderText" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="HeaderTextSoft" Color="#D6E4FF" />
     <SolidColorBrush x:Key="SidebarBackground" Color="#FFFFFF" />
     <SolidColorBrush x:Key="CardBackground" Color="#FFFFFF" />
     <SolidColorBrush x:Key="CardBorder" Color="#E4E7EC" />
@@ -259,6 +271,42 @@
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="bd" Property="Opacity" Value="0.45" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- 2.14: a button on the blue top bar: white text, a thin white outline, lighter when pointed at. -->
+    <Style x:Key="HeaderButton" TargetType="Button">
+        <Setter Property="FocusVisualStyle" Value="{StaticResource FocusOutline}" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Padding" Value="12,5" />
+        <Setter Property="MinHeight" Value="32" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{StaticResource HeaderText}" />
+        <Setter Property="BorderBrush" Value="#66FFFFFF" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="ToolTipService.ShowOnDisabled" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="4" Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="bd" Property="Background" Value="#26FFFFFF" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="bd" Property="Background" Value="#40FFFFFF" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="bd" Property="Opacity" Value="0.5" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -18,7 +19,9 @@ namespace BBTech.LaptopTool.UI.Views
         private readonly SoftwareExecutionService _software = new SoftwareExecutionService();
         private readonly LifecyclePanel _life;
         private readonly WindowsInstallPanel _windows;
-        private readonly TestList _list;
+        private readonly TestsToolbar _bar;
+        /// <summary>The device tests and the tests added on this laptop. Built again when a test is added or removed.</summary>
+        private TestList _list;
         private bool _busy;
 
         /// <summary>Why results cannot be saved for this laptop (null when they can).</summary>
@@ -46,8 +49,10 @@ namespace BBTech.LaptopTool.UI.Views
             _shell = shell;
             LifecycleHost.Content = _life = new LifecyclePanel(_mgr, Departments.Software, RefreshResults);
             WindowsHost.Content = _windows = new WindowsInstallPanel(_mgr, this, shell, () => _saveBlocked, RefreshResults);
-            TestsHost.Content = _list = new TestList(Tests, Run, t => TestRunner.History(this, _mgr, t.Title + " results", new[] { t }, Departments.Software, RefreshResults));
-            _list.Manager = _mgr;
+            // Every Software test is required, so there is no Required / All tests choice here: tests can be added, not hidden.
+            ToolbarHost.Content = _bar = new TestsToolbar(this, shell, _mgr, Departments.Software, Tests, null, () => _saveBlocked, RefreshResults, () => AllHistory_Click(this, null));
+            _bar.Refresh();
+            BuildList();
             Loaded += async (s, e) => await ReloadAsync();
         }
 
@@ -76,11 +81,22 @@ namespace BBTech.LaptopTool.UI.Views
             finally { _busy = false; }
         }
 
+        /// <summary>2.14: the device tests, then the tests added on this laptop. The list is only built again when its tests changed.</summary>
+        private void BuildList()
+        {
+            var shown = _bar.Shown();
+            if (_list != null && _list.Ids.SequenceEqual(shown.Select(t => t.Id))) return;
+            TestsHost.Content = _list = new TestList(shown, Run, t => TestRunner.History(this, _mgr, t.Title + " results", new[] { t }, Departments.Software, RefreshResults),
+                removable: _bar.CanRemove, remove: _bar.Remove) { Manager = _mgr };
+        }
+
         private void RefreshResults()
         {
             _life.Refresh();
             _windows.Refresh();
-            SummaryText.Text = TestList.Summary(_list.Refresh(id => _mgr.GetLatestTestResult(id, Departments.Software), id => _mgr.GetTestHistory(id, Departments.Software).Count), Tests.Count);
+            _bar.Refresh();
+            BuildList();
+            SummaryText.Text = TestList.Summary(_list.Refresh(id => _mgr.GetLatestTestResult(id, Departments.Software), id => _mgr.GetTestHistory(id, Departments.Software).Count), _list.Ids.Count);
             try
             {
                 int unsaved = _mgr.CanSave ? _mgr.UnsavedSoftwareTests().Count : 0;
@@ -101,7 +117,8 @@ namespace BBTech.LaptopTool.UI.Views
         }
 
         private void Export_Click(object sender, RoutedEventArgs e) => TestRunner.Export(this, _mgr, Departments.Software);
-        private void AllHistory_Click(object sender, RoutedEventArgs e) => TestRunner.History(this, _mgr, "All Software results", Tests, Departments.Software, RefreshResults);
+        private void AllHistory_Click(object sender, RoutedEventArgs e) =>
+            TestRunner.History(this, _mgr, "All Software results", Tests.Concat(_mgr.KnownCustomTests(Departments.Software).Select(TestEntry.Custom)), Departments.Software, RefreshResults);
 
         private async Task RefreshSoftwareStatusAsync()
         {

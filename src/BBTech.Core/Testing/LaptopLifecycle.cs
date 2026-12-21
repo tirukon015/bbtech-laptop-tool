@@ -53,10 +53,16 @@ namespace BBTech.Core.Testing
         /// </summary>
         public const string SalesChannel = "LC_SALES_CHANNEL";
 
+        /// <summary>
+        /// 2.14: which tests an inspection shows for a department (Details = see <see cref="TestSelections"/>, Comment =
+        /// the same in words). A record of its own: changing the selection adds a record and never touches a result.
+        /// </summary>
+        public const string TestSelection = "LC_TEST_SELECTION";
+
         /// <summary>Evidence records: never a test result, never deletable, allowed at any stage.</summary>
         public static bool IsEvidence(string testId) => testId == DeviceSnapshot || testId == HardwareChanged || testId == HardwareInspectionSaved
             || testId == InspectionSessions.NewInspection || testId == InspectionSessions.SoftwareInspectionSaved || testId == IssueReport
-            || testId == SalesChannel;
+            || testId == SalesChannel || testId == TestSelection;
 
         public static bool IsRepair(string testId) => testId != null && testId.StartsWith(RepairPrefix, StringComparison.Ordinal);
         public static bool IsDeliveryItem(string testId) => testId != null && testId.StartsWith("Delivery", StringComparison.Ordinal);
@@ -407,6 +413,10 @@ namespace BBTech.Core.Testing
                             e.Kind = "SALES_CHANNEL"; e.Title = "Sales channel chosen: " + SalesChannels.Label(r.Comment); e.Result = SalesChannels.Normalize(r.Comment) ?? "";
                             e.Evidence = null;
                         }
+                        else if (r.TestId == LifecycleEvents.TestSelection)
+                        {
+                            e.Kind = "TEST_SELECTION"; e.Title = "Test selection changed"; e.Result = "SELECTED"; e.Evidence = null;
+                        }
                         else if (r.TestId == LifecycleEvents.IssueReport)
                         {
                             var issue = IssueReports.Parse(r);
@@ -419,7 +429,12 @@ namespace BBTech.Core.Testing
                         else if (r.TestId == InspectionSessions.SoftwareInspectionSaved) { e.Kind = "SAVED"; e.Title = "Software inspection saved"; e.Result = "SAVED"; e.Evidence = InspectionSessions.ReadableDetails(r.Details); }
                         else if (LifecycleEvents.IsRepair(r.TestId)) { e.Kind = "REPAIR"; e.Title = "Fixed: " + (r.TestName ?? r.TestId.Substring(LifecycleEvents.RepairPrefix.Length)); e.Result = "FIXED"; }
                         else if (LifecycleEvents.IsDeliveryItem(r.TestId)) { e.Kind = "DELIVERY"; e.Title = "Delivery check: " + (r.TestName ?? r.TestId); }
-                        else { e.Kind = "TEST"; e.Title = r.TestName ?? QcGate.Label(r.TestId); }
+                        else
+                        {
+                            e.Kind = "TEST"; e.Title = r.TestName ?? QcGate.Label(r.TestId);
+                            string tester = InspectionSessions.PerformedBy(r.Details).Name;   // 2.14: the tester named on the result itself
+                            if (tester.Length > 0) e.Operator = tester;
+                        }
                         break;
                 }
                 list.Add(e);

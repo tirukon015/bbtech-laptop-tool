@@ -19,7 +19,9 @@ namespace BBTech.LaptopTool.UI.Views
         private readonly LifecyclePanel _life;
         private readonly DeliveryPanel _delivery;
         private readonly List<TestEntry> _items = BuildItems();
-        private readonly TestList _list;
+        private readonly TestsToolbar _bar;
+        /// <summary>The QC checklist and the tests added on this laptop. Built again when a test is added or removed.</summary>
+        private TestList _list;
         private bool _busy;
 
         /// <summary>Why results cannot be saved for this laptop (null when they can).</summary>
@@ -41,8 +43,10 @@ namespace BBTech.LaptopTool.UI.Views
             _shell = shell;
             LifecycleHost.Content = _life = new LifecyclePanel(_mgr, Departments.Qc, RefreshAll);
             DeliveryHost.Content = _delivery = new DeliveryPanel(_mgr, this, shell, () => _saveBlocked, RefreshAll);
-            TestsHost.Content = _list = new TestList(_items, Run, t => TestRunner.History(this, _mgr, t.Title + " results", new[] { t }, Departments.Qc, RefreshAll), "Inspect", "Inspect again");
-            _list.Manager = _mgr;
+            // The QC checklist is configuration and always shown in full: tests can be added to it, not hidden.
+            ToolbarHost.Content = _bar = new TestsToolbar(this, shell, _mgr, Departments.Qc, _items, null, () => _saveBlocked, RefreshAll, () => AllHistory_Click(this, null));
+            _bar.Refresh();
+            BuildList();
             Loaded += async (s, e) => await ReloadAsync();
             if (General)
             {
@@ -74,10 +78,21 @@ namespace BBTech.LaptopTool.UI.Views
             finally { _busy = false; }
         }
 
+        /// <summary>2.14: the checklist, then the tests added on this laptop. The list is only built again when its tests changed.</summary>
+        private void BuildList()
+        {
+            var shown = _bar.Shown();
+            if (_list != null && _list.Ids.SequenceEqual(shown.Select(t => t.Id))) return;
+            TestsHost.Content = _list = new TestList(shown, Run, t => TestRunner.History(this, _mgr, t.Title + " results", new[] { t }, Departments.Qc, RefreshAll), "Inspect", "Inspect again",
+                removable: _bar.CanRemove, remove: _bar.Remove) { Manager = _mgr };
+        }
+
         private void RefreshAll()
         {
             LoadPreparationStatus();
-            ProgressText.Text = TestList.Summary(_list.Refresh(id => _mgr.GetLatestTestResult(id, Departments.Qc), id => _mgr.GetTestHistory(id, Departments.Qc).Count), _items.Count);
+            _bar.Refresh();
+            BuildList();
+            ProgressText.Text = TestList.Summary(_list.Refresh(id => _mgr.GetLatestTestResult(id, Departments.Qc), id => _mgr.GetTestHistory(id, Departments.Qc).Count), _list.Ids.Count);
             RefreshFinalStatus();
             RefreshChannel();
         }
@@ -91,7 +106,8 @@ namespace BBTech.LaptopTool.UI.Views
 
         private void Run(TestEntry t) { if (TestRunner.Run(this, _shell, _mgr, _saveBlocked, t, Departments.Qc)) RefreshAll(); }
         private void Export_Click(object sender, RoutedEventArgs e) => TestRunner.Export(this, _mgr, Departments.Qc);
-        private void AllHistory_Click(object sender, RoutedEventArgs e) => TestRunner.History(this, _mgr, "All QC results", _items, Departments.Qc, RefreshAll);
+        private void AllHistory_Click(object sender, RoutedEventArgs e) =>
+            TestRunner.History(this, _mgr, "All QC results", _items.Concat(_mgr.KnownCustomTests(Departments.Qc).Select(TestEntry.Custom)), Departments.Qc, RefreshAll);
 
         /// <summary>
         /// Shows QC what Hardware and Software did on THIS laptop (latest result per test, who, when),

@@ -200,6 +200,8 @@ namespace BBTech.Core.Testing
         public DateTime? SavedAt { get; set; }
         /// <summary>False while the test has not been saved under anybody's name yet.</summary>
         public bool Known => Name.Length > 0;
+        /// <summary>2.14: true when the result itself names its tester ("Add Tester"), not the save that closed the work.</summary>
+        public bool OwnRecord { get; set; }
     }
 
     /// <summary>
@@ -207,6 +209,7 @@ namespace BBTech.Core.Testing
     /// test belongs to the employee named on the first save of its department that follows it. A later save by
     /// another employee (after a return, or a retest) covers only the tests run after the earlier save, so the
     /// first tester keeps the tests they did. Never the name of whoever is looking at the laptop.
+    /// 2.14: a result made after "Add Tester" names its tester itself; that name wins over any later save.
     /// </summary>
     public static class TesterAttribution
     {
@@ -222,11 +225,23 @@ namespace BBTech.Core.Testing
             return false;
         }
 
+        private static bool IsClosing(string testId) =>
+            testId == LifecycleEvents.HardwareInspectionSaved || testId == InspectionSessions.SoftwareInspectionSaved || testId == LifecycleEvents.QcDecision || testId == LifecycleEvents.DeliveryDecision;
+
         /// <summary>The tester of <paramref name="test"/>, from the laptop's history. Never null; <see cref="TesterInfo.Known"/> says whether a name exists.</summary>
         public static TesterInfo For(TestResultRecord test, IEnumerable<TestResultRecord> history)
         {
             var none = new TesterInfo { Department = test?.Department ?? "" };
             if (test == null) return none;
+            // 2.14: a result that names its own tester keeps that name, whoever saves the inspection later. Records made
+            // before 2.14 carry no name of their own and are attributed by the closing save, exactly as before.
+            var own = InspectionSessions.PerformedBy(test.Details);
+            if (own.Name.Length > 0)
+                return new TesterInfo
+                {
+                    Name = own.Name, EmployeeRef = own.EmployeeRef, Department = own.Department.Length > 0 ? own.Department : test.Department ?? "",
+                    OwnRecord = !IsClosing(test.TestId), SavedAt = IsClosing(test.TestId) ? test.CompletedAt ?? test.StartedAt : null,
+                };
             bool general = InspectionSessions.IsGeneral(test);
             foreach (var r in (history ?? Enumerable.Empty<TestResultRecord>()).Where(r => r != null && !r.Deleted && T(r) >= T(test)).OrderBy(T))
             {
