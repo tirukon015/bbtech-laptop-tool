@@ -151,6 +151,8 @@ namespace BBTech.LaptopTool.UI
             if (home || view is ActivationView) _back.Clear();
             else if (!_goingBack && _reopenCurrent != null && key + "|" + title != _current + "|" + SectionTitle.Text) _back.Add(_reopenCurrent);
             _reopenCurrent = view is ActivationView ? null : reopen;
+            // 2.15: the personal codes of Final Testing are forgotten as soon as another screen is opened.
+            if (key != "final") FinalTestingService.EndSession();
             _current = key;
             Host.Content = view;
             SectionTitle.Text = home ? "BBTech Laptop Tool" : title;
@@ -343,7 +345,7 @@ namespace BBTech.LaptopTool.UI
         public void UpdateSidebar()
         {
             // The laptop's specification strip belongs to the work screens; DETECT shows the same values in full itself.
-            SpecsHost.Visibility = InWork && _current != "detect" && _current != "ecommerce" && _current != "wifi" ? Visibility.Visible : Visibility.Collapsed;
+            SpecsHost.Visibility = InWork && _current != "detect" && _current != "ecommerce" && _current != "wifi" && _current != "final" ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private void NavUsbSync_Click(object sender, RoutedEventArgs e) => UsbSyncWindow.ShowFor(this);
@@ -492,6 +494,17 @@ namespace BBTech.LaptopTool.UI
             if (first) _detect = new DetectView();
             Open("detect", "DETECT", _detect, ShowDetect);
             if (first) _detect.StartDetection();
+        }
+
+        /// <summary>
+        /// 2.15 "Final Testing before delivery": a workflow of its own for a laptop that already exists in ITMS. It is
+        /// not a department session and not an inspection: it reads and changes nothing of Hardware Testing or QC.
+        /// </summary>
+        public void ShowFinalTesting()
+        {
+            if (!EnsureActivated()) return;
+            Logging.AppLog.Info("Final Testing before delivery opened.");
+            Open("final", "Final Testing before delivery", new FinalTestingView(this), ShowFinalTesting);
         }
 
         public void ShowTest()

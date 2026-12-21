@@ -114,6 +114,31 @@ namespace BBTech.Core.FinalTesting
             return FinalChecklist.Problems(r.Result, r.Checklist, r.Answers, r.Notes, r.Issues, r.ReturnStage, r.ReturnStages, r.Sold);
         }
 
+        /// <summary>
+        /// Before a Final Testing is sent for the first time, ITMS is asked for the laptop again ("lookup" by ITMS
+        /// laptop ID): the checklist that is sent must be the one ITMS has now, not a copy kept on the USB, and the
+        /// laptop must still be the same one. Returns why the test cannot be sent, or null when it can go on.
+        /// A sending that ITMS may already have is not touched here: it is repeated exactly as it was.
+        /// </summary>
+        public string RefreshBeforeSubmit(FinalTestingRecord r, FinalLookup fresh)
+        {
+            if (r == null) throw new ArgumentNullException(nameof(r));
+            if (!r.MadeHere || r.AnswersLocked) return null;
+            var laptop = fresh?.Matches.FirstOrDefault(m => string.Equals(m.DeviceId, r.DeviceId, StringComparison.OrdinalIgnoreCase));
+            if (laptop == null) return FinalCode.Sentence(FinalCode.LaptopNotFound, null, null);
+            string onRecord = FinalIdentity.Compact(laptop.HwSerial), detected = FinalIdentity.Compact(r.HwSerial);
+            if (onRecord.Length > 0 && detected.Length > 0 && onRecord != detected)
+                return "ITMS now has hardware serial " + laptop.HwSerial + " on record for this laptop, and this Final Testing was done on " + r.HwSerial + ". Nothing was sent. Find the laptop in ITMS again.";
+            if (!laptop.CanTest) return laptop.CannotTestReason.Length > 0 ? laptop.CannotTestReason : "ITMS does not allow Final Testing for this laptop now.";
+            if (fresh.Checklist.Count == 0) return "ITMS sent no checklist. Nothing was sent.";
+            r.Checklist = fresh.Checklist.ToList();
+            r.ChecklistVersion = fresh.ChecklistVersion;
+            r.ReturnStages = fresh.ReturnStages.ToList();
+            r.Sold = laptop.Sold; r.Stage = laptop.Stage; r.ItmsHwSerial = laptop.HwSerial;
+            _store.Save(r);
+            return null;
+        }
+
         // ------------------------------------------------------------------ submit
 
         /// <summary>

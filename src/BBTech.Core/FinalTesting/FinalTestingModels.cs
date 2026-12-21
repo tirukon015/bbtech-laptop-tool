@@ -242,6 +242,13 @@ namespace BBTech.Core.FinalTesting
         public List<string> ReturnStages { get; set; } = new List<string>();
         public List<ItmsLaptopRecord> Matches { get; set; } = new List<ItmsLaptopRecord>();
 
+        /// <summary>Reads the JSON text of a "lookup" answer. Null when the text is not a JSON object.</summary>
+        public static FinalLookup FromJson(string json)
+        {
+            try { return BBTech.Core.Records.CanonicalJson.ParseLenient(json ?? "") is Dictionary<string, object> m ? From(m) : null; }
+            catch (FormatException) { return null; }
+        }
+
         internal static FinalLookup From(Dictionary<string, object> m) => new FinalLookup
         {
             ServerTime = J.S(m, "server_time"), FinalQcRequired = J.B(m, "final_qc_required"), ChecklistVersion = J.S(m, "checklist_version"),

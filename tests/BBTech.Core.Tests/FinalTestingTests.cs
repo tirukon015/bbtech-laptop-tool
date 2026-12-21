@@ -652,6 +652,28 @@ namespace BBTech.Core.Tests
             Assert.Empty(itms.Calls);
         }
 
+        [Fact]
+        public void BeforeTheFirstSending_TheChecklistIsTheOneItmsHasNow_AndTheLaptopMustStillBeTheSame()
+        {
+            var w = Workflow(); var r = Started(w); AnswerAllPass(r);
+            // ITMS added an item since the record was made: Passed is blocked again until it is answered.
+            string withNewItem = LookupJson(Laptop()).Replace("{\"key\":\"hinge_torque\"", "{\"key\":\"packaging\",\"label\":\"Cleanliness and packaging\",\"group\":\"Condition and packing\",\"allow_na\":false},{\"key\":\"hinge_torque\"");
+            Assert.Null(w.RefreshBeforeSubmit(r, Parse(withNewItem)));
+            Assert.Equal(5, r.Checklist.Count);
+            Assert.Equal(new[] { "Cleanliness and packaging" }, FinalChecklist.PassBlockers(r.Checklist, r.Answers).Unanswered.ToArray());
+            Assert.NotEmpty(FinalTestingWorkflow.SubmitProblems(r));
+
+            Assert.Contains("OTHERSERIAL9", w.RefreshBeforeSubmit(r, Parse(LookupJson(Laptop(hwSerial: "OTHERSERIAL9")))));
+            Assert.Contains("not at Final Testing", w.RefreshBeforeSubmit(r, Parse(LookupJson(Laptop(canTest: false)))));
+            Assert.Contains("no longer finds this laptop", w.RefreshBeforeSubmit(r, Parse(LookupJson(Laptop(Device2, "HPA31")))));
+            Assert.Null(FinalLookup.FromJson("<html>"));
+
+            // A sending ITMS may already have is repeated as it was: nothing is refreshed.
+            r.SubmitState = FinalSendState.Unconfirmed;
+            Assert.Null(w.RefreshBeforeSubmit(r, Parse(LookupJson(Laptop(canTest: false)))));
+            Assert.Equal(5, r.Checklist.Count);
+        }
+
         // ================================================================== approval
 
         [Fact]
