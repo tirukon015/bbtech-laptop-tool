@@ -79,6 +79,14 @@ namespace BBTech.LaptopTool.UI.Views
             LoadPreparationStatus();
             ProgressText.Text = TestList.Summary(_list.Refresh(id => _mgr.GetLatestTestResult(id, Departments.Qc), id => _mgr.GetTestHistory(id, Departments.Qc).Count), _items.Count);
             RefreshFinalStatus();
+            RefreshChannel();
+        }
+
+        /// <summary>2.13: the sales channel badge beside the decision, so it is in view at every scroll position. General Testing has none.</summary>
+        private void RefreshChannel()
+        {
+            try { ChannelHost.Content = General || !_mgr.CanSave ? null : LifecyclePanel.ChannelBadge(_mgr.SalesChannel(), 12); }
+            catch (Exception ex) { AppLog.Warn("Sales channel not shown: " + ex.Message); ChannelHost.Content = null; }
         }
 
         private void Run(TestEntry t) { if (TestRunner.Run(this, _shell, _mgr, _saveBlocked, t, Departments.Qc)) RefreshAll(); }
@@ -133,6 +141,10 @@ namespace BBTech.LaptopTool.UI.Views
 
         private void SetGate(string brush, string glyph, string heading, string detail)
         {
+            // The card takes the soft colour of its state and a border in the state's colour (2.2.0).
+            string tone = brush == "PassBrush" ? "Pass" : brush == "FailBrush" ? "Fail" : brush == "WarnBrush" ? "Warn" : "Neutral";
+            HwHandoffBox.Background = (Brush)FindResource(tone + "Soft");
+            HwHandoffBox.BorderBrush = (Brush)FindResource(tone == "Neutral" ? "CardBorder" : tone + "Brush");
             HwHandoffIcon.Foreground = (Brush)FindResource(brush);
             HwHandoffIcon.Text = glyph;
             HwStatusHeading.Text = heading;
@@ -190,7 +202,8 @@ namespace BBTech.LaptopTool.UI.Views
             bool pass = final.Status == "PASS";
             FinalSummaryText.Text = (pass ? "✓ QC passed" : "✕ QC failed") + " by " + HistoryWindow.Who(final);
             FinalSummaryText.Foreground = (Brush)FindResource(pass ? "PassBrush" : "FailBrush");
-            FinalLastResultText.Text = pass ? "Ready for the next step (ITMS)." : !string.IsNullOrEmpty(final.Comment) ? "Reasons: " + final.Comment : "Not ready.";
+            string sold = _mgr.SalesChannel();
+            FinalLastResultText.Text = pass ? "Ready for the next step (ITMS)." + (sold == null ? "" : " Sales channel " + SalesChannels.Label(sold) + ".") : !string.IsNullOrEmpty(final.Comment) ? "Reasons: " + final.Comment : "Not ready.";
         }
 
         private void FinalPass_Click(object sender, RoutedEventArgs e)
@@ -216,6 +229,15 @@ namespace BBTech.LaptopTool.UI.Views
             if (outcome == "PASS")
             {
                 if (!report.CanPass) { Dialogs.Info(owner, "QC PASS not possible yet", string.Join("\n", report.BlockingReasons)); return; }
+                // 2.13: a QC PASS states where the laptop is sold. QC chooses; the program never does.
+                if (!General && _mgr.SalesChannel() == null)
+                {
+                    int ch = Dialogs.Choice(owner, "Sales channel", "Choose the sales channel first", "QC PASS records where this laptop is sold. Choose the channel; it is shown at the top of the screen and sent to ITMS.",
+                        "Cancel", SalesChannels.Label(SalesChannels.Fc), SalesChannels.Label(SalesChannels.Shp));
+                    if (ch != 1 && ch != 2) return;
+                    if (!DashboardGuard.TrySave(this, () => _mgr.SetSalesChannel(ch == 1 ? SalesChannels.Fc : SalesChannels.Shp))) return;
+                    RefreshAll();
+                }
                 if (General
                         ? Dialogs.Choice(owner, "General Testing", "Save this General Testing result?", "It is saved as General Testing with its own history. It is not a QC decision and does not count as any department's work.", "Go back", "Save result") != 1
                         : Dialogs.Choice(owner, "QC", "Record QC PASS?", "This laptop becomes ready for the E-commerce Final QC. It cannot be edited or deleted. Only a QC approver may record QC PASS.", "Go back", "Record QC PASS") != 1) return;

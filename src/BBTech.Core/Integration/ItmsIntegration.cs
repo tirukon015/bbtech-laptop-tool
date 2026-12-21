@@ -376,7 +376,8 @@ namespace BBTech.Core.Integration
             PhysicalConditionDetails condition = null,
             AccessoryDetails accessories = null,
             bool indent = true,
-            JsonObject traceability = null)
+            JsonObject traceability = null,
+            string salesChannel = null)
         {
             var d = detection ?? new DetectionResult();
             var deviceObj = DetectionExporter.ToItmsObject(d);
@@ -403,6 +404,10 @@ namespace BBTech.Core.Integration
             };
 
             if (!string.IsNullOrEmpty(testedBy)) root.Add("tested_by", testedBy);
+            // 2.13: the sales channel QC chose, under the name of the ITMS field it fills (FC/SHP). Left out when QC has
+            // not chosen one: ITMS then asks its reviewer, exactly as before. Never a default.
+            string channel = BBTech.Core.Testing.SalesChannels.Normalize(salesChannel);
+            if (channel != null) root.Add("fc_shp", channel);
 
             root.Add("device", deviceObj);
 

@@ -34,7 +34,7 @@ namespace BBTech.LaptopTool.UI.Views
             T(HardwareTest.SoftwareMouse, "Mouse", "Movement, left, right and middle button"),
             T(HardwareTest.SoftwareScroll, "Scroll", "Wheel up and down"),
             T(HardwareTest.SoftwareHotkeys, "Hotkeys", "Ctrl, Alt, Shift and Windows key"),
-            T(HardwareTest.SoftwareTouchpad, "Touchpad", "Movement, clicks, scrolling and surface"),
+            T(HardwareTest.SoftwareTouchpad, "Touchpad", "Movement, clicks and scrolling"),
             T(HardwareTest.SoftwareAudio, "Audio", "Speaker or headphone sound"),
             T(HardwareTest.SoftwareMicrophone, "Microphone", "Input level and recording"),
             T(HardwareTest.SoftwareCamera, "Camera", "Camera found and working"),

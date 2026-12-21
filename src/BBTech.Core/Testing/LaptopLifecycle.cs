@@ -47,9 +47,16 @@ namespace BBTech.Core.Testing
         /// <summary>2.11: a tester reported a problem with this laptop (Comment = description, Details = see <see cref="IssueReports"/>).</summary>
         public const string IssueReport = "LC_ISSUE_REPORT";
 
+        /// <summary>
+        /// 2.13: QC chose the sales channel of this laptop (department QC; Comment = "FC" or "SHP", see
+        /// <see cref="SalesChannels"/>). A record of its own: never a test, never counted in a checklist.
+        /// </summary>
+        public const string SalesChannel = "LC_SALES_CHANNEL";
+
         /// <summary>Evidence records: never a test result, never deletable, allowed at any stage.</summary>
         public static bool IsEvidence(string testId) => testId == DeviceSnapshot || testId == HardwareChanged || testId == HardwareInspectionSaved
-            || testId == InspectionSessions.NewInspection || testId == InspectionSessions.SoftwareInspectionSaved || testId == IssueReport;
+            || testId == InspectionSessions.NewInspection || testId == InspectionSessions.SoftwareInspectionSaved || testId == IssueReport
+            || testId == SalesChannel;
 
         public static bool IsRepair(string testId) => testId != null && testId.StartsWith(RepairPrefix, StringComparison.Ordinal);
         public static bool IsDeliveryItem(string testId) => testId != null && testId.StartsWith("Delivery", StringComparison.Ordinal);
@@ -395,6 +402,11 @@ namespace BBTech.Core.Testing
                     default:
                         if (r.TestId == LifecycleEvents.DeviceSnapshot) continue;        // shown in the evidence view, not as an event
                         if (r.TestId == LifecycleEvents.HardwareChanged) { e.Kind = "HARDWARE_CHANGE"; e.Title = "Hardware changed"; e.Result = "CHANGED"; e.Evidence = null; }
+                        else if (r.TestId == LifecycleEvents.SalesChannel)
+                        {
+                            e.Kind = "SALES_CHANNEL"; e.Title = "Sales channel chosen: " + SalesChannels.Label(r.Comment); e.Result = SalesChannels.Normalize(r.Comment) ?? "";
+                            e.Evidence = null;
+                        }
                         else if (r.TestId == LifecycleEvents.IssueReport)
                         {
                             var issue = IssueReports.Parse(r);

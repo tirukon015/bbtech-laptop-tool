@@ -71,7 +71,7 @@ namespace BBTech.Core.Integration
             string jsonPayload;
             if (submission.Detection != null)
             {
-                jsonPayload = ItmsPayload.BuildInspectionPayload(submission.Detection, requestId, traceability: submission.Traceability);
+                jsonPayload = ItmsPayload.BuildInspectionPayload(submission.Detection, requestId, traceability: submission.Traceability, salesChannel: submission.SalesChannel);
             }
             else
             {
@@ -86,6 +86,7 @@ namespace BBTech.Core.Integration
                     { "overall_result", "DETECTED" },
                     { "device", submission.Device.ToJsonObject() },
                 };
+                if (BBTech.Core.Testing.SalesChannels.Normalize(submission.SalesChannel) != null) root.Add("fc_shp", BBTech.Core.Testing.SalesChannels.Normalize(submission.SalesChannel));
                 if (submission.Traceability != null) { root.Add("bbtech_traceability", submission.Traceability); root.Add("traceability_sha256", submission.TraceabilitySha256); }
                 jsonPayload = JsonWriter.Serialize(root);
             }

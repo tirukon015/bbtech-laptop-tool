@@ -63,7 +63,7 @@ namespace BBTech.LaptopTool.UI.Views
 
             // The inspection being worked on, and what the departments have saved in it. Derived from the records every time.
             var session = _mgr.LatestInspection();
-            string tone = session.Overall == DepartmentState.Failed ? "Fail" : session.Overall == DepartmentState.Completed ? "Pass" : "Neutral";
+            string tone = session.Overall == DepartmentState.Failed ? "Fail" : session.Overall == DepartmentState.Completed ? "Pass" : session.Overall == DepartmentState.InProgress ? "Warn" : "Neutral";
             var status = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             string mark = tone == "Pass" ? "\u2713 " : tone == "Fail" ? "\u2715 " : "";
             status.Children.Add(new TextBlock { Text = "Inspection " + session.Number, FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Res("TextPrimary") });
@@ -73,18 +73,23 @@ namespace BBTech.LaptopTool.UI.Views
                 Child = new TextBlock { Text = "Latest", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Res("AccentText") },
                 ToolTip = session.Number == 1 ? "This laptop has one inspection." : "Started " + When(session.StartedAt) + " by " + session.CreatedBy + ". The " + (session.Number - 1) + " earlier inspection(s) are in History.",
             });
-            status.Children.Add(new TextBlock { Text = mark + session.OverallLabel, FontSize = 13, Foreground = Res(tone == "Neutral" ? "TextMuted" : tone + "Brush"), Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
+            // 2.13: the coloured status badge of 2.2.0 (2.3.0 had reduced it to grey text).
+            status.Children.Add(new Border
+            {
+                Background = Res(tone + "Soft"), CornerRadius = new CornerRadius(6), Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock { Text = (mark + session.OverallLabel).ToUpperInvariant(), FontSize = 13, FontWeight = FontWeights.Bold, Foreground = Res(tone + "Brush") },
+            });
             if (_mgr.RestoredRecords > 0)
                 status.Children.Add(new TextBlock { Text = "History restored", Foreground = Res("TextMuted"), FontSize = 12, Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
                     ToolTip = _mgr.RestoredRecords + " earlier record(s) for this laptop were restored from the USB or the server." });
             top.Children.Add(status);
 
             var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            var historyBtn = new Button { Style = (Style)Application.Current.FindResource("LinkButton"), ToolTip = "Everything that happened to this laptop" };
+            var historyBtn = new Button { Style = (Style)Application.Current.FindResource("BaseButton"), Padding = new Thickness(12, 6, 12, 6), MinHeight = 34, Margin = new Thickness(0, 0, 8, 0), ToolTip = "Everything that happened to this laptop" };
             historyBtn.Content = IconText("", "History");
             historyBtn.Click += (o, e) => { if (new TimelineWindow(_mgr) { Owner = Window.GetWindow(this) }.ShowDialog() == true) { Refresh(); _changed?.Invoke(); } };
             actions.Children.Add(historyBtn);
-            var evidenceBtn = new Button { Style = (Style)Application.Current.FindResource("LinkButton"), Margin = new Thickness(0, 0, 8, 0), ToolTip = "Real hardware data and measured health of this laptop" };
+            var evidenceBtn = new Button { Style = (Style)Application.Current.FindResource("BaseButton"), Padding = new Thickness(12, 6, 12, 6), MinHeight = 34, Margin = new Thickness(0, 0, 8, 0), ToolTip = "Real hardware data and measured health of this laptop" };
             evidenceBtn.Content = IconText("\uE9D9", "Technical record");
             evidenceBtn.Click += (o, e) => new EvidenceWindow(_mgr) { Owner = Window.GetWindow(this) }.ShowDialog();
             actions.Children.Add(evidenceBtn);
@@ -116,8 +121,11 @@ namespace BBTech.LaptopTool.UI.Views
             top.Children.Add(actions);
             _root.Children.Add(top);
 
+            // ---- 2.13: the sales channel QC chose, always in view at the top; QC chooses it here and nowhere else
+            _root.Children.Add(ChannelRow(s));
+
             // ---- row 2: each department on its own, in any order
-            var steps = new UniformGrid2 { Margin = new Thickness(0, 10, 0, 0) };
+            var steps = new UniformGrid2 { Margin = new Thickness(0, 12, 0, 0) };
             steps.Add(Step("\uE950", session.Hardware));
             steps.Add(Step("\uE74C", session.Software));
             steps.Add(Step("\uE9D5", session.Qc));
@@ -157,6 +165,90 @@ namespace BBTech.LaptopTool.UI.Views
 
         private static string StageTone(bool done, bool rework, bool current) => rework ? "Fail" : done ? "Pass" : current ? "Warn" : "Neutral";
 
+        // ------------------------------------------------------------------ sales channel (2.13)
+
+        /// <summary>The colour of a channel's badge: the same in both themes, with white text on it.</summary>
+        internal static Brush ChannelBrush(string code) =>
+            new SolidColorBrush((Color)ColorConverter.ConvertFromString(SalesChannels.Normalize(code) == SalesChannels.Shp ? "#C2410C" : "#1D4ED8"));
+
+        /// <summary>
+        /// The channel as a badge: "FC: Facebook & Carousel" or "SHP: Shopee" on its own colour, or an amber
+        /// "Sales channel: not selected" while QC has not chosen. The same badge on every screen that shows it.
+        /// </summary>
+        internal static Border ChannelBadge(string code, double fontSize = 13)
+        {
+            string channel = SalesChannels.Normalize(code);
+            var badge = new Border
+            {
+                CornerRadius = new CornerRadius(6), Padding = new Thickness(12, 4, 12, 4), VerticalAlignment = VerticalAlignment.Center,
+                Background = channel == null ? Res("WarnSoft") : ChannelBrush(channel),
+                BorderBrush = channel == null ? Res("WarnBrush") : Brushes.Transparent, BorderThickness = new Thickness(channel == null ? 1 : 0),
+                Child = new TextBlock { Text = SalesChannels.Label(channel), FontSize = fontSize, FontWeight = FontWeights.Bold, Foreground = channel == null ? Res("WarnBrush") : Brushes.White },
+            };
+            System.Windows.Automation.AutomationProperties.SetName(badge, SalesChannels.Label(channel));
+            return badge;
+        }
+
+        /// <summary>
+        /// "Sales channel" with the badge. In the QC department the two channels are the two buttons: the chosen one is
+        /// filled with its colour, so the choice and the label are one thing. Other departments only see the badge.
+        /// </summary>
+        private FrameworkElement ChannelRow(LifecycleState s)
+        {
+            string channel = _mgr.SalesChannel();
+            var record = _mgr.SalesChannelRecord();
+            var row = new WrapPanel { Margin = new Thickness(0, 10, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            row.Children.Add(new TextBlock { Text = "SALES CHANNEL", FontSize = 12, FontWeight = FontWeights.Bold, Foreground = Res("TextMuted"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) });
+
+            bool qcChooses = _department == Departments.Qc && !SettingsService.Store.InGeneralTesting;
+            if (!qcChooses)
+            {
+                row.Children.Add(ChannelBadge(channel));
+                row.Children.Add(new TextBlock
+                {
+                    Text = channel == null ? "QC chooses it on the QC screen." : "Chosen by QC" + (record == null ? "" : ": " + record.OperatorName + ", " + When(record.CompletedAt ?? record.StartedAt)),
+                    FontSize = 12, Foreground = Res("TextMuted"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0),
+                });
+                return row;
+            }
+
+            foreach (string code in SalesChannels.Codes)
+            {
+                string c = code;
+                bool chosen = channel == c;
+                var b = new Button
+                {
+                    Style = (Style)Application.Current.FindResource("BaseButton"), Padding = new Thickness(14, 6, 14, 6), MinHeight = 34, Margin = new Thickness(0, 0, 8, 0),
+                    FontWeight = FontWeights.Bold, Content = (chosen ? "\u2713 " : "") + SalesChannels.Label(c),
+                    ToolTip = chosen ? "The chosen sales channel." : "Choose " + SalesChannels.Meaning(c) + " as the sales channel of this laptop.",
+                };
+                if (chosen) { b.Background = ChannelBrush(c); b.BorderBrush = ChannelBrush(c); b.Foreground = Brushes.White; }
+                System.Windows.Automation.AutomationProperties.SetName(b, SalesChannels.Label(c) + (chosen ? " (chosen)" : ""));
+                b.Click += (o, e) => ChooseChannel(c, s);
+                row.Children.Add(b);
+            }
+            if (channel == null) row.Children.Add(ChannelBadge(null, 12));
+            else if (record != null)
+                row.Children.Add(new TextBlock { Text = "Chosen by " + record.OperatorName + ", " + When(record.CompletedAt ?? record.StartedAt), FontSize = 12, Foreground = Res("TextMuted"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0) });
+            return row;
+        }
+
+        /// <summary>QC presses a channel. A change is confirmed first; after a QC PASS the choice is fixed.</summary>
+        private void ChooseChannel(string code, LifecycleState s)
+        {
+            var owner = Window.GetWindow(this);
+            string current = _mgr.SalesChannel();
+            if (current == code) return;
+            if (s?.QcDecision != null && s.QcDecision.Status == "PASS")
+            {
+                Dialogs.Info(owner, "Sales channel", "This laptop has a QC PASS with the sales channel " + SalesChannels.Label(current) + ". It cannot be changed here any more. " +
+                    "A correction is made in ITMS by an authorised user, or with \"Save as new inspection\".");
+                return;
+            }
+            if (current != null && Dialogs.Choice(owner, "Sales channel", "Change the sales channel?", "From " + SalesChannels.Label(current) + " to " + SalesChannels.Label(code) + ". The earlier choice stays in the history.", "Go back", "Change") != 1) return;
+            if (DashboardGuard.TrySave(this, () => _mgr.SetSalesChannel(code))) { Refresh(); _changed?.Invoke(); }
+        }
+
         private static string When(DateTime? t) => t.HasValue ? t.Value.ToString(t.Value.Date == DateTime.Today ? "HH:mm" : "dd MMM HH:mm") : "";
 
         private static UIElement IconText(string glyph, string text)
@@ -172,17 +264,23 @@ namespace BBTech.LaptopTool.UI.Views
         {
             string tone = d.State == DepartmentState.Completed ? "Pass" : d.State == DepartmentState.Failed ? "Fail" : d.State == DepartmentState.InProgress ? "Warn" : "Neutral";
             // Two columns, so a long name and time wrap inside the step instead of being cut off.
-            var sp = new Grid { Margin = new Thickness(0, 2, 12, 2) };
+            var sp = new Grid();
             sp.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             sp.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            // 2.13: the icon in its bordered tile, in the colour of the department's state (2.2.0).
             if (!string.IsNullOrEmpty(glyph))
-                sp.Children.Add(new TextBlock { Text = glyph, FontFamily = Icons, FontSize = 16, Foreground = Res("TextMuted"), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 3, 10, 0) });
+                sp.Children.Add(new Border
+                {
+                    Width = 38, Height = 38, CornerRadius = new CornerRadius(8), Background = Res("CardBackground"), BorderBrush = Res(tone + "Brush"), BorderThickness = new Thickness(1.5),
+                    Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Top,
+                    Child = new TextBlock { Text = glyph, FontFamily = Icons, FontSize = 17, Foreground = Res(tone + "Brush"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+                });
             var text = new StackPanel { VerticalAlignment = VerticalAlignment.Top };
             Grid.SetColumn(text, 1);
-            var line = new StackPanel { Orientation = Orientation.Horizontal };
-            line.Children.Add(new TextBlock { Text = d.Department, FontWeight = FontWeights.SemiBold, FontSize = 13, Foreground = Res("TextPrimary") });
+            var line = new WrapPanel();   // on a narrow window the state goes under the name instead of being cut off
+            line.Children.Add(new TextBlock { Text = d.Department, FontWeight = FontWeights.Bold, FontSize = 14, Foreground = Res("TextPrimary") });
             string mark = tone == "Pass" ? "\u2713 " : tone == "Fail" ? "\u2715 " : tone == "Warn" ? "\u25CF " : "\u25CB ";
-            line.Children.Add(new TextBlock { Text = mark + d.Label, FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(8, 1, 0, 0), Foreground = Res(tone == "Neutral" ? "TextMuted" : tone + "Brush") });
+            line.Children.Add(new TextBlock { Text = mark + d.Label, FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(8, 2, 0, 0), Foreground = Res(tone + "Brush") });
             text.Children.Add(line);
             string who;
             if (d.Reopened != null) who = HandoverPanel.ReopenedText(d) + (string.IsNullOrEmpty(d.CompletedBy) ? "" : ". Earlier: " + d.CompletedBy + ", " + When(d.CompletedAt));
@@ -194,8 +292,10 @@ namespace BBTech.LaptopTool.UI.Views
             if (d.Closing != null && d.Result == "INCOMPLETE") who += ", saved incomplete";
             text.Children.Add(new TextBlock { Text = who, FontSize = 12, Foreground = Res("TextMuted"), TextWrapping = TextWrapping.Wrap });
             sp.Children.Add(text);
-            System.Windows.Automation.AutomationProperties.SetName(sp, d.Department + ": " + d.Label + ". " + who);
-            return sp;
+            // The whole step is tinted by its state: green done, red failed, amber in progress, grey not started (2.2.0).
+            var tile = new Border { Background = Res(tone + "Soft"), CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 8, 10, 8), Margin = new Thickness(0, 0, 8, 4), Child = sp };
+            System.Windows.Automation.AutomationProperties.SetName(tile, d.Department + ": " + d.Label + ". " + who);
+            return tile;
         }
 
         internal static Border Banner(string tone, string glyph, string title, string sub)
@@ -206,14 +306,14 @@ namespace BBTech.LaptopTool.UI.Views
             t.Children.Add(new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, FontSize = 13, TextWrapping = TextWrapping.Wrap, Foreground = Res("TextPrimary") });
             if (!string.IsNullOrEmpty(sub)) t.Children.Add(new TextBlock { Text = sub, FontSize = 12, Foreground = Res("TextMuted") });
             sp.Children.Add(t);
-            return new Border { Background = Res(tone + "Soft"), BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(4), Padding = new Thickness(12, 8, 12, 8), Margin = new Thickness(0, 12, 0, 0), Child = sp };
+            return new Border { Background = Res(tone + "Soft"), BorderBrush = Res(tone + "Brush"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 9, 12, 9), Margin = new Thickness(0, 12, 0, 0), Child = sp };
         }
 
         /// <summary>Equal-width cells that wrap to two rows on narrow / highly scaled screens.</summary>
         /// <summary>The department steps in one row of four; two rows of two when the window is narrow.</summary>
         private sealed class UniformGrid2 : System.Windows.Controls.Primitives.UniformGrid
         {
-            public UniformGrid2() { Columns = 4; SizeChanged += (o, e) => { int c = e.NewSize.Width < 640 ? 2 : 4; if (Columns != c) Columns = c; }; }
+            public UniformGrid2() { Columns = 4; SizeChanged += (o, e) => { int c = e.NewSize.Width < 700 ? 2 : 4; if (Columns != c) Columns = c; }; }
             public void Add(UIElement e) => Children.Add(e);
         }
     }

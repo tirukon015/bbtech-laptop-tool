@@ -129,6 +129,7 @@ namespace BBTech.LaptopTool.RenderCheck
             }
 
             try { QcPassRefusal(); } catch (Exception ex) { _current = "QC PASS refusal"; Fail(ex); }
+            try { TouchpadAdvancedIsOptional(); } catch (Exception ex) { _current = "touchpad test"; Fail(ex); }
 
             Console.WriteLine(Failures.Count == 0 ? "All screens were drawn: " + output : Failures.Count + " problem(s):\n" + string.Join("\n", Failures));
             return Failures.Count == 0 ? 0 : 1;
@@ -188,6 +189,31 @@ namespace BBTech.LaptopTool.RenderCheck
             {
                 foreach (string f in new[] { directoryFile, approversFile }) { try { File.Delete(f); } catch (IOException) { } }
             }
+        }
+
+        /// <summary>
+        /// 2.13, on the real controls: the touchpad test every department opens is the simple one, it never refuses a
+        /// result because Advanced Mouse Testing was left out, and an advanced window that was only opened notes nothing.
+        /// </summary>
+        private static void TouchpadAdvancedIsOptional()
+        {
+            void Check(bool ok, string what) { if (!ok) Failures.Add("Touchpad test: " + what); }
+            foreach (var kind in new[] { HardwareTest.Touchpad, HardwareTest.SoftwareTouchpad })
+            {
+                var panel = TestPanelFactory.Create(kind);
+                Check(panel is BBTech.LaptopTool.UI.Tests.TouchpadTestPanel, kind + " does not open the simple touchpad test");
+                foreach (TestState state in Enum.GetValues(typeof(TestState)))
+                    Check(panel.BlockedReason(state) == null, kind + ": the result " + state + " is refused although nothing is required: " + panel.BlockedReason(state));
+                Check((panel.Notes ?? "").IndexOf("advanced", StringComparison.OrdinalIgnoreCase) < 0, kind + ": the note mentions advanced testing although it was never opened");
+                Check((panel.Notes ?? "").IndexOf("fail", StringComparison.OrdinalIgnoreCase) < 0, kind + ": the note of an untouched test says something failed");
+            }
+            var advanced = new BBTech.LaptopTool.UI.Tests.AdvancedTouchpadPanel();
+            Check(!advanced.AnythingDone, "an advanced window that was only opened claims something was done");
+            var window = new TestHostWindow("Advanced Mouse Testing", advanced, "Back to the touchpad test");
+            Check(window.Outcome == null, "the advanced window has a result before anything happened");
+            window.Close();
+            Check(window.Outcome == null, "closing the advanced window recorded a result");
+            Console.WriteLine("Touchpad test: checked (simple test by default, advanced testing optional).");
         }
 
         private static int _drawn;
@@ -292,7 +318,69 @@ namespace BBTech.LaptopTool.RenderCheck
             // The two activation results are recorded with buttons on the Software screen; they have no test window.
             foreach (HardwareTest kind in Enum.GetValues(typeof(HardwareTest)).Cast<HardwareTest>().Where(k => k != HardwareTest.SoftwareOfficeActivation && k != HardwareTest.SoftwareWindowsActivation))
                 Draw(folder, "test-" + kind.ToString().ToLowerInvariant(), () => new TestHostWindow(new TestItem(kind, TestText.Name(kind)), TestPanelFactory.Create(kind)), 1120, 720);
+            // 2.13: the optional Advanced Mouse Testing window (no result buttons, one button back to the touchpad test).
+            Draw(folder, "test-touchpad-advanced", () => new TestHostWindow("Advanced Mouse Testing", new BBTech.LaptopTool.UI.Tests.AdvancedTouchpadPanel(), "Back to the touchpad test"), 1120, 720);
+
+            // 2.13: the department screens with a made-up laptop in the middle of its QC review, so every state colour and
+            // the sales channel can be looked at: not chosen, FC, SHP, after QC PASS, and on a small laptop screen.
+            try
+            {
+                foreach (var state in new[] { ("pending", (string)null, false), ("fc", "FC", false), ("shp", "SHP", false), ("passed-fc", "FC", true) })
+                {
+                    var records = SampleReview(state.Item2, state.Item3);
+                    InspectionManager.PreviewHistory = () => records;
+                    shell.Preview("qc", "QC", new QcDashboardView(shell));
+                    Draw(folder, "review-qc-" + state.Item1, () => shell, 1366, 860);
+                    if (state.Item1 != "fc") continue;
+                    Draw(folder, "review-qc-fc-tall", () => shell, 1366, 2100);
+                    Draw(folder, "review-qc-fc-1366x768-at-125", () => shell, 1092, 580);
+                    Draw(folder, "review-qc-fc-narrow", () => shell, 860, 700);
+                    shell.Preview("hardware", "Hardware Testing", new HardwareDashboardView(shell));
+                    Draw(folder, "review-hardware", () => shell, 1366, 1500);
+                    shell.Preview("software", "Software Testing", new SoftwareDashboardView(shell));
+                    Draw(folder, "review-software", () => shell, 1366, 1500);
+                    shell.Preview("ecommerce", "E-Commerce", new EcommerceDashboardView(shell));
+                    Draw(folder, "review-ecommerce", () => shell, 1366, 860);
+                }
+            }
+            finally { InspectionManager.PreviewHistory = null; }
             shell.Close();
+        }
+
+        /// <summary>
+        /// A made-up laptop in QC: Hardware finished, Software finished with one warning, the QC checklist partly done with
+        /// one failed item, and the sales channel as given (null = QC has not chosen). With <paramref name="passed"/> the
+        /// checklist is complete and QC PASS is recorded.
+        /// </summary>
+        private static List<BBTech.Core.Storage.TestResultRecord> SampleReview(string channel, bool passed)
+        {
+            var t = new DateTime(2026, 12, 18, 9, 0, 0); int n = 0;
+            var h = new List<BBTech.Core.Storage.TestResultRecord>();
+            void Add(string dept, string id, string status, string by, string details = null, string comment = null) => h.Add(new BBTech.Core.Storage.TestResultRecord
+            {
+                TestResultId = "r" + n, DeviceId = "sample", Department = dept, TestId = id, TestName = QcGate.Label(id), Status = status, Comment = comment, CompletedAt = t.AddMinutes(4 * n++), OperatorName = by ?? "Sample Employee A",
+                Details = by == null ? details : InspectionSessions.WithEmployee(details, by, "BBE-0001", dept),
+            });
+            var req = BBTech.LaptopTool.Services.MasterDataService.Requirements;
+            var hw = req.All(Departments.Hardware).ToList();
+            for (int i = 0; i < hw.Count; i++) Add(Departments.Hardware, hw[i], i == 3 && !passed ? "WARNING" : "PASS", null, null, i == 3 && !passed ? "Light wear" : null);
+            Add(Departments.Hardware, LifecycleEvents.HardwareInspectionSaved, "PASS", "Sample Employee A", "All default tests recorded");
+            foreach (var id in req.All(Departments.Software)) Add(Departments.Software, id, "PASS", null);
+            Add(Departments.Software, InspectionSessions.SoftwareInspectionSaved, "PASS", "Sample Employee B", "All required checks passed");
+            var qc = req.All(Departments.Qc).ToList();
+            for (int i = 0; i < qc.Count; i++)
+            {
+                if (passed) { Add(Departments.Qc, qc[i], "PASS", null); continue; }
+                if (i >= 7) break;
+                Add(Departments.Qc, qc[i], i == 2 ? "FAIL" : i == 4 ? "WARNING" : i == 5 ? "SKIPPED" : "PASS", null, null, i == 2 ? "Right click does not register" : null);
+            }
+            if (channel != null) Add(Departments.Qc, LifecycleEvents.SalesChannel, "PASS", "Sample Employee C", null, channel);
+            if (passed)
+            {
+                Add(Departments.Qc, LifecycleEvents.QcDecision, "PASS", "Sample Employee C");
+                Add(Departments.Qc, LifecycleEvents.DeviceSnapshot, "PASS", null);   // the hardware recheck before delivery is already there, so the screen starts none
+            }
+            return h;
         }
 
         /// <summary>A made-up history: inspection 1 completed by three employees, inspection 2 started later with Hardware done.</summary>
