@@ -12,10 +12,10 @@ using BBTech.LaptopTool.Logging;
 namespace BBTech.LaptopTool.Services
 {
     /// <summary>
-    /// Sending laptop specifications from DETECT straight to ITMS. The Inspection Hub decides whether this USB may
-    /// send (a permission separate from activation) and hands over the ITMS address and key, which are kept in
-    /// memory only: nothing about ITMS is typed, shown or stored on the USB. Laptops that could not be sent wait
-    /// on the USB, one request each, and go out when the connection and the permission allow.
+    /// Sending laptop specifications from DETECT straight to ITMS. The Inspection Hub assigns this USB one ITMS
+    /// website and hands over only that website's address and key, which are kept in memory only: nothing about ITMS
+    /// is typed, shown or stored on the USB, and nobody can choose another destination here. Laptops that could not be
+    /// sent wait on the USB, one request each, and go out to the same ITMS website when it can be reached.
     /// </summary>
     public static class ItmsService
     {
@@ -136,12 +136,10 @@ namespace BBTech.LaptopTool.Services
                 var waiting = box.FindForLaptop(key);
                 if (waiting != null && waiting.IsPending)
                 {
-                    // A request already tried in another ITMS environment stays with that environment. For the one this
-                    // USB sends to now, the laptop gets a request of its own.
+                    // A request made for another ITMS website stays with that website. For the one this USB sends to
+                    // now, the laptop gets a request of its own (the user asked for this sending; nothing moves by itself).
                     ItmsAuthorization now; lock (Gate) now = _auth;
-                    bool elsewhere = waiting.Attempts > 0 && now != null && now.Allowed && (now.Profile.Length > 0 || now.Environment.Length > 0) &&
-                                     (waiting.Profile.Length > 0 || waiting.Environment.Length > 0) &&
-                                     (waiting.Profile != now.Profile || !string.Equals(waiting.Environment, now.Environment, StringComparison.OrdinalIgnoreCase));
+                    bool elsewhere = now != null && now.Allowed && (now.Profile.Length > 0 || now.Environment.Length > 0) && waiting.HasDestination && !waiting.IsFor(now);
                     if (!elsewhere) return waiting;
                     asNewRequest = true;
                 }
@@ -150,7 +148,7 @@ namespace BBTech.LaptopTool.Services
             if (box.Find(requestId) != null) { requestId = Guid.NewGuid().ToString("D"); }
             d.SubmissionId = requestId;
             string payload = ItmsPayload.BuildInspectionPayload(d, requestId);
-            var e = box.Enqueue(requestId, key, ItmsDevicePayload.From(d).SerialNumber, ((d.Brand ?? "") + " " + (d.Model ?? "")).Trim(), payload, AppPaths.Version);
+            var e = box.Enqueue(requestId, key, ItmsDevicePayload.From(d).SerialNumber, ((d.Brand ?? "") + " " + (d.Model ?? "")).Trim(), payload, AppPaths.Version, Authorization);
             Notify();
             return e;
         }
@@ -242,17 +240,17 @@ namespace BBTech.LaptopTool.Services
             return await ConfirmAsync(ct).ConfigureAwait(false);
         }
 
-        /// <summary>The permission and the sending status as two short lines, then the reason. Never an address or a key.</summary>
+        /// <summary>The ITMS website of this USB and the sending status in one line, then the reason. Never an address or a key.</summary>
         public static string Explain(ItmsAuthorization a, DateTime nowUtc)
         {
             if (!a.Known) return a.Describe(nowUtc);
             var sb = new System.Text.StringBuilder();
-            sb.Append("ITMS permission: ").Append(a.PermissionText).Append(". Sending: ").Append(a.Check(nowUtc) == ItmsGate.Ready ? "Ready to send" : StatusText()).Append(".\n").Append(a.Describe(nowUtc));
+            sb.Append("ITMS website: ").Append(a.DestinationText).Append(". Sending: ").Append(a.Check(nowUtc) == ItmsGate.Ready ? "Ready to send" : StatusText()).Append(".\n").Append(a.Describe(nowUtc));
             if (a.Status == ItmsStatus.ConnectionNotConfigured)
             {
                 string host = null;
                 try { host = SettingsService.Store.LegacyItmsHost(); } catch (Exception) { }
-                if (host != null) sb.Append("\nOlder versions of this program sent to ITMS at ").Append(host).Append(" with the key saved on this USB. Since 2.4.0 that address and key are entered once in the Inspection Hub instead (System Settings, Connections, ITMS).");
+                if (host != null) sb.Append("\nOlder versions of this program sent to ITMS at ").Append(host).Append(" with the key saved on this USB. Since 2.4.0 that address and key are entered once in the Inspection Hub instead (System Settings, API Connections).");
             }
             return sb.ToString();
         }

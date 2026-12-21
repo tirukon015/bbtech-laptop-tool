@@ -1,4 +1,4 @@
-# Documentation index (version 2.11.0)
+# Documentation index (version 2.12.0)
 
 **Start here: [ARCHITECTURE.md](ARCHITECTURE.md)**, the single authoritative description of the system. Where any
 other document differs from it, ARCHITECTURE.md is right.
@@ -8,9 +8,11 @@ other document differs from it, ARCHITECTURE.md is right.
 | Topic | Document |
 |---|---|
 | **Every known issue and its state** | [ISSUE-REGISTER.md](ISSUE-REGISTER.md) |
-| Newest release: handover, keyboard layouts per model, who tested | [RELEASE-2.11.0.md](RELEASE-2.11.0.md) |
-| Release before it: ITMS readiness, USB identity, speed | [RELEASE-2.10.0.md](RELEASE-2.10.0.md), measurements [PERFORMANCE-2.10.0.md](PERFORMANCE-2.10.0.md) |
-| Connections, ITMS statuses, employee performance reporting | [INTEGRATIONS.md](INTEGRATIONS.md), [API-ENVIRONMENTS.md](API-ENVIRONMENTS.md) |
+| Newest release: API Connections, one ITMS website per USB | [RELEASE-2.12.0.md](RELEASE-2.12.0.md), guide [API-CONNECTIONS.md](API-CONNECTIONS.md) |
+| Release before it: handover, keyboard layouts per model, who tested | [RELEASE-2.11.0.md](RELEASE-2.11.0.md) |
+| 2.10.0: ITMS readiness, USB identity, speed | [RELEASE-2.10.0.md](RELEASE-2.10.0.md), measurements [PERFORMANCE-2.10.0.md](PERFORMANCE-2.10.0.md) |
+| ITMS websites and USBs (current) | [API-CONNECTIONS.md](API-CONNECTIONS.md) |
+| ITMS statuses, address guard, relay and performance reporting (unused since 2.12) | [INTEGRATIONS.md](INTEGRATIONS.md) |
 | Code signing of the Windows program | [CODE-SIGNING.md](CODE-SIGNING.md) |
 | Hub deployment and its records | [platform/INSPECTION_HUB_DEPLOYMENT.md](platform/INSPECTION_HUB_DEPLOYMENT.md) |
 | Real-device acceptance steps | [REAL-DEVICE-TEST.md](REAL-DEVICE-TEST.md) |

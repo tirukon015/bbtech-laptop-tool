@@ -133,7 +133,7 @@ public static partial class HubPages
             "operator_name" => E(r["operator_name"]) + " <span class=\"muted\">" + E(r["operator_employee_id"]) + "</span>",
             "department_mismatch" => (bool)r[k] ? "<span class=\"warn\">cross-department" + ((bool)r["department_override"] ? " (acknowledged)" : "") + "</span>" : "",
             "receipt_id" => r[k] == null ? "<span class=\"warn\">no receipt</span>" : "<span class=\"good\">confirmed</span>",
-            "itms_status" => r[k] == null ? "<span class=\"muted\">not submitted</span>" : null,
+            "itms_status" => r[k] == null ? "<span class=\"muted\">not sent</span>" : null,
             _ => null,
         }, ("inspection_id", "Inspection"), ("revision", "Rev."), ("completed_at", "Completed"), ("serial_number", "Serial"), ("model", "Model"), ("outcome", "Result"), ("operator_name", "Performed by"), ("work_category", "Work"), ("mode", "Mode"), ("department", "Department"),
            ("performer_department", "Performer's departments"), ("department_mismatch", "Cross-department"),

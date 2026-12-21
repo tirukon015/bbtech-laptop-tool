@@ -62,6 +62,10 @@ namespace BBTech.Core.Integration
         /// <summary>True when the Hub has answered whether this USB may send (as opposed to nothing known yet).</summary>
         public bool Known => ConfirmedAtUtc != null;
         public string PermissionText => Known ? ItmsStatus.PermissionText(Permission) : "Not confirmed yet";
+        /// <summary>2.12.0: the one ITMS website this USB sends to, with its environment, for the screen: "House Test (TEST)".</summary>
+        public string DestinationText => !Known ? "Not confirmed yet"
+            : ProfileName.Length > 0 ? ProfileName + (Environment.Length > 0 ? " (" + Environment.ToUpperInvariant() + ")" : "")
+            : Permission == ItmsStatus.NotAuthorised ? "None assigned" : ItmsStatus.PermissionText(Permission);
         public string StatusText => Known ? ItmsStatus.StatusText(Status) : "Not confirmed yet";
         public string BaseUrl { get; private set; } = "";
         public string ApiKey { get; private set; } = "";
@@ -137,15 +141,15 @@ namespace BBTech.Core.Integration
         {
             switch (Check(nowUtc))
             {
-                case ItmsGate.Ready: return "This USB is allowed to send to ITMS.";
+                case ItmsGate.Ready: return ProfileName.Length > 0 ? "This USB sends to " + DestinationText + "." : "This USB is allowed to send to ITMS.";
                 case ItmsGate.NotPermitted:
                     // A 2.10 Hub's sentence already says what is missing and where it is fixed; an older Hub's needs the hint.
-                    if (Message.Length == 0) return "This USB is not allowed to send to ITMS. Ask your administrator.";
+                    if (Message.Length == 0) return "This USB cannot send to ITMS. Ask your administrator.";
                     return Message.Contains("Inspection Hub (") || Message.Contains("A Super Admin") ? Message : Message + " Ask your administrator.";
-                case ItmsGate.Expired: return "The permission to send to ITMS was last confirmed more than " + ValidHours.ToString(CultureInfo.InvariantCulture) + " hours ago. Connect to the internet so the Inspection Hub can confirm it.";
-                case ItmsGate.ClockChanged: return "This computer's clock was changed. Connect to the internet so the Inspection Hub can confirm the permission to send to ITMS.";
+                case ItmsGate.Expired: return "This USB's ITMS website was last confirmed more than " + ValidHours.ToString(CultureInfo.InvariantCulture) + " hours ago. Connect to the internet so the Inspection Hub can confirm it.";
+                case ItmsGate.ClockChanged: return "This computer's clock was changed. Connect to the internet so the Inspection Hub can confirm this USB's ITMS website.";
                 case ItmsGate.NoCredential: return "The Inspection Hub allows this USB to send, but the ITMS connection details have not arrived yet. Connect to the internet and try again.";
-                default: return "The permission to send to ITMS has not been confirmed yet. Connect to the internet so the Inspection Hub can confirm it.";
+                default: return "This USB's ITMS website has not been confirmed yet. Connect to the internet so the Inspection Hub can confirm it.";
             }
         }
 
@@ -186,11 +190,17 @@ namespace BBTech.Core.Integration
         public bool Reported { get; set; }
         public string ToolVersion { get; set; } = "";
         /// <summary>
-        /// Where this request was first sent: the Hub's profile and its environment. Set at the first attempt and never
-        /// changed, so a request that may have reached one environment is never sent to another under the same id.
+        /// The ITMS website this request belongs to: the Hub's connection, its environment and its name. Set when the
+        /// request is created (2.12.0; earlier versions set it at the first attempt), or at the first sending when the Hub
+        /// had not been reached yet, and never changed afterwards: a request made for one ITMS website is never sent to
+        /// another, whether or not it was tried.
         /// </summary>
         public string Profile { get; set; } = "";
         public string Environment { get; set; } = "";
+        public string ProfileName { get; set; } = "";
+        public bool HasDestination => Profile.Length > 0 || Environment.Length > 0;
+        /// <summary>True when this request belongs to another ITMS website than the one the USB sends to now.</summary>
+        public bool IsFor(ItmsAuthorization auth) => auth != null && Profile == auth.Profile && string.Equals(Environment, auth.Environment, StringComparison.OrdinalIgnoreCase);
 
         public bool IsPending => State == ItmsOutboxState.Pending;
         public bool Due(DateTime nowUtc) => IsPending && (NextAttemptUtc == null || NextAttemptUtc.Value <= nowUtc);
@@ -240,7 +250,7 @@ namespace BBTech.Core.Integration
                 ["receipt"] = e.Receipt ?? "", ["last_category"] = e.LastCategory ?? "", ["last_message"] = e.LastMessage ?? "",
                 ["last_http_status"] = e.LastHttpStatus == null ? null : (object)(long)e.LastHttpStatus.Value,
                 ["reported"] = e.Reported, ["tool_version"] = e.ToolVersion ?? "",
-                ["profile"] = e.Profile ?? "", ["environment"] = e.Environment ?? "",
+                ["profile"] = e.Profile ?? "", ["environment"] = e.Environment ?? "", ["profile_name"] = e.ProfileName ?? "",
             };
             lock (_lock)
             {
@@ -269,7 +279,7 @@ namespace BBTech.Core.Integration
                     Receipt = CanonicalJson.Str(m, "receipt") ?? "", LastCategory = CanonicalJson.Str(m, "last_category") ?? "",
                     LastMessage = CanonicalJson.Str(m, "last_message") ?? "", LastHttpStatus = http == null ? (int?)null : (int)http.Value,
                     Reported = CanonicalJson.Bool(m, "reported") == true, ToolVersion = CanonicalJson.Str(m, "tool_version") ?? "",
-                    Profile = CanonicalJson.Str(m, "profile") ?? "", Environment = CanonicalJson.Str(m, "environment") ?? "",
+                    Profile = CanonicalJson.Str(m, "profile") ?? "", Environment = CanonicalJson.Str(m, "environment") ?? "", ProfileName = CanonicalJson.Str(m, "profile_name") ?? "",
                 };
             }
             catch (Exception ex) when (ex is IOException || ex is FormatException || ex is UnauthorizedAccessException) { return null; }
@@ -307,7 +317,7 @@ namespace BBTech.Core.Integration
         }
 
         /// <summary>Adds a laptop, or returns the entry that already has this request id (its first payload is kept).</summary>
-        public ItmsOutboxEntry Enqueue(string requestId, string laptopKey, string serial, string label, string payloadJson, string toolVersion)
+        public ItmsOutboxEntry Enqueue(string requestId, string laptopKey, string serial, string label, string payloadJson, string toolVersion, ItmsAuthorization destination = null)
         {
             var existing = Find(requestId);
             if (existing != null) return existing;
@@ -316,6 +326,9 @@ namespace BBTech.Core.Integration
                 RequestId = Guid.Parse(requestId).ToString("D"), LaptopKey = laptopKey ?? "", SerialNumber = serial ?? "", Label = label ?? "",
                 PayloadJson = payloadJson ?? "", CreatedUtc = _clock(), ToolVersion = toolVersion ?? "",
             };
+            // The request belongs to the ITMS website this USB sends to now. When the Hub has not said yet, the first sending decides.
+            if (destination != null && destination.Allowed && destination.Profile.Length > 0)
+            { e.Profile = destination.Profile; e.Environment = destination.Environment; e.ProfileName = destination.ProfileName; }
             Save(e);
             return e;
         }
@@ -402,22 +415,25 @@ namespace BBTech.Core.Integration
             var auth = authorization ?? ItmsAuthorization.Unknown();
             var gate = auth.Check(_clock());
             if (gate != ItmsGate.Ready) return _outbox.Hold(entry, "NOT_AUTHORIZED_" + gate.ToString().ToUpperInvariant(), auth.Describe(_clock()));
-            // One request, one environment. Before the first attempt the request takes the USB's current profile. After
-            // an attempt it may already be in that system: it is never sent to another one under the same request id.
-            if (entry.Attempts == 0 || (entry.Profile.Length == 0 && entry.Environment.Length == 0))
+            // One request, one ITMS website. A request that has none yet (the Hub was not reachable when it was made)
+            // takes the USB's website now. A request made for another website is never sent to this one, tried or not:
+            // it waits, and goes out only if the USB is given its website back.
+            if (!entry.HasDestination)
             {
-                if (entry.Profile != auth.Profile || entry.Environment != auth.Environment) { entry.Profile = auth.Profile; entry.Environment = auth.Environment; _outbox.Save(entry); }
+                entry.Profile = auth.Profile; entry.Environment = auth.Environment; entry.ProfileName = auth.ProfileName; _outbox.Save(entry);
             }
-            else if (entry.Profile != auth.Profile || !string.Equals(entry.Environment, auth.Environment, StringComparison.OrdinalIgnoreCase))
+            else if (!entry.IsFor(auth))
                 return _outbox.Hold(entry, "ENVIRONMENT_CHANGED",
-                    "This laptop was first sent to the ITMS " + Named(entry.Environment) + " system, and this USB now sends to the " + Named(auth.Environment) +
-                    " system. It is not sent there under the same request. To add it there, use Send again as a new request.");
+                    "This laptop was saved for " + Named(entry) + ", and this USB now sends to " + (auth.ProfileName.Length > 0 ? auth.DestinationText : "the ITMS " + auth.Environment + " system") +
+                    ". It is never moved to another ITMS website by itself. To send it there, press Send to ITMS for this laptop again.");
             var connector = new HttpItmsConnector(() => auth.BaseUrl, () => auth.ApiKey, _handler, _log)
                 { AuthType = auth.AuthType, AuthHeader = auth.AuthHeader, AuthUser = auth.AuthUser, TimeoutSeconds = auth.TimeoutSeconds };
             var result = await connector.SendJsonAsync(entry.RequestId, entry.PayloadJson, entry.ToolVersion).ConfigureAwait(false);
             return _outbox.Record(entry, result);
         }
 
-        private static string Named(string environment) => string.IsNullOrEmpty(environment) ? "earlier" : environment;
+        private static string Named(ItmsOutboxEntry e) =>
+            e.ProfileName.Length > 0 ? e.ProfileName + (e.Environment.Length > 0 ? " (" + e.Environment.ToUpperInvariant() + ")" : "")
+            : "the ITMS " + (e.Environment.Length > 0 ? e.Environment : "earlier") + " system";
     }
 }

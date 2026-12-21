@@ -128,38 +128,4 @@ public static partial class HubPages
         }
         return sb.Append("</div>").ToString();
     }
-
-    /// <summary>The permission and, separately, whether the USB can send right now: the one thing to fix first, with where to fix it.</summary>
-    public static string ItmsReadinessBlock(string reason, Dictionary<string, object> connection, Dictionary<string, object> usb)
-    {
-        string permission = ItmsReadiness.PermissionOf(reason), status = ItmsReadiness.StatusOf(reason);
-        string pTone = permission == "AUTHORISED" ? "ok" : permission == ItmsReadiness.Suspended ? "bad" : "", sTone = status == ItmsReadiness.Ready ? "ok" : status is ItmsReadiness.Suspended ? "bad" : status == ItmsReadiness.NotAuthorised ? "" : "warn";
-        var sb = new StringBuilder("<div class=\"tablewrap\"><table>")
-            .Append("<tr><th scope=\"row\">ITMS permission</th><td>").Append(StatePill((ItmsReadiness.PermissionText(permission), pTone)));
-        if (usb["itms_submit"] is true) sb.Append(" <span class=\"muted\">granted by ").Append(E(usb["itms_granted_by"])).Append(" on ").Append(E(usb["itms_granted_at"])).Append(": ").Append(E(usb["itms_reason"])).Append("</span>");
-        else if (usb["itms_revoked_at"] != null) sb.Append(" <span class=\"muted\">withdrawn by ").Append(E(usb["itms_revoked_by"])).Append(" on ").Append(E(usb["itms_revoked_at"])).Append(": ").Append(E(usb["itms_reason"])).Append("</span>");
-        else if (permission == ItmsReadiness.NotAuthorised) sb.Append(" <span class=\"muted\">Never granted. Activation alone does not allow sending.</span>");
-        sb.Append("</td></tr><tr><th scope=\"row\">Sending now</th><td>").Append(StatePill((ItmsReadiness.StatusText(status), sTone))).Append(' ').Append(E(ItmsReadiness.Message(reason)));
-        string fix = status switch
-        {
-            ItmsReadiness.ConnectionNotConfigured or ItmsReadiness.ConnectionTestRequired or ItmsReadiness.ConnectionInactive =>
-                connection == null ? "/dashboard/connect" : "/dashboard/connect/" + U((string)connection["code"]),
-            ItmsReadiness.SendingDisabled => "/dashboard/api",
-            _ => null,
-        };
-        string action = status switch
-        {
-            ItmsReadiness.ConnectionNotConfigured => "Enter the ITMS address and key",
-            ItmsReadiness.ConnectionTestRequired => "Test the connection",
-            ItmsReadiness.ConnectionInactive => "Switch the connection on",
-            ItmsReadiness.SendingDisabled => "How laptops are sent",
-            _ => null,
-        };
-        if (fix != null) sb.Append(" <a href=\"").Append(fix).Append("\">").Append(action).Append("</a>");
-        if (status == ItmsReadiness.ConnectionNotConfigured)
-            sb.Append("<br><span class=\"muted\">Why this worked in version 1.x: those versions kept the ITMS key on every USB, where any laptop could read it. "
-                    + "Since 2.4.0 the key is kept only in the Inspection Hub, so it is entered once there and every authorised USB uses it.</span>");
-        sb.Append("</td></tr>");
-        return sb.Append("</table></div>").ToString();
-    }
 }

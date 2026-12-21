@@ -2,6 +2,33 @@
 
 All notable changes to BBTech Laptop Tool. Dates are in YYYY-MM-DD format.
 
+## [2.12.0] - 2026-12-21 - API Connections: one ITMS website per USB
+
+Notes: [docs/RELEASE-2.12.0.md](docs/RELEASE-2.12.0.md). Guide: [docs/API-CONNECTIONS.md](docs/API-CONNECTIONS.md).
+
+### Hub
+- **API Connections** (System Settings): one page for every ITMS website. One form per connection: name,
+  environment, website address, API key. Saving tests it against the website at once. A connection is switched on
+  separately and only after a test that succeeded. Replaces API & Environments, the guided set-up, the default
+  connection, backup connections and the delivery-queue pages.
+- **One ITMS website per USB**, chosen at activation ("Which ITMS website should this USB connect to?") and shown on
+  the USB list and the USB's page. No default and no group setting: a USB without one sends nothing to ITMS.
+- **Super Admin only, decided by the server**: connections, activating a USB, a USB's ITMS website, status,
+  credential and enrollment code. Other administrators can read these pages. Every change and every refused attempt
+  is in the audit log.
+- A production address must be `https://`. The environment of a connection in use cannot be changed.
+- **ITMS submissions**: what each USB sent, to which website and environment, and how it ended. Inspection lists
+  show the same state per inspection.
+- Migration `029`: each USB that was allowed to send gets the connection it used until now as its own. The relay
+  and non-ITMS connections are switched off and have no screen. Previous values are kept for the rollback script.
+- Removed from the screens, not from the server: the Hub relay and employee performance reporting.
+
+### Laptop Tool
+- A laptop waiting to be sent is bound to the USB's ITMS website when it is saved, and is never sent to another
+  one, also when it was never tried. The message names both websites.
+- Screens name the one destination: "ITMS website: House Test (TEST)". Nothing about the destination can be set
+  in the Laptop Tool.
+
 ## [2.11.0] - 2026-12-21 - Handover in both directions, keyboard layouts per model, who tested what
 
 Notes: [docs/RELEASE-2.11.0.md](docs/RELEASE-2.11.0.md).

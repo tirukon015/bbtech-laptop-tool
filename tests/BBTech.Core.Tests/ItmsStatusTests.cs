@@ -31,7 +31,7 @@ namespace BBTech.Core.Tests
         {
             var a = Hub(("allowed", false), ("reason", "NOT_CONFIGURED"), ("permission", "AUTHORISED"), ("status", "CONNECTION_NOT_CONFIGURED"),
                 ("message", "This USB is authorised, but its ITMS connection is not finished: the server address or key is missing in the Inspection Hub (System Settings, Connections)."));
-            Assert.Equal("Authorised", a.PermissionText);
+            Assert.Equal("Assigned", a.PermissionText);
             Assert.Equal("Connection not configured", a.StatusText);
             Assert.Equal(ItmsGate.NotPermitted, a.Check(Now));
             string text = a.Describe(Now);
@@ -59,7 +59,7 @@ namespace BBTech.Core.Tests
         public void Allowed_IsReadyToSend_OnceTheConnectionDetailsArrived()
         {
             var a = Hub(("allowed", true), ("reason", ""), ("sha256", "abc"));
-            Assert.Equal("Authorised", a.PermissionText); Assert.Equal("Ready to send", a.StatusText);
+            Assert.Equal("Assigned", a.PermissionText); Assert.Equal("Ready to send", a.StatusText);
             Assert.Equal(ItmsGate.NoCredential, a.Check(Now));
             Assert.Equal("Not confirmed yet", ItmsAuthorization.Unknown().StatusText);
         }
@@ -67,10 +67,11 @@ namespace BBTech.Core.Tests
         [Fact]
         public void EveryStatus_HasItsAgreedWords()
         {
-            Assert.Equal(new[] { "Not authorised", "Suspended", "Sending disabled", "Connection not configured", "Connection test required", "Connection inactive", "Ready to send" },
+            Assert.Equal(new[] { "No ITMS website assigned", "Suspended", "Sending disabled", "Connection not configured", "Connection test required", "Connection switched off", "Ready to send" },
                 new[] { ItmsStatus.NotAuthorised, ItmsStatus.Suspended, ItmsStatus.SendingDisabled, ItmsStatus.ConnectionNotConfigured, ItmsStatus.ConnectionTestRequired,
                         ItmsStatus.ConnectionInactive, ItmsStatus.Ready }.Select(ItmsStatus.StatusText).ToArray());
-            Assert.Equal("Authorised", ItmsStatus.PermissionText(ItmsStatus.Authorised));
+            Assert.Equal("Assigned", ItmsStatus.PermissionText(ItmsStatus.Authorised));
+            Assert.Equal("Not assigned", ItmsStatus.PermissionText(ItmsStatus.NotAuthorised));
         }
 
         [Fact]

@@ -83,7 +83,7 @@ public static partial class HubPages
         string v = Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture) ?? "";
         if (v.Length == 0) return "";
         string u = v.ToUpperInvariant();
-        string cls = u is "ACTIVE" or "OK" or "VERIFIED" or "ACCEPTED" or "DELIVERED" or "PASS" or "PASSED" or "SYSTEM_ACCEPTED" or "REVIEWER_APPROVED" or "COMPLETED" or "CLOSED" ? "ok"
+        string cls = u is "ACTIVE" or "OK" or "VERIFIED" or "ACCEPTED" or "DELIVERED" or "PASS" or "PASSED" or "SYSTEM_ACCEPTED" or "REVIEWER_APPROVED" or "COMPLETED" or "CLOSED" or "RECEIVED" or "ALREADY_RECEIVED" ? "ok"
                    : u is "LOST" or "RETIRED" or "REVOKED" or "REJECTED" or "FAILED" or "FAIL" or "WITHDRAWN" or "BLOCKED" or "INTEGRITY" or "REVIEWER_REJECTED" or "GAVE_UP" ? "bad"
                    : u is "SUSPENDED" or "PENDING" or "RETRY" or "HELD" or "WAITING" or "DISABLED" or "INCOMPLETE" or "WARNING" or "OPEN" ? "warn" : "";
         string plain = HubText.Plain(v);
@@ -102,13 +102,26 @@ public static partial class HubPages
 
     // ---------------------------------------------------------------- USB devices
 
-    public static string RegisterUsbForm(string csrf, IEnumerable<Dictionary<string, object>> departments = null) =>
-        "<h3 id=\"register\">Register a USB</h3><p class=\"muted\">Creates the next USB id (BBT-USB-NNNN). Then open the USB, create an enrollment code and type it into the desktop app on that USB. " +
-        "A USB is a shared device: it is not assigned to an employee; whoever performs an inspection chooses their name at Finish.</p>" +
-        Form("/dashboard/usbs", csrf, Field("label", "Label", "", "required maxlength=\"80\" placeholder=\"e.g. Bench 3 stick\"") +
-             "<label><span class=\"lt\">Home department <span class=\"opt\">(optional)</span></span> <select name=\"department\"><option value=\"\">None (any department)</option>" +
-             string.Concat((departments ?? Enumerable.Empty<Dictionary<string, object>>()).Where(d => d.GetValueOrDefault("active") is true)
-                 .Select(d => "<option value=\"" + E(d["code"]) + "\">" + E(d["name"]) + "</option>")) + "</select></label> " + RequiredNote, "Register USB", "block");
+    /// <summary>
+    /// Activating a USB: its name, and the one ITMS website it sends to. Nothing else is asked. Only a Super Admin sees
+    /// the form; <paramref name="connections"/> are the API connections that are switched on.
+    /// </summary>
+    public static string ActivateUsbForm(string csrf, IEnumerable<Dictionary<string, object>> departments, List<Dictionary<string, object>> connections, bool mayManage)
+    {
+        const string head = "<h3 id=\"activate\">Activate a USB</h3>";
+        if (!mayManage) return head + "<p class=\"muted\">Only a Super Admin can activate a USB and choose its ITMS website.</p>";
+        if (connections.Count == 0)
+            return head + "<div class=\"callout\" role=\"status\">" + HubIcons.Svg("warn") + "<span>A USB needs an ITMS website to send to, and no API connection is enabled yet. " +
+                   "<a href=\"/dashboard/connect\">Add and enable an API connection</a> first, then come back here.</span></div>";
+        return head + "<p class=\"muted\">Creates the next USB id (BBT-USB-NNNN) and shows a one-time code. Start the Laptop Tool from the USB and enter the code: the USB is then active and sends laptops to the ITMS website chosen here.</p>" +
+            Form("/dashboard/usbs", csrf, Field("label", "USB name", "", "required maxlength=\"80\" placeholder=\"e.g. Bench 3 stick\"") +
+                "<label><span class=\"lt\">Which ITMS website should this USB connect to? <span class=\"req\" aria-hidden=\"true\">*</span></span> <select name=\"connection\" required>" +
+                (connections.Count == 1 ? "" : "<option value=\"\">Choose…</option>") +
+                string.Concat(connections.Select(c => "<option value=\"" + E(c["code"]) + "\">" + E(c["name"]) + " (" + E(((string)c["environment"]).ToUpperInvariant()) + ")</option>")) + "</select></label> " +
+                "<label><span class=\"lt\">Home department <span class=\"opt\">(optional)</span></span> <select name=\"department\"><option value=\"\">None (any department)</option>" +
+                string.Concat((departments ?? Enumerable.Empty<Dictionary<string, object>>()).Where(d => d.GetValueOrDefault("active") is true)
+                    .Select(d => "<option value=\"" + E(d["code"]) + "\">" + E(d["name"]) + "</option>")) + "</select></label> " + RequiredNote, "Activate USB", "block");
+    }
 
 
     /// <summary>The three things people mean by "removing" a USB, kept apart.</summary>
@@ -145,23 +158,23 @@ public static partial class HubPages
     }
 
     private static readonly (string Value, string Label)[] UsbItmsFilters =
-        { ("", "Any"), ("ready", "Ready to send"), ("authorised", "Authorised"), ("attention", "Authorised, not ready"), ("not", "Not authorised") };
+        { ("", "Any"), ("ready", "Ready to send"), ("attention", "Assigned, not ready"), ("not", "No ITMS website") };
 
     public static string UsbList(List<Dictionary<string, object>> all, bool showRetired, string q, string message, bool good,
-        Dictionary<string, (string Reason, Dictionary<string, object> Connection)> itms = null, string status = "", string itmsFilter = "")
+        Dictionary<string, (string Reason, Dictionary<string, object> Connection)> itms = null, string status = "", string itmsFilter = "", bool mayManage = false)
     {
         itms ??= new();
         status = (status ?? "").ToUpperInvariant();
         if (status == "RETIRED") showRetired = true;
         string ReasonOf(Dictionary<string, object> u) => itms.TryGetValue((string)u["registration_id"], out var r) ? r.Reason : "NOT_A_USB";
-        string ConnOf(Dictionary<string, object> u) => itms.TryGetValue((string)u["registration_id"], out var r) && r.Connection != null ? r.Connection["name"] as string ?? "" : "";
+        string ConnOf(Dictionary<string, object> u) => itms.TryGetValue((string)u["registration_id"], out var r) && r.Connection != null ? r.Connection["name"] + " " + r.Connection["environment"] : "";
+        Dictionary<string, object> ConnRow(Dictionary<string, object> u) => itms.TryGetValue((string)u["registration_id"], out var r) ? r.Connection : null;
         bool ItmsMatch(Dictionary<string, object> u)
         {
             string perm = ItmsReadiness.PermissionOf(ReasonOf(u)), st = ItmsReadiness.StatusOf(ReasonOf(u));
             return itmsFilter switch
             {
                 "ready" => st == ItmsReadiness.Ready,
-                "authorised" => perm == "AUTHORISED",
                 "attention" => perm == "AUTHORISED" && st != ItmsReadiness.Ready,
                 "not" => perm != "AUTHORISED",
                 _ => true,
@@ -177,30 +190,27 @@ public static partial class HubPages
           .Append("<label class=\"check\"><input type=\"checkbox\" name=\"retired\" value=\"1\"").Append(showRetired ? " checked" : "").Append("> Show retired (").Append(retired).Append(")</label><button>Show</button>")
           .Append(q.Length > 0 || showRetired || status.Length > 0 || !string.IsNullOrEmpty(itmsFilter) ? "<a class=\"btn\" href=\"/dashboard/usbs\">Clear</a>" : "")
           .Append("<a class=\"btn\" href=\"/dashboard/usb-labels\">").Append(HubIcons.Svg("print", 15)).Append("Print labels</a></form>");
-        if (all.Count == 0) sb.Append("<div class=\"empty\">No USB is registered yet. Register the first one below, then enter its enrollment code in the desktop app.</div>");
+        if (all.Count == 0) sb.Append("<div class=\"empty\">No USB is activated yet. Activate the first one below, then enter its code in the Laptop Tool.</div>");
         else if (rows.Count == 0) sb.Append("<div class=\"empty\">No USB matches.").Append(retired > 0 && !showRetired ? " Retired USBs are hidden: tick Show retired to include them." : "").Append("</div>");
         else
         {
-            sb.Append("<div class=\"tablewrap\"><table class=\"usbtable\"><tr><th scope=\"col\">USB id and name</th><th scope=\"col\">Status</th><th scope=\"col\">ITMS</th><th scope=\"col\">Last sync and connection</th><th scope=\"col\">App</th><th scope=\"col\">Registered</th><th scope=\"col\">Inspections</th><th scope=\"col\"><span class=\"vh\">Actions</span></th></tr>");
+            sb.Append("<div class=\"tablewrap\"><table class=\"usbtable\"><tr><th scope=\"col\">USB id and name</th><th scope=\"col\">Status</th><th scope=\"col\">ITMS website</th><th scope=\"col\">Last sync and connection</th><th scope=\"col\">App</th><th scope=\"col\">Registered</th><th scope=\"col\">Inspections</th><th scope=\"col\"><span class=\"vh\">Actions</span></th></tr>");
             foreach (var u in rows)
             {
                 string id = (string)u["registration_id"], st = (string)u["status"], open = "/dashboard/usbs/" + U(id), conn = ConnOf(u);
-                long pendingItms = Convert.ToInt64(u["pending_itms"], CultureInfo.InvariantCulture);
                 sb.Append("<tr><td><span class=\"usbcell\">").Append(UsbIdChip(id)).Append("<a class=\"lname\" href=\"").Append(open).Append("\">").Append(string.IsNullOrEmpty(u["label"] as string) ? "Open" : E(u["label"])).Append("</a>")
                   .Append(u.GetValueOrDefault("group_name") == null ? "" : "<span class=\"lname muted\">Group: <a href=\"/dashboard/usb-groups/" + E(u["group_id"]) + "\">" + E(u["group_name"]) + "</a></span>").Append("</span></td>")
-                  .Append("<td data-l=\"Status\">").Append(Status(st)).Append("</td><td data-l=\"ITMS\">").Append(ItmsListPill(ReasonOf(u)))
-                  .Append(ItmsReadiness.PermissionOf(ReasonOf(u)) == "AUTHORISED" && ItmsReadiness.StatusOf(ReasonOf(u)) != ItmsReadiness.Ready ? "<br><span class=\"muted\">Authorised" + (conn.Length > 0 ? " · " + E(conn) : "") + "</span>"
-                          : conn.Length > 0 && ItmsReadiness.PermissionOf(ReasonOf(u)) == "AUTHORISED" ? "<br><span class=\"muted\">" + E(conn) + "</span>" : "")
+                  .Append("<td data-l=\"Status\">").Append(Status(st)).Append("</td><td data-l=\"ITMS website\">").Append(st == "RETIRED" ? "" : UsbItmsCell(ReasonOf(u), ConnRow(u)))
                   .Append("</td><td data-l=\"Last sync\">Synced ").Append(E(u["last_sync_at"] ?? "never")).Append(u["not_synced_today"] is true && st == "ACTIVE" ? " <span class=\"warn\">not today</span>" : "")
                   .Append("<br><span class=\"muted\">Seen ").Append(E(u["last_seen_at"] ?? "never")).Append("</span></td><td class=\"nw\" data-l=\"App\">").Append(E(u["app_version"])).Append("</td><td class=\"nw\" data-l=\"Registered\">").Append(E(HubText.Times(u.GetValueOrDefault("registered_at") as string ?? "")).Split(',')[0])
                   .Append("</td><td data-l=\"Inspections\">").Append(E(u["inspections"])).Append(" <span class=\"muted\">(").Append(E(u["unique_laptops"])).Append(" laptops)</span>")
-                  .Append("<br><span class=\"muted\">Waiting: ").Append(u["pending_records"] == null ? "not reported" : E(u["pending_records"]) + " upload").Append(pendingItms > 0 ? " · " + pendingItms + " ITMS" : "").Append("</span>")
+                  .Append("<br><span class=\"muted\">Waiting: ").Append(u["pending_records"] == null ? "not reported" : E(u["pending_records"]) + " upload").Append("</span>")
                   .Append("</td><td class=\"act\"><details class=\"rowmenu\"><summary>Actions</summary><span class=\"rowacts\"><a href=\"").Append(open).Append("\">Open</a><a href=\"").Append(open).Append("/label\">Label</a>");
-                foreach (string a in UsbActionsFor(st))
+                foreach (string a in mayManage ? UsbActionsFor(st) : Array.Empty<string>())
                     sb.Append("<a").Append(a is "retire" or "revoke" or "lost" ? " class=\"danger\"" : "").Append(" href=\"").Append(open).Append("/action?do=").Append(a).Append("\">").Append(E(UsbActions[a].Label)).Append("</a>");
                 sb.Append("</span></details></td></tr>");
             }
-            sb.Append("</table></div><p class=\"muted\">Each USB keeps its id for good; the name can be changed on its page. Inspections and laptops are for the chosen period (today unless a period is in the address). Waiting is what the USB last reported as not uploaded, and records not yet accepted by ITMS. ITMS shows whether the USB is authorised and, if so, whether its connection is ready. Every action asks for a reason and is written to the audit log.");
+            sb.Append("</table></div><p class=\"muted\">Each USB keeps its id for good; the name can be changed on its page. Inspections and laptops are for the chosen period (today unless a period is in the address). Waiting is what the USB last reported as not uploaded to the Hub. ITMS website is where the USB sends laptops, and whether it can send now. Only a Super Admin can activate a USB, change its ITMS website or change its status; every such action is written to the audit log.");
             if (retired > 0 && !showRetired) sb.Append(" ").Append(retired).Append(" retired USB(s) hidden.");
             sb.Append("</p>");
         }
@@ -208,10 +218,11 @@ public static partial class HubPages
     }
 
     /// <summary>Reason and confirmation for one lifecycle action. Null when the action does not apply to the USB as it is now.</summary>
-    public static string UsbAction(Dictionary<string, object> u, string action, string csrf)
+    public static string UsbAction(Dictionary<string, object> u, string action, string csrf, bool mayManage = true)
     {
         string id = (string)u["registration_id"], status = (string)u["status"], back = "/dashboard/usbs/" + U(id);
         if (action == null || !UsbActions.TryGetValue(action, out var a)) return null;
+        if (!mayManage) return "<h2>" + E(a.Label) + ": " + E(id) + "</h2><p class=\"bad notice\" role=\"alert\">" + HubIcons.Svg("bad") + "<span>Only a Super Admin can change whether a USB is authorised.</span></p><p><a class=\"btn\" href=\"" + back + "\">Open the USB</a></p>";
         var sb = new StringBuilder("<h2>").Append(E(a.Label)).Append(": ").Append(E(id)).Append(" <span class=\"muted\">").Append(E(u["label"])).Append("</span></h2>");
         if (!UsbActionsFor(status).Contains(action))
             return sb.Append("<p class=\"bad notice\" role=\"alert\">").Append(HubIcons.Svg("bad")).Append("<span>This USB is ").Append(E(HubText.Plain(status))).Append(", so this action does not apply.")
@@ -225,7 +236,8 @@ public static partial class HubPages
     }
 
     public static string UsbDetail(Dictionary<string, object> u, string csrf, string code, string codeExpires, string message, bool good,
-        List<Dictionary<string, object>> events, List<Dictionary<string, object>> sync, List<Dictionary<string, object>> receipts, EffectiveConfig config, string itmsReason = null)
+        List<Dictionary<string, object>> events, List<Dictionary<string, object>> sync, List<Dictionary<string, object>> receipts, EffectiveConfig config,
+        (string Reason, Dictionary<string, object> Connection)? itms = null, bool mayManage = true, string itmsBlock = "")
     {
         string id = (string)u["registration_id"], status = (string)u["status"];
         var sb = new StringBuilder();
@@ -238,8 +250,9 @@ public static partial class HubPages
         sb.Append("<tr><th scope=\"row\">USB id</th><td>").Append(UsbIdChip(id)).Append("</td></tr>");
         Row("Name", string.IsNullOrEmpty(u["label"] as string) ? "none" : u["label"]);
         sb.Append("<tr><th scope=\"row\">Status</th><td>").Append(Status(status)).Append("</td></tr>");
-        if (itmsReason != null)
-            sb.Append("<tr><th scope=\"row\">ITMS</th><td>").Append(ItmsListPill(itmsReason)).Append(" <a href=\"#itms\">Details</a></td></tr>");
+        if (itms is { } im && status != "RETIRED")
+            sb.Append("<tr><th scope=\"row\">ITMS website</th><td>").Append(im.Connection == null ? (im.Reason == "NOT_PERMITTED" ? "None" : ItmsListPill(im.Reason)) : E(im.Connection["name"]) + " " + EnvBadge(im.Connection["environment"]) + " " + ItmsListPill(im.Reason))
+              .Append(" <a href=\"#itms\">Details</a></td></tr>");
         Row("Credential generation", u["generation"]);
         Row("Home department", string.IsNullOrEmpty(u["department"] as string) ? "none (any department)" : u["department"]);
         Row("Use", "Shared device: any active employee may use it; each inspection records who performed it");
@@ -256,15 +269,20 @@ public static partial class HubPages
         Row("Open enrollment code", u["open_code_expires"] == null ? "none" : "valid until " + u["open_code_expires"]);
         sb.Append("</table></div><p><a href=\"/dashboard/list?period=year&figure=total_inspections&usb=").Append(U(id)).Append("\">This year's inspections from this USB</a></p>");
 
-        sb.Append("<h3>Actions</h3>").Append(UsbTerms).Append("<div class=\"actions\">");
-        if (status is "ACTIVE" or "SUSPENDED")
-            sb.Append(Form("/dashboard/usbs/" + U(id) + "/enrollment", csrf, Field("minutes", "Valid for (minutes)", "15", "type=\"number\" min=\"1\" max=\"60\""), "Create enrollment code"));
-        sb.Append(Form("/dashboard/usbs/" + U(id) + "/status", csrf,
-            Select("status", "Status", new[] { "ACTIVE", "SUSPENDED", "LOST", "RETIRED" }, status) + Field("reason", "Reason", "", "required maxlength=\"200\""), "Change status", "", "Change the status of " + id + "? A suspended, lost or retired USB can no longer sync. Retired is permanent."));
-        sb.Append(Form("/dashboard/usbs/" + U(id) + "/revoke", csrf, Field("reason", "Reason", "", "required maxlength=\"200\""),
-            "Revoke credential", "danger", "Revoke the credential of " + id + "? The USB stops syncing at once and needs a new enrollment code."));
-        sb.Append("</div><p class=\"muted\">Revoking issues a new credential generation: the key now on the USB stops working at once. " +
-                  "To use the USB again, create an enrollment code. Records already backed up are kept.</p>");
+        sb.Append(itmsBlock);
+        if (mayManage)
+        {
+            sb.Append("<h3>Actions</h3>").Append(UsbTerms).Append("<div class=\"actions\">");
+            if (status is "ACTIVE" or "SUSPENDED")
+                sb.Append(Form("/dashboard/usbs/" + U(id) + "/enrollment", csrf, Field("minutes", "Valid for (minutes)", "15", "type=\"number\" min=\"1\" max=\"60\""), "Create enrollment code"));
+            sb.Append(Form("/dashboard/usbs/" + U(id) + "/status", csrf,
+                Select("status", "Status", new[] { "ACTIVE", "SUSPENDED", "LOST", "RETIRED" }, status) + Field("reason", "Reason", "", "required maxlength=\"200\""), "Change status", "", "Change the status of " + id + "? A suspended, lost or retired USB can no longer sync or send to ITMS. Retired is permanent."));
+            sb.Append(Form("/dashboard/usbs/" + U(id) + "/revoke", csrf, Field("reason", "Reason", "", "required maxlength=\"200\""),
+                "Revoke credential", "danger", "Revoke the credential of " + id + "? The USB stops syncing at once and needs a new enrollment code."));
+            sb.Append("</div><p class=\"muted\">Revoking issues a new credential generation: the key now on the USB stops working at once. " +
+                      "To use the USB again, create an enrollment code. Records already backed up are kept.</p>");
+        }
+        else sb.Append("<h3>Actions</h3><p class=\"muted\">Only a Super Admin can change this USB's status, credential or ITMS website.</p>");
 
         sb.Append("<h3>Formatting, recovery and history</h3>").Append(Table(events, ("occurred_at", "When"), ("type", "Event"), ("generation", "Gen."), ("actor", "By"), ("detail", "Detail")));
         sb.Append("<h3>Connections (sync)</h3>").Append(Table(sync, (k, r) => k is "storage_free_bytes" ? E(Bytes(r[k])) : null,
@@ -318,22 +336,6 @@ public static partial class HubPages
     }
 
     // ---------------------------------------------------------------- ITMS
-
-    public static string Itms(Dictionary<string, object> data, string state, bool relayEnabled, string relayProblem, string pager = "")
-    {
-        var counts = (List<Dictionary<string, object>>)data["counts"];
-        return "<h2>ITMS delivery</h2>" +
-            "<p>Relay: " + (relayEnabled ? "<span class=\"good\">on</span>" : "<span class=\"warn\">off</span>: records wait in the queue") +
-            (relayProblem == null ? "" : " · <span class=\"bad\">" + E(relayProblem) + "</span>") + "</p>" +
-            "<p class=\"muted\">Saved on USB → backed up here → submitted to ITMS → accepted by the ITMS system → accepted by an ITMS reviewer. A state is shown only when ITMS confirmed it.</p>" +
-            "<p class=\"periods\"><a class=\"" + (state == null ? "on" : "") + "\" href=\"/dashboard/itms\">All</a>" +
-            string.Concat(counts.Select(c => "<a class=\"" + ((string)c["state"] == state ? "on" : "") + "\" href=\"/dashboard/itms?state=" + U((string)c["state"]) + "\">" + E(HubText.Plain((string)c["state"])) + " " + E(c["n"]) + "</a>")) + "</p>" +
-            Table((List<Dictionary<string, object>>)data["rows"], (k, r) => k == "inspection_id" ? "<a href=\"/dashboard/inspections/" + E(r[k]) + "\">" + E(r[k]) + "</a>" : null,
-                ("inspection_id", "Inspection"), ("revision", "Rev."), ("state", "State"), ("usb_registration_id", "USB"), ("serial_number", "Serial"), ("model", "Model"),
-                ("attempts", "Attempts"), ("last_attempt_at", "Last attempt"), ("request_no", "ITMS request"), ("last_error", "Last error")) + pager;
-    }
-
-    // ---------------------------------------------------------------- Configuration
 
     public static string Config(string csrf, string message, bool good, List<Dictionary<string, object>> versions, TestDefinitionSet defs)
     {
@@ -538,12 +540,11 @@ public static partial class HubPages
 
     // ---------------------------------------------------------------- Settings
 
-    public static string Settings(string csrf, string message, bool good, Dictionary<string, string> settings, string relayEnvironment, string relayProblem, string publicUrl) =>
+    public static string Settings(string csrf, string message, bool good, Dictionary<string, string> settings, string publicUrl) =>
         "<h2>Settings</h2>" + Notice(message, good) +
         "<div class=\"tablewrap\"><table><tr><th scope=\"row\">Product</th><td>" + E(InspectionHub.Name) + "</td></tr><tr><th scope=\"row\">Public address</th><td>" + E(string.IsNullOrEmpty(publicUrl) ? "not set" : publicUrl) + "</td></tr>" +
-        "<tr><th scope=\"row\">Reporting time zone</th><td>" + E(settings.GetValueOrDefault(PlatformSettings.Timezone, "Asia/Kuala_Lumpur")) + " (weeks start Monday)</td></tr>" +
-        "<tr><th scope=\"row\">ITMS relay target</th><td>" + E(string.IsNullOrEmpty(relayEnvironment) ? "not configured" : relayEnvironment) + (relayProblem == null ? "" : " · <span class=\"bad\">" + E(relayProblem) + "</span>") + "</td></tr></table></div>" +
-        "<p class=\"muted\">ITMS addresses and credentials are entered under <a href=\"/dashboard/api\">API &amp; Environments</a>, never on a USB. The relay target above comes from the server's environment file and is used only when it is complete; otherwise the relay uses the default ITMS profile.</p>" +
+        "<tr><th scope=\"row\">Reporting time zone</th><td>" + E(settings.GetValueOrDefault(PlatformSettings.Timezone, "Asia/Kuala_Lumpur")) + " (weeks start Monday)</td></tr></table></div>" +
+        "<p class=\"muted\">The ITMS websites and their API keys are entered under <a href=\"/dashboard/connect\">API Connections</a>, never on a USB.</p>" +
         "<h3>Policies</h3><div class=\"card settings\">" + string.Concat(PlatformSettings.Editable.Select(k =>
             "<div class=\"setting\"><div><b>" + E(SettingName(k)) + "</b> <code class=\"muted\">" + E(k) + "</code>" + (SettingHelp.TryGetValue(k, out var help) ? "<p class=\"muted\">" + E(help) + "</p>" : "") + "</div>" +
             Form("/dashboard/settings", csrf, "<input type=\"hidden\" name=\"key\" value=\"" + E(k) + "\">" + SettingInput(k, settings.GetValueOrDefault(k, "")), "Save", "row") + "</div>")) + "</div>";

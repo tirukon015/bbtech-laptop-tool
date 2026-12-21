@@ -1,9 +1,10 @@
 namespace BBTech.Core.Integration
 {
     /// <summary>
-    /// 2.10.0: the words both programs use for sending to ITMS, kept in one place so the Hub and the Laptop Tool can never
-    /// disagree. Two separate things: the permission (an administrator's decision about one USB) and the status (whether
-    /// that USB can send right now, and if not, the one thing to fix first).
+    /// The words both programs use for sending to ITMS, kept in one place so the Hub and the Laptop Tool can never
+    /// disagree. Two separate things: whether a Super Admin assigned this USB an ITMS website (since 2.12.0 that is the
+    /// whole authorisation; the codes keep their 2.10 names) and the status (whether the USB can send right now, and if
+    /// not, the one thing to fix first).
     /// </summary>
     public static class ItmsStatus
     {
@@ -40,19 +41,19 @@ namespace BBTech.Core.Integration
         public static string StatusText(string status) => status switch
         {
             Ready => "Ready to send",
-            NotAuthorised => "Not authorised",
+            NotAuthorised => "No ITMS website assigned",
             Suspended => "Suspended",
             SendingDisabled => "Sending disabled",
             ConnectionNotConfigured => "Connection not configured",
             ConnectionTestRequired => "Connection test required",
-            ConnectionInactive => "Connection inactive",
+            ConnectionInactive => "Connection switched off",
             _ => status ?? "",
         };
 
         public static string PermissionText(string permission) => permission switch
         {
-            Authorised => "Authorised",
-            NotAuthorised => "Not authorised",
+            Authorised => "Assigned",
+            NotAuthorised => "Not assigned",
             _ => "Suspended",
         };
     }

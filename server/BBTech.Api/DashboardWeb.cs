@@ -108,6 +108,9 @@ public static class DashboardAuth
         string p = (path.Value ?? "").TrimEnd('/');
         if (!p.StartsWith("/dashboard/", StringComparison.Ordinal)) return false;
         p = p.Substring("/dashboard".Length);
+        // 2.12.0: activating a USB, its ITMS website, its status and its credential decide what may reach ITMS: Super Admin only.
+        if (p == "/usbs" || p.StartsWith("/usbs/", StringComparison.Ordinal) && (p.EndsWith("/itms", StringComparison.Ordinal) || p.EndsWith("/status", StringComparison.Ordinal)
+            || p.EndsWith("/revoke", StringComparison.Ordinal) || p.EndsWith("/enrollment", StringComparison.Ordinal) || p.EndsWith("/accept-identity", StringComparison.Ordinal))) return true;
         return p is "/wifi" or "/settings" or "/connections" || p.StartsWith("/connections/", StringComparison.Ordinal) || p.StartsWith("/connect/", StringComparison.Ordinal)
             || p.StartsWith("/api/", StringComparison.Ordinal) || p.StartsWith("/signin-settings/", StringComparison.Ordinal)
             || p.StartsWith("/accounts/", StringComparison.Ordinal) || p.StartsWith("/updates/", StringComparison.Ordinal);
@@ -205,7 +208,7 @@ public static partial class DashboardPages
         new("/dashboard/usbs", "USB Management", "usbs", new[]
         {
             new NavTab("/dashboard/usbs", "USB devices", "USBs are shared: any active employee may use any active USB. Each inspection records who performed it."),
-            new NavTab("/dashboard/usb-groups", "Groups", "Named sets of USBs. A group can give its USBs one ITMS profile."),
+            new NavTab("/dashboard/usb-groups", "Groups", "Named sets of USBs, for finding and sorting them."),
             new NavTab("/dashboard/activations", "Computers", "Computers on which a USB has been used, and their approval."),
             new NavTab("/dashboard/sync", "Sync & backup", "When each USB last synchronised and whether its inspections are backed up."),
             new NavTab("/dashboard/recovery", "Storage & recovery", "Free space on each USB, records kept on the stick, and recoveries."),
@@ -228,13 +231,12 @@ public static partial class DashboardPages
             new NavTab("/dashboard/config", "Remote configuration", "Settings sent to USBs at their next sync.", "Configuration"),
             new NavTab("/dashboard/wifi", "Wi-Fi", "BBTECH Wi-Fi networks sent to registered USBs (passwords stored encrypted).", "Configuration"),
             new NavTab("/dashboard/updates", "Updates", "Desktop versions USBs may update to, each checked by SHA-256.", "Configuration"),
-            new NavTab("/dashboard/itms", "ITMS", "Delivery to ITMS. The relay is switched off until ITMS staging validation is authorised.", "Integrations"),
-            new NavTab("/dashboard/connect", "Connections", "", "Integrations"),
-            new NavTab("/dashboard/api", "API & Environments", "", "Integrations"),
-            new NavTab("/dashboard/connections", "Connected systems", "Keys that let ITMS and other BBTech systems read hardware history.", "Integrations"),
+            new NavTab("/dashboard/connect", "API Connections", "", "ITMS"),
+            new NavTab("/dashboard/itms", "ITMS submissions", "", "ITMS"),
             new NavTab("/dashboard/backups", "Server backups", "Nightly backups of the Hub database on the server.", "Operations"),
             new NavTab("/dashboard/health", "System health", "", "Operations"),
             new NavTab("/dashboard/audit", "Audit", "Every administrative change and refused request.", "Operations"),
+            new NavTab("/dashboard/connections", "Read access keys", "Keys that let ITMS and other BBTech systems read hardware history from this Hub.", "Access"),
             new NavTab("/dashboard/accounts", "Sign-in accounts", "Administrators who may sign in to the Hub. Roles are not changed here.", "Access"),
             new NavTab("/dashboard/signin-settings", "Sign-in & email", "Whether Google sign-in and email are set up on this server, and what was sent.", "Access"),
             new NavTab("/dashboard/account", "My account", "Your email address, password, Google sign-in and signed-in devices.", "Access"),
@@ -409,10 +411,10 @@ public static partial class DashboardPages
                "<input type=\"search\" name=\"q\" aria-label=\"Find a laptop or inspection\" placeholder=\"Search serial number, employee or USB\"><button>Search</button></form>" +
                "<span class=\"grow\"></span>" + sync + ThemeLinks() +
                "<details class=\"menu\"><summary class=\"btn\">" + HubIcons.Svg("plus", 16) + "New</summary><div>" +
-               "<a href=\"/dashboard/usbs#register\">" + HubIcons.Svg("usbs", 16) + "Register a USB</a>" +
+               "<a href=\"/dashboard/usbs#activate\">" + HubIcons.Svg("usbs", 16) + "Activate a USB</a>" +
                "<a href=\"/dashboard/employees#add\">" + HubIcons.Svg("employees", 16) + "Add an employee</a>" +
                "<a href=\"/dashboard/returns\">" + HubIcons.Svg("returns", 16) + "Record a return</a>" +
-               "<a href=\"/dashboard/api#add\">" + HubIcons.Svg("keys", 16) + "Add an API profile</a>" +
+               "<a href=\"/dashboard/connect/new\">" + HubIcons.Svg("keys", 16) + "Add an API connection</a>" +
                "<a href=\"/dashboard/reports\">" + HubIcons.Svg("updates", 16) + "Export a report</a></div></details></div>";
     }
 
@@ -466,8 +468,17 @@ public static partial class DashboardPages
         ("software_qc_inspections", "Software/QC inspections"), ("software_qc_unique_laptops", "unique with Software/QC"),
         ("checklist_inspections", "departmental checklists"), ("general_testing_inspections", "General Testing"), ("departmental_inspections", "Departmental Work"),
         ("passed", "passed"), ("failed", "failed"), ("incomplete", "incomplete"), ("unknown", "unknown"),
-        ("pending_itms", "pending ITMS"), ("department_mismatches", "department mismatches"), ("clock_suspect", "clock suspect"),
+        ("pending_itms", "waiting for ITMS"), ("department_mismatches", "department mismatches"), ("clock_suspect", "clock suspect"),
     };
+
+    /// <summary>Where the Laptop Tool sent this revision, as it reported it: the ITMS website and environment, and how it ended.</summary>
+    private static string ItmsSentCell(List<object> sent)
+    {
+        if (sent.Count == 0) return "<span class=\"muted\">Not sent. Laptops are sent from the Laptop Tool, straight to the ITMS website of its USB.</span>";
+        return string.Join("<br>", sent.Cast<Dictionary<string, object>>().Select(x =>
+            HubPages.Status((string)x["outcome"] is "RECEIVED" or "ALREADY_RECEIVED" ? "RECEIVED" : (string)x["outcome"] == "REJECTED" ? "REJECTED" : "WAITING") + " " + E(x["connection_name"]) + " " + HubPages.EnvBadge(x["environment"]) +
+            " <span class=\"muted\">by " + E(x["registration_id"]) + " · " + E(x["last_reported_at"]) + (((string)x["error_category"]).Length > 0 ? " · " + E(HubText.Plain((string)x["error_category"])) : "") + "</span>"));
+    }
 
     public static string List(ReportPeriod p, string figure, List<Dictionary<string, object>> rows, string extraQuery)
     {
@@ -533,9 +544,7 @@ public static partial class DashboardPages
               .Append("<tr><th scope=\"row\">USB</th><td>").Append(E(r["usb_registration_id"] ?? "unregistered")).Append("</td></tr>")
               .Append("<tr><th scope=\"row\">1 Saved on USB</th><td>").Append(E(d["saved_on_usb"])).Append("</td></tr>")
               .Append("<tr><th scope=\"row\">2 Backed up to bbtech Inspection Hub</th><td>").Append(E(HubText.Plain(d["backup"] as string) + " · receipt " + r["receipt_id"] + " · stored " + r["received_at"])).Append("</td></tr>")
-              .Append("<tr><th scope=\"row\">3 Submitted to ITMS</th><td>").Append(E(HubText.Plain(itms["state"] as string) + " · queue: " + HubText.Plain(itms["queue_state"] as string).ToLowerInvariant() + " · attempts " + itms["attempts"])).Append(itms["last_error"] == null ? "" : " · <span class=\"bad\">" + E(itms["last_error"]) + "</span>").Append("</td></tr>")
-              .Append("<tr><th scope=\"row\">4 Accepted by ITMS system</th><td>").Append(itms["system_accepted"] is true ? E("yes · request " + itms["request_no"] + " · item " + itms["item_id"] + " · via " + itms["path"]) : "<span class=\"muted\">not proved</span>").Append("</td></tr>")
-              .Append("<tr><th scope=\"row\">5 Approved by ITMS reviewer</th><td>").Append(itms["reviewer_decided"] is true ? HubText.PlainHtml(itms["state"]) : "<span class=\"muted\">awaiting review</span>").Append("</td></tr>")
+              .Append("<tr><th scope=\"row\">3 Sent to ITMS</th><td>").Append(ItmsSentCell((List<object>)r["itms_sent"])).Append("</td></tr>")
               .Append("<tr><th scope=\"row\">QR · JSON</th><td>").Append(E(d["qr_generated"] + " QR · " + d["json_exported"] + " JSON export(s)")).Append("</td></tr>")
               .Append("<tr><th scope=\"row\">SHA-256</th><td><code>").Append(E(r["sha256"])).Append("</code></td></tr></table></div>");
             sb.Append("<h4>Tests</h4><div class=\"tablewrap\"><table><tr><th scope=\"col\">Test</th><th scope=\"col\">Status</th><th scope=\"col\">Mandatory</th></tr>");

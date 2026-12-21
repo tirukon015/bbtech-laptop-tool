@@ -108,7 +108,8 @@ public static class PlatformSettings
     }
 
     /// <summary>Non-secret switches an administrator may change. Secrets live in the server's environment, never here.</summary>
-    public static readonly string[] Editable = { RelayEnabled, RelayAuto, RelayAutoModes, RetentionDays, RetentionRequireItms,
+    // 2.12.0: the Hub relay's switches are no longer settings. Laptops send directly to their USB's ITMS website.
+    public static readonly string[] Editable = { RetentionDays, RetentionRequireItms,
         Installations.RequireApproval, Installations.MaxComputers, Installations.OfflineDays, Installations.MinimumVersion };
 
     /// <summary>Null when the value may be stored; otherwise why not.</summary>

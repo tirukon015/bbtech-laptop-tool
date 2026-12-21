@@ -91,7 +91,7 @@ public static class IntegrationStore
     public static async Task<List<Dictionary<string, object>>> ListAsync(NpgsqlConnection conn, bool archived = false)
     {
         var rows = await Sql.RowsAsync(conn, null,
-            @"SELECT i.*, (SELECT count(*) FROM usb_devices u LEFT JOIN usb_groups g ON g.group_id = u.group_id AND g.archived_at IS NULL WHERE coalesce(u.integration_code, g.integration_code) = i.code) AS usbs
+            @"SELECT i.*, (SELECT count(*) FROM usb_devices u WHERE u.integration_code = i.code) AS usbs
               FROM integrations i WHERE (@all OR i.archived_at IS NULL) ORDER BY i.archived_at NULLS FIRST, i.kind, i.name", ("all", archived));
         foreach (var r in rows)
         {
@@ -112,7 +112,7 @@ public static class IntegrationStore
         return s.Length == 0 || s is "new" or "path" or "permission-hours" or "queue" ? "profile-" + (s.Length == 0 ? "1" : s) : s;   // never the name of a page
     }
 
-    /// <summary>A new, disabled profile. The first profile of a kind becomes that kind's default.</summary>
+    /// <summary>A new, disabled profile. (The is_default flag it still sets is not read since 2.12.0: nothing falls back to a default.)</summary>
     public static async Task<ApiReply> CreateAsync(NpgsqlConnection conn, string name, string kind, string environment, ServerUser by, bool draft = false)
     {
         if (!MayManage(by)) return Forbidden();
@@ -151,6 +151,9 @@ public static class IntegrationStore
         }
         if (o["archived_at"] != null) return ApiReply.Error(409, "ARCHIVED", "This profile is archived. Create a new one.");
         string kind = (string)o["kind"];
+        // Production data and its key never travel unencrypted, whatever else is allowed for this connection.
+        if (environment == "production" && baseUrl.Length > 0 && !baseUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            return ApiReply.Error(400, "INVALID_ADDRESS", "A production address must start with https://.");
         string name = (string)o["name"], apiVersion = (string)o["api_version"], authType = (string)o["auth_type"], header = (string)o["auth_header"], user = (string)o["auth_user"], testPath = (string)o["test_path"], endpoint = (string)o["endpoint_path"];
         int timeout = (int)(long)o["timeout_seconds"];
         if (more != null)
@@ -189,36 +192,24 @@ public static class IntegrationStore
             if (clash.Count > 0) return ApiReply.Error(409, "ADDRESS_IN_OTHER_ENVIRONMENT",
                 "This address is already saved as \"" + clash[0]["name"] + "\" (" + clash[0]["environment"] + "). One address cannot be two environments.");
         }
+        bool same = string.Equals((string)o["base_url"], baseUrl, StringComparison.OrdinalIgnoreCase) && (string)o["auth_type"] == authType && (string)o["auth_header"] == header && (string)o["auth_user"] == user
+            && (string)o["endpoint_path"] == endpoint && (string)o["test_path"] == testPath;
+        // It stays on when nothing a test speaks for was changed; it is switched on only with a test that succeeded for
+        // exactly this address and sign-in. Saving never makes a connection live on a guess.
+        if (enabled && !(same && ((bool)o["enabled"] || o["last_test_ok"] is true)))
+            return ApiReply.Error(409, "NOT_TESTED", "Save the connection switched off, test it, then enable it. It can be on only after a test that succeeded.");
         await Sql.ExecAsync(conn, null,
             @"UPDATE integrations SET base_url = @u, environment = @e, enabled = @on, name = @n, api_version = @v, auth_type = @t, auth_header = @h, auth_user = @au,
                      timeout_seconds = @to, test_path = @tp, endpoint_path = @ep, updated_at = now(), updated_by = @b,
                      last_test_at = CASE WHEN @same THEN last_test_at END, last_test_ok = CASE WHEN @same THEN last_test_ok END WHERE code = @c",
             // A test speaks for the address and sign-in it was made with: change either, and the connection is "not tested" again.
-            ("same", string.Equals((string)o["base_url"], baseUrl, StringComparison.OrdinalIgnoreCase) && (string)o["auth_type"] == authType && (string)o["auth_header"] == header && (string)o["auth_user"] == user
-                && (string)o["endpoint_path"] == endpoint && (string)o["test_path"] == testPath),
+            ("same", same),
             ("ep", endpoint),
             ("u", baseUrl), ("e", environment), ("on", enabled), ("n", name), ("v", apiVersion), ("t", authType), ("h", header), ("au", user), ("to", timeout), ("tp", testPath),
             ("b", by.UserId), ("c", code));
         string Describe(string url, object ep, object env, bool on, object type, object to) => url + ep + " (" + env + ", " + (on ? "enabled" : "disabled") + ", " + type + ", " + to + " s)";
         await ServerAudit.WriteAsync(conn, null, by.UserId, by.Name, "API_CONFIG_CHANGED", code,
             Describe((string)o["base_url"], o["endpoint_path"], o["environment"], (bool)o["enabled"], o["auth_type"], o["timeout_seconds"]), Describe(baseUrl, endpoint, environment, enabled, authType, timeout), "", null);
-        return ApiReply.Ok(new Dictionary<string, object> { ["code"] = code });
-    }
-
-    /// <summary>Makes this profile the one used when a USB has none of its own (ITMS), or the main one of its kind.</summary>
-    public static async Task<ApiReply> SetDefaultAsync(NpgsqlConnection conn, string code, ServerUser by)
-    {
-        if (!MayManage(by)) return Forbidden();
-        await using var tx = await conn.BeginTransactionAsync();
-        var rows = await Sql.RowsAsync(conn, tx, "SELECT kind, is_default, archived_at FROM integrations WHERE code = @c FOR UPDATE", ("c", code));
-        if (rows.Count == 0) return ApiReply.Error(404, "NOT_FOUND", "No such profile.");
-        if (rows[0]["archived_at"] != null) return ApiReply.Error(409, "ARCHIVED", "This profile is archived.");
-        if ((bool)rows[0]["is_default"]) return ApiReply.Error(409, "NO_CHANGE", "This is already the default.");
-        string old = (string)await Sql.ScalarAsync(conn, tx, "SELECT code FROM integrations WHERE kind = @k AND is_default AND archived_at IS NULL", ("k", rows[0]["kind"])) ?? "";
-        await Sql.ExecAsync(conn, tx, "UPDATE integrations SET is_default = false WHERE kind = @k AND is_default", ("k", rows[0]["kind"]));
-        await Sql.ExecAsync(conn, tx, "UPDATE integrations SET is_default = true, updated_at = now(), updated_by = @b WHERE code = @c", ("b", by.UserId), ("c", code));
-        await ServerAudit.WriteAsync(conn, tx, by.UserId, by.Name, "API_DEFAULT_CHANGED", (string)rows[0]["kind"], old, code, "", null);
-        await tx.CommitAsync();
         return ApiReply.Ok(new Dictionary<string, object> { ["code"] = code });
     }
 
@@ -229,11 +220,8 @@ public static class IntegrationStore
         var rows = await Sql.RowsAsync(conn, null, "SELECT name, is_default, archived_at FROM integrations WHERE code = @c", ("c", code));
         if (rows.Count == 0) return ApiReply.Error(404, "NOT_FOUND", "No such profile.");
         if (rows[0]["archived_at"] != null) return ApiReply.Error(409, "NO_CHANGE", "This profile is already archived.");
-        if ((bool)rows[0]["is_default"]) return ApiReply.Error(409, "IS_DEFAULT", "This is the default profile. Make another profile the default first.");
         long usbs = (long)await Sql.ScalarAsync(conn, null, "SELECT count(*) FROM usb_devices WHERE integration_code = @c", ("c", code));
-        if (usbs > 0) return ApiReply.Error(409, "IN_USE", usbs + " USB(s) use this profile. Give them another profile first.");
-        long groups = (long)await Sql.ScalarAsync(conn, null, "SELECT count(*) FROM usb_groups WHERE integration_code = @c AND archived_at IS NULL", ("c", code));
-        if (groups > 0) return ApiReply.Error(409, "IN_USE", groups + " USB group(s) use this profile. Give them another profile first.");
+        if (usbs > 0) return ApiReply.Error(409, "IN_USE", usbs + " USB(s) send to this ITMS website. Give them another one on their USB page first.");
         // Work bound to this connection would otherwise wait forever, or (worse) reach another system under the same id.
         long queued = (long)await Sql.ScalarAsync(conn, null,
             @"SELECT (SELECT count(*) FROM itms_outbox WHERE connection_code = @c AND state IN ('PENDING', 'PROCESSING', 'FAILED', 'UNCONFIRMED'))
@@ -243,35 +231,56 @@ public static class IntegrationStore
         foreach (var r in await Sql.RowsAsync(conn, tx, "UPDATE integrations SET backup_code = NULL, failover_after = 0, updated_at = now(), updated_by = @b WHERE backup_code = @c RETURNING code", ("b", by.UserId), ("c", code)))
             await ServerAudit.WriteAsync(conn, tx, by.UserId, by.Name, "API_ROUTING_CHANGED", (string)r["code"], "backup " + code, "no backup (backup archived)", "", null);
         await Sql.ExecAsync(conn, tx,
-            "UPDATE integrations SET archived_at = now(), enabled = false, secret = '', secret_hint = '', secret_set_at = NULL, secret_set_by = NULL, report_period = 'OFF', updated_at = now(), updated_by = @b WHERE code = @c",
+            "UPDATE integrations SET archived_at = now(), enabled = false, is_default = false, secret = '', secret_hint = '', secret_set_at = NULL, secret_set_by = NULL, report_period = 'OFF', updated_at = now(), updated_by = @b WHERE code = @c",
             ("b", by.UserId), ("c", code));
-        await ServerAudit.WriteAsync(conn, tx, by.UserId, by.Name, "API_PROFILE_ARCHIVED", code, (string)rows[0]["name"], "archived, credential erased", "", null);
+        await Sql.ExecAsync(conn, tx, "UPDATE usb_groups SET integration_code = NULL WHERE integration_code = @c", ("c", code));   // left from before 2.12; no longer read
+        await ServerAudit.WriteAsync(conn, tx, by.UserId, by.Name, "API_PROFILE_ARCHIVED", code, (string)rows[0]["name"], "removed, credential erased", "", null);
         await tx.CommitAsync();
         return ApiReply.Ok(new Dictionary<string, object> { ["code"] = code });
     }
 
-    /// <summary>Gives a USB its own ITMS profile; an empty code returns it to the default profile.</summary>
-    public static async Task<ApiReply> AssignAsync(NpgsqlConnection conn, string registrationId, string code, ServerUser by)
+    /// <summary>
+    /// The one ITMS website a USB sends to (2.12.0). Having one is the USB's authorisation to send; an empty code takes
+    /// it away. Only a Super Admin decides this, and only a connection that is switched on can be chosen. The change is
+    /// kept in the USB's history and the audit log, and reaches the Laptop Tool at its next sync.
+    /// </summary>
+    public static Task<ApiReply> AssignAsync(NpgsqlConnection conn, string registrationId, string code, ServerUser by) => AssignAsync(conn, null, registrationId, code, by);
+
+    internal static async Task<ApiReply> AssignAsync(NpgsqlConnection conn, NpgsqlTransaction outer, string registrationId, string code, ServerUser by)
     {
         if (!MayManage(by)) return Forbidden();
         if (!BBTech.Core.Records.UsbRegistrationId.TryParse(registrationId, out var id)) return ApiReply.Error(400, "INVALID_USB_ID", "Not a USB registration id.");
         code = (code ?? "").Trim();
-        if (code.Length > 0 && (long)await Sql.ScalarAsync(conn, null, "SELECT count(*) FROM integrations WHERE code = @c AND kind = 'ITMS' AND archived_at IS NULL AND saved_at IS NOT NULL", ("c", code)) == 0)
-            return ApiReply.Error(404, "NOT_FOUND", "No such ITMS profile.");
-        await using var tx = await conn.BeginTransactionAsync();
-        var rows = await Sql.RowsAsync(conn, tx, "SELECT generation, integration_code FROM usb_devices WHERE registration_id = @r FOR UPDATE", ("r", id.ToString()));
-        if (rows.Count == 0) return ApiReply.Error(404, "USB_NOT_FOUND", "No USB with that registration id.");
-        string old = rows[0]["integration_code"] as string ?? "";
-        if (old == code) return ApiReply.Error(409, "NO_CHANGE", "This USB already uses that profile.");
-        await Sql.ExecAsync(conn, tx, "UPDATE usb_devices SET integration_code = @c WHERE registration_id = @r", ("c", code.Length == 0 ? null : code), ("r", id.ToString()));
-        await Sql.ExecAsync(conn, tx, "INSERT INTO usb_events (registration_id, generation, type, actor, detail) VALUES (@r, @g, 'ITMS_PROFILE_ASSIGNED', @a, @d)",
-            ("r", id.ToString()), ("g", (int)(long)rows[0]["generation"]), ("a", by.UserId), ("d", code.Length == 0 ? "default profile" : code));
-        await ServerAudit.WriteAsync(conn, tx, by.UserId, by.Name, "API_PROFILE_ASSIGNED", id.ToString(), old.Length == 0 ? "default profile" : old, code.Length == 0 ? "default profile" : code, "", null);
-        await tx.CommitAsync();
-        return ApiReply.Ok(new Dictionary<string, object> { ["registration_id"] = id.ToString(), ["profile"] = code });
+        var tx = outer ?? await conn.BeginTransactionAsync();
+        try
+        {
+            var rows = await Sql.RowsAsync(conn, tx, "SELECT generation, status, integration_code FROM usb_devices WHERE registration_id = @r FOR UPDATE", ("r", id.ToString()));
+            if (rows.Count == 0) return ApiReply.Error(404, "USB_NOT_FOUND", "No USB with that registration id.");
+            string old = rows[0]["integration_code"] as string ?? "";
+            if (old == code) return ApiReply.Error(409, "NO_CHANGE", code.Length == 0 ? "This USB has no ITMS website." : "This USB already sends to that ITMS website.");
+            string name = "", environment = "";
+            if (code.Length > 0)
+            {
+                if ((string)rows[0]["status"] == "RETIRED") return ApiReply.Error(409, "USB_RETIRED", "A retired USB cannot be given an ITMS website.");
+                var target = await Sql.RowsAsync(conn, tx, "SELECT name, environment, enabled FROM integrations WHERE code = @c AND kind = 'ITMS' AND archived_at IS NULL AND saved_at IS NOT NULL", ("c", code));
+                if (target.Count == 0) return ApiReply.Error(404, "NOT_FOUND", "No such ITMS connection.");
+                if (!(bool)target[0]["enabled"]) return ApiReply.Error(409, "CONNECTION_DISABLED", "\"" + target[0]["name"] + "\" is switched off. Enable it under API Connections first.");
+                name = (string)target[0]["name"]; environment = (string)target[0]["environment"];
+            }
+            string oldText = old.Length == 0 ? "none" : old, newText = code.Length == 0 ? "none" : code + " (" + name + ", " + environment + ")";
+            await Sql.ExecAsync(conn, tx, code.Length > 0
+                ? "UPDATE usb_devices SET integration_code = @c, itms_submit = true, itms_granted_by = @b, itms_granted_at = now(), itms_reason = @n WHERE registration_id = @r"
+                : "UPDATE usb_devices SET integration_code = NULL, itms_submit = false, itms_revoked_by = @b, itms_revoked_at = now(), itms_reason = @n WHERE registration_id = @r",
+                ("c", code), ("b", by.UserId), ("n", code.Length > 0 ? "Sends to " + name + " (" + environment + ")" : "ITMS website removed"), ("r", id.ToString()));
+            await Sql.ExecAsync(conn, tx, "INSERT INTO usb_events (registration_id, generation, type, actor, detail) VALUES (@r, @g, 'ITMS_PROFILE_ASSIGNED', @a, @d)",
+                ("r", id.ToString()), ("g", (int)(long)rows[0]["generation"]), ("a", by.UserId), ("d", newText));
+            await ServerAudit.WriteAsync(conn, tx, by.UserId, by.Name, "USB_ITMS_DESTINATION", id.ToString(), oldText, newText, "", null);
+            if (outer == null) await tx.CommitAsync();
+            return ApiReply.Ok(new Dictionary<string, object> { ["registration_id"] = id.ToString(), ["profile"] = code, ["name"] = name, ["environment"] = environment });
+        }
+        finally { if (outer == null) await tx.DisposeAsync(); }
     }
 
-    /// <summary>Stores a new secret (rotation). Only its last four characters are kept readable, and never the secret in the audit.</summary>
     /// <summary>Null when the text can be a key or password; otherwise why not.</summary>
     public static string CredentialProblem(string secret) =>
         string.IsNullOrEmpty(secret) ? "Enter the key." :
@@ -303,15 +312,10 @@ public static class IntegrationStore
         return ApiReply.Ok(new Dictionary<string, object> { ["code"] = code });
     }
 
-    /// <summary>Removes a connection that was created a moment ago and could not be completed. Nothing refers to it yet.</summary>
-    internal static async Task DiscardNewAsync(NpgsqlConnection conn, string code, ServerUser by)
-    {
-        var kind = await Sql.ScalarAsync(conn, null, "DELETE FROM integrations WHERE code = @c AND secret = '' AND NOT enabled AND updated_at > now() - interval '1 minute' RETURNING kind", ("c", code)) as string;
-        if (kind == null) return;
-        // If it had become the default of its kind only because it was the first, nothing is the default again.
-        await ServerAudit.WriteAsync(conn, null, by.UserId, by.Name, "API_PROFILE_DISCARDED", code, "", "not completed", "", null);
-    }
-
+    /// <summary>
+    /// Stores a new secret (rotation). Only its last four characters are kept readable, and never the secret in the audit.
+    /// The connection is switched off until the new key has passed a test (2.12.0): no USB is handed an unchecked key.
+    /// </summary>
     public static async Task<ApiReply> RotateAsync(NpgsqlConnection conn, string code, string secret, ServerUser by)
     {
         if (!MayManage(by)) return Forbidden();
@@ -319,20 +323,10 @@ public static class IntegrationStore
         if (CredentialProblem(secret) is string bad) return ApiReply.Error(400, "INVALID_CREDENTIAL", bad);
         bool had = (string)await Sql.ScalarAsync(conn, null, "SELECT secret FROM integrations WHERE code = @c", ("c", code)) is { Length: > 0 };
         int n = await Sql.ExecAsync(conn, null,
-            "UPDATE integrations SET secret = @s, secret_hint = @h, secret_set_at = now(), secret_set_by = @b, last_test_at = NULL, last_test_ok = NULL, updated_at = now(), updated_by = @b WHERE code = @c AND archived_at IS NULL",
+            "UPDATE integrations SET secret = @s, secret_hint = @h, secret_set_at = now(), secret_set_by = @b, last_test_at = NULL, last_test_ok = NULL, enabled = false, updated_at = now(), updated_by = @b WHERE code = @c AND archived_at IS NULL",
             ("s", Protect(secret)), ("h", secret.Substring(secret.Length - 4)), ("b", by.UserId), ("c", code));
         if (n == 0) return ApiReply.Error(404, "NOT_FOUND", "No such integration.");
         await ServerAudit.WriteAsync(conn, null, by.UserId, by.Name, had ? "API_CREDENTIAL_ROTATED" : "API_CREDENTIAL_SET", code, "", "ends in " + secret.Substring(secret.Length - 4), "", null);
-        return ApiReply.Ok(new Dictionary<string, object> { ["code"] = code });
-    }
-
-    public static async Task<ApiReply> ClearAsync(NpgsqlConnection conn, string code, ServerUser by)
-    {
-        if (!MayManage(by)) return Forbidden();
-        int n = await Sql.ExecAsync(conn, null,
-            "UPDATE integrations SET secret = '', secret_hint = '', secret_set_at = NULL, secret_set_by = NULL, enabled = false, updated_at = now(), updated_by = @b WHERE code = @c", ("b", by.UserId), ("c", code));
-        if (n == 0) return ApiReply.Error(404, "NOT_FOUND", "No such integration.");
-        await ServerAudit.WriteAsync(conn, null, by.UserId, by.Name, "API_CREDENTIAL_REMOVED", code, "", "integration disabled", "", null);
         return ApiReply.Ok(new Dictionary<string, object> { ["code"] = code });
     }
 
@@ -408,36 +402,6 @@ public static class IntegrationStore
 
     private static async Task<Dictionary<string, object>> LiveAsync(NpgsqlConnection conn, NpgsqlTransaction tx, string code) =>
         (await Sql.RowsAsync(conn, tx, "SELECT * FROM integrations WHERE code = @c AND archived_at IS NULL", ("c", code ?? ""))).FirstOrDefault();
-
-    /// <summary>
-    /// Step 5 of the guided set-up: the connection is kept (it stops being a draft). It is still switched off; activation
-    /// is separate. The first saved connection of its kind becomes the default of that kind.
-    /// </summary>
-    public static async Task<ApiReply> MarkSavedAsync(NpgsqlConnection conn, string code, ServerUser by)
-    {
-        if (!MayManage(by)) return Forbidden();
-        var r = await LiveAsync(conn, null, code);
-        if (r == null) return ApiReply.Error(404, "NOT_FOUND", "No such connection.");
-        if (r["saved_at"] != null) return ApiReply.Error(409, "NO_CHANGE", "This connection is already saved.");
-        if (AddressProblem((string)r["base_url"], (bool)r["allow_internal"]) != null) return ApiReply.Error(409, "NOT_CONFIGURED", "Enter the server URL first.");
-        if ((string)r["auth_type"] != "NONE" && Unprotect((string)r["secret"]) == null) return ApiReply.Error(409, "NO_CREDENTIAL", "Enter the key first.");
-        await using var tx = await conn.BeginTransactionAsync();
-        bool first = (long)await Sql.ScalarAsync(conn, tx, "SELECT count(*) FROM integrations WHERE kind = @k AND is_default AND archived_at IS NULL", ("k", r["kind"])) == 0;
-        await Sql.ExecAsync(conn, tx, "UPDATE integrations SET saved_at = now(), is_default = @d, updated_at = now(), updated_by = @b WHERE code = @c", ("d", first), ("b", by.UserId), ("c", code));
-        await ServerAudit.WriteAsync(conn, tx, by.UserId, by.Name, "API_CONNECTION_SAVED", code, "draft", first ? "saved (default of its kind)" : "saved", "", null);
-        await tx.CommitAsync();
-        return ApiReply.Ok(new Dictionary<string, object> { ["code"] = code, ["default"] = first });
-    }
-
-    /// <summary>Removes a draft of the guided set-up that is not wanted. A saved connection is archived instead, never deleted.</summary>
-    public static async Task<ApiReply> DiscardDraftAsync(NpgsqlConnection conn, string code, ServerUser by)
-    {
-        if (!MayManage(by)) return Forbidden();
-        int n = await Sql.ExecAsync(conn, null, "DELETE FROM integrations WHERE code = @c AND saved_at IS NULL AND NOT enabled AND NOT is_default AND archived_at IS NULL", ("c", code));
-        if (n == 0) return ApiReply.Error(409, "NOT_A_DRAFT", "Only an unfinished connection can be discarded. A saved one is archived.");
-        await ServerAudit.WriteAsync(conn, null, by.UserId, by.Name, "API_PROFILE_DISCARDED", code, "draft", "discarded", "", null);
-        return ApiReply.Ok(new Dictionary<string, object> { ["code"] = code });
-    }
 
     /// <summary>
     /// A backup connection for Hub deliveries: same kind and same environment only (production never falls back to
@@ -519,15 +483,6 @@ public static class IntegrationStore
         return int.TryParse(v, out int h) && h >= 1 && h <= 720 ? h : DefaultPermissionHours;
     }
 
-    public static async Task<ApiReply> SetPermissionHoursAsync(NpgsqlConnection conn, string value, ServerUser by)
-    {
-        if (!MayManage(by)) return Forbidden();
-        if (!int.TryParse(value, out int h) || h < 1 || h > 720) return ApiReply.Error(400, "INVALID_HOURS", "Use 1 to 720 hours.");
-        int old = await PermissionHoursAsync(conn);
-        await PlatformSettings.SetAsync(conn, PermissionHoursKey, h.ToString(), by.UserId);
-        await ServerAudit.WriteAsync(conn, null, by.UserId, by.Name, "API_CONFIG_CHANGED", PermissionHoursKey, old.ToString(), h.ToString(), "", null);
-        return ApiReply.Ok(new Dictionary<string, object> { ["hours"] = (long)h });
-    }
 }
 
 /// <summary>What a USB is told about sending to ITMS. <see cref="Allowed"/> is false with a plain reason, or true with the fingerprint of the current address and key.</summary>
@@ -573,46 +528,22 @@ public static class ItmsReadiness
     /// <summary>The exact reason, for staff and administrators. Never an address or a key.</summary>
     public static string Message(string reason) => reason switch
     {
-        "" => "This USB is authorised and the ITMS connection is ready.",
-        "NOT_PERMITTED" => "This USB is not authorised to send to ITMS. A Super Admin can grant it on the USB's page in the Inspection Hub.",
+        "" => "This USB sends to its ITMS website and the connection is ready.",
+        "NOT_PERMITTED" => "No ITMS website is assigned to this USB. A Super Admin can assign one on the USB's page in the Inspection Hub.",
         "USB_NOT_ACTIVE" => "This USB is not active (suspended, lost or retired), so it cannot send to ITMS.",
         "USB_HELD" => "This USB is held until an administrator checks it, so it cannot send to ITMS.",
-        "PATH_RELAY" => "Laptops are sent to ITMS by the Inspection Hub itself. Sending from this program is switched off.",
-        "NO_PROFILE" => "This USB is authorised, but no ITMS connection is chosen for it in the Inspection Hub (System Settings, Connections).",
-        "NOT_CONFIGURED" => "This USB is authorised, but its ITMS connection is not finished: the server address or key is missing in the Inspection Hub (System Settings, Connections).",
-        "TEST_REQUIRED" => "This USB is authorised, but its ITMS connection has not passed a connection test yet (System Settings, Connections, Test).",
-        "INTEGRATION_DISABLED" => "This USB is authorised, but its ITMS connection is switched off in the Inspection Hub (System Settings, Connections, Activate).",
+        "PATH_RELAY" => "Sending from this program is switched off in the Inspection Hub.",
+        "NO_PROFILE" => "The ITMS website assigned to this USB no longer exists. A Super Admin can assign another on the USB's page in the Inspection Hub.",
+        "NOT_CONFIGURED" => "This USB's ITMS connection is not finished: its address or key is missing in the Inspection Hub (System Settings, API Connections).",
+        "TEST_REQUIRED" => "This USB's ITMS connection has not passed a connection test yet (Inspection Hub, System Settings, API Connections).",
+        "INTEGRATION_DISABLED" => "This USB's ITMS connection is switched off in the Inspection Hub (System Settings, API Connections).",
         _ => "Only a registered BBTECH USB can send to ITMS.",
     };
 }
 
-/// <summary>The permission of one USB to send specifications directly to ITMS: separate from activation, off by default.</summary>
+/// <summary>Whether one USB may send specifications directly to ITMS, and where: it may when a Super Admin assigned it an ITMS website.</summary>
 public static class ItmsPermission
 {
-    /// <summary>Grants or withdraws the permission. A reason is always required and the change is kept in the USB's history and the audit log.</summary>
-    public static async Task<ApiReply> SetAsync(NpgsqlConnection conn, string registrationId, bool allow, string reason, ServerUser by)
-    {
-        if (!IntegrationStore.MayManage(by)) return IntegrationStore.Forbidden();
-        if (!BBTech.Core.Records.UsbRegistrationId.TryParse(registrationId, out var id)) return ApiReply.Error(400, "INVALID_USB_ID", "Not a USB registration id.");
-        reason = Regex.Replace((reason ?? "").Trim(), "\\s+", " ");
-        if (reason.Length is < 3 or > 300) return ApiReply.Error(400, "REASON_REQUIRED", "Give a reason (3 to 300 characters).");
-        await using var tx = await conn.BeginTransactionAsync();
-        var rows = await Sql.RowsAsync(conn, tx, "SELECT generation, status, itms_submit FROM usb_devices WHERE registration_id = @r FOR UPDATE", ("r", id.ToString()));
-        if (rows.Count == 0) return ApiReply.Error(404, "USB_NOT_FOUND", "No USB with that registration id.");
-        bool was = (bool)rows[0]["itms_submit"];
-        if (was == allow) return ApiReply.Error(409, "NO_CHANGE", allow ? "This USB already has the permission." : "This USB does not have the permission.");
-        if (allow && (string)rows[0]["status"] != "ACTIVE") return ApiReply.Error(409, "USB_NOT_ACTIVE", "Only an active USB can be given the permission.");
-        await Sql.ExecAsync(conn, tx, allow
-            ? "UPDATE usb_devices SET itms_submit = true, itms_granted_by = @b, itms_granted_at = now(), itms_reason = @n WHERE registration_id = @r"
-            : "UPDATE usb_devices SET itms_submit = false, itms_revoked_by = @b, itms_revoked_at = now(), itms_reason = @n WHERE registration_id = @r",
-            ("b", by.UserId), ("n", reason), ("r", id.ToString()));
-        await Sql.ExecAsync(conn, tx, "INSERT INTO usb_events (registration_id, generation, type, actor, detail) VALUES (@r, @g, @t, @a, @d)",
-            ("r", id.ToString()), ("g", (int)(long)rows[0]["generation"]), ("t", allow ? "ITMS_PERMISSION_GRANTED" : "ITMS_PERMISSION_REVOKED"), ("a", by.UserId), ("d", reason));
-        await ServerAudit.WriteAsync(conn, tx, by.UserId, by.Name, allow ? "ITMS_PERMISSION_GRANTED" : "ITMS_PERMISSION_REVOKED", id.ToString(), was ? "allowed" : "not allowed", allow ? "allowed" : "not allowed", reason, null);
-        await tx.CommitAsync();
-        return ApiReply.Ok(new Dictionary<string, object> { ["registration_id"] = id.ToString(), ["itms_submit"] = allow });
-    }
-
     /// <summary>
     /// Decides, for the USB that is asking now, whether it may send. The caller has already passed the gate
     /// (active, not held), but status is checked again here because the heartbeat is also open to inactive USBs.
@@ -622,11 +553,11 @@ public static class ItmsPermission
         int hours = await IntegrationStore.PermissionHoursAsync(conn);
         ItmsPermissionState No(string reason) => new(false, reason, "", hours, "", "", null);
         if (usb == null) return No("NOT_A_USB");
-        var row = await Sql.RowsAsync(conn, null, "SELECT status, itms_submit, identity_hold FROM usb_devices WHERE registration_id = @r", ("r", usb.RegistrationId));
+        var row = await Sql.RowsAsync(conn, null, "SELECT status, integration_code, identity_hold FROM usb_devices WHERE registration_id = @r", ("r", usb.RegistrationId));
         if (row.Count == 0) return No("NOT_A_USB");
         var p = await ProfileOfAsync(conn, usb.RegistrationId);
         string key = p == null ? null : UnprotectForDelivery((string)p["secret"]);
-        string reason = ItmsReadiness.ReasonFor(usb.Status, row[0]["identity_hold"] as string, (bool)row[0]["itms_submit"], await IntegrationStore.PathAsync(conn), p,
+        string reason = ItmsReadiness.ReasonFor(usb.Status, row[0]["identity_hold"] as string, row[0]["integration_code"] != null, await IntegrationStore.PathAsync(conn), p,
             key != null || (p != null && (string)p["auth_type"] == "NONE"));
         if (reason.Length > 0) return No(reason) with { Profile = p?["code"] as string ?? "", ProfileName = p?["name"] as string ?? "", Environment = p?["environment"] as string ?? "" };
         string url = (string)p["base_url"];
@@ -649,35 +580,27 @@ public static class ItmsPermission
     {
         string path = await IntegrationStore.PathAsync(conn);
         var rows = await Sql.RowsAsync(conn, null,
-            @"SELECT u.registration_id, u.status AS usb_status, u.identity_hold, u.itms_submit, i.code, i.name, i.environment, i.enabled, i.base_url, i.saved_at, i.allow_internal,
-                     i.last_test_ok, i.auth_type, (i.secret <> '') AS has_key,
-                     CASE WHEN u.integration_code IS NOT NULL THEN 'USB' WHEN g.integration_code IS NOT NULL THEN 'GROUP' WHEN i.code IS NOT NULL THEN 'DEFAULT' ELSE '' END AS chosen_by
+            @"SELECT u.registration_id, u.status AS usb_status, u.identity_hold, (u.integration_code IS NOT NULL) AS assigned, i.code, i.name, i.environment, i.enabled, i.base_url, i.saved_at, i.allow_internal,
+                     i.last_test_ok, i.auth_type, (i.secret <> '') AS has_key
               FROM usb_devices u
-              LEFT JOIN usb_groups g ON g.group_id = u.group_id AND g.archived_at IS NULL
-              LEFT JOIN LATERAL (SELECT * FROM integrations x WHERE x.kind = 'ITMS' AND x.archived_at IS NULL
-                                   AND (x.code = coalesce(u.integration_code, g.integration_code) OR (coalesce(u.integration_code, g.integration_code) IS NULL AND x.is_default))
-                                 LIMIT 1) i ON true
+              LEFT JOIN integrations i ON i.code = u.integration_code AND i.kind = 'ITMS' AND i.archived_at IS NULL
               WHERE @only::text IS NULL OR u.registration_id = @only", ("only", only));
         var d = new Dictionary<string, (string, Dictionary<string, object>)>(StringComparer.Ordinal);
         foreach (var r in rows)
         {
             var connection = r["code"] == null ? null : r;
-            d[(string)r["registration_id"]] = (ItmsReadiness.ReasonFor((string)r["usb_status"], r["identity_hold"] as string, (bool)r["itms_submit"], path, connection,
+            d[(string)r["registration_id"]] = (ItmsReadiness.ReasonFor((string)r["usb_status"], r["identity_hold"] as string, (bool)r["assigned"], path, connection,
                 connection != null && (connection["has_key"] is true || (string)connection["auth_type"] == "NONE")), connection);
         }
         return d;
     }
 
-    /// <summary>The ITMS profile a USB sends to: its own, else its group's, else the default one. Null when there is none.</summary>
+    /// <summary>The ITMS connection assigned to a USB. Null when it has none: nothing is resolved through a group or a default.</summary>
     public static async Task<Dictionary<string, object>> ProfileOfAsync(NpgsqlConnection conn, string registrationId)
     {
         var rows = await Sql.RowsAsync(conn, null,
-            @"SELECT i.* FROM integrations i
-              LEFT JOIN usb_devices u ON u.registration_id = @r
-              LEFT JOIN usb_groups g ON g.group_id = u.group_id AND g.archived_at IS NULL
-              WHERE i.kind = 'ITMS' AND i.archived_at IS NULL
-                AND (i.code = coalesce(u.integration_code, g.integration_code) OR (coalesce(u.integration_code, g.integration_code) IS NULL AND i.is_default))
-              LIMIT 1", ("r", registrationId ?? ""));
+            @"SELECT i.* FROM usb_devices u JOIN integrations i ON i.code = u.integration_code
+              WHERE u.registration_id = @r AND i.kind = 'ITMS' AND i.archived_at IS NULL", ("r", registrationId ?? ""));
         return rows.Count == 0 ? null : rows[0];
     }
 
@@ -748,14 +671,139 @@ public static class ItmsPermission
         return ApiReply.Ok(new Dictionary<string, object> { ["request_id"] = requestId.ToString(), ["outcome"] = outcome });
     }
 
-    public static Task<List<Dictionary<string, object>>> RecentAsync(NpgsqlConnection conn, string registrationId, int limit) =>
-        Sql.RowsAsync(conn, null,
+}
+
+/// <summary>
+/// 2.12.0: the ITMS connections of the one API Connections page. A connection is a name, an environment, the address of
+/// an ITMS website and its API key (sent as ITMS expects it, in the x-itms-api-key header). Saving always tests it against
+/// the real website; it is switched on separately and only after a test that succeeded. Everything is stored and guarded by
+/// <see cref="IntegrationStore"/>: this class only removes the steps and options an ITMS connection never needed.
+/// </summary>
+public static class ItmsConnections
+{
+    public static readonly (string Code, string Text)[] Environments = { ("test", "Test"), ("staging", "Staging"), ("production", "Production") };
+    public const string SameNetworkReason = "ITMS website on the Inspection Hub's own server or network";
+
+    public static async Task<List<Dictionary<string, object>>> ListAsync(NpgsqlConnection conn) =>
+        (await IntegrationStore.ListAsync(conn)).Where(r => (string)r["kind"] == "ITMS").OrderBy(r => (string)r["environment"] == "production" ? 1 : 0).ThenBy(r => (string)r["name"], StringComparer.OrdinalIgnoreCase).ToList();
+
+    /// <summary>The connections a USB can be given: saved, switched on, not removed.</summary>
+    public static async Task<List<Dictionary<string, object>>> AvailableAsync(NpgsqlConnection conn) =>
+        (await ListAsync(conn)).Where(r => (bool)r["enabled"] && r["saved_at"] != null).ToList();
+
+    public static async Task<Dictionary<string, object>> FindAsync(NpgsqlConnection conn, string code)
+    {
+        var r = await IntegrationStore.FindAsync(conn, code ?? "");
+        return r == null || (string)r["kind"] != "ITMS" || r["archived_at"] != null ? null : r;
+    }
+
+    /// <summary>
+    /// Adds a connection (code null) or changes one, then tests it. A new connection stays switched off. A changed address
+    /// or key switches the connection off until the test that follows succeeds, so a key is never handed to USBs for an
+    /// address nobody checked. The reply says what the test found: tested, test_ok, problem, enabled.
+    /// </summary>
+    public static async Task<ApiReply> SaveAsync(NpgsqlConnection conn, HttpClient http, string code, string name, string environment, string baseUrl, string secret, bool sameNetwork, ServerUser by)
+    {
+        if (!IntegrationStore.MayManage(by)) return IntegrationStore.Forbidden();
+        environment = (environment ?? "").Trim().ToLowerInvariant(); baseUrl = (baseUrl ?? "").Trim().TrimEnd('/'); secret = (secret ?? "").Trim();
+        name = Regex.Replace((name ?? "").Trim(), "\\s+", " ");
+        if (name.Length is < 2 or > 60) return ApiReply.Error(400, "INVALID_NAME", "Give the connection a name (2 to 60 characters), for example House Test or Vercel Production.");
+        if (!Environments.Any(e => e.Code == environment)) return ApiReply.Error(400, "INVALID_ENVIRONMENT", "Choose the environment.");
+        if ((IntegrationStore.AddressProblem(baseUrl, sameNetwork) ?? Outbound.SaveProblem(baseUrl, sameNetwork)) is string bad)
+            return ApiReply.Error(400, "INVALID_ADDRESS", bad.Contains("internal network") ? "This address is on the Inspection Hub's own server or network. If that is right, tick \"This ITMS is on the same server or network as the Inspection Hub\"." : bad);
+        if (Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri) && uri.AbsolutePath.Trim('/').Length > 0)
+            return ApiReply.Error(400, "INVALID_ADDRESS", "Enter only the website address, for example https://" + uri.Host + ", with nothing after it.");
+
+        Dictionary<string, object> old = null;
+        if (code != null)
+        {
+            old = await FindAsync(conn, code);
+            if (old == null) return ApiReply.Error(404, "NOT_FOUND", "No such connection.");
+            if (environment != (string)old["environment"] && await InUseAsync(conn, code) is string use)
+                return ApiReply.Error(409, "ENVIRONMENT_IN_USE", "The environment cannot be changed: " + use + ". Add a new connection for the other environment instead.");
+        }
+        bool hasKey = old != null && (string)old["credential"] == "SET";
+        if ((secret.Length > 0 || !hasKey) && IntegrationStore.CredentialProblem(secret) is string badKey)
+            return ApiReply.Error(400, "INVALID_CREDENTIAL", secret.Length == 0 ? "Enter the API key of this ITMS website." : badKey);
+
+        bool created = old == null, wasEnabled = old != null && (bool)old["enabled"];
+        // All steps of one save are kept together or not at all: a refused save leaves the connection exactly as it was.
+        await using var tx = await conn.BeginTransactionAsync();
+        if (created)
+        {
+            var made = await IntegrationStore.CreateAsync(conn, name, "ITMS", environment, by);
+            if (made.Status != 200) return made;
+            code = (string)made.Body["code"];
+            old = await FindAsync(conn, code);
+        }
+        bool changed = created || secret.Length > 0 || !string.Equals((string)old["base_url"], baseUrl, StringComparison.OrdinalIgnoreCase) || (bool)old["allow_internal"] != sameNetwork;
+        var r = ApiReply.Ok(new Dictionary<string, object>());
+        if (sameNetwork && !(bool)old["allow_internal"]) r = await IntegrationStore.SetInternalAsync(conn, code, true, SameNetworkReason, by);
+        if (r.Status == 200) r = await IntegrationStore.SaveAsync(conn, code, baseUrl, environment, wasEnabled && !changed, by, new IntegrationStore.ProfileEdit(name, null, "API_KEY", "x-itms-api-key", null, null, null));
+        if (r.Status == 200 && !sameNetwork && (bool)old["allow_internal"]) r = await IntegrationStore.SetInternalAsync(conn, code, false, "", by);
+        if (r.Status == 200 && secret.Length > 0) r = await IntegrationStore.RotateAsync(conn, code, secret, by);
+        if (r.Status != 200) { await tx.RollbackAsync(); return r; }
+        await tx.CommitAsync();
+
+        var body = new Dictionary<string, object> { ["code"] = code, ["created"] = created, ["tested"] = changed, ["test_ok"] = false, ["problem"] = "", ["enabled"] = wasEnabled && !changed };
+        if (!changed) { body["test_ok"] = old["last_test_ok"] is true; return ApiReply.Ok(body); }
+        var test = await IntegrationStore.TestAsync(conn, code, http, by);
+        body["test_ok"] = test.Status == 200;
+        body["problem"] = test.Status == 200 ? "" : test.Body.GetValueOrDefault("error") as string ?? "UNEXPECTED";
+        // It was sending before and the changed address and key work: it carries on. Otherwise it waits for a Super Admin.
+        if (test.Status == 200 && wasEnabled) body["enabled"] = (await IntegrationStore.SetEnabledAsync(conn, code, true, by)).Status == 200;
+        return ApiReply.Ok(body);
+    }
+
+    /// <summary>Why a connection's environment is fixed: USBs send to it, or laptops were already sent to it. Null when it is free.</summary>
+    private static async Task<string> InUseAsync(NpgsqlConnection conn, string code)
+    {
+        long usbs = (long)await Sql.ScalarAsync(conn, null, "SELECT count(*) FROM usb_devices WHERE integration_code = @c", ("c", code));
+        if (usbs > 0) return usbs + " USB(s) send to this connection";
+        long sent = (long)await Sql.ScalarAsync(conn, null, "SELECT count(*) FROM itms_submissions WHERE integration_code = @c", ("c", code));
+        return sent > 0 ? "laptops were already sent to it" : null;
+    }
+
+    public static Task<List<Dictionary<string, object>>> UsbsAsync(NpgsqlConnection conn, string code) =>
+        Sql.RowsAsync(conn, null, "SELECT registration_id, label, status, last_seen_at FROM usb_devices WHERE integration_code = @c ORDER BY registration_id", ("c", code));
+
+    public static Task<List<Dictionary<string, object>>> HistoryAsync(NpgsqlConnection conn, string code) =>
+        Sql.RowsAsync(conn, null, "SELECT occurred_at, actor_name, action, old_value, new_value FROM audit_logs WHERE target = @c AND action LIKE 'API\\_%' ORDER BY occurred_at DESC LIMIT 50", ("c", code));
+
+    /// <summary>Laptops that USBs reported sending, newest first: what, where to (connection and environment), and how it ended.</summary>
+    public static async Task<(List<Dictionary<string, object>> Rows, long Total, Dictionary<string, long> Counts)> SubmissionsAsync(NpgsqlConnection conn, string code, string outcome, string usb, int limit, int offset)
+    {
+        code ??= ""; usb ??= "";
+        string group = outcome switch { "received" => "RECEIVED,ALREADY_RECEIVED", "waiting" => "PENDING,FAILED,UNAUTHORIZED", "rejected" => "REJECTED", _ => "" };
+        var counts = new Dictionary<string, long> { ["received"] = 0, ["waiting"] = 0, ["rejected"] = 0 };
+        foreach (var r in await Sql.RowsAsync(conn, null,
+            @"SELECT CASE WHEN outcome IN ('RECEIVED', 'ALREADY_RECEIVED') THEN 'received' WHEN outcome = 'REJECTED' THEN 'rejected' ELSE 'waiting' END AS k, count(*) AS n
+              FROM itms_submissions WHERE (@c = '' OR integration_code = @c) AND (@u = '' OR registration_id = @u) GROUP BY 1", ("c", code), ("u", usb)))
+            counts[(string)r["k"]] = (long)r["n"];
+        var rows = await Sql.RowsAsync(conn, null,
             @"SELECT s.registration_id, s.request_id::text AS request_id, s.serial_number, s.outcome, s.error_category, s.http_status, s.attempts, s.last_reported_at, s.integration_code, s.environment,
-                     (SELECT count(*) FROM itms_submissions o
-                      WHERE s.serial_number <> '' AND s.outcome IN ('RECEIVED', 'ALREADY_RECEIVED') AND o.outcome IN ('RECEIVED', 'ALREADY_RECEIVED')
-                        AND o.serial_number = s.serial_number AND o.environment = s.environment
-                        AND (o.registration_id <> s.registration_id OR o.request_id <> s.request_id)) AS also_received
-              FROM itms_submissions s WHERE (@r = '' OR s.registration_id = @r) ORDER BY s.last_reported_at DESC LIMIT @n", ("r", registrationId ?? ""), ("n", limit));
+                     coalesce(i.name, s.integration_code) AS connection_name,
+                     CASE WHEN s.outcome IN ('RECEIVED', 'ALREADY_RECEIVED') AND s.serial_number <> '' THEN
+                         (SELECT count(*) FROM itms_submissions o WHERE o.serial_number = s.serial_number AND o.integration_code = s.integration_code AND o.outcome IN ('RECEIVED', 'ALREADY_RECEIVED')
+                              AND (o.registration_id, o.request_id) <> (s.registration_id, s.request_id)) ELSE 0 END AS also_received
+              FROM itms_submissions s LEFT JOIN integrations i ON i.code = s.integration_code
+              WHERE (@c = '' OR s.integration_code = @c) AND (@u = '' OR s.registration_id = @u) AND (@g = '' OR s.outcome = ANY (string_to_array(@g, ',')))
+              ORDER BY s.last_reported_at DESC LIMIT @n OFFSET @o", ("c", code), ("u", usb), ("g", group), ("n", limit), ("o", offset));
+        long total = group.Length == 0 ? counts.Values.Sum() : counts[outcome];
+        return (rows, total, counts);
+    }
+}
+
+/// <summary>
+/// 2.12.0: whether an inspection reached ITMS, from what the Laptop Tools reported about their own sendings (the Hub
+/// sends nothing itself). Joined on the inspection's request id: RECEIVED when any USB reported ITMS has it, REJECTED
+/// when ITMS refused it, WAITING while it is only saved on a USB; no row (NULL) when it was never sent.
+/// </summary>
+public static class ItmsSent
+{
+    public const string Join =
+        @"LEFT JOIN LATERAL (SELECT CASE WHEN bool_or(s.outcome IN ('RECEIVED', 'ALREADY_RECEIVED')) THEN 'RECEIVED' WHEN bool_or(s.outcome = 'REJECTED') THEN 'REJECTED' ELSE 'WAITING' END AS state
+                             FROM itms_submissions s WHERE s.request_id = i.itms_request_id HAVING count(*) > 0) o ON true";
 }
 
 /// <summary>The HTTP client used to test an integration from the Hub. It never follows a redirect, so a key is not carried to another address.</summary>

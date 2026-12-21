@@ -139,14 +139,16 @@ public sealed class RegistrationAndLayoutTests : IClassFixture<ApiFixture>, IDis
     public async Task RegisteringAUsb_NeedsNoEmployee_AndTheFormHasNoAssigneeField()
     {
         var b = await SignedIn();
+        string website = await _f.ItmsWebsite();                                        // 2.12.0: a USB is activated with its ITMS website
         string page = await b.GetStringAsync("/dashboard/usbs");
         Assert.DoesNotContain("assigned_to", page);
-        Assert.Contains("shared device", page);
+        Assert.Contains("USBs are shared", page);
         Assert.Contains("<select name=\"department\">", page);                          // optional, from the Hub's departments
 
-        var r = await Post(b, "/dashboard/usbs", Csrf(page), ("label", "Shared bench stick"), ("department", ""));
-        Assert.Equal(HttpStatusCode.Redirect, r.StatusCode);
-        string id = Regex.Match(r.Headers.Location!.OriginalString, "BBT-USB-[0-9]+").Value;
+        var r = await Post(b, "/dashboard/usbs", Csrf(page), ("label", "Shared bench stick"), ("department", ""), ("connection", website));
+        Assert.Equal(HttpStatusCode.OK, r.StatusCode);                                  // the USB's page, with its one-time code
+        string id = Regex.Match(await r.Content.ReadAsStringAsync(), "Activated (BBT-USB-[0-9]+)").Groups[1].Value;
+        Assert.NotEqual("", id);
         string detail = await b.GetStringAsync("/dashboard/usbs/" + id);
         Assert.Contains("Shared device", detail);
         Assert.DoesNotContain("Assigned to", detail);
@@ -196,7 +198,7 @@ public sealed class RegistrationAndLayoutTests : IClassFixture<ApiFixture>, IDis
     {
         "/dashboard", "/dashboard/inspections", "/dashboard/list?figure=unique_laptops", "/dashboard/analytics", "/dashboard/employees",
         "/dashboard/departments", "/dashboard/usbs", "/dashboard/activations", "/dashboard/general-testing", "/dashboard/config",
-        "/dashboard/wifi", "/dashboard/api", "/dashboard/updates", "/dashboard/settings", "/dashboard/sync", "/dashboard/backups", "/dashboard/recovery",
+        "/dashboard/wifi", "/dashboard/connect", "/dashboard/updates", "/dashboard/settings", "/dashboard/sync", "/dashboard/backups", "/dashboard/recovery",
         "/dashboard/itms", "/dashboard/audit", "/dashboard/health", "/dashboard/hardware", "/dashboard/returns", "/dashboard/connections",
         "/dashboard/accounts", "/dashboard/signin-settings", "/dashboard/account", "/dashboard/work", "/dashboard/qc-approvals", "/dashboard/final-qc", "/dashboard/changes", "/dashboard/performance", "/dashboard/reports",
     };
@@ -263,8 +265,10 @@ public sealed class RegistrationAndLayoutTests : IClassFixture<ApiFixture>, IDis
         string emp = await b.GetStringAsync("/dashboard/employees");
         Assert.Contains("Employee name <span class=\"req\" aria-hidden=\"true\">*</span>", emp);
         Assert.Contains("(optional; used to flag cross-department work)", emp);
+        await _f.ItmsWebsite();
         string usb = await b.GetStringAsync("/dashboard/usbs");
-        Assert.Contains("Label <span class=\"req\" aria-hidden=\"true\">*</span>", usb);
+        Assert.Contains("USB name <span class=\"req\" aria-hidden=\"true\">*</span>", usb);
+        Assert.Contains("Which ITMS website should this USB connect to? <span class=\"req\" aria-hidden=\"true\">*</span>", usb);
         Assert.Contains("Home department <span class=\"opt\">(optional)</span>", usb);
     }
 

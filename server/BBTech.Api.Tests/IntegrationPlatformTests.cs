@@ -147,7 +147,15 @@ public sealed class IntegrationPlatformTests : IClassFixture<ApiFixture>
         Assert.Equal(403, (await IntegrationStore.SetInternalAsync(c, code, true, "HR server in the office", PlainAdmin)).Status);
         Assert.Equal("REASON_REQUIRED", (await IntegrationStore.SetInternalAsync(c, code, true, "x", Boss)).Body["error"]);
         Assert.Equal(200, (await IntegrationStore.SetInternalAsync(c, code, true, "HR server in the office network", Boss)).Status);
-        Assert.Equal(200, (await IntegrationStore.SaveAsync(c, code, "http://192.168.8.50", "production", false, Boss)).Status);
+        // 2.12.0: the authorisation allows the internal address, but production data and its key still never travel over plain HTTP.
+        var plain = await IntegrationStore.SaveAsync(c, code, "http://192.168.8.50", "production", false, Boss);
+        Assert.Equal(400, plain.Status); Assert.Equal("INVALID_ADDRESS", plain.Body["error"]); Assert.Contains("https://", (string)plain.Body["message"]);
+        Assert.Equal("", await _f.ScalarAsync<string>("SELECT base_url FROM integrations WHERE code = @c", ("c", code)));
+        string staging = (string)(await IntegrationStore.CreateAsync(c, "Internal reporting staging", "PERFORMANCE", "staging", Boss)).Body["code"];
+        Assert.Equal(200, (await IntegrationStore.SetInternalAsync(c, staging, true, "HR test server in the office network", Boss)).Status);
+        Assert.Equal(200, (await IntegrationStore.SaveAsync(c, staging, "http://192.168.8.51", "staging", false, Boss)).Status);   // outside production plain HTTP stays possible for an authorised internal service
+        Assert.Equal("INVALID_ADDRESS", (await IntegrationStore.SaveAsync(c, staging, "http://192.168.8.51", "production", false, Boss)).Body["error"]);   // and it cannot be relabelled production afterwards
+        Assert.Equal(200, (await IntegrationStore.SaveAsync(c, code, "https://192.168.8.50", "production", false, Boss)).Status);
         Assert.Equal("ADDRESS_IS_INTERNAL", (await IntegrationStore.SetInternalAsync(c, code, false, "", Boss)).Body["error"]);
         Assert.Equal(1L, await _f.ScalarAsync<long>("SELECT count(*) FROM audit_logs WHERE action = 'API_INTERNAL_ADDRESS' AND target = @c AND details = 'HR server in the office network'", ("c", code)));
     }
@@ -180,8 +188,17 @@ public sealed class IntegrationPlatformTests : IClassFixture<ApiFixture>
         Assert.Equal(1L, await _f.ScalarAsync<long>("SELECT count(*) FROM integrations WHERE code = @c AND archived_at IS NOT NULL", ("c", backup)));
     }
 
+    /// <summary>A new USB that sends to the given connection (2.12.0: its own connection is the only place a USB's laptops go).</summary>
+    private async Task<(string Id, string Key, HttpClient Http)> UsbOf(string connection)
+    {
+        var usb = await _f.NewUsb();
+        await using var c = await _f.Db.OpenAsync();
+        Assert.Equal(200, (await IntegrationStore.AssignAsync(c, usb.Id, connection, Boss)).Status);
+        return usb;
+    }
+
     [Fact]
-    public async Task TheRelay_SendsEachLaptop_ToItsUsbsConnection_ElseItsGroups_ElseTheDefault_AndRecordsEveryAttempt()
+    public async Task TheRelay_SendsEachLaptop_OnlyToItsUsbsOwnConnection_NeverThroughAGroupOrADefault_AndRecordsEveryAttempt()
     {
         string own = await Live("ITMS own B", "ITMS", "production", "https://itms-own.example.test");
         string grp = await Live("ITMS group B", "ITMS", "production", "https://itms-group.example.test");
@@ -189,12 +206,14 @@ public sealed class IntegrationPlatformTests : IClassFixture<ApiFixture>
         var u1 = await _f.NewUsb(); var u2 = await _f.NewUsb(); var u3 = await _f.NewUsb();
         await using (var c = await _f.Db.OpenAsync())
         {
-            Assert.Equal(200, (await IntegrationStore.SetDefaultAsync(c, def, Boss)).Status);
             Assert.Equal(200, (await IntegrationStore.AssignAsync(c, u1.Id, own, Boss)).Status);
             int g = Convert.ToInt32((await UsbGroups.CreateAsync(c, "Routing bench B", "", Boss)).Body["group_id"]);
-            Assert.Equal(200, (await UsbGroups.SetProfileAsync(c, g, grp, Boss)).Status);
             Assert.Equal(200, (await UsbGroups.AssignAsync(c, u2.Id, g, Boss)).Status);
-            Assert.Equal(200, (await UsbGroups.AssignAsync(c, u1.Id, g, Boss)).Status);          // its own connection still wins over the group's
+            Assert.Equal(200, (await UsbGroups.AssignAsync(c, u1.Id, g, Boss)).Status);
+            // What a database from before 2.12 can still hold: a group that names a connection, and a connection flagged as the
+            // default. No function writes either any more, so both are written directly. Neither may route anything.
+            await Sql.ExecAsync(c, null, "UPDATE usb_groups SET integration_code = @p WHERE group_id = @g", ("p", grp), ("g", g));
+            await Sql.ExecAsync(c, null, "UPDATE integrations SET is_default = (code = @p) WHERE kind = 'ITMS'", ("p", def));
         }
         var a = await Upload("ROUTEOWN01", u1); var b = await Upload("ROUTEGRP01", u2); var d = await Upload("ROUTEDEF01", u3);
         var sys = new FakeSystems();
@@ -203,14 +222,19 @@ public sealed class IntegrationPlatformTests : IClassFixture<ApiFixture>
         try { for (int i = 0; i < 5 && (await RelayWith(sys).RunOnceAsync()).Attempted > 0; i++) { } } finally { await Relay(false); }
 
         Assert.Equal(new[] { "ROUTEOWN01" }, sys.Itms["itms-own.example.test"].Stored.Values.Select(v => (string)((Dictionary<string, object>)LenientJson.ParseObject(v.Body)["device"])["serial_number"]));
-        Assert.Equal(new[] { "ROUTEGRP01" }, sys.Itms["itms-group.example.test"].Stored.Values.Select(v => (string)((Dictionary<string, object>)LenientJson.ParseObject(v.Body)["device"])["serial_number"]));
-        Assert.Equal(new[] { "ROUTEDEF01" }, sys.Itms["itms-default.example.test"].Stored.Values.Select(v => (string)((Dictionary<string, object>)LenientJson.ParseObject(v.Body)["device"])["serial_number"]));
-        foreach (var (x, code) in new[] { (a, own), (b, grp), (d, def) })
+        var o = await Outbox(a.Record);
+        Assert.Equal("SYSTEM_ACCEPTED", o["state"]); Assert.Equal(own, o["connection_code"]); Assert.Equal("production", o["environment"]);
+        Assert.Equal(1L, await _f.ScalarAsync<long>("SELECT count(*) FROM integration_attempts WHERE queue = 'ITMS' AND item_ref LIKE @i AND connection_code = @c AND result = 'SUCCEEDED'",
+            ("i", a.Record.InspectionId + "/%"), ("c", own)));
+
+        // The laptops of the USBs without a connection of their own wait. They were sent nowhere: not to the group's, not to the default.
+        Assert.Empty(sys.Itms["itms-group.example.test"].Stored); Assert.Empty(sys.Itms["itms-default.example.test"].Stored);
+        Assert.All(sys.Seen, x => Assert.Equal("itms-own.example.test", x.Host));
+        foreach (var x in new[] { b, d })
         {
-            var o = await Outbox(x.Record);
-            Assert.Equal("SYSTEM_ACCEPTED", o["state"]); Assert.Equal(code, o["connection_code"]); Assert.Equal("production", o["environment"]);
-            Assert.Equal(1L, await _f.ScalarAsync<long>("SELECT count(*) FROM integration_attempts WHERE queue = 'ITMS' AND item_ref LIKE @i AND connection_code = @c AND result = 'SUCCEEDED'",
-                ("i", x.Record.InspectionId + "/%"), ("c", code)));
+            o = await Outbox(x.Record);
+            Assert.Equal("PENDING", o["state"]); Assert.Equal(0L, o["attempts"]); Assert.Null(o["connection_code"]); Assert.Contains("No ITMS connection is chosen for this USB", (string)o["last_error"]);
+            Assert.Equal(0L, await _f.ScalarAsync<long>("SELECT count(*) FROM integration_attempts WHERE queue = 'ITMS' AND item_ref LIKE @i", ("i", x.Record.InspectionId + "/%")));
         }
     }
 
@@ -219,15 +243,12 @@ public sealed class IntegrationPlatformTests : IClassFixture<ApiFixture>
     {
         string main = await Live("ITMS main C", "ITMS", "production", "https://itms-main-c.example.test");
         string spare = await Live("ITMS spare C", "ITMS", "production", "https://itms-spare-c.example.test");
-        await using (var c = await _f.Db.OpenAsync())
-        {
-            Assert.Equal(200, (await IntegrationStore.SetDefaultAsync(c, main, Boss)).Status);
-            Assert.Equal(200, (await IntegrationStore.SetBackupAsync(c, main, spare, 2, Boss)).Status);
-        }
+        var usb = await UsbOf(main);
+        await using (var c = await _f.Db.OpenAsync()) Assert.Equal(200, (await IntegrationStore.SetBackupAsync(c, main, spare, 2, Boss)).Status);
         var sys = new FakeSystems(); sys.Itms["itms-main-c.example.test"] = new FakeItms(); sys.Itms["itms-spare-c.example.test"] = new FakeItms();
 
         // 1. A timeout is ambiguous: ITMS may have the laptop. It never goes to the backup, however often it happens.
-        var timedOut = await Upload("BACKUPTO01");
+        var timedOut = await Upload("BACKUPTO01", usb);
         sys.Mode["itms-main-c.example.test"] = "timeout";
         await Relay(true);
         try
@@ -240,7 +261,7 @@ public sealed class IntegrationPlatformTests : IClassFixture<ApiFixture>
                 Assert.Equal(200, (await ItmsRelay.CancelAsync(c, Guid.Parse(timedOut.Record.InspectionId.ToString()), 1, "test item no longer needed", Boss)).Status);
 
             // 2. Two attempts that could not connect at all: the third goes to the backup, with the same request id, and stays there.
-            var refused = await Upload("BACKUPRF01");
+            var refused = await Upload("BACKUPRF01", usb);
             sys.Mode["itms-main-c.example.test"] = "refused";
             for (int i = 0; i < 3; i++) { await RelayWith(sys).RunOnceAsync(); await DueNow(); }
             var o = await Outbox(refused.Record);
@@ -259,13 +280,10 @@ public sealed class IntegrationPlatformTests : IClassFixture<ApiFixture>
     public async Task Retries_AreBounded_ARefusalIsNotRetried_AndRetryAndCancelAreASuperAdmins()
     {
         string code = await Live("ITMS bounded D", "ITMS", "staging", "https://itms-bounded.example.test");
-        await using (var c = await _f.Db.OpenAsync())
-        {
-            Assert.Equal(200, (await IntegrationStore.SetDefaultAsync(c, code, Boss)).Status);
-            await PlatformSettings.SetAsync(c, ItmsRelay.MaxAttemptsKey, "2", "test");
-        }
+        var usb = await UsbOf(code);
+        await using (var c = await _f.Db.OpenAsync()) await PlatformSettings.SetAsync(c, ItmsRelay.MaxAttemptsKey, "2", "test");
         var sys = new FakeSystems(); sys.Itms["itms-bounded.example.test"] = new FakeItms();
-        var flaky = await Upload("BOUNDED503");
+        var flaky = await Upload("BOUNDED503", usb);
         sys.Mode["itms-bounded.example.test"] = "503";
         await Relay(true);
         try
@@ -286,7 +304,7 @@ public sealed class IntegrationPlatformTests : IClassFixture<ApiFixture>
             Assert.Single(sys.Itms["itms-bounded.example.test"].Stored);
 
             // ITMS refuses the content: not retried, and the reason is kept.
-            var bad = await Upload("BOUNDED422");
+            var bad = await Upload("BOUNDED422", usb);
             sys.Mode["itms-bounded.example.test"] = "422";
             await RelayWith(sys).RunOnceAsync();
             o = await Outbox(bad.Record);
@@ -318,15 +336,14 @@ public sealed class IntegrationPlatformTests : IClassFixture<ApiFixture>
     public async Task ALaptopAlreadyReceivedByDirectSending_IsNotSentAgainByTheRelay_AndASwitchedOffConnectionMakesItemsWait()
     {
         string code = await Live("ITMS reconcile E", "ITMS", "production", "https://itms-reconcile.example.test");
-        var usb = await _f.NewUsb();
+        var usb = await UsbOf(code);
         await using (var c = await _f.Db.OpenAsync())
         {
-            Assert.Equal(200, (await IntegrationStore.SetDefaultAsync(c, code, Boss)).Status);
             await Sql.ExecAsync(c, null, "INSERT INTO itms_submissions (registration_id, request_id, outcome, serial_number, integration_code, environment) VALUES (@r, @q, 'RECEIVED', 'RECONCILE01', @c, 'production')",
                 ("r", usb.Id), ("q", Guid.NewGuid()), ("c", code));
         }
         var already = await Upload("RECONCILE01", usb);
-        var waiting = await Upload("RECONCILE02");
+        var waiting = await Upload("RECONCILE02", await UsbOf(code));
         var sys = new FakeSystems(); sys.Itms["itms-reconcile.example.test"] = new FakeItms();
         await Relay(true);
         try
@@ -484,41 +501,44 @@ public sealed class IntegrationPlatformTests : IClassFixture<ApiFixture>
     }
 
     [Fact]
-    public async Task DraftsCannotBeUsed_AndSavingIsSeparateFromTestingAndFromActivating()
+    public async Task AConnectionThatWasNeverSaved_CannotBeUsed_AndSavingIsSeparateFromActivating()
     {
         await using var c = await _f.Db.OpenAsync();
-        var t = Connections.TypeOf("performance");
-        Assert.Equal("INVALID_ENDPOINT", (await Connections.CreateDraftAsync(c, t, "HR draft I", "production", "https://hr-draft.example.test", "", Boss)).Body["error"]);
-        Assert.Equal("INVALID_ENVIRONMENT", (await Connections.CreateDraftAsync(c, t, "HR draft I", "cloud", "https://hr-draft.example.test", "/in", Boss)).Body["error"]);
-        var made = await Connections.CreateDraftAsync(c, t, "HR draft I", "production", "https://hr-draft.example.test", "/in", Boss);
-        Assert.Equal(200, made.Status);
-        string code = (string)made.Body["code"];
-        Assert.Equal("NO_CREDENTIAL", (await IntegrationStore.MarkSavedAsync(c, code, Boss)).Body["error"]);
-        Assert.Equal("INVALID_AUTH_TYPE", (await Connections.SetAuthAsync(c, code, "NONE", null, null, null, Boss)).Body["error"]);   // a reporting system always needs a key
-        Assert.Equal(200, (await Connections.SetAuthAsync(c, code, "BEARER", null, null, FakeSystems.Key, Boss)).Status);
-        await Sql.ExecAsync(c, null, "UPDATE integrations SET last_test_ok = true WHERE code = @c", ("c", code));
-        Assert.Equal("NOT_SAVED", (await IntegrationStore.SetEnabledAsync(c, code, true, Boss)).Body["error"]);
         var usb = await _f.NewUsb();
-        string itmsDraft = (string)(await Connections.CreateDraftAsync(c, Connections.TypeOf("itms"), "ITMS draft I", "staging", "https://itms-draft.example.test", null, Boss)).Body["code"];
-        Assert.Equal(404, (await IntegrationStore.AssignAsync(c, usb.Id, itmsDraft, Boss)).Status);                                    // a draft cannot be given to a USB
-        Assert.Equal(200, (await IntegrationStore.DiscardDraftAsync(c, itmsDraft, Boss)).Status);
-        Assert.Equal(200, (await IntegrationStore.MarkSavedAsync(c, code, Boss)).Status);
-        Assert.False((bool)(await IntegrationStore.FindAsync(c, code))["enabled"]);                                                     // saving never switches it on
-        Assert.Equal("NOT_A_DRAFT", (await IntegrationStore.DiscardDraftAsync(c, code, Boss)).Body["error"]);
+        // A connection that was begun and never saved (left by the guided set-up of before 2.12, which is gone): complete in every other way, still unusable.
+        string draft = (string)(await IntegrationStore.CreateAsync(c, "ITMS draft I", "ITMS", "staging", Boss, draft: true)).Body["code"];
+        Assert.Equal(200, (await IntegrationStore.RotateAsync(c, draft, FakeSystems.Key, Boss)).Status);
+        Assert.Equal(200, (await IntegrationStore.SaveAsync(c, draft, "https://itms-draft.example.test", "staging", false, Boss)).Status);
+        await Sql.ExecAsync(c, null, "UPDATE integrations SET last_test_ok = true WHERE code = @c", ("c", draft));
+        Assert.Null((await IntegrationStore.FindAsync(c, draft))["saved_at"]);
+        Assert.Equal("NOT_SAVED", (await IntegrationStore.SetEnabledAsync(c, draft, true, Boss)).Body["error"]);
+        Assert.Equal(404, (await IntegrationStore.AssignAsync(c, usb.Id, draft, Boss)).Status);                                         // it cannot be given to a USB
+        Assert.DoesNotContain(await ItmsConnections.AvailableAsync(c), r => (string)r["code"] == draft);
+
+        // Saving (which tests at once) never switches a connection on, and a connection that is off cannot be given to a USB.
+        var sys = new FakeSystems(); sys.Itms["itms-saved-i.example.test"] = new FakeItms();
+        var saved = await ItmsConnections.SaveAsync(c, new HttpClient(sys), null, "ITMS saved I", "staging", "https://itms-saved-i.example.test", FakeSystems.Key, false, Boss);
+        Assert.Equal(200, saved.Status); Assert.Equal(true, saved.Body["test_ok"]); Assert.Equal(false, saved.Body["enabled"]);
+        string code = (string)saved.Body["code"];
+        Assert.False((bool)(await IntegrationStore.FindAsync(c, code))["enabled"]);
+        Assert.Equal("CONNECTION_DISABLED", (await IntegrationStore.AssignAsync(c, usb.Id, code, Boss)).Body["error"]);
+        Assert.Empty(sys.Itms["itms-saved-i.example.test"].Stored);                                                                     // the test created nothing in ITMS
         Assert.Equal(200, (await IntegrationStore.SetEnabledAsync(c, code, true, Boss)).Status);
+        Assert.Equal(200, (await IntegrationStore.AssignAsync(c, usb.Id, code, Boss)).Status);
     }
 
     // ------------------------------------------------------------------ the pages
 
     [Fact]
-    public async Task EveryNewPage_Loads_ShowsNoKey_AndOnlyASuperAdminCanChangeAnything()
+    public async Task EveryPage_Loads_ShowsNoKey_OnlyItmsConnectionsHaveAScreen_AndOnlyASuperAdminCanChangeAnything()
     {
         string hr = await Live("HR pages J", "PERFORMANCE", "staging", "https://hr-pages.example.test", "/api/reports");
         string itms = await Live("ITMS pages J", "ITMS", "staging", "https://itms-pages.example.test");
+        var usb = await UsbOf(itms);
+        string request = Guid.NewGuid().ToString();
+        Assert.Equal(HttpStatusCode.OK, (await usb.Http.Send(HttpMethod.Post, "/v2/itms/submissions", PlatformTestKit.Obj(("request_id", request), ("outcome", "RECEIVED"), ("serial_number", "PAGES-SN-1"), ("profile", itms)))).Status);
         await using (var c = await _f.Db.OpenAsync())
         {
-            Assert.Equal(200, (await PerformanceReporting.SendPeriodAsync(c, hr, "DAILY", new DateOnly(2026, 9, 1), false, Boss)).Status);
-            await PerformanceReporting.SendDueAsync(c, new HttpClient(new FakeSystems { Mode = { ["hr-pages.example.test"] = "503" } }), null, CancellationToken.None);
             await DashboardAuth.SetPasswordAsync(c, "touhidul", "a long test password 1", "test");
             Assert.Null(await AdminOps.UpsertUserAsync(c, new UserUpsertRequest { UserId = "plat-viewer", EmployeeNumber = "PLAT-VIEWER", Name = "Plat Viewer", Role = "Admin" }, "test"));
             await DashboardAuth.SetPasswordAsync(c, "plat-viewer", "a long test password 1", "test");
@@ -530,10 +550,8 @@ public sealed class IntegrationPlatformTests : IClassFixture<ApiFixture>
             return b;
         }
         var boss = await SignIn("touhidul");
-        string delivery = await _f.ScalarAsync<string>("SELECT delivery_id::text FROM performance_deliveries WHERE connection_code = @c", ("c", hr));
-        string[] pages = { "/dashboard/connect", "/dashboard/connect/new", "/dashboard/connect/new?type=performance", "/dashboard/connect/" + hr, "/dashboard/connect/" + hr + "/activity",
-            "/dashboard/connect/" + hr + "/auth", "/dashboard/connect/" + itms, "/dashboard/connect/" + itms + "/activity", "/dashboard/connect/queue/itms", "/dashboard/connect/queue/performance",
-            "/dashboard/connect/queue/performance?state=Retry%20scheduled", "/dashboard/connect/queue/performance/" + delivery + "/cancel" };
+        string[] pages = { "/dashboard/connect", "/dashboard/connect/new", "/dashboard/connect/" + itms, "/dashboard/connect/" + hr, "/dashboard/connect/no-such-connection",
+            "/dashboard/itms", "/dashboard/itms?connection=" + itms, "/dashboard/itms?outcome=received&usb=" + usb.Id, "/dashboard/usbs", "/dashboard/usbs/" + usb.Id };
         foreach (string page in pages)
         {
             var r = await boss.GetAsync(page);
@@ -541,29 +559,62 @@ public sealed class IntegrationPlatformTests : IClassFixture<ApiFixture>
             string html = await r.Content.ReadAsStringAsync();
             Assert.DoesNotContain(FakeSystems.Key, html); Assert.DoesNotContain("dp1:", html); Assert.DoesNotContain(" style=", html);
         }
-        string detail = await boss.GetStringAsync("/dashboard/connect/" + hr);
-        Assert.Contains("<h3>Reporting</h3>", detail); Assert.Contains("<h3>Routing</h3>", detail); Assert.Contains("Send this period", detail);
-        Assert.Contains("Include employee names", detail); Assert.DoesNotContain("name=\"report_names\" checked", detail);
-        string queue = await boss.GetStringAsync("/dashboard/connect/queue/performance?state=Retry%20scheduled");
-        Assert.Contains("Retry scheduled", queue); Assert.Contains("HR pages J", queue); Assert.Contains("/retry\"", queue); Assert.Contains(delivery + "/cancel\">Cancel…</a>", queue);
-        string cancelPage = await boss.GetStringAsync("/dashboard/connect/queue/performance/" + delivery + "/cancel");
-        Assert.Contains("Cancel this delivery", cancelPage); Assert.Contains("It was sent before", cancelPage);
-        string bcsrf = Regex.Match(cancelPage, "name=\"csrf\" value=\"([0-9a-f]+)\"").Groups[1].Value;
-        var noReason = await boss.PostAsync("/dashboard/connect/queue/performance/" + delivery + "/cancel", new FormUrlEncodedContent(new Dictionary<string, string> { ["csrf"] = bcsrf, ["reason"] = "" }));
-        Assert.StartsWith("/dashboard/connect/queue/performance/" + delivery + "/cancel?", noReason.Headers.Location!.OriginalString);   // back to the page, nothing cancelled
-        Assert.Equal("RETRY_SCHEDULED", await _f.ScalarAsync<string>("SELECT state FROM performance_deliveries WHERE delivery_id = @i::uuid", ("i", delivery)));
+        string list = await boss.GetStringAsync("/dashboard/connect");
+        Assert.Contains("ITMS pages J", list); Assert.Contains("https://itms-pages.example.test", list); Assert.Contains("1 USB assigned", list);
+        string detail = await boss.GetStringAsync("/dashboard/connect/" + itms);
+        Assert.Contains("<h3>USBs that send here</h3>", detail); Assert.Contains(usb.Id, detail); Assert.Contains("PAGES-SN-1", detail); Assert.Contains("1 received by ITMS", detail);
+        string sent = await boss.GetStringAsync("/dashboard/itms?connection=" + itms);
+        Assert.Contains("<h2>ITMS submissions</h2>", sent); Assert.Contains("PAGES-SN-1", sent); Assert.Contains("ITMS pages J", sent); Assert.Contains("env-staging", sent);
+
+        // 2.12.0: a connection that is not ITMS has no screen: not in the list, no page of its own, and nothing left of the
+        // screens for reporting, routing, the delivery queues and the guided set-up.
+        Assert.DoesNotContain("HR pages J", list); Assert.DoesNotContain("hr-pages.example.test", list);
+        string gone = await boss.GetStringAsync("/dashboard/connect/" + hr);
+        Assert.Contains("This connection does not exist or was removed.", gone); Assert.DoesNotContain("hr-pages.example.test", gone); Assert.DoesNotContain("name=\"secret\"", gone);
+        foreach (string removed in new[] { "/dashboard/connect/" + hr + "/activity", "/dashboard/connect/" + hr + "/auth", "/dashboard/connect/" + itms + "/activity",
+            "/dashboard/connect/queue/itms", "/dashboard/connect/queue/performance", "/dashboard/connect/queue/performance/" + Guid.NewGuid() + "/cancel" })
+        {
+            var r = await boss.GetAsync(removed);
+            Assert.True(r.StatusCode == HttpStatusCode.NotFound, removed + " " + r.StatusCode);
+        }
+        string bcsrf = Regex.Match(detail, "name=\"csrf\" value=\"([0-9a-f]+)\"").Groups[1].Value;
+        Assert.NotEqual("", bcsrf);
+        foreach (string post in new[] { "/dashboard/connect/" + hr + "/disable", "/dashboard/connect/" + hr + "/enable", "/dashboard/connect/" + hr + "/test", "/dashboard/connect/" + hr + "/remove", "/dashboard/connect/" + hr,
+            "/dashboard/connect/" + hr + "/report-now", "/dashboard/connect/" + hr + "/reporting", "/dashboard/connect/" + hr + "/backup", "/dashboard/connect/" + itms + "/backup", "/dashboard/connect/" + itms + "/default", "/dashboard/connect/" + hr + "/auth" })
+        {
+            // Even the Super Admin changes nothing about it from a page: refused in plain words, or no such form at all.
+            var r = await boss.PostAsync(post, new FormUrlEncodedContent(new Dictionary<string, string> { ["csrf"] = bcsrf, ["name"] = "HR pages J", ["environment"] = "staging", ["base_url"] = "https://hr-pages-2.example.test",
+                ["secret"] = "", ["backup"] = itms, ["period"] = "DAILY", ["day"] = "2026-09-02", ["period_kind"] = "DAILY" }));
+            Assert.True(r.StatusCode == HttpStatusCode.NotFound || (r.StatusCode == HttpStatusCode.Redirect && r.Headers.Location!.OriginalString.Contains("ok=0")), post + " " + r.StatusCode + " " + r.Headers.Location);
+        }
+        var hrRow = await _f.RowAsync("SELECT enabled, base_url, archived_at, secret <> '' AS has_key, report_period, backup_code FROM integrations WHERE code = @c", ("c", hr));
+        Assert.True((bool)hrRow["enabled"]); Assert.Equal("https://hr-pages.example.test", hrRow["base_url"]); Assert.Null(hrRow["archived_at"]); Assert.True((bool)hrRow["has_key"]); Assert.Equal("OFF", hrRow["report_period"]); Assert.Null(hrRow["backup_code"]);
+        Assert.Equal(DBNull.Value, await _f.ScalarAsync<object>("SELECT backup_code FROM integrations WHERE code = @c", ("c", itms)));
+        Assert.Equal(0L, await _f.ScalarAsync<long>("SELECT count(*) FROM performance_deliveries WHERE connection_code = @c", ("c", hr)));
 
         // An Admin who is not a Super Admin can read the pages, and every change is refused on the server.
         var viewer = await SignIn("plat-viewer");
         string seen = await viewer.GetStringAsync("/dashboard/connect");
-        Assert.DoesNotContain("Add connection</a>", seen);
+        Assert.Contains("ITMS pages J", seen); Assert.DoesNotContain("Add connection</a>", seen); Assert.DoesNotContain(FakeSystems.Key, seen);
+        Assert.DoesNotContain("name=\"secret\"", await viewer.GetStringAsync("/dashboard/connect/" + itms));
         string vcsrf = Regex.Match(seen, "name=\"csrf\" value=\"([0-9a-f]+)\"").Groups[1].Value;
         if (vcsrf.Length == 0) vcsrf = Regex.Match(await viewer.GetStringAsync("/dashboard/account"), "name=\"csrf\" value=\"([0-9a-f]+)\"").Groups[1].Value;
-        foreach (string post in new[] { "/dashboard/connect/" + hr + "/disable", "/dashboard/connect/" + hr + "/report-now", "/dashboard/connect/new", "/dashboard/connect/queue/performance/" + Guid.NewGuid() + "/cancel" })
+        Assert.NotEqual("", vcsrf);
+        long usbs = await _f.ScalarAsync<long>("SELECT count(*) FROM usb_devices");
+        string[] refusedPosts = { "/dashboard/connect/" + itms + "/disable", "/dashboard/connect/" + itms + "/remove", "/dashboard/connect/" + itms + "/test", "/dashboard/connect/" + itms, "/dashboard/connect/new",
+            "/dashboard/connect/" + hr + "/disable", "/dashboard/usbs", "/dashboard/usbs/" + usb.Id + "/itms", "/dashboard/usbs/" + usb.Id + "/status" };
+        foreach (string post in refusedPosts)
         {
-            var r = await viewer.PostAsync(post, new FormUrlEncodedContent(new Dictionary<string, string> { ["csrf"] = vcsrf, ["reason"] = "not mine", ["day"] = "2026-09-02", ["period_kind"] = "DAILY" }));
-            Assert.Equal(HttpStatusCode.Forbidden, r.StatusCode);
+            var r = await viewer.PostAsync(post, new FormUrlEncodedContent(new Dictionary<string, string> { ["csrf"] = vcsrf, ["reason"] = "not mine", ["name"] = "Viewer ITMS", ["environment"] = "staging",
+                ["base_url"] = "https://viewer-pages.example.test", ["secret"] = FakeSystems.Key, ["label"] = "Viewer USB", ["connection"] = "", ["status"] = "SUSPENDED" }));
+            Assert.True(r.StatusCode == HttpStatusCode.Forbidden, post + " " + r.StatusCode);
         }
+        Assert.Equal((long)refusedPosts.Length, await _f.ScalarAsync<long>("SELECT count(*) FROM audit_logs WHERE action = 'FORBIDDEN_CHANGE' AND actor_user_id = 'plat-viewer'"));
         Assert.True((bool)(await _f.RowAsync("SELECT enabled FROM integrations WHERE code = @c", ("c", hr)))["enabled"]);
+        Assert.Equal("ITMS pages J/https://itms-pages.example.test/true", await _f.ScalarAsync<string>("SELECT name || '/' || base_url || '/' || enabled FROM integrations WHERE code = @c AND archived_at IS NULL", ("c", itms)));
+        Assert.Equal(itms + "/ACTIVE", await _f.ScalarAsync<string>("SELECT integration_code || '/' || status FROM usb_devices WHERE registration_id = @r", ("r", usb.Id)));
+        Assert.Equal(usbs, await _f.ScalarAsync<long>("SELECT count(*) FROM usb_devices"));
+        Assert.Equal(0L, await _f.ScalarAsync<long>("SELECT count(*) FROM integrations WHERE name = 'Viewer ITMS'"));
+        Assert.Equal(0L, await _f.ScalarAsync<long>("SELECT count(*) FROM audit_logs WHERE (old_value || new_value || details || target) LIKE '%' || @k || '%'", ("k", FakeSystems.Key)));
     }
 }

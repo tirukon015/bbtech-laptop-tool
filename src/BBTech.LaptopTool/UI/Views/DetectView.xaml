@@ -23,7 +23,7 @@
                 <!-- Actions: one primary, the rest quiet -->
                 <WrapPanel x:Name="ToolbarButtons" Orientation="Horizontal" Margin="0,18,0,10">
                     <Button AutomationProperties.Name="Send to ITMS" x:Name="ItmsButton" Style="{StaticResource PrimaryButton}" Margin="0,0,8,8" IsEnabled="False" MinHeight="34"
-                            ToolTip="Send this laptop's specifications directly to ITMS (needs the Inspection Hub's permission)" Click="Itms_Click">
+                            ToolTip="Send this laptop's specifications directly to ITMS (to the ITMS website the Inspection Hub assigned to this USB)" Click="Itms_Click">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE724;" FontSize="12" VerticalAlignment="Center" />
                             <TextBlock Text="Send to ITMS" Margin="7,0,0,0" VerticalAlignment="Center" TextWrapping="NoWrap" />

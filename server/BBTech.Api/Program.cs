@@ -862,14 +862,15 @@ web.MapGet("/usbs", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, 
     bool retired = V2.Q(ctx, "retired") == "1"; string q = (V2.Q(ctx, "q") ?? "").Trim();
     var all = await Dashboard.UsbTableAsync(c, p, tz);
     var ready = await ItmsPermission.ReadinessAllAsync(c);
-    return DashboardPages.Page("USB devices", HubPages.UsbList(all, retired, q, V2.Q(ctx, "msg"), V2.Q(ctx, "ok") != "0", ready, V2.Q(ctx, "status") ?? "", V2.Q(ctx, "itms") ?? "") +
-        HubPages.RegisterUsbForm(DashboardAuth.Csrf(ctx), await StaffDirectoryStore.DepartmentsAsync(c)), u);
+    bool boss = IntegrationStore.MayManage(u);
+    return DashboardPages.Page("USB devices", HubPages.UsbList(all, retired, q, V2.Q(ctx, "msg"), V2.Q(ctx, "ok") != "0", ready, V2.Q(ctx, "status") ?? "", V2.Q(ctx, "itms") ?? "", boss) +
+        HubPages.ActivateUsbForm(DashboardAuth.Csrf(ctx), await StaffDirectoryStore.DepartmentsAsync(c), await ItmsConnections.AvailableAsync(c), boss), u);
 }));
 // One page that asks for the reason and confirms a lifecycle action; it posts to the same /status and /revoke routes as the USB's own page.
 web.MapGet("/usbs/{id}/action", (HttpContext ctx, string id, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
 {
     var usb = await HubQueries.UsbAsync(c, id);
-    string body = usb == null ? null : HubPages.UsbAction(usb, V2.Q(ctx, "do"), DashboardAuth.Csrf(ctx));
+    string body = usb == null ? null : HubPages.UsbAction(usb, V2.Q(ctx, "do"), DashboardAuth.Csrf(ctx), IntegrationStore.MayManage(u));
     return body == null ? Results.NotFound() : DashboardPages.Page(id, body, u);
 }));
 web.MapGet("/list", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
@@ -960,7 +961,7 @@ async Task<IResult> Posted(HttpContext ctx, Database db, Func<ServerUser, Npgsql
     if (DashboardAuth.SuperAdminOnly(ctx.Request.Path) && !IntegrationStore.MayManage(user))
     {
         await ServerAudit.WriteAsync(c, null, user.UserId, user.Name, "FORBIDDEN_CHANGE", ctx.Request.Path.Value ?? "", "", "", "Super Admin only", null);
-        return DashboardPages.Error(403, "Super Admin only", "Only a Super Admin can change credentials, sign-in accounts, updates or Hub-wide settings. Nothing was changed.");
+        return DashboardPages.Error(403, "Super Admin only", "Only a Super Admin can change API connections, activate a USB or change its ITMS website, status or credential, or change sign-in accounts, updates or Hub-wide settings. Nothing was changed.");
     }
     return await act(user, c, form);
 }
@@ -979,12 +980,25 @@ UsbGroupRoutes.Map(web, Signed, Posted, Back);
 ConnectionRoutes.Map(web, Signed, Posted, Back);
 UsbIdentity.Map(web, Signed, Posted, Back);
 
+// Activating a USB (Super Admin): its name, its ITMS website, and the one-time code that puts it on the stick, in one step.
 web.MapPost("/usbs", (HttpContext ctx, Database db) => Posted(ctx, db, async (u, c, f) =>
 {
+    string connection = f["connection"].ToString().Trim();
+    var available = await ItmsConnections.AvailableAsync(c);
+    if (available.Count == 0) return Back("/dashboard/usbs", ApiReply.Error(409, "NO_CONNECTION", "No ITMS connection is enabled. Add and enable one under System Settings, API Connections, then activate the USB."), "");
+    if (available.All(a => (string)a["code"] != connection)) return Back("/dashboard/usbs", ApiReply.Error(400, "CONNECTION_REQUIRED", "Choose the ITMS website this USB should send to."), "");
+    if (string.IsNullOrWhiteSpace(f["label"])) return Back("/dashboard/usbs", ApiReply.Error(400, "NAME_REQUIRED", "Give the USB a name."), "");
     var r = await UsbRegistry.RegisterAsync(c, f["label"], f["department"], "", "", u.UserId);   // USBs are shared devices: no assignee
     if (r.Status >= 300) return Back("/dashboard/usbs", r, "");
     string id = (string)r.Body["registration_id"]; // the API key in r.Body is discarded: USBs get their key by enrollment code
-    return Back("/dashboard/usbs/" + Uri.EscapeDataString(id), r, "Registered " + id + ". Create an enrollment code to put it on a USB.");
+    var assigned = await IntegrationStore.AssignAsync(c, id, connection, u);
+    if (assigned.Status >= 300) return Back("/dashboard/usbs/" + Uri.EscapeDataString(id), assigned, "");
+    var code = await UsbEnrollment.CreateAsync(c, id, 0, u.UserId);
+    if (code.Status >= 300) return Back("/dashboard/usbs/" + Uri.EscapeDataString(id), code, "");
+    ctx.Response.Headers.CacheControl = "no-store";
+    // The code is shown in this response only; never put in a URL or stored in clear.
+    return await UsbPage(ctx, u, c, id, (string)code.Body["code"], (string)code.Body["expires_at"],
+        "Activated " + id + ". It sends to " + assigned.Body["name"] + " (" + assigned.Body["environment"] + "). Enter the code below in the Laptop Tool on this USB.", true);
 }));
 
 async Task<IResult> UsbPage(HttpContext ctx, ServerUser u, Npgsql.NpgsqlConnection c, string id, string code, string codeExpires, string message, bool good, string pinResetCode = null)
@@ -998,10 +1012,11 @@ async Task<IResult> UsbPage(HttpContext ctx, ServerUser u, Npgsql.NpgsqlConnecti
     string csrf = DashboardAuth.Csrf(ctx);
     var groups = await UsbGroups.ListAsync(c);
     var readiness = await ItmsPermission.ReadinessAsync(c, id);
+    bool boss = IntegrationStore.MayManage(u);
     return DashboardPages.Page(id, HubPages.UsbDetail(usb, csrf, code, codeExpires, message, good,
-        await HubQueries.UsbEventsAsync(c, id, null, 200), await HubQueries.SyncLogAsync(c, id, 50), await HubQueries.RecentReceiptsAsync(c, id, 25), cfg, readiness.Reason) +
+        await HubQueries.UsbEventsAsync(c, id, null, 200), await HubQueries.SyncLogAsync(c, id, 50), await HubQueries.RecentReceiptsAsync(c, id, 25), cfg, readiness, boss,
+        HubPages.UsbItms(usb, csrf, boss, (await ItmsConnections.SubmissionsAsync(c, "", "", id, 10, 0)).Rows, await ItmsConnections.AvailableAsync(c), readiness)) +
         HubPages.UsbGroupBlock(usb, groups, csrf) +
-        HubPages.UsbItms(usb, csrf, IntegrationStore.MayManage(u), await ItmsPermission.RecentAsync(c, id, 25), await IntegrationStore.ListAsync(c), groups, readiness) +
         HubPages.UsbSecurity(id, csrf, await Installations.ListAsync(c, id), hw, pinResetCode, hold), u);
 }
 web.MapGet("/usbs/{id}", (HttpContext ctx, string id, Database db) => Signed(ctx, db, (u, c, p, tz) => UsbPage(ctx, u, c, id, null, null, Msg(ctx), Good(ctx))));
@@ -1016,79 +1031,19 @@ web.MapPost("/usbs/{id}/enrollment", (HttpContext ctx, string id, Database db) =
 }));
 web.MapPost("/usbs/{id}/status", (HttpContext ctx, string id, Database db) => Posted(ctx, db, async (u, c, f) =>
     Back("/dashboard/usbs/" + Uri.EscapeDataString(id), await UsbRegistry.SetStatusAsync(c, id, f["status"], f["reason"], u.UserId), "Status changed.")));
+// The one ITMS website of a USB (Super Admin). An empty choice takes it away: the USB then does not send to ITMS.
 web.MapPost("/usbs/{id}/itms", (HttpContext ctx, string id, Database db) => Posted(ctx, db, async (u, c, f) =>
 {
-    var r = await ItmsPermission.SetAsync(c, id, f["allow"] == "true", f["reason"], u);
-    if (r.Status >= 300 || f["allow"] != "true") return Back("/dashboard/usbs/" + Uri.EscapeDataString(id), r, "Permission withdrawn. The USB stops sending at its next contact with the Hub.");
-    // Saying "may now send" when the connection is not ready was what made a granted USB look refused: say exactly what is still missing.
+    var r = await IntegrationStore.AssignAsync(c, id, f["connection"], u);
+    if (r.Status >= 300) return Back("/dashboard/usbs/" + Uri.EscapeDataString(id), r, "");
+    if (((string)r.Body["profile"]).Length == 0) return Back("/dashboard/usbs/" + Uri.EscapeDataString(id), r, "This USB no longer sends to ITMS. It stops at its next contact with the Hub.");
     var (reason, _) = await ItmsPermission.ReadinessAsync(c, id);
-    return Back("/dashboard/usbs/" + Uri.EscapeDataString(id), r, reason.Length == 0
-        ? "Authorised. This USB can send to ITMS now; the Laptop Tool picks it up at its next sync, or at once with Refresh permission."
-        : "Authorised, saved. Not ready to send yet: " + ItmsReadiness.Message(reason));
+    return Back("/dashboard/usbs/" + Uri.EscapeDataString(id), r, "This USB now sends to " + r.Body["name"] + " (" + r.Body["environment"] + "). The Laptop Tool picks it up at its next sync." +
+        (reason.Length == 0 ? "" : " Not ready to send yet: " + ItmsReadiness.Message(reason)));
 }));
-web.MapGet("/api", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
-    DashboardPages.Page("API & Environments", HubPages.ApiManagement(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), await IntegrationStore.ListAsync(c, true),
-        await IntegrationStore.PermissionHoursAsync(c),
-        await Sql.RowsAsync(c, null,
-            @"SELECT u.registration_id, u.label, u.status, u.itms_granted_by, u.itms_granted_at, u.itms_reason, u.last_seen_at, coalesce(u.integration_code, g.integration_code) AS integration_code, CASE WHEN u.integration_code IS NULL AND g.integration_code IS NOT NULL THEN g.name END AS group_name,
-                     i.name AS profile_name, i.environment AS profile_environment
-              FROM usb_devices u LEFT JOIN usb_groups g ON g.group_id = u.group_id AND g.archived_at IS NULL
-              LEFT JOIN integrations i ON i.kind = 'ITMS' AND i.archived_at IS NULL AND (i.code = coalesce(u.integration_code, g.integration_code) OR (coalesce(u.integration_code, g.integration_code) IS NULL AND i.is_default))
-              WHERE u.itms_submit ORDER BY u.registration_id"),
-        await ItmsPermission.RecentAsync(c, "", 50),
-        await Sql.RowsAsync(c, null, "SELECT occurred_at, actor_name, action, target, old_value, new_value, details FROM audit_logs WHERE action LIKE 'API\\_%' OR action LIKE 'ITMS\\_PERMISSION\\_%' ORDER BY occurred_at DESC LIMIT 100"),
-        IntegrationStore.MayManage(u), await IntegrationStore.PathAsync(c),
-        PlatformSettings.IsTrue(await PlatformSettings.AllAsync(c), PlatformSettings.RelayEnabled),
-        (long)await Sql.ScalarAsync(c, null, "SELECT count(*) FROM itms_outbox WHERE state IN ('PENDING', 'FAILED', 'UNCONFIRMED')"),
-        (long)await Sql.ScalarAsync(c, null, "SELECT count(*) FROM usb_devices WHERE status = 'ACTIVE'")), u)));
-web.MapPost("/api/permission-hours", (HttpContext ctx, Database db) => Posted(ctx, db, async (u, c, f) =>
-    Back("/dashboard/api", await IntegrationStore.SetPermissionHoursAsync(c, f["hours"], u), "Saved.")));
-web.MapPost("/api/path", (HttpContext ctx, Database db) => Posted(ctx, db, async (u, c, f) =>
-    Back("/dashboard/api", await IntegrationStore.SetPathAsync(c, f["path"], u), "Saved. Only the chosen way sends to ITMS from now on.")));
-web.MapPost("/api/new", (HttpContext ctx, Database db) => Posted(ctx, db, async (u, c, f) =>
-{
-    var r = await IntegrationStore.CreateAsync(c, f["name"], f["kind"], f["environment"], u);
-    return Back(r.Status == 200 ? "/dashboard/api/" + Uri.EscapeDataString((string)r.Body["code"]) : "/dashboard/api", r, "Profile created, switched off. Enter its address and credential.");
-}));
-web.MapGet("/api/{code}", (HttpContext ctx, string code, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
-{
-    var r = await IntegrationStore.FindAsync(c, code);
-    if (r == null) return DashboardPages.Page("API & Environments", HubPages.Notice("No such profile.", false) + "<p><a href=\"/dashboard/api\">All profiles</a></p>", u);
-    return DashboardPages.Page((string)r["name"], HubPages.ApiProfile(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), r,
-        await Sql.RowsAsync(c, null, "SELECT u.registration_id, u.label, u.status, u.itms_submit, u.last_seen_at FROM usb_devices u LEFT JOIN usb_groups g ON g.group_id = u.group_id AND g.archived_at IS NULL WHERE coalesce(u.integration_code, g.integration_code) = @c ORDER BY u.registration_id", ("c", code)),
-        await Sql.RowsAsync(c, null, "SELECT occurred_at, actor_name, action, old_value, new_value FROM audit_logs WHERE action LIKE 'API\\_%' AND target = @c ORDER BY occurred_at DESC LIMIT 50", ("c", code)),
-        IntegrationStore.MayManage(u)), u);
-}));
-// A form of 2.4 sends only address, environment and state: the other fields then keep their values.
-web.MapPost("/api/{code}", (HttpContext ctx, string code, Database db) => Posted(ctx, db, async (u, c, f) =>
-{
-    string back = "/dashboard/api/" + Uri.EscapeDataString(code);
-    // 2.10.0: switching a connection on needs a passed test here too, as in Connections (it could be switched on untested
-    // from this page). A connection already on stays on; a changed address shows as "not tested" on its page.
-    if (f["enabled"] == "true")
-    {
-        var was = await IntegrationStore.FindAsync(c, code);
-        if (was != null && !(bool)was["enabled"] && (was["last_test_ok"] is not true || !string.Equals(((string)was["base_url"]).TrimEnd('/'), f["base_url"].ToString().Trim().TrimEnd('/'), StringComparison.OrdinalIgnoreCase)))
-            return Back(back, ApiReply.Error(409, "TEST_REQUIRED", "Save the address and credential first, press Test, and switch the connection on after the test passes."), "");
-    }
-    return Back(back, await IntegrationStore.SaveAsync(c, code, f["base_url"], f["environment"], f["enabled"] == "true", u,
-        f.ContainsKey("name") ? new IntegrationStore.ProfileEdit(f["name"], f["api_version"], f["auth_type"], f["auth_header"], f["auth_user"], f["timeout_seconds"], f.ContainsKey("test_path") ? f["test_path"].ToString() : null) : null), "Saved.");
-}));
-web.MapPost("/api/{code}/credential", (HttpContext ctx, string code, Database db) => Posted(ctx, db, async (u, c, f) =>
-    Back("/dashboard/api/" + Uri.EscapeDataString(code), await IntegrationStore.RotateAsync(c, code, f["secret"], u), "Credential saved. It will not be shown again.")));
-web.MapPost("/api/{code}/credential/remove", (HttpContext ctx, string code, Database db) => Posted(ctx, db, async (u, c, f) =>
-    Back("/dashboard/api/" + Uri.EscapeDataString(code), await IntegrationStore.ClearAsync(c, code, u), "Credential removed and profile switched off.")));
-web.MapPost("/api/{code}/test", (HttpContext ctx, string code, Database db, IntegrationHttp http) => Posted(ctx, db, async (u, c, f) =>
-    Back("/dashboard/api/" + Uri.EscapeDataString(code), await IntegrationStore.TestAsync(c, code, http.Client, u), "The connection works and the credential was accepted.")));
-web.MapPost("/api/{code}/default", (HttpContext ctx, string code, Database db) => Posted(ctx, db, async (u, c, f) =>
-    Back("/dashboard/api/" + Uri.EscapeDataString(code), await IntegrationStore.SetDefaultAsync(c, code, u), "This is now the default profile.")));
-web.MapPost("/api/{code}/archive", (HttpContext ctx, string code, Database db) => Posted(ctx, db, async (u, c, f) =>
-{
-    var r = await IntegrationStore.ArchiveAsync(c, code, u);
-    return Back(r.Status == 200 ? "/dashboard/api" : "/dashboard/api/" + Uri.EscapeDataString(code), r, "Profile archived and its credential erased.");
-}));
-web.MapPost("/usbs/{id}/itms-profile", (HttpContext ctx, string id, Database db) => Posted(ctx, db, async (u, c, f) =>
-    Back("/dashboard/usbs/" + Uri.EscapeDataString(id), await IntegrationStore.AssignAsync(c, id, f["profile"], u), "Profile changed. It applies at the USB's next sync.")));
+// Bookmarks of the pages that API Connections replaced in 2.12.0.
+web.MapGet("/api", () => Results.Redirect("/dashboard/connect"));
+web.MapGet("/api/{code}", (string code) => Results.Redirect("/dashboard/connect/" + Uri.EscapeDataString(code)));
 web.MapPost("/usbs/{id}/revoke", (HttpContext ctx, string id, Database db) => Posted(ctx, db, async (u, c, f) =>
 {
     if (string.IsNullOrWhiteSpace(f["reason"])) return Back("/dashboard/usbs/" + Uri.EscapeDataString(id), ApiReply.Error(400, "REASON_REQUIRED", "Give a reason."), "");
@@ -1108,15 +1063,15 @@ web.MapGet("/analytics", (HttpContext ctx, Database db) => Signed(ctx, db, async
 web.MapGet("/sync", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
     DashboardPages.Page("Sync and backup", HubPages.Sync(p, await Dashboard.UsbTableAsync(c, p, tz), await HubQueries.ReceiptsPerDayAsync(c, p, tz),
         await HubQueries.SyncLogAsync(c, null, 100), await HubQueries.RecentReceiptsAsync(c, null, 50)), u)));
-web.MapGet("/itms", (HttpContext ctx, Database db, ItmsRelayOptions opt) => Signed(ctx, db, async (u, c, p, tz) =>
+web.MapGet("/itms", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
 {
-    string state = V2.Q(ctx, "state");
-    var settings = await PlatformSettings.AllAsync(c);
-    const int size = 100; int pg = HardwarePages.PageNumber(ctx);   // 2.10.0: pages of 100 (500 at once was 350 KB at volume)
-    var data = await HubQueries.ItmsAsync(c, state, size, (pg - 1) * size);
-    var rows = (List<Dictionary<string, object>>)data["rows"];
-    return DashboardPages.Page("ITMS delivery", HubPages.Itms(data, state, PlatformSettings.IsTrue(settings, PlatformSettings.RelayEnabled), opt.Problem(),
-        HardwarePages.Pager(state == null ? "/dashboard/itms" : "/dashboard/itms?state=" + Uri.EscapeDataString(state), pg, size, rows.Count, (long)data["total"])), u);
+    string connection = V2.Q(ctx, "connection") ?? "", outcome = V2.Q(ctx, "outcome") ?? "", usb = V2.Q(ctx, "usb") ?? "";
+    if (outcome is not ("received" or "waiting" or "rejected")) outcome = "";
+    const int size = 100; int pg = HardwarePages.PageNumber(ctx);
+    var data = await ItmsConnections.SubmissionsAsync(c, connection, outcome, usb, size, (pg - 1) * size);
+    string path = "/dashboard/itms?" + string.Join("&", new[] { ("connection", connection), ("outcome", outcome), ("usb", usb) }.Where(x => x.Item2.Length > 0).Select(x => x.Item1 + "=" + Uri.EscapeDataString(x.Item2)));
+    return DashboardPages.Page("ITMS submissions", HubPages.ItmsSubmissions(data.Rows, data.Counts, await ItmsConnections.ListAsync(c), connection, outcome, usb,
+        HardwarePages.Pager(path.TrimEnd('?'), pg, size, data.Rows.Count, data.Total)), u);
 }));
 web.MapGet("/recovery", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
     DashboardPages.Page("Storage and recovery", HubPages.Recovery(await HubQueries.UsbEventsAsync(c, null, HubPages.RecoveryEventTypes, 500),
@@ -1310,8 +1265,8 @@ web.MapGet("/audit.csv", (HttpContext ctx, Database db) => Signed(ctx, db, async
     return HubCsv.File("audit.csv", rows, ("occurred_at", "When"), ("actor_name", "Who"), ("action", "Action"), ("target", "Target"), ("details", "Details"), ("source", "Source"));
 }));
 
-web.MapGet("/settings", (HttpContext ctx, Database db, ItmsRelayOptions opt, InspectionHubOptions hub) => Signed(ctx, db, async (u, c, p, tz) =>
-    DashboardPages.Page("Settings", HubPages.Settings(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), await PlatformSettings.AllAsync(c), opt.Environment, opt.Problem(), hub.PublicBaseUrl), u)));
+web.MapGet("/settings", (HttpContext ctx, Database db, InspectionHubOptions hub) => Signed(ctx, db, async (u, c, p, tz) =>
+    DashboardPages.Page("Settings", HubPages.Settings(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), await PlatformSettings.AllAsync(c), hub.PublicBaseUrl), u)));
 web.MapPost("/settings", (HttpContext ctx, Database db) => Posted(ctx, db, async (u, c, f) =>
 {
     string key = f["key"], value = f["value"].ToString().Trim();

@@ -1,4 +1,7 @@
-# Sending to ITMS and API management (2.4.0)
+# Sending to ITMS (2.4.0, destination per USB since 2.12.0)
+
+> 2.12.0: the Hub side is now **API Connections** and one ITMS website per USB. See
+> [API-CONNECTIONS.md](API-CONNECTIONS.md). This page describes the sending itself, which is unchanged.
 
 DETECT sends a laptop's specifications **directly** to ITMS. The Inspection Hub does not carry the data: it decides
 whether a USB may send, and it keeps the ITMS address and key. Staff never see, type or store a key.
@@ -6,7 +9,7 @@ whether a USB may send, and it keeps the ITMS address and key. Staff never see, 
 ## How one sending works
 
 1. In DETECT press **Send to ITMS**. No inspection or QC result is needed first.
-2. The program asks the Hub: is this USB active, and does it hold the separate permission to send?
+2. The program asks the Hub: is this USB active, and which ITMS website was it given?
 3. When yes, the Hub hands over the ITMS address and key. They stay **in memory only**; they are never written to
    the USB, a log, an export or a screen. They are fetched again each time the program starts.
 4. The program sends the laptop to ITMS (`POST /api/devices/requests`, contract 1.0, header `x-itms-api-key`,
@@ -20,7 +23,8 @@ whether a USB may send, and it keeps the ITMS address and key. Staff never see, 
 | Situation | Screen | What happens |
 |---|---|---|
 | USB not activated | "Not possible: this USB has not been activated" | Nothing is sent |
-| Activated, no permission | "Not allowed … Ask your administrator" | Nothing is sent |
+| Activated, no ITMS website assigned | "No ITMS website is assigned to this USB …" | Nothing is sent |
+| The USB's website was changed while a laptop waits | "saved for … and this USB now sends to …" | It stays on the USB; it is never moved to the other website |
 | Permission, ITMS answers | "Received by ITMS (Request #n)" | Proof kept on the USB for 90 days |
 | No internet, or ITMS down | "Waiting to be sent … ITMS has NOT confirmed it" | Saved on the USB, retried after each sync (1, 2, 4 … 30 minutes) |
 | ITMS refuses the details | "Rejected by ITMS" with the reason | Not retried; detect again and send as a new request |
@@ -34,24 +38,20 @@ Code uses the same id, so retrying or scanning cannot add the laptop to ITMS twi
 
 ## In the Hub
 
-**API management** (Configuration): the list of integrations with name, service, environment (test, staging,
-production), address, state, connection test, last success and last error. The credential is stored encrypted and
-shown only as "ends in ••••1234". Only a Super Admin can change anything; every change is in the audit log with who
-and when. *Test connection* sends an empty request that ITMS refuses, so nothing is created there.
+**System Settings → API Connections**: every ITMS website with its name, environment, address and state. The key is
+stored encrypted and shown only as "ends in ••••1234". **USBs**: each USB has one ITMS website, chosen at activation.
+Only a Super Admin changes either. Details: [API-CONNECTIONS.md](API-CONNECTIONS.md).
 
-**Permission to send** is on each USB's page: **Allow direct ITMS submission**, off by default, separate from
-activation. Granting and withdrawing need a reason and record who and when.
-
-**Hours without confirmation** (default 24, 1 to 720): how long a USB may keep sending without the Hub confirming
-the permission again.
+**Hours without confirmation** (default 24): how long a USB may keep sending without the Hub confirming again. It
+has no screen since 2.12.0; the stored value keeps applying.
 
 ## Routes (USB key required)
 
 | Route | Purpose |
 |---|---|
-| `GET /v2/itms/permission` | `{ allowed, reason, message, sha256, valid_hours, checked_at }`; never a key |
-| `GET /v2/itms/credential` | Address, environment and key for an active, unheld, permitted USB; `Cache-Control: no-store`; each delivery is a USB event |
-| `POST /v2/itms/submissions` | The outcome of one sending: `request_id, outcome, error_category, http_status, serial_number` |
+| `GET /v2/itms/permission` | `{ allowed, reason, message, permission, status, sha256, valid_hours, checked_at, profile, profile_name, environment }`; never an address or key |
+| `GET /v2/itms/credential` | Address, environment and key of the one connection assigned to an active, unheld USB; `Cache-Control: no-store`; each delivery is a USB event |
+| `POST /v2/itms/submissions` | The outcome of one sending: `request_id, outcome, error_category, http_status, serial_number, profile, environment` |
 | `POST /v2/usb/heartbeat` | Reply gains `itms` (the permission object) and `qc_approvers`. Older desktop versions ignore both |
 
 ## Security: what this does and does not guarantee
@@ -59,12 +59,12 @@ the permission again.
 - The key is encrypted in the Hub's database (ASP.NET Data Protection) and travels only over HTTPS. The desktop
   refuses an ITMS address that is not HTTPS.
 - Logs hold the address, the status code and the request id. They never hold the key, a header or the answer's text.
-- Withdrawing a USB's permission stops the **program** at its next contact with the Hub, and at the latest when the
+- Removing a USB's ITMS website (or suspending the USB) stops the **program** at its next contact with the Hub, and at the latest when the
   allowed hours run out.
-- **Limit that cannot be removed in this version:** ITMS has one shared key. A USB that was permitted has held that
+- **Limit that cannot be removed in this version:** each ITMS website has one shared key. A USB that was permitted has held that
   key in memory. Withdrawing the permission cannot make ITMS refuse a copy of the key that someone extracted. When a
-  USB may be lost or misused: withdraw the permission **and** replace the key in ITMS and in API management. Every
-  permitted USB receives the new key at its next sync.
+  USB may be lost or misused: remove its website **and** replace the key in ITMS and in its API connection. Every
+  USB of that connection receives the new key at its next sync.
 - Stronger options for a later version, both needing changes in ITMS: one key per USB in ITMS, or short-lived
   tokens issued by the Hub and checked by ITMS. A Hub gateway (the Hub forwards the data) would also allow true
   per-USB revocation, but it was decided that sending stays direct.
@@ -75,4 +75,4 @@ the permission again.
 - Hub 2.4.0 with desktop 2.3.1 or older: works as before. Those versions never ask for the key.
 - Desktop 2.4.0 with Hub 2.3.1: everything works except Send to ITMS, which says the Hub must be updated.
 - ITMS settings saved on a USB by a 1.x version are kept and never used.
-- The old relay (Hub forwards inspections to ITMS) is untouched and stays switched off.
+- The old relay (Hub forwards inspections to ITMS) is switched off and has no screen since 2.12.0.
