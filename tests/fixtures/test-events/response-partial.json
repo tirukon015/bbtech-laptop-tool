@@ -1,0 +1,11 @@
+{
+  "accepted": 1,
+  "already_present": 1,
+  "rejected": [
+    {
+      "event_id": "00000000-0000-4000-8000-000000000013",
+      "code": "CONFLICT",
+      "reason": "An event with this id is already stored with different content."
+    }
+  ]
+}

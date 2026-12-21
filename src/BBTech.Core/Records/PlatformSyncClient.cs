@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
@@ -53,6 +54,16 @@ namespace BBTech.Core.Records
         public bool SnapshotsUnsupported { get; set; }
         /// <summary>Why snapshots could not be sent. Information only: it never makes the inspection sync fail.</summary>
         public string SnapshotMessage { get; set; }
+        /// <summary>2.15: test records (every attempt) the Hub confirmed in this pass (accepted or already there).</summary>
+        public int TestEventsSent { get; set; }
+        /// <summary>Test records still waiting on the USB.</summary>
+        public int TestEventsPending { get; set; }
+        /// <summary>Test records the Hub refused (kept on the USB with the reason, not sent again by themselves).</summary>
+        public int TestEventsRejected { get; set; }
+        /// <summary>The Hub is older and does not take test records yet: they wait, and this is not an error.</summary>
+        public bool TestEventsUnsupported { get; set; }
+        /// <summary>What to tell the user about the test records, when there is something to tell. Never part of <see cref="Errors"/>.</summary>
+        public string TestEventMessage { get; set; }
         /// <summary>A hardware scan the Hub asked this laptop for (the app decides what to do with it).</summary>
         public ScanRequest ScanRequested { get; set; }
     }
@@ -338,6 +349,99 @@ namespace BBTech.Core.Records
                 break;       // 5xx, 429 or something unexpected: give the Hub time
             }
             result.SnapshotsPending = snapshots.All().Count(x => x.State == SnapshotState.Queued);
+        }
+
+        /// <summary>
+        /// 2.15: sends the test records (one per attempt) that wait on the USB, oldest first, at most 200 per request,
+        /// until none is left or the Hub stops answering. A record leaves the queue only when the Hub's answer covers it
+        /// as accepted or already present; one the Hub refuses is kept with the reason and not sent again. A Hub without
+        /// this route (404/405) is remembered and asked again an hour later. Problems are written to
+        /// <see cref="SyncPassResult.TestEventMessage"/>, never to the pass's errors: this upload cannot fail the sync.
+        /// </summary>
+        public async Task UploadTestEventsAsync(TestEventOutbox box, SyncPassResult result, CancellationToken ct = default(CancellationToken), int maxRequests = 30)
+        {
+            if (box == null || result == null) return;
+            try
+            {
+                if (box.PendingCount == 0) return;
+                var hold = box.ReadHold();
+                if (hold.Active(_clock())) { result.TestEventsUnsupported = hold.Code == TestEventHold.Unsupported; if (!result.TestEventsUnsupported) result.TestEventMessage = hold.Message; return; }
+                int size = TestEventBuilder.MaxPerRequest;
+                for (int request = 0; request < maxRequests; request++)
+                {
+                    var batch = box.Pending(size);
+                    if (batch.Count == 0) break;
+                    Reply r;
+                    try { r = await SendAsync(HttpMethod.Post, "/v2/laptops/test-events", TestEventBuilder.RequestJson(batch.Select(b => b.Event)), ct).ConfigureAwait(false); }
+                    catch (Exception ex) when (ex is HttpRequestException || ex is TaskCanceledException) { result.TestEventMessage = "Test records were not sent: the Hub could not be reached. They stay on the USB."; break; }
+                    int status = (int)r.Status;
+                    if (status == 404 || status == 405)
+                    {
+                        // An older Hub. Not an error and nothing to show: the records wait and the question is asked again later.
+                        box.Hold(TestEventHold.Unsupported, "The Inspection Hub does not take test records yet.", TimeSpan.FromHours(1));
+                        result.TestEventsUnsupported = true;
+                        break;
+                    }
+                    if (status == 401 || status == 403 || status == 428) { result.TestEventMessage = "Test records were not sent (HTTP " + status + ": " + r.Error + "). They stay on the USB."; break; }   // about this USB, not about the records
+                    if (status == 400 || status == 413 || status == 422)
+                    {
+                        // The whole request was refused. With several records in it, try smaller requests to find the one at fault.
+                        if (batch.Count > 1) { size = Math.Max(1, batch.Count / 2); continue; }
+                        box.MarkRejected(batch[0], "INVALID", "HTTP " + status + ": " + r.Error);
+                        continue;
+                    }
+                    if (!(status == 200 || status == 201) || r.Body == null)
+                    {
+                        string why = "Test records were not sent (HTTP " + status + "). They stay on the USB and are sent again later.";
+                        box.Hold(TestEventHold.Busy, why, TimeSpan.FromMinutes(10));
+                        result.TestEventMessage = why;
+                        break;
+                    }
+
+                    var refused = new Dictionary<string, (string Code, string Reason)>(StringComparer.OrdinalIgnoreCase);
+                    if (r.Body.TryGetValue("rejected", out object rej) && rej is List<object> list)
+                        foreach (var item in list.OfType<Dictionary<string, object>>())
+                        {
+                            string id = Text(item, "event_id");
+                            if (!string.IsNullOrEmpty(id)) refused[id] = (Text(item, "code") ?? "", Text(item, "reason") ?? "");
+                        }
+                    long Count(string key) => long.TryParse(Text(r.Body, key), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long n) ? n : -1;
+                    long accepted = Count("accepted"), present = Count("already_present");
+                    var ok = batch.Where(b => !refused.ContainsKey(b.Event.EventId)).ToList();
+                    // The answer must account for every record of the request; otherwise nothing is taken as sent.
+                    if (accepted < 0 || present < 0 || accepted + present != ok.Count)
+                    {
+                        string why = "The Hub's answer about the test records did not match what was sent. They stay on the USB and are sent again later.";
+                        box.Hold(TestEventHold.Mismatch, why, TimeSpan.FromMinutes(10));
+                        result.TestEventMessage = why;
+                        break;
+                    }
+                    foreach (var b in batch.Where(b => refused.ContainsKey(b.Event.EventId)))
+                        box.MarkRejected(b, refused[b.Event.EventId].Code, refused[b.Event.EventId].Reason);
+                    box.MarkSent(ok);
+                    result.TestEventsSent += ok.Count;
+                    box.ClearHold();
+                }
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is FormatException)
+            {
+                result.TestEventMessage = "Test records could not be read from the USB this time: " + ex.Message;
+            }
+            finally
+            {
+                try
+                {
+                    result.TestEventsPending = box.PendingCount;
+                    result.TestEventsRejected = box.RejectedCount;
+                    if (result.TestEventsRejected > 0 && result.TestEventMessage == null)
+                    {
+                        var first = box.Rejected().FirstOrDefault();
+                        result.TestEventMessage = "Test records the Hub refused: " + result.TestEventsRejected + ". They are kept on the USB and not sent again" +
+                                                  (first == null ? "." : " (first: " + first.Code + (first.Reason.Length > 0 ? ", " + first.Reason : "") + ").");
+                    }
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { }
+            }
         }
 
         /// <summary>

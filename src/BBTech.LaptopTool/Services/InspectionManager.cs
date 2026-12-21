@@ -55,10 +55,13 @@ namespace BBTech.LaptopTool.Services
 
             var readiness = await Task.Run(() => ResolveDevice());
             if (Device != null) await RestoreHistoryAsync();
+            // 2.15: this laptop's earlier test records are queued for the Hub (in the background; nothing here depends on it).
+            if (Device != null) TestEventService.Backfill(this, _restoredFromCarrier);
             return readiness;
         }
 
         private CarriedHistory _carried;
+        private HashSet<string> _restoredFromCarrier;
         /// <summary>How many records were restored for this laptop at start (0 = nothing was missing).</summary>
         public int RestoredRecords { get; private set; }
 
@@ -96,6 +99,12 @@ namespace BBTech.LaptopTool.Services
             try
             {
                 var carried = _carried ?? HistoryCarrier.Load(AppPaths.CarryDir, Identity);
+                // 2.15: which rows come back from the USB's copy now (for the origin of the test records sent to the Hub).
+                if (carried != null)
+                {
+                    var here = new HashSet<string>(Repo.GetDeviceRows(Device.DeviceId).Select(r => r.TestResultId));
+                    _restoredFromCarrier = new HashSet<string>(carried.Records.Where(r => r != null && r.TestResultId != null && !here.Contains(r.TestResultId)).Select(r => r.TestResultId));
+                }
                 int n = carried == null ? 0 : Repo.ImportHistory(Device.DeviceId, carried.Records);
 
                 var api = UsbSyncService.CreateClient();
@@ -273,7 +282,8 @@ namespace BBTech.LaptopTool.Services
         /// Each call creates a new timestamped record (history is never overwritten), writes an audit
         /// entry, queues the record for USB sync and starts a background sync pass.
         /// </summary>
-        public TestResultRecord RecordDepartmentTest(string testId, string testName, string status, string department, string notes = null, string details = null)
+        /// <param name="startedAt">2.15: when the test really began (its window opened); null when no beginning was measured.</param>
+        public TestResultRecord RecordDepartmentTest(string testId, string testName, string status, string department, string notes = null, string details = null, DateTime? startedAt = null)
         {
             var op = SettingsService.Store.CurrentOperator;
             BBTech.Core.Security.ResultAuthorization.EnsureRecord(op, department, testId);
@@ -292,10 +302,10 @@ namespace BBTech.LaptopTool.Services
                 Save(op, LifecycleEvents.RepairPrefix + testId, testName, "PASS", department,
                      string.IsNullOrWhiteSpace(notes) ? "Fixed and retested" : notes, "Previous failure: " + previous.Comment, false);
 
-            return Save(op, testId, testName, status, department, notes, details, isRetest);
+            return Save(op, testId, testName, status, department, notes, details, isRetest, startedAt);
         }
 
-        private TestResultRecord Save(OperatorRecord op, string testId, string testName, string status, string department, string notes, string details, bool isRetest)
+        private TestResultRecord Save(OperatorRecord op, string testId, string testName, string status, string department, string notes, string details, bool isRetest, DateTime? startedAt = null)
         {
             // 2.14 "Add Tester": a result names the employee who is testing now. Earlier records are never touched.
             var tester = TesterSession.Current;
@@ -304,8 +314,9 @@ namespace BBTech.LaptopTool.Services
                     SettingsService.Store.InGeneralTesting ? BBTech.Core.Records.WorkCategory.GeneralName : SettingsService.Store.SessionDepartmentName ?? department);
             // General Testing keeps its own results: marked here, so they never count for a department.
             if (SettingsService.Store.InGeneralTesting && testId != InspectionSessions.NewInspection) details = InspectionSessions.AsGeneral(details);
-            var rec = Repo.RecordTest(Device.DeviceId, testId, testName, status, op.Name, department, notes, details, Current?.InspectionId, op.OperatorId);
+            var rec = Repo.RecordTest(Device.DeviceId, testId, testName, status, op.Name, department, notes, details, Current?.InspectionId, op.OperatorId, startedAt);
             AppLog.Info(string.Format("{0} saved: {1} -> {2} by {3}", department, testName, status, op.Name));
+            TestEventService.Live(this, rec.TestResultId);   // 2.15: this attempt goes to the Hub too (queued; never blocks the save)
             try { HistoryCarrier.Save(AppPaths.CarryDir, Identity, Device.DeviceId, History()); }
             catch (Exception ex) { AppLog.Warn("USB history copy not updated: " + ex.Message); }
 
@@ -863,6 +874,7 @@ namespace BBTech.LaptopTool.Services
             bool ok = Repo.DeleteTestResult(record.TestResultId);
             if (ok)
             {
+                TestEventService.Live(this, record.TestResultId);   // 2.15: the Hub is told about the deletion; the attempt itself stays there
                 try
                 {
                     new AuditStore(AppPaths.AuditLogPath).Log(actor, AuditActions.RecordDeleted, "TestResult:" + record.TestResultId,

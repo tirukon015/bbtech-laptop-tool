@@ -1,0 +1,57 @@
+{
+  "events": [
+    {
+      "category": "HARDWARE",
+      "comment": "Two-finger scroll and both buttons work",
+      "completed_at": "2026-12-21T01:05:00Z",
+      "content_sha256": "1a9271413f19ce2fbfb861956f0dd0b6a575416431c0adfb109baaecea530fd0",
+      "definition_version": 1,
+      "definitions_sha256": "0b0a909c246327a4e29301ab8a60e1f59f46351c54246d06e1e0f5fd007b12eb",
+      "definitions_version": "1",
+      "deleted": false,
+      "deletes_event_id": null,
+      "department": "Hardware",
+      "department_code": "HARDWARE",
+      "details": null,
+      "event_id": "00000000-0000-4000-8000-000000000001",
+      "kind": "TEST",
+      "laptop": {
+        "board_serial": "L1HF0001",
+        "identity_key": "serial:LENOVO:SERIALEX01",
+        "identity_method": "SERIAL",
+        "manufacturer": "LENOVO",
+        "model": "ThinkPad T14 Gen 2",
+        "serial_number": "SERIALEX01",
+        "system_uuid": "6A3F2C10-1B2D-11B2-A85C-D5A1A3B0C9E1"
+      },
+      "local_inspection_id": "insp-local-1",
+      "operator": {
+        "employee_id": "dept:Hardware",
+        "name": "Hardware bench 1"
+      },
+      "origin": "LIVE",
+      "required": true,
+      "sealed_inspection_id": null,
+      "sequence": 1,
+      "session_id": "first-00000000000040008000000000000001",
+      "session_number": 1,
+      "skip_allowed": false,
+      "started_at": "2026-12-21T01:03:25Z",
+      "status": "PASS",
+      "test_id": "Touchpad",
+      "test_name": "Touchpad",
+      "tester": {
+        "department": "Hardware",
+        "employee_id": "dept:Hardware",
+        "employee_ref": null,
+        "name": "Hardware bench 1"
+      },
+      "tester_source": "SESSION_OPERATOR",
+      "tool_version": "2.15.0",
+      "usb_registration_id": "BBT-USB-0007",
+      "utc_offset_minutes": 480,
+      "workstation_id": "a1b2c3d4e5f60718"
+    }
+  ],
+  "format": "bbtech-test-events/1"
+}

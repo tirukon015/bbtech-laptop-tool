@@ -436,6 +436,8 @@ namespace BBTech.LaptopTool.Services
                 await ItmsService.ApplySyncAsync(client, result, ct).ConfigureAwait(false);
                 await SendWorkEventsAsync(client, ct).ConfigureAwait(false);
                 await FetchHubLaptopStatusAsync(client, ct).ConfigureAwait(false);
+                // 2.15: after everything else, so it can never hold back an inspection, a note or the laptop's status.
+                if (result.Reachable && !result.UsbBlocked && result.Heartbeat != null) await TestEventService.UploadAsync(client, result, ct).ConfigureAwait(false);
                 Publish(result);
                 if (result.ScanRequested != null) RemoteScanService.Accept(result.ScanRequested);
                 return result;

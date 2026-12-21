@@ -185,6 +185,8 @@ namespace BBTech.LaptopTool.UI.Views
                                        " · ITMS updates: " + r.ItmsUpdates + (r.Cleanup != null && r.Cleanup.Removed.Count > 0 ? " · local copies cleaned (backed up, past retention): " + r.Cleanup.Removed.Count : "") +
                                        (r.SnapshotsUploaded > 0 || r.SnapshotsPending > 0 ? " · hardware snapshots sent: " + r.SnapshotsUploaded + (r.SnapshotsPending > 0 ? ", waiting: " + r.SnapshotsPending : "") : "") +
                                        (string.IsNullOrEmpty(r.SnapshotMessage) ? "" : "\n" + r.SnapshotMessage) +
+                                       (r.TestEventsSent > 0 || (r.TestEventsPending > 0 && !r.TestEventsUnsupported) ? " · test records sent: " + r.TestEventsSent + (r.TestEventsPending > 0 ? ", waiting: " + r.TestEventsPending : "") : "") +
+                                       (string.IsNullOrEmpty(r.TestEventMessage) ? "" : "\n" + r.TestEventMessage) +
                                        (r.ConfigApplied != null ? " · new configuration version " + r.ConfigApplied.Version : "") +
                                        (r.Errors.Count > 0 ? "\n" + string.Join("\n", r.Errors) : "");
                     _syncResult.Foreground = Res(r.Success ? "PassBrush" : "WarnBrush");

@@ -25,10 +25,11 @@ namespace BBTech.LaptopTool.UI.Components
                 var host = test.IsCustom
                     ? new TestHostWindow(test.Title, new CustomTestPanel(test.Title), null) { Owner = Window.GetWindow(view) }
                     : new TestHostWindow(new TestItem(test.Kind, test.Description ?? ""), TestPanelFactory.Create(test.Kind)) { Owner = Window.GetWindow(view) };
+                DateTime started = DateTime.Now;   // 2.15: the test begins when its window opens; recorded with the result, it decides nothing
                 host.ShowDialog();
                 var outcome = host.Outcome;
                 if (outcome == null || outcome.State == TestState.NotTested) return false;
-                return DashboardGuard.TrySave(view, () => mgr.RecordDepartmentTest(test.Id, test.Title, TestText.Label(outcome.State), department, outcome.Notes, outcome.Details));
+                return DashboardGuard.TrySave(view, () => mgr.RecordDepartmentTest(test.Id, test.Title, TestText.Label(outcome.State), department, outcome.Notes, outcome.Details, started));
             }
             catch (Exception ex)
             {

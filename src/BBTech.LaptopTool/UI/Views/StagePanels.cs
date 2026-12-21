@@ -235,11 +235,12 @@ namespace BBTech.LaptopTool.UI.Views
         {
             if (!DashboardGuard.CanStartTest(_view, _shell, _blocked(), kind.ToString(), Departments.Qc)) return;
             var host = new TestHostWindow(new TestItem(kind, TestText.Name(kind)), TestPanelFactory.Create(kind)) { Owner = Window.GetWindow(_view) };
+            DateTime started = DateTime.Now;   // 2.15: when the check began (its window opened)
             host.ShowDialog();
             if (host.Outcome == null) return;
             if (host.Outcome.State == TestState.NotTested) return;
             string status = TestText.Label(host.Outcome.State);
-            DashboardGuard.TrySave(_view, () => _mgr.RecordDepartmentTest(kind.ToString(), TestText.Name(kind), status, Departments.Qc, host.Outcome.Notes));
+            DashboardGuard.TrySave(_view, () => _mgr.RecordDepartmentTest(kind.ToString(), TestText.Name(kind), status, Departments.Qc, host.Outcome.Notes, null, started));
             _changed?.Invoke();
         }
 
