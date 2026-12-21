@@ -121,7 +121,28 @@ namespace BBTech.LaptopTool.Detect
             }
 
             int completedStages = 0;
-            const int totalStages = 9;
+            const int totalStages = 10;
+            // What is still being read, by name, so the screen never just says "8/9" while one slow part holds it up.
+            var reading = new List<string> { "System", "CPU", "Memory", "Storage", "Battery", "GPU", "Display", "Peripherals", "Firmware", "SSD health" };
+            var label = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["System"] = "brand and model", ["CPU"] = "processor", ["Memory"] = "memory", ["Storage"] = "drives", ["Battery"] = "battery health", ["GPU"] = "graphics",
+                ["Display"] = "display", ["Peripherals"] = "Wi-Fi, Bluetooth and audio", ["Firmware"] = "firmware security", ["SSD health"] = "SSD health",
+            };
+            Func<int, string> describe = done =>
+            {
+                // Only what has really been read is named; nothing is shown before Windows has answered.
+                var lines = new List<string>();
+                lock (reading)
+                {
+                    string machine = string.Join(" ", new[] { r.Brand, r.Model, r.ModelNumber }.Where(Known));
+                    if (!reading.Contains("System") && machine.Length > 0) lines.Add("Found: " + machine);
+                    string parts = string.Join("  ·  ", new[] { reading.Contains("CPU") ? null : string.Join(" ", new[] { r.Cpu, r.Generation }.Where(Known)), reading.Contains("Memory") ? null : r.Ram, reading.Contains("Storage") ? null : r.Storage }.Where(Known));
+                    if (parts.Length > 0) lines.Add(parts);
+                    lines.Add(reading.Count == 0 ? "Finishing…" : "Reading " + string.Join(", ", reading.Select(n => label[n])) + "… (" + done + " of " + totalStages + " done)");
+                }
+                return string.Join("\n", lines);
+            };
 
             Action<string, Action, string> runStep = (name, action, failureMsg) =>
             {
@@ -141,7 +162,8 @@ namespace BBTech.LaptopTool.Detect
                 finally
                 {
                     int done = System.Threading.Interlocked.Increment(ref completedStages);
-                    progress?.Report(string.Format("Detecting hardware ({0}/{1})...", done, totalStages));
+                    lock (reading) reading.Remove(name);
+                    progress?.Report(describe(done));
                 }
             };
 
@@ -191,6 +213,8 @@ namespace BBTech.LaptopTool.Detect
                 r.Warnings.Count > 0 ? " | warnings: " + r.Warnings.Count : ""));
             return r;
         }
+
+        private static bool Known(string value) => !string.IsNullOrWhiteSpace(value) && value != DetectionResult.Unknown;
 
         private static void ApplyCached(DetectionResult r, HardwareCache.CachedHardware cached)
         {
@@ -298,6 +322,9 @@ namespace BBTech.LaptopTool.Detect
 
     internal static class SystemInfoProvider
     {
+        /// <summary>Asked by the system stage and by the memory stage: Windows answers it once per detection.</summary>
+        internal const string ComputerSystemQuery = "SELECT Manufacturer, Model, SystemFamily, SystemSKUNumber, TotalPhysicalMemory FROM Win32_ComputerSystem";
+
         // SMBIOS chassis types that indicate a portable computer.
         private static readonly int[] PortableChassis = { 8, 9, 10, 11, 12, 14, 18, 21, 30, 31, 32 };
         internal static bool IsPortableChassis(int type) => PortableChassis.Contains(type);
@@ -307,7 +334,7 @@ namespace BBTech.LaptopTool.Detect
             var s = r.System;
 
             // Execute all 6 independent system WMI queries concurrently
-            var tCs = Task.Run(() => Wmi.Query("SELECT Manufacturer, Model, SystemFamily, SystemSKUNumber, TotalPhysicalMemory FROM Win32_ComputerSystem", timeoutSeconds: 3).FirstOrDefault()
+            var tCs = Task.Run(() => Wmi.Shared(ComputerSystemQuery, timeoutSeconds: 3).FirstOrDefault()
                                      ?? Wmi.Query("SELECT * FROM Win32_ComputerSystem", timeoutSeconds: 3).FirstOrDefault());
             var tProd = Task.Run(() => Wmi.Query("SELECT Vendor, Name, Version, UUID FROM Win32_ComputerSystemProduct", timeoutSeconds: 3).FirstOrDefault());
             var tBios = Task.Run(() => Wmi.Query("SELECT SerialNumber, SMBIOSBIOSVersion, ReleaseDate FROM Win32_BIOS", timeoutSeconds: 3).FirstOrDefault());
@@ -454,7 +481,7 @@ namespace BBTech.LaptopTool.Detect
             }
 
             // Fallback: OS-visible memory (virtual machines / unusual firmware).
-            var cs = Wmi.Query("SELECT TotalPhysicalMemory FROM Win32_ComputerSystem").FirstOrDefault();
+            var cs = Wmi.Shared(SystemInfoProvider.ComputerSystemQuery, timeoutSeconds: 3).FirstOrDefault();
             long visible = cs == null ? 0 : Wmi.Long(cs, "TotalPhysicalMemory");
             r.Memory.TotalBytes = visible;
             r.Ram = CapacityFormatter.FormatRamFromVisible(visible);
@@ -479,6 +506,11 @@ namespace BBTech.LaptopTool.Detect
 
         public static void Fill(DetectionResult r)
         {
+            // Which disk Windows runs from is a separate question to Windows: asked at the same time as the drive list.
+            var systemDisksTask = Task.Run(() => WindowsSystemDiskNumbers());
+            // The drives' health counters are a third separate question; the SSD health step that follows this one
+            // uses this answer (same detection, at most 20 seconds old) instead of asking after the drive list is in.
+            Task.Run(() => Wmi.Shared(ReliabilityQuery, StorageNs, seconds: 20));
             var disks = Wmi.Query("SELECT FriendlyName, SerialNumber, MediaType, BusType, Size, HealthStatus, SpindleSpeed, DeviceId FROM MSFT_PhysicalDisk", StorageNs);
             foreach (var d in disks)
             {
@@ -508,7 +540,7 @@ namespace BBTech.LaptopTool.Detect
             if (r.StorageDevices.Count == 0) FillFromDiskDrive(r);
 
             // Which disk Windows runs from (evidence from Windows itself, never "the first / largest drive").
-            var systemDisks = WindowsSystemDiskNumbers();
+            var systemDisks = systemDisksTask.GetAwaiter().GetResult();
             StorageOrdering.MarkSystemDisk(r.StorageDevices, systemDisks);
             if (systemDisks.Count == 0) AppLog.Warn("Storage: Windows did not report which disk hosts the Windows partition; system disk not determined.");
 
@@ -584,9 +616,13 @@ namespace BBTech.LaptopTool.Detect
         /// provide them (typically without administrator rights, or unsupported drives). Values are only
         /// filled when actually reported; nothing is estimated.
         /// </summary>
-        public static bool ReadReliability(List<StorageDevice> devices)
+        private const string ReliabilityQuery = "SELECT DeviceId, Wear, PowerOnHours, Temperature FROM MSFT_StorageReliabilityCounter";
+
+        /// <param name="fresh">A rescan asked for by the user: the counters are read again now, never taken from the
+        /// read that the same detection started a moment ago.</param>
+        public static bool ReadReliability(List<StorageDevice> devices, bool fresh = false)
         {
-            var rows = Wmi.Query("SELECT DeviceId, Wear, PowerOnHours, Temperature FROM MSFT_StorageReliabilityCounter", StorageNs);
+            var rows = fresh ? Wmi.Query(ReliabilityQuery, StorageNs) : Wmi.Shared(ReliabilityQuery, StorageNs, seconds: 20);
             if (rows.Count == 0) return false;
             foreach (var row in rows)
             {
@@ -652,11 +688,17 @@ namespace BBTech.LaptopTool.Detect
             if (biv.Ok && biv.Value.Present) b = biv.Value;
             else if (biv.Message != null) notes.Add(biv.Message);
 
-            // 2. Windows battery WMI classes (fallback if the tool is missing or failed).
-            if (b == null || b.HealthPercent == null) b = Merge(b, BatteryFallbacks.FromWmi());
-
-            // 3. powercfg battery report (fallback; built into Windows).
-            if (b == null || b.HealthPercent == null) b = Merge(b, BatteryFallbacks.FromPowercfg());
+            if (b == null || b.HealthPercent == null)
+            {
+                // 2. Windows battery WMI classes (fallback if the tool is missing or failed).
+                // 3. powercfg battery report (fallback; built into Windows), used only when WMI gives no health.
+                // The order of preference is unchanged. When WMI has not answered after half a second, the battery
+                // report is started beside it instead of after it, so a slow WMI answer no longer delays the report.
+                var wmi = Task.Run(() => BatteryFallbacks.FromWmi());
+                Task<BatteryDetails> report = wmi.Wait(500) ? null : Task.Run(() => BatteryFallbacks.FromPowercfg());
+                b = Merge(b, wmi.GetAwaiter().GetResult());
+                if (b == null || b.HealthPercent == null) b = Merge(b, (report ?? Task.Run(() => BatteryFallbacks.FromPowercfg())).GetAwaiter().GetResult());
+            }
 
             if (b == null || !b.Present)
             {
@@ -693,10 +735,13 @@ namespace BBTech.LaptopTool.Detect
 
     internal static class GpuProvider
     {
+        /// <summary>Asked by the graphics stage and by the display stage: Windows answers it once per detection.</summary>
+        internal const string VideoControllerQuery = "SELECT Name, AdapterCompatibility, AdapterRAM, DriverVersion, CurrentHorizontalResolution, CurrentVerticalResolution, CurrentRefreshRate FROM Win32_VideoController";
+
         public static void Fill(DetectionResult r)
         {
             var driverMemory = InventoryCollector.DedicatedMemory();
-            var rows = Wmi.Query("SELECT Name, AdapterCompatibility, AdapterRAM, DriverVersion FROM Win32_VideoController");
+            var rows = Wmi.Shared(VideoControllerQuery);
             foreach (var row in rows)
             {
                 string name = Wmi.Str(row, "Name");
@@ -722,7 +767,7 @@ namespace BBTech.LaptopTool.Detect
     {
         public static void Fill(DetectionResult r)
         {
-            var vc = Wmi.Query("SELECT CurrentHorizontalResolution, CurrentVerticalResolution, CurrentRefreshRate FROM Win32_VideoController").FirstOrDefault();
+            var vc = Wmi.Shared(GpuProvider.VideoControllerQuery).FirstOrDefault();
             if (vc != null)
             {
                 int h = Wmi.Int(vc, "CurrentHorizontalResolution");

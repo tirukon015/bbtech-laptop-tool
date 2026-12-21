@@ -643,7 +643,40 @@ namespace BBTech.Core.Records
         /// matching receipt), events, ITMS status, retention cleanup and, when <paramref name="checkUpdates"/> is set, the
         /// update metadata. Offline, it stops at the first step: cached data and queued records stay as they are.
         /// </summary>
-        public async Task<SyncPassResult> SyncAsync(UsbRecordStore store, string appVersion, bool runCleanup = true, CancellationToken ct = default(CancellationToken), bool checkUpdates = false)
+        /// <summary>
+        /// Only the question "may this USB work on this computer now?": one request (the heartbeat), nothing uploaded
+        /// and nothing fetched. The answer also carries the name, the configuration hashes and the ITMS permission.
+        /// </summary>
+        public async Task<SyncPassResult> CheckAsync(UsbRecordStore store, string appVersion, CancellationToken ct = default(CancellationToken))
+        {
+            var result = new SyncPassResult();
+            if (!IsConfigured) { result.Errors.Add("The bbtech Inspection Hub is not configured on this USB."); return result; }
+            try
+            {
+                result.Heartbeat = await HeartbeatAsync(store, appVersion, ct).ConfigureAwait(false);
+                result.Reachable = true;
+                if (result.Heartbeat.Status != "ACTIVE") { result.UsbBlocked = true; result.Errors.Add("This USB is " + result.Heartbeat.Status + " on the server."); }
+            }
+            catch (SyncRefusedException ex) { Refused(result, ex); }
+            catch (Exception ex) when (ex is HttpRequestException || ex is TaskCanceledException)
+            {
+                result.Errors.Add("Server not reachable: " + ex.Message);
+            }
+            return result;
+        }
+
+        private static void Refused(SyncPassResult result, SyncRefusedException ex)
+        {
+            result.Reachable = ex.StatusCode != 0;
+            result.UsbBlocked = ex.StatusCode == 401 || ex.StatusCode == 403 || ex.StatusCode == 428;
+            result.RefusalCode = ex.ErrorCode;
+            result.Errors.Add(ex.Message);
+        }
+
+        /// <param name="afterHeartbeat">Called once, as soon as the Hub has answered that this USB is active: the caller can
+        /// act on the authorization at once, while records are still being uploaded.</param>
+        public async Task<SyncPassResult> SyncAsync(UsbRecordStore store, string appVersion, bool runCleanup = true, CancellationToken ct = default(CancellationToken), bool checkUpdates = false,
+                                                    Action<SyncPassResult> afterHeartbeat = null)
         {
             var result = new SyncPassResult();
             if (!IsConfigured) { result.Errors.Add("The bbtech Inspection Hub is not configured on this USB."); return result; }
@@ -652,6 +685,7 @@ namespace BBTech.Core.Records
                 result.Heartbeat = await HeartbeatAsync(store, appVersion, ct).ConfigureAwait(false);
                 result.Reachable = true;
                 if (result.Heartbeat.Status != "ACTIVE") { result.UsbBlocked = true; result.Errors.Add("This USB is " + result.Heartbeat.Status + " on the server."); return result; }
+                try { afterHeartbeat?.Invoke(result); } catch (Exception) { /* the caller's display; never stops the pass */ }
 
                 if (!string.IsNullOrEmpty(result.Heartbeat.ConfigSha256) && result.Heartbeat.ConfigSha256 != store.ReadConfig()?.Sha256)
                 {
@@ -737,13 +771,7 @@ namespace BBTech.Core.Records
                     catch (Exception ex) when (ex is SyncRefusedException || ex is HttpRequestException || ex is TaskCanceledException) { }
                 }
             }
-            catch (SyncRefusedException ex)
-            {
-                result.Reachable = ex.StatusCode != 0;
-                result.UsbBlocked = ex.StatusCode == 401 || ex.StatusCode == 403 || ex.StatusCode == 428;
-                result.RefusalCode = ex.ErrorCode;
-                result.Errors.Add(ex.Message);
-            }
+            catch (SyncRefusedException ex) { Refused(result, ex); }
             catch (Exception ex) when (ex is HttpRequestException || ex is TaskCanceledException)
             {
                 result.Errors.Add("Server not reachable: " + ex.Message);

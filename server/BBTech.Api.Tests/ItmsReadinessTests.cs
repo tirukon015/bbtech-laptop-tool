@@ -72,7 +72,7 @@ public sealed class ItmsReadinessTests : IClassFixture<ApiFixture>
         var usb = await _f.NewUsb("Readiness 0007");
         await using var c = await _f.Db.OpenAsync();
         // A connection that is ready is nobody's by default: this USB has none of its own, so it may not send.
-        Is(await Permission(usb.Http), "NOT_PERMITTED", "NOT_AUTHORISED", "NOT_AUTHORISED", "No ITMS website assigned");
+        Is(await Permission(usb.Http), "NOT_PERMITTED", "NOT_AUTHORISED", "NOT_AUTHORISED", "ITMS submission not enabled");
 
         Assert.Equal(200, (await IntegrationStore.AssignAsync(c, usb.Id, "itms", Boss)).Status);
         Assert.True(await _f.ScalarAsync<bool>("SELECT itms_submit AND integration_code = 'itms' FROM usb_devices WHERE registration_id = @r", ("r", usb.Id)));   // saved
@@ -133,7 +133,7 @@ public sealed class ItmsReadinessTests : IClassFixture<ApiFixture>
 
         // The ITMS website taken away: not assigned again, at once, although the connection itself is still ready.
         Assert.Equal(200, (await IntegrationStore.AssignAsync(c, usb.Id, "", Boss)).Status);
-        Is(await Permission(usb.Http), "NOT_PERMITTED", "NOT_AUTHORISED", "NOT_AUTHORISED", "No ITMS website assigned");
+        Is(await Permission(usb.Http), "NOT_PERMITTED", "NOT_AUTHORISED", "NOT_AUTHORISED", "ITMS submission not enabled");
         Assert.Equal(HttpStatusCode.Forbidden, (await usb.Http.Send(HttpMethod.Get, "/v2/itms/credential")).Status);
         Assert.Equal(1, answer.Calls);   // only the administrator's test reached the (fake) ITMS
     }
@@ -172,10 +172,10 @@ public sealed class ItmsReadinessTests : IClassFixture<ApiFixture>
         string csrf = Regex.Match(page, "name=\"csrf\" value=\"([0-9a-f]+)\"").Groups[1].Value;
         var r = await br.PostAsync("/dashboard/usbs/" + usb.Id + "/itms", new FormUrlEncodedContent(new Dictionary<string, string> { ["csrf"] = csrf, ["connection"] = "itms" }));
         string to = Uri.UnescapeDataString(r.Headers.Location!.OriginalString).Replace('+', ' ');
-        Assert.Contains("ok=1", to); Assert.Contains("This USB now sends to", to); Assert.Contains("Not ready to send yet", to); Assert.Contains("address or key is missing", to);
+        Assert.Contains("ok=1", to); Assert.Contains("this USB now sends to", to); Assert.Contains("Not ready to send yet", to); Assert.Contains("address or key is missing", to);
 
         page = await br.GetStringAsync("/dashboard/usbs/" + usb.Id);
-        Assert.Contains("<h3 id=\"itms\">ITMS website</h3>", page); Assert.Contains("Connection not configured", page);
+        Assert.Contains("<h3 id=\"itms\">ITMS submission</h3>", page); Assert.Contains("Connection not configured", page);
         Assert.Contains("href=\"/dashboard/connect/itms\"", page);   // straight to where it is fixed
         Assert.Contains(">Open the connection</a>", page);
         string list = await br.GetStringAsync("/dashboard/usbs?itms=attention");

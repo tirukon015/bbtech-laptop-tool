@@ -109,7 +109,7 @@ namespace BBTech.LaptopTool.Services
                         // 4. Read Windows-native NVMe & SMART reliability counters (MSFT_StorageReliabilityCounter)
                         try
                         {
-                            StorageProvider.ReadReliability(detection.StorageDevices);
+                            StorageProvider.ReadReliability(detection.StorageDevices, fresh: forceRefresh);
                         }
                         catch (Exception ex)
                         {

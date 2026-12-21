@@ -227,23 +227,23 @@ public sealed class ItmsPermissionTests : IClassFixture<ApiFixture>
         var usb = await _f.NewUsb("ITMS page");
         string at = "/dashboard/usbs/" + usb.Id;
         string usbPage = await b.GetStringAsync(at);
-        Assert.Contains("<h3 id=\"itms\">ITMS website</h3>", usbPage); Assert.Contains("<b>No ITMS website</b>", usbPage); Assert.Contains("<select name=\"connection\">", usbPage);
+        Assert.Contains("<h3 id=\"itms\">ITMS submission</h3>", usbPage); Assert.Contains("<b>Disabled</b> (no permission)", usbPage); Assert.Contains("<select name=\"connection\">", usbPage);
         Assert.Contains("ok=0", (await Post(at + "/itms", ("connection", ""))).Headers.Location!.OriginalString);                       // nothing chosen, nothing to take away
         Assert.Contains("ok=0", (await Post(at + "/itms", ("connection", "no-such-connection"))).Headers.Location!.OriginalString);
         Assert.Equal(HttpStatusCode.Forbidden, (await b.PostAsync(at + "/itms", new FormUrlEncodedContent(new Dictionary<string, string> { ["csrf"] = "0", ["connection"] = "itms" }))).StatusCode);
         Assert.Equal("NOT_PERMITTED", (await Permission(usb.Http))["reason"]);
         string to = Uri.UnescapeDataString((await Post(at + "/itms", ("connection", "itms"))).Headers.Location!.OriginalString);
-        Assert.Contains("ok=1", to); Assert.Contains("This USB now sends to", to); Assert.DoesNotContain(TestKey, to);
+        Assert.Contains("ok=1", to); Assert.Contains("this USB now sends to", to); Assert.DoesNotContain(TestKey, to);
         Assert.Equal(true, (await Permission(usb.Http))["allowed"]);
         usbPage = await b.GetStringAsync(at);
-        Assert.Contains("href=\"/dashboard/connect/itms\"", usbPage); Assert.Contains("None: stop sending to ITMS", usbPage); Assert.Contains("Ready to send", usbPage);
+        Assert.Contains("href=\"/dashboard/connect/itms\"", usbPage); Assert.Contains("No permission (not approved for ITMS submission)", usbPage); Assert.Contains("Ready to send", usbPage);
         Assert.DoesNotContain(TestKey, usbPage); Assert.DoesNotContain("dp1:", usbPage);
         page = await b.GetStringAsync("/dashboard/connect/itms");
         Assert.Contains(usb.Id, page); Assert.DoesNotContain(TestKey, page);                                                        // the connection lists the USBs that send to it
         Assert.DoesNotContain(TestKey, await b.GetStringAsync("/dashboard/usbs"));
         Assert.DoesNotContain(TestKey, await b.GetStringAsync("/dashboard/itms?usb=" + usb.Id));
         to = Uri.UnescapeDataString((await Post(at + "/itms", ("connection", ""))).Headers.Location!.OriginalString);
-        Assert.Contains("ok=1", to); Assert.Contains("no longer sends to ITMS", to);
+        Assert.Contains("ok=1", to); Assert.Contains("ITMS submission is now disabled", to);
         Assert.Equal("NOT_PERMITTED", (await Permission(usb.Http))["reason"]);
         Assert.Equal(0L, await _f.ScalarAsync<long>("SELECT count(*) FROM audit_logs WHERE (old_value || new_value || details || target) LIKE '%' || @k || '%'", ("k", TestKey)));
     }
@@ -336,7 +336,7 @@ public sealed class ItmsPermissionTests : IClassFixture<ApiFixture>
             string id3 = Guid.NewGuid().ToString("D");
             var third = await sender.SendAsync(box.Enqueue(id3, "sn:E2EITMS0003", "E2EITMS0003", "Lenovo ThinkPad", payload, "2.4.0"), revoked);
             Assert.True(third.IsPending); Assert.Equal(before, itms.Seen.Count);
-            Assert.Contains("A Super Admin can assign one", third.LastMessage);   // 2.10.0: says who, and where
+            Assert.Contains("ITMS submission is not enabled for this USB.", third.LastMessage);   // 2.10.0: says who, and where
         }
         finally
         {

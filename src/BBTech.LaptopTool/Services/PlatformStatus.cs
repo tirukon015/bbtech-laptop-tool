@@ -7,6 +7,8 @@ namespace BBTech.LaptopTool.Services
     {
         public bool Activated { get; set; }
         public bool Offline { get; set; }
+        /// <summary>Opened from the saved activation; the Hub has not answered yet in this run.</summary>
+        public bool Confirming { get; set; }
         public bool UsbRecognized { get; set; }
         public string RegistrationId { get; set; } = "";
         /// <summary>2.10.0: the USB's name from the Hub (or from its enrollment when the Hub has not answered yet).</summary>

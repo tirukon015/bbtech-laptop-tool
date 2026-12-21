@@ -51,10 +51,16 @@ for the other environment instead.
 
 ## Activating a USB
 
-**USB Management → USB devices → Activate a USB**: the USB's name, **Which ITMS website should this USB connect to?** (only enabled
-connections are listed), and optionally a home department. The Hub creates the USB id, assigns the website and
-shows the one-time code to enter in the Laptop Tool. When no connection is enabled, the page says so and links to
-API Connections; nothing can be activated until one exists.
+**USB Management → USB devices → Activate a USB**: the USB's name, **ITMS submission access** (the enabled
+connections, and from 2.12.1 **No permission (not approved for ITMS submission)**), and optionally a home
+department. The Hub creates the USB id, assigns the chosen website or none, and shows the one-time code to enter
+in the Laptop Tool.
+
+A USB with no permission is a full inspection USB: it is activated, inspects, detects, reports and syncs. It gets
+no ITMS website, the Hub refuses it the address and key of every connection, and the Laptop Tool has no Send to
+ITMS button and says "ITMS submission is not enabled for this USB." The same list on the USB's page gives or takes
+away the permission later (Super Admin only). Taking it away applies at the USB's next contact with the Hub:
+laptops still waiting on the USB are kept and not sent, and no record is deleted.
 
 The USB list shows each USB's ITMS website and environment. The USB's page shows it with whether the USB can send
 right now, and for a Super Admin the one choice to change or remove it. Every change is in the USB's history and
@@ -82,6 +88,32 @@ The Laptop Tool has no setting for the destination. Screens show "ITMS website: 
 A USB that is suspended, lost, revoked or held for an identity check is refused the key at once, and the Laptop Tool
 drops the copy in memory at its next contact with the Hub (at the latest when the confirmation hours run out,
 default 24).
+
+## Where a laptop is after ITMS received it (2.12.2)
+
+ITMS decides and records every step after receiving a laptop: initial QC, inventory, E-commerce, Final Inspection,
+Final QC, delivery. The Hub does not copy that work and does not decide any of it. It asks:
+
+- every 2 minutes, each **enabled** ITMS connection is sent `POST <address>/api/devices/requests/status` with up to
+  200 request ids that this same connection confirmed, authenticated with this connection's own key;
+- ITMS answers per request: received or not, a stage word, the QC channel (FC / SHP) and a time;
+- the Hub stores exactly that on the submission and shows it on the Dashboard (card **Workflow**) and under
+  **ITMS submissions** (column **Stage in ITMS**).
+
+| ITMS answers | The Hub shows |
+|---|---|
+| `PENDING_INITIAL_QC` | Pending initial QC |
+| `HARDWARE`, `SOFTWARE`, `QC` | Hardware, Software, QC (the ITMS inventory stage) |
+| `ECOMMERCE` | E-commerce |
+| `PENDING_FINAL_INSPECTION`, `PENDING_FINAL_QC` | Pending Final Inspection, Pending Final QC |
+| `FINAL_CHECK_FAILED` | Final check failed |
+| `APPROVED_FOR_DELIVERY`, `DELIVERED` | Approved for delivery, Delivered |
+| `REJECTED`, `REMOVED` | Rejected at initial QC, Removed in ITMS |
+| nothing, an error, an unknown word | **Stage not available**, with the reason; the last reported stage is kept |
+
+An ITMS website that does not have the status address yet (answers 404) is shown as "does not report stages yet":
+its laptops stay "received", nothing more is claimed. A disabled connection is not asked. Laptops that are
+Delivered, Rejected or Removed are not asked about again. The key is never written to a log or a page.
 
 ## Upgrade from 2.11 (migration 029)
 

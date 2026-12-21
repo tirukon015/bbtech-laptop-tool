@@ -150,6 +150,9 @@ builder.Services.AddHostedService<EmailWorker>();
 if (!string.Equals(builder.Configuration["Integrations:Worker"], "false", StringComparison.OrdinalIgnoreCase))
     builder.Services.AddHostedService<PerformanceWorker>();
 builder.Services.AddSingleton(new IntegrationHttp(Outbound.Client(TimeSpan.FromSeconds(130))));
+// 2.12.2: asks each ITMS website where the laptops it received are in the business process. Off in tests, which drive it.
+if (!string.Equals(builder.Configuration["Itms:StatusWorker"], "false", StringComparison.OrdinalIgnoreCase))
+    builder.Services.AddHostedService<ItmsStatusWorker>();
 HardwareApi.AddRateLimit(builder.Services);
 
 var app = builder.Build();
@@ -983,22 +986,33 @@ UsbIdentity.Map(web, Signed, Posted, Back);
 // Activating a USB (Super Admin): its name, its ITMS website, and the one-time code that puts it on the stick, in one step.
 web.MapPost("/usbs", (HttpContext ctx, Database db) => Posted(ctx, db, async (u, c, f) =>
 {
+    // 2.12.1: sending to ITMS is a permission of its own. "No permission" in the list activates the USB for inspection
+    // only, without any ITMS website. One of the choices has to be made: an empty answer activates nothing.
     string connection = f["connection"].ToString().Trim();
-    var available = await ItmsConnections.AvailableAsync(c);
-    if (available.Count == 0) return Back("/dashboard/usbs", ApiReply.Error(409, "NO_CONNECTION", "No ITMS connection is enabled. Add and enable one under System Settings, API Connections, then activate the USB."), "");
-    if (available.All(a => (string)a["code"] != connection)) return Back("/dashboard/usbs", ApiReply.Error(400, "CONNECTION_REQUIRED", "Choose the ITMS website this USB should send to."), "");
+    bool allowItms = connection != HubPages.NoItmsValue;
+    if (!IntegrationStore.MayManage(u)) return Back("/dashboard/usbs", ApiReply.Error(403, "FORBIDDEN", "Only a Super Admin can activate a USB."), "");
+    if (allowItms)
+    {
+        var available = await ItmsConnections.AvailableAsync(c);
+        if (available.Count == 0) return Back("/dashboard/usbs", ApiReply.Error(409, "NO_CONNECTION", "Choose an ITMS website, or \"" + HubPages.NoItmsText + "\"."), "");
+        if (available.All(a => (string)a["code"] != connection)) return Back("/dashboard/usbs", ApiReply.Error(400, "CONNECTION_REQUIRED", "Choose the ITMS website this USB should send to, or \"" + HubPages.NoItmsText + "\"."), "");
+    }
     if (string.IsNullOrWhiteSpace(f["label"])) return Back("/dashboard/usbs", ApiReply.Error(400, "NAME_REQUIRED", "Give the USB a name."), "");
     var r = await UsbRegistry.RegisterAsync(c, f["label"], f["department"], "", "", u.UserId);   // USBs are shared devices: no assignee
     if (r.Status >= 300) return Back("/dashboard/usbs", r, "");
     string id = (string)r.Body["registration_id"]; // the API key in r.Body is discarded: USBs get their key by enrollment code
-    var assigned = await IntegrationStore.AssignAsync(c, id, connection, u);
-    if (assigned.Status >= 300) return Back("/dashboard/usbs/" + Uri.EscapeDataString(id), assigned, "");
+    ApiReply assigned = null;
+    if (allowItms)
+    {
+        assigned = await IntegrationStore.AssignAsync(c, id, connection, u);
+        if (assigned.Status >= 300) return Back("/dashboard/usbs/" + Uri.EscapeDataString(id), assigned, "");
+    }
     var code = await UsbEnrollment.CreateAsync(c, id, 0, u.UserId);
     if (code.Status >= 300) return Back("/dashboard/usbs/" + Uri.EscapeDataString(id), code, "");
     ctx.Response.Headers.CacheControl = "no-store";
     // The code is shown in this response only; never put in a URL or stored in clear.
     return await UsbPage(ctx, u, c, id, (string)code.Body["code"], (string)code.Body["expires_at"],
-        "Activated " + id + ". It sends to " + assigned.Body["name"] + " (" + assigned.Body["environment"] + "). Enter the code below in the Laptop Tool on this USB.", true);
+        "Activated " + id + ". " + (assigned == null ? "ITMS submission is not enabled for it." : "ITMS submission is enabled: it sends to " + assigned.Body["name"] + " (" + assigned.Body["environment"] + ").") + " Enter the code below in the Laptop Tool on this USB.", true);
 }));
 
 async Task<IResult> UsbPage(HttpContext ctx, ServerUser u, Npgsql.NpgsqlConnection c, string id, string code, string codeExpires, string message, bool good, string pinResetCode = null)
@@ -1034,11 +1048,12 @@ web.MapPost("/usbs/{id}/status", (HttpContext ctx, string id, Database db) => Po
 // The one ITMS website of a USB (Super Admin). An empty choice takes it away: the USB then does not send to ITMS.
 web.MapPost("/usbs/{id}/itms", (HttpContext ctx, string id, Database db) => Posted(ctx, db, async (u, c, f) =>
 {
-    var r = await IntegrationStore.AssignAsync(c, id, f["connection"], u);
+    string chosen = f["connection"].ToString().Trim();
+    var r = await IntegrationStore.AssignAsync(c, id, chosen == HubPages.NoItmsValue ? "" : chosen, u);
     if (r.Status >= 300) return Back("/dashboard/usbs/" + Uri.EscapeDataString(id), r, "");
-    if (((string)r.Body["profile"]).Length == 0) return Back("/dashboard/usbs/" + Uri.EscapeDataString(id), r, "This USB no longer sends to ITMS. It stops at its next contact with the Hub.");
+    if (((string)r.Body["profile"]).Length == 0) return Back("/dashboard/usbs/" + Uri.EscapeDataString(id), r, "ITMS submission is now disabled for this USB. It stays active for inspection and stops sending at its next contact with the Hub.");
     var (reason, _) = await ItmsPermission.ReadinessAsync(c, id);
-    return Back("/dashboard/usbs/" + Uri.EscapeDataString(id), r, "This USB now sends to " + r.Body["name"] + " (" + r.Body["environment"] + "). The Laptop Tool picks it up at its next sync." +
+    return Back("/dashboard/usbs/" + Uri.EscapeDataString(id), r, "ITMS submission is enabled: this USB now sends to " + r.Body["name"] + " (" + r.Body["environment"] + "). The Laptop Tool picks it up at its next sync." +
         (reason.Length == 0 ? "" : " Not ready to send yet: " + ItmsReadiness.Message(reason)));
 }));
 // Bookmarks of the pages that API Connections replaced in 2.12.0.

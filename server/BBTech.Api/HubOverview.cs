@@ -22,6 +22,11 @@ public sealed record OverviewData(List<Dictionary<string, object>> Attention, Li
             FROM inspections WHERE is_latest ORDER BY completed_at DESC LIMIT 7");
         foreach (var kv in await LaptopWork.DepartmentCountsAsync(c)) counts["work:" + kv.Key] = kv.Value;
         counts["changes_pending"] = await Sql.ScalarAsync(c, null, "SELECT count(*) FROM material_changes WHERE status = 'PENDING'");
+        foreach (var kv in await ItmsStatusSync.CountsAsync(c)) counts["flow:" + kv.Key] = kv.Value;
+        var (stagesOk, stagesProblem) = await ItmsStatusSync.HealthAsync(c);
+        counts["flow_checked_at"] = stagesOk.HasValue ? HubTime.Show(stagesOk.Value, HubText.Zone) : "";
+        counts["flow_problem"] = stagesProblem;
+        counts["laptops"] = await Sql.ScalarAsync(c, null, "SELECT count(*) FROM laptop_work_status");
         return new OverviewData(await Dashboard.AttentionAsync(c), recent, counts, chart, await Dashboard.DailyAsync(c, chart, tz),
             files.OrderByDescending(f => f.ModifiedUtc).FirstOrDefault(f => f.Name.EndsWith(".dump", StringComparison.Ordinal)), problem,
             !string.IsNullOrWhiteSpace(itms.BaseUrl), PlatformSettings.IsTrue(await PlatformSettings.AllAsync(c), PlatformSettings.RelayEnabled));
@@ -92,14 +97,27 @@ public static partial class DashboardPages
         }
         sb.Append("</section>");
 
-        // Where laptops stand, from each laptop's latest inspection (the same counts as Laptop status).
-        string Tile(string dept, string state, string label, string cls) =>
-            "<a class=\"" + (L(x.Counts.GetValueOrDefault("work:" + dept + ":" + state)) > 0 ? cls : "") + "\" href=\"/dashboard/work?department=" + dept + "&amp;state=" + state + "\"><b>" + L(x.Counts.GetValueOrDefault("work:" + dept + ":" + state)) + "</b><span>" + label + "</span></a>";
-        sb.Append("<section class=\"card w4\"><div class=\"cardhead\"><div><h3>Workflow &amp; QC</h3><p>Laptops by the state of their latest inspection.</p></div><a class=\"more\" href=\"/dashboard/work\">Laptop status</a></div><div class=\"kv\">")
-          .Append(Tile("qc", "PENDING", "QC pending", "w")).Append(Tile("qc", "IN_PROGRESS", "QC in progress", "")).Append(Tile("qc", "COMPLETED", "QC completed", "g")).Append(Tile("qc", "FAILED", "QC failed: rework", "b"))
-          .Append(Tile("hardware", "FAILED", "Hardware failed: rework", "b"))
-          .Append("<a class=\"").Append(L(x.Counts.GetValueOrDefault("changes_pending")) > 0 ? "w" : "").Append("\" href=\"/dashboard/changes\"><b>").Append(L(x.Counts.GetValueOrDefault("changes_pending"))).Append("</b><span>Changes to approve</span></a>")
-          .Append("</div></section>");
+        // From inspection to delivery. The Hub knows the first three steps itself; every stage after "Received by ITMS"
+        // is what the ITMS website reported, never a status the Hub worked out.
+        long F(string k) => L(x.Counts.GetValueOrDefault("flow:" + k));
+        string Step(string label, long n, string href, string cls = "") =>
+            "<a class=\"" + (n > 0 ? cls : "") + "\" href=\"" + href + "\"><b>" + n.ToString("#,0", CultureInfo.InvariantCulture) + "</b><span>" + E(label) + "</span></a>";
+        sb.Append("<section class=\"card w4\"><div class=\"cardhead\"><div><h3>Workflow</h3><p>From inspection to delivery. Stages after &ldquo;Received by ITMS&rdquo; are reported by ITMS.</p></div><a class=\"more\" href=\"/dashboard/itms\">ITMS submissions</a></div><div class=\"kv\">")
+          .Append(Step("Laptops inspected", L(x.Counts.GetValueOrDefault("laptops")), "/dashboard/work"))
+          .Append(Step("Waiting to reach ITMS", F("waiting"), "/dashboard/itms?outcome=waiting", "w"))
+          .Append(Step("Received by ITMS", F("received"), "/dashboard/itms?outcome=received", "g"));
+        foreach (var st in ItmsStatusSync.Stages)
+            if (F(st.Code) > 0 || st.Code is "PENDING_INITIAL_QC" or "ECOMMERCE" or "PENDING_FINAL_QC" or "APPROVED_FOR_DELIVERY" or "DELIVERED")
+                sb.Append(Step(st.Label, F(st.Code), "/dashboard/itms?outcome=received", st.Code is "FINAL_CHECK_FAILED" or "REJECTED" ? "b" : st.Code is "PENDING_INITIAL_QC" or "PENDING_FINAL_INSPECTION" or "PENDING_FINAL_QC" ? "w" : st.Code is "APPROVED_FOR_DELIVERY" or "DELIVERED" ? "g" : ""));
+        if (F("unknown") > 0) sb.Append(Step("Stage not available", F("unknown"), "/dashboard/itms?outcome=received", "w"));
+        sb.Append("</div><p class=\"muted\">");
+        string flowChecked = N(x.Counts.GetValueOrDefault("flow_checked_at")), flowProblem = N(x.Counts.GetValueOrDefault("flow_problem"));
+        if (F("received") == 0) sb.Append("No laptop has been confirmed by an ITMS website yet.");
+        else if (flowChecked.Length > 0) sb.Append("ITMS last answered ").Append(E(flowChecked)).Append(". ");
+        if (F("unknown") > 0) sb.Append("Stage not available: ").Append(E(ItmsStatusSync.ErrorText(flowProblem))).Append(" Nothing is assumed for these laptops.");
+        sb.Append("</p><p class=\"muted\">Inspection work recorded on the USBs (Hardware, Software/QC): <a href=\"/dashboard/work\">Laptop status</a>")
+          .Append(L(x.Counts.GetValueOrDefault("changes_pending")) > 0 ? " · <a href=\"/dashboard/changes\">" + Count(L(x.Counts.GetValueOrDefault("changes_pending")), "change to approve", "changes to approve") + "</a>" : "")
+          .Append("</p></section>");
 
         sb.Append("<section class=\"card w3\"><div class=\"cardhead\"><div><h3>Quick access</h3><p>").Append(Count(L(x.Counts["active_usbs"]), "active USB", "active USBs")).Append(".</p></div></div><div class=\"quick\">")
           .Append("<a class=\"btn\" href=\"/dashboard/performance?").Append(q).Append("\">").Append(HubIcons.Svg("employees", 16)).Append("Employee performance</a>")

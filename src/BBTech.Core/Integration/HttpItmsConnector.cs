@@ -35,6 +35,9 @@ namespace BBTech.Core.Integration
             _diagnosticLogger = diagnosticLogger;
         }
 
+        /// <summary>Shared by every sending; its own time limit is not used (each request has its own).</summary>
+        private static readonly HttpClient SharedClient = new HttpClient { Timeout = System.Threading.Timeout.InfiniteTimeSpan };
+
         /// <summary>How the key is presented, as the Hub's API profile says: API_KEY in <see cref="AuthHeader"/>, BEARER or BASIC.</summary>
         public string AuthType { get; set; } = "API_KEY";
         public string AuthHeader { get; set; } = "x-itms-api-key";
@@ -119,18 +122,23 @@ namespace BBTech.Core.Integration
             {
                 try { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; } catch { }
 
-                using (var client = _customHandler != null ? new HttpClient(_customHandler, false) : new HttpClient())
+                // One connection pool for every sending of this run: the connection to ITMS stays open, so a second
+                // laptop (or a retry) does not pay for the name lookup and the TCP and TLS handshakes again. The key
+                // travels in this one request's headers only, never in the shared client.
+                var client = _customHandler != null ? new HttpClient(_customHandler, false) : SharedClient;
+                using (var limit = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(Math.Max(3, Math.Min(120, TimeoutSeconds)))))
+                using (var request = new HttpRequestMessage(HttpMethod.Post, endpoint))
                 {
-                    client.Timeout = TimeSpan.FromSeconds(Math.Max(3, Math.Min(120, TimeoutSeconds)));
                     var version = toolVersion;
-                    client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "BBTech-LaptopTool/" + (string.IsNullOrEmpty(version) ? "1.0.0" : version));
-                    if (AuthType == "BEARER") client.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", "Bearer " + apiKey);
-                    else if (AuthType == "BASIC") client.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes((AuthUser ?? "") + ":" + apiKey)));
-                    else client.DefaultRequestHeaders.TryAddWithoutValidation(string.IsNullOrEmpty(AuthHeader) ? "x-itms-api-key" : AuthHeader, apiKey);
+                    request.Headers.TryAddWithoutValidation("User-Agent", "BBTech-LaptopTool/" + (string.IsNullOrEmpty(version) ? "1.0.0" : version));
+                    if (AuthType == "BEARER") request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + apiKey);
+                    else if (AuthType == "BASIC") request.Headers.TryAddWithoutValidation("Authorization", "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes((AuthUser ?? "") + ":" + apiKey)));
+                    else request.Headers.TryAddWithoutValidation(string.IsNullOrEmpty(AuthHeader) ? "x-itms-api-key" : AuthHeader, apiKey);
+                    request.Headers.ExpectContinue = false;   // no extra round trip before the body is sent
 
-                    var content = new StringContent(jsonPayload, Encoding.UTF8, "application/json");
+                    request.Content = new StringContent(jsonPayload, Encoding.UTF8, "application/json");
 
-                    using (var response = await client.PostAsync(endpoint, content).ConfigureAwait(false))
+                    using (var response = await client.SendAsync(request, limit.Token).ConfigureAwait(false))
                     {
                         sw.Stop();
                         var elapsedMs = sw.ElapsedMilliseconds;
@@ -262,7 +270,7 @@ namespace BBTech.Core.Integration
                     }
                 }
             }
-            catch (TaskCanceledException)
+            catch (OperationCanceledException)
             {
                 sw.Stop();
                 string diag = string.Format(CultureInfo.InvariantCulture, "ITMS HTTP POST {0} -> Timed out after {1}ms, RequestId: {2}", endpoint, sw.ElapsedMilliseconds, requestId);

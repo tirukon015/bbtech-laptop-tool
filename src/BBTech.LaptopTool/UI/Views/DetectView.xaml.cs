@@ -36,6 +36,10 @@ namespace BBTech.LaptopTool.UI.Views
             if (!BatteryInfoViewTool.IsAvailable) BivButton.ToolTip = "BatteryInfoView is not available in this build.";
             if (!HdSentinelTool.IsAvailable) HdsButton.ToolTip = "HD Sentinel is not available in this build.";
             SetActionsEnabled(false);
+            // The permission to send to ITMS can change at any sync: the button follows it while this screen is shown.
+            Action itmsChanged = () => Dispatcher.BeginInvoke(new Action(ShowItmsPermission));
+            Loaded += (s, e) => { ItmsService.Changed -= itmsChanged; ItmsService.Changed += itmsChanged; ShowItmsPermission(); };
+            Unloaded += (s, e) => ItmsService.Changed -= itmsChanged;
             ApplyLayout(ActualWidth > 0 ? ActualWidth : 1180);
             SizeChanged += (s, e) => ApplyLayout(e.NewSize.Width);
         }
@@ -62,8 +66,9 @@ namespace BBTech.LaptopTool.UI.Views
         private void Inspect_Click(object sender, RoutedEventArgs e) => (Window.GetWindow(this) as MainWindow)?.ShowTest();
 
         /// <summary>For the screen check only: shows a result without reading the hardware, with every detail opened or closed.</summary>
-        public void ShowSample(DetectionResult r, bool expanded)
+        public void ShowSample(DetectionResult r, bool expanded, bool itmsNotEnabled = false)
         {
+            _previewItmsOff = itmsNotEnabled;
             _result = r;
             Render(r);
             SetActionsEnabled(true);
@@ -106,8 +111,24 @@ namespace BBTech.LaptopTool.UI.Views
             CsvButton.IsEnabled = on;
             ExportButton.IsEnabled = on;
             CopyButton.IsEnabled = on;
-            ItmsButton.IsEnabled = on;
+            _actionsOn = on;
             QrButton.IsEnabled = on;
+            ShowItmsPermission();
+        }
+
+        private bool _actionsOn, _previewItmsOff;
+
+        /// <summary>
+        /// 2.12.1: a USB without the ITMS permission has no Send to ITMS button, and the
+        /// screen says so. Everything else on this screen works as before.
+        /// </summary>
+        private void ShowItmsPermission()
+        {
+            bool off = _previewItmsOff;   // only the screen check sets this; the program asks the permission it holds
+            if (!off) try { off = ItmsService.Authorization.SubmissionNotEnabled; } catch (Exception) { }
+            ItmsButton.IsEnabled = _actionsOn && !off;
+            ItmsButton.Visibility = off ? Visibility.Collapsed : Visibility.Visible;   // without the permission there is no button at all
+            ItmsNote.Visibility = off ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private void Render(DetectionResult r)
@@ -535,6 +556,7 @@ namespace BBTech.LaptopTool.UI.Views
         private void Itms_Click(object sender, RoutedEventArgs e)
         {
             if (_result == null || _busy) return;
+            if (ItmsService.Authorization.SubmissionNotEnabled) { ShowItmsPermission(); return; }
             try { new ItmsSendWindow(_result) { Owner = Window.GetWindow(this) }.ShowDialog(); }
             catch (Exception ex)
             {

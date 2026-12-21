@@ -397,3 +397,49 @@ Rollback: `sudo cp -a /root/nginx-backup-20261206T031443/sites-available/inspect
 7. Rollback: `sudo ln -sfn /srv/apps/bbtech-inspection-hub/releases/v2.10.0 /srv/apps/bbtech-inspection-hub/current.new && sudo mv -T
    /srv/apps/bbtech-inspection-hub/current.new /srv/apps/bbtech-inspection-hub/current && sudo systemctl restart bbtech-inspection-hub`.
    2.10.0 runs on the migrated database. To also restore the previous USB settings, run the undo script from step 2.
+
+## 2.12.1 (2026-12-21)
+
+1. Before: `releases/v2.12.0`, healthy, 29 migrations, 12 USBs (6 with an ITMS website). No migration in this update.
+2. Change: the list of ITMS websites (activating a USB, and a USB's page) has one more choice, "No permission (not
+   approved for ITMS submission)"; USB Management shows ITMS submission Enabled or Disabled.
+3. Backup `hub-20261221T092722Z.dump`, checksums verified. Rehearsal on a copy of it with the new package, in a
+   browser, with two accounts made in the copy only: a Super Admin activated a USB with no permission (ACTIVE, no ITMS
+   website, a one-time code); the USB enrolled and synced, was told `NOT_PERMITTED`, and `/v2/itms/credential`
+   answered 403; an Admin got 403 for giving a permission, taking one away and activating; giving and taking the
+   permission as Super Admin reached the USB at its next heartbeat. The 12 existing USBs kept the same checksum
+   (id, status, ITMS website, permission).
+4. Package `bbtech-inspection-hub-v2.12.0-9-gd3132a3-linux-x64.tar.gz` (SHA-256
+   `bb95bf8e020d3eab5ea2aaa63534201e531c8cf59bb49ee972a36976a58f0b25`, commit d3132a3, no tag) extracted to
+   `releases/v2.12.1`, switched with the health guard: healthy after 1 s, no warning in the log, the USB checksum
+   unchanged, `deploy/healthcheck.sh https://inspection.neksdev.tech` all OK.
+5. Downloads: nginx location `/downloads/` (alias `/var/www/bbtech-downloads/`, root-owned, GET and HEAD only, no
+   listing) added to the site; the previous file is `inspection.neksdev.tech.conf.bak-20261221` beside it. Laptop
+   Tool 2.12.1 (not code-signed) is in `laptop-tool/2.12.1/`; downloaded back over HTTPS with matching SHA-256; PUT,
+   POST, DELETE and the folder listing answer 403.
+6. Not done on production: signing in. Not tested by anyone yet with 2.12.1: a real USB, a sending to a real ITMS.
+7. Rollback: `sudo ln -sfn /srv/apps/bbtech-inspection-hub/releases/v2.12.0 /srv/apps/bbtech-inspection-hub/current.new && sudo mv -T
+   /srv/apps/bbtech-inspection-hub/current.new /srv/apps/bbtech-inspection-hub/current && sudo systemctl restart bbtech-inspection-hub`.
+   2.12.0 runs on the same database; a USB activated with no permission is shown there with ITMS website "None".
+
+## 2.12.2 (2026-12-21)
+
+1. Before: `releases/v2.12.1`, healthy, 29 migrations, 12 USBs, 3 submissions (all received by the Host STG ITMS).
+   One ITMS connection is enabled: `test-server-host-stg`. No production ITMS connection exists on the Hub.
+2. Change: Dashboard card **Workflow** and column **Stage in ITMS**; the Hub asks each enabled ITMS connection for
+   the stage of the requests it confirmed (see `docs/API-CONNECTIONS.md`). Migration `030` (additive).
+3. Backup `hub-20261221T105132Z.dump`, checksums verified. Rehearsal on a copy of it with the new package and the
+   stage check switched off: migration 030 applied, USBs and inspections unchanged, Dashboard, ITMS submissions and
+   Laptop status opened signed in (an account made in the copy only) at 1366 and 390 px: all 200, no script error,
+   no sideways scrolling.
+4. Package `bbtech-inspection-hub-v2.12.0-11-gaa2399c-linux-x64.tar.gz` (SHA-256
+   `60e431f3cfd9beeb42c118b8b6f108c7730b60b6883b2250e278fa675331e445`, commit aa2399c) extracted to
+   `releases/v2.12.2`, switched with the health guard: healthy after 1 s, no warning or error in the log.
+5. After: 30 migrations. Submissions (the columns that existed before), USBs and inspections have the same checksums
+   as in the backup. 40 s after the start the three submissions carried `PENDING_INITIAL_QC`, answered by the Host
+   STG ITMS; its Inspection Queue holds the same three laptops as not yet reviewed.
+   `deploy/healthcheck.sh https://inspection.neksdev.tech` all OK.
+6. Not done on production: signing in (the Workflow card was seen only in the rehearsal copy).
+7. Rollback: `sudo ln -sfn /srv/apps/bbtech-inspection-hub/releases/v2.12.1 /srv/apps/bbtech-inspection-hub/current.new && sudo mv -T
+   /srv/apps/bbtech-inspection-hub/current.new /srv/apps/bbtech-inspection-hub/current && sudo systemctl restart bbtech-inspection-hub`.
+   2.12.1 runs on the migrated database (it does not read the new columns).

@@ -143,7 +143,7 @@ namespace BBTech.LaptopTool.UI.Views
         private async Task Recheck(Button b)
         {
             b.IsEnabled = false;
-            var d = await Task.Run(() => PlatformRecordService.CheckActivationAsync());
+            var d = await Task.Run(() => PlatformRecordService.CheckActivationAsync(useSaved: false));   // asked for by the user: always the Hub's own answer
             if (d.MayWork) _shell.ShowDepartmentSelect();
             else { Render(d); }
         }
@@ -239,9 +239,9 @@ namespace BBTech.LaptopTool.UI.Views
             var parts = new List<string>();
             if (st.UsbRecognized) parts.Add("USB " + st.RegistrationId + (string.IsNullOrEmpty(st.UsbLabel) ? "" : " (" + st.UsbLabel + ")"));
             parts.Add(L.T("Version {0}", AppPaths.Version));
-            parts.Add(act == null ? L.T("Checking activation…") : st.UsbProblem ? L.T("USB problem") : st.Activated ? L.T("Activated") : L.T("Not activated"));
-            parts.Add(st.HubConnected ? L.T("Online") : L.T("Offline: results are saved on the USB"));
-            parts.Add(L.T("Send to ITMS: {0}", L.T(ItmsService.StatusText())));
+            parts.Add(act == null ? L.T("Checking activation…") : st.UsbProblem ? L.T("USB problem") : st.Confirming ? L.T("Activated before, being confirmed") : st.Activated ? L.T("Activated") : L.T("Not activated"));
+            parts.Add(st.HubConnected ? L.T("Online") : st.Confirming ? L.T("Connecting to the Inspection Hub…") : L.T("Offline: results are saved on the USB"));
+            parts.Add(ItmsService.Authorization.SubmissionNotEnabled ? L.T(BBTech.Core.Integration.ItmsStatus.NotEnabledSentence) : L.T("Send to ITMS: {0}", L.T(ItmsService.StatusText())));
             int waitingItms = ItmsService.PendingCount;
             if (waitingItms > 0) parts.Add(L.T("{0} waiting for ITMS", waitingItms));
             if (st.BackupPending > 0) parts.Add(L.T("{0} waiting for the Hub", st.BackupPending));

@@ -38,12 +38,73 @@ namespace BBTech.LaptopTool.RenderCheck
             // was not started from a program leaves it open, so the app's own images and theme can be found.
             var domain = AppDomain.CreateDomain("screens", null, AppDomain.CurrentDomain.SetupInformation);
             domain.SetData("output", Path.GetFullPath(args.Length > 0 ? args[0] : "render-check"));
+            domain.SetData("hub", args.Length > 1 ? args[1].TrimEnd('/') : "");
             domain.SetData("exit", 1);
+            if (args.Length > 0 && args[0] == "measure") { domain.DoCallBack(MeasureInDomain); return 0; }
             domain.DoCallBack(InDomain);
             return (int)domain.GetData("exit");
         }
 
         private static void InDomain() => AppDomain.CurrentDomain.SetData("exit", Run((string)AppDomain.CurrentDomain.GetData("output")));
+
+        /// <summary>
+        /// Timings on this Windows machine, printed only (never a pass or fail): reading the computer and USB identity,
+        /// a full hardware detection (first and second run), and one request to the Inspection Hub on a new connection
+        /// against the same request on a connection that is already open. "measure [hub address]".
+        /// </summary>
+        private static void MeasureInDomain()
+        {
+            AppPaths.Init();
+            AppLog.Init(AppPaths.LogsDir);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            // What the start of the program reads before it can open from a saved activation: the volume serial only.
+            string volume = MachineIdentity.VolumeSerial;
+            long tVolume = sw.ElapsedMilliseconds;
+            var saved = BBTech.Core.Records.ActivationPolicy.FromSaved(new BBTech.Core.Records.LocalAuthorization { ConfirmedAtUtc = DateTime.UtcNow.AddHours(-3), UsbVolumeSerial = volume, OfflineDays = 7 }, null, volume, DateTime.UtcNow, "2.12.1");
+            Console.WriteLine("MEASURE start from a saved activation: volume serial " + tVolume + " ms, decision " + (sw.ElapsedMilliseconds - tVolume) + " ms -> " + saved.State + (saved.Unconfirmed ? " (not yet confirmed by the Hub)" : ""));
+            sw.Restart();
+            var computer = MachineIdentity.Computer;
+            long tComputer = sw.ElapsedMilliseconds;
+            var usb = MachineIdentity.Usb;
+            Console.WriteLine("MEASURE identity: computer " + tComputer + " ms, usb " + (sw.ElapsedMilliseconds - tComputer) + " ms, total " + sw.ElapsedMilliseconds + " ms (usb fields: " + string.Join(",", usb.Keys.OrderBy(k => k)) + "; volume serial " + (string.IsNullOrEmpty(volume) ? "none" : "read") + ")");
+            // The USB evidence must be exactly what versions up to 2.12.0 sent: the Hub compares it.
+            var old = MachineIdentity.UsbByAssociation();
+            bool same = old.Count == usb.Count && old.All(kv => usb.TryGetValue(kv.Key, out object v) && Equals(v, kv.Value));
+            Console.WriteLine("MEASURE usb evidence, new way against the 2.12.0 way: " + (same ? "IDENTICAL" : "DIFFERENT: " + string.Join(",", old.Keys.Union(usb.Keys).Where(k => !old.ContainsKey(k) || !usb.ContainsKey(k) || !Equals(old[k], usb[k])))) + " (" + usb.Count + " fields)");
+            if (!same) Environment.ExitCode = 3;
+            for (int run = 1; run <= 3; run++)
+            {
+                BBTech.LaptopTool.Detect.HardwareCache.Clear();
+                sw.Restart();
+                long first = -1;
+                var progress = new SyncProgress(t => { if (first < 0) first = sw.ElapsedMilliseconds; });
+                var r = BBTech.LaptopTool.Detect.HardwareDetector.DetectAsync(progress).GetAwaiter().GetResult();
+                Console.WriteLine("MEASURE detection run " + run + ": " + sw.ElapsedMilliseconds + " ms (brand " + (string.IsNullOrEmpty(r.Brand) ? "-" : "read") + ", cpu " + (string.IsNullOrEmpty(r.Cpu) ? "-" : "read") + ", ram " + r.Ram + ", drives " + r.StorageDevices.Count + ", warnings " + r.Warnings.Count + ")");
+            }
+            try
+            {
+                foreach (var line in File.ReadAllLines(AppLog.LogFilePath).Where(l => l.Contains("[Timing]") || l.Contains("Detection finished") || l.Contains("[Start]")))
+                    Console.WriteLine("MEASURE log: " + line.Substring(Math.Min(line.Length, 24)));
+            }
+            catch (Exception ex) { Console.WriteLine("MEASURE log not read: " + ex.Message); }
+
+            string hub = (string)AppDomain.CurrentDomain.GetData("hub");
+            if (string.IsNullOrEmpty(hub)) return;
+            System.Net.ServicePointManager.SecurityProtocol |= System.Net.SecurityProtocolType.Tls12;
+            Func<System.Net.Http.HttpClient, long> one = c => { var t = System.Diagnostics.Stopwatch.StartNew(); using (var resp = c.GetAsync(hub + "/health").GetAwaiter().GetResult()) resp.Content.ReadAsStringAsync().GetAwaiter().GetResult(); return t.ElapsedMilliseconds; };
+            var fresh = new List<long>(); var reused = new List<long>();
+            for (int i = 0; i < 6; i++) using (var c = new System.Net.Http.HttpClient(new System.Net.Http.HttpClientHandler(), true)) { c.DefaultRequestHeaders.ConnectionClose = true; fresh.Add(one(c)); }
+            using (var c = new System.Net.Http.HttpClient()) { one(c); for (int i = 0; i < 6; i++) reused.Add(one(c)); }
+            Console.WriteLine("MEASURE hub request, new connection each time (ms): " + string.Join(", ", fresh) + "  median " + fresh.OrderBy(x => x).ElementAt(fresh.Count / 2));
+            Console.WriteLine("MEASURE hub request, connection kept open (ms): " + string.Join(", ", reused) + "  median " + reused.OrderBy(x => x).ElementAt(reused.Count / 2));
+        }
+
+        private sealed class SyncProgress : IProgress<string>
+        {
+            private readonly Action<string> _a;
+            public SyncProgress(Action<string> a) { _a = a; }
+            public void Report(string value) => _a(value);
+        }
 
         private static int Run(string output)
         {
@@ -192,6 +253,7 @@ namespace BBTech.LaptopTool.RenderCheck
                 ("5-software-testing", "software", "Software Testing", () => new SoftwareDashboardView(shell)),
                 ("6-qc", "qc", "QC", () => new QcDashboardView(shell)),
                 ("7-detect-details", "detect", "DETECT", () => { var v = new DetectView(); v.ShowSample(Sample(), true); return v; }),
+                ("7b-detect-no-itms-permission", "detect", "DETECT", () => { var v = new DetectView(); v.ShowSample(Sample(), false, itmsNotEnabled: true); return v; }),
                 ("9-ecommerce", "ecommerce", "E-Commerce", () => new EcommerceDashboardView(shell)),
                 ("10-general-hardware-checks", "checklist", "General Testing: hardware checks", () => new ChecklistView(shell)),
             };
@@ -209,7 +271,24 @@ namespace BBTech.LaptopTool.RenderCheck
             Draw(folder, "hardware-1366x768-at-125", () => Host(new HardwareDashboardView(shell)), 1092, 580);
             Draw(folder, "about", () => new AboutWindow(), 0, 0);
             Draw(folder, "qr", () => new QrCodeWindow(new DetectionResult()), 0, 0);
+            Draw(folder, "qr-2-sample", () => new QrCodeWindow(Sample(), null, "No saved inspection for this laptop yet. This code carries detection data only, under a temporary id."), 0, 0);
             Draw(folder, "itms-send", () => new ItmsSendWindow(new DetectionResult()), 0, 0);
+            // The Send to ITMS window in each state, from sample values (no Hub, no ITMS, nothing sent).
+            var test = SampleItms("House Test", "test", true);
+            var received = new BBTech.Core.Integration.ItmsOutboxEntry { RequestId = "e847bc4e-d81e-482f-9be5-0320adb84e74", State = BBTech.Core.Integration.ItmsOutboxState.Received, Attempts = 1, Receipt = "Request #1045",
+                LastAttemptUtc = new DateTime(2026, 12, 21, 7, 3, 0, DateTimeKind.Utc), ReceivedUtc = new DateTime(2026, 12, 21, 7, 3, 0, DateTimeKind.Utc), Profile = "house-test", Environment = "test", ProfileName = "House Test" };
+            var waiting = new BBTech.Core.Integration.ItmsOutboxEntry { RequestId = "e847bc4e-d81e-482f-9be5-0320adb84e74", Attempts = 2, LastCategory = "NETWORK_ERROR", LastMessage = "ITMS could not be reached. Check the internet connection and try again.",
+                LastAttemptUtc = new DateTime(2026, 12, 21, 7, 3, 0, DateTimeKind.Utc), NextAttemptUtc = new DateTime(2026, 12, 21, 7, 8, 0, DateTimeKind.Utc), Profile = "house-test", Environment = "test", ProfileName = "House Test" };
+            var rejected = new BBTech.Core.Integration.ItmsOutboxEntry { RequestId = "e847bc4e-d81e-482f-9be5-0320adb84e74", State = BBTech.Core.Integration.ItmsOutboxState.Rejected, Attempts = 1, LastCategory = "VALIDATION", LastMessage = "ITMS did not accept the serial number.",
+                LastAttemptUtc = new DateTime(2026, 12, 21, 7, 3, 0, DateTimeKind.Utc), Profile = "house-test", Environment = "test", ProfileName = "House Test" };
+            Draw(folder, "itms-send-1-ready", () => ItmsSendWindow.ForPreview(Sample(), test, null, "BBT-USB-0012"), 0, 0);
+            Draw(folder, "itms-send-2-sending", () => ItmsSendWindow.ForPreview(Sample(), test, null, "BBT-USB-0012", 2), 0, 0);
+            Draw(folder, "itms-send-3-received", () => ItmsSendWindow.ForPreview(Sample(), test, received, "BBT-USB-0012"), 0, 0);
+            Draw(folder, "itms-send-4-waiting", () => ItmsSendWindow.ForPreview(Sample(), test, waiting, "BBT-USB-0012"), 0, 0);
+            Draw(folder, "itms-send-5-rejected", () => ItmsSendWindow.ForPreview(Sample(), test, rejected, "BBT-USB-0012"), 0, 0);
+            Draw(folder, "itms-send-6-production", () => ItmsSendWindow.ForPreview(Sample(), SampleItms("Own Server Production", "production", true), null, "BBT-USB-0012"), 0, 0);
+            Draw(folder, "itms-send-7-not-assigned", () => ItmsSendWindow.ForPreview(Sample(), SampleItms("", "", false), null, "BBT-USB-0012"), 0, 0);
+            Draw(folder, "itms-send-8-narrow", () => ItmsSendWindow.ForPreview(Sample(), test, received, "BBT-USB-0012"), 440, 700);
             // The two activation results are recorded with buttons on the Software screen; they have no test window.
             foreach (HardwareTest kind in Enum.GetValues(typeof(HardwareTest)).Cast<HardwareTest>().Where(k => k != HardwareTest.SoftwareOfficeActivation && k != HardwareTest.SoftwareWindowsActivation))
                 Draw(folder, "test-" + kind.ToString().ToLowerInvariant(), () => new TestHostWindow(new TestItem(kind, TestText.Name(kind)), TestPanelFactory.Create(kind)), 1120, 720);
@@ -240,6 +319,17 @@ namespace BBTech.LaptopTool.RenderCheck
             var w = new TimelineWindow("Lenovo ThinkPad T14 Gen 3 (sample)", "SAMPLE0001", InspectionSessions.Split(h, req), LaptopLifecycle.Timeline(h));
             w.Width = 900; w.Height = 860;
             return w;
+        }
+
+        /// <summary>A made-up answer of the Hub about ITMS, for the screen check. The address and key are placeholders and are never used.</summary>
+        private static BBTech.Core.Integration.ItmsAuthorization SampleItms(string name, string environment, bool allowed)
+        {
+            var body = new Dictionary<string, object>(StringComparer.Ordinal) { ["allowed"] = allowed, ["valid_hours"] = 24L };
+            if (!allowed) { body["reason"] = "NOT_PERMITTED"; body["message"] = "ITMS submission is not enabled for this USB. A Super Admin can enable it on the USB's page in the Inspection Hub."; }
+            else { body["profile"] = "sample"; body["profile_name"] = name; body["environment"] = environment; }
+            var a = BBTech.Core.Integration.ItmsAuthorization.FromHub(body, DateTime.UtcNow);
+            return !allowed ? a : a.WithCredential(new Dictionary<string, object>(StringComparer.Ordinal)
+                { ["base_url"] = "https://itms.invalid", ["api_key"] = "screen-check-placeholder", ["environment"] = environment, ["profile"] = "sample", ["profile_name"] = name });
         }
 
         /// <summary>A made-up laptop for the screen check. No value here was read from a machine.</summary>

@@ -344,7 +344,7 @@ public sealed class HubApiEnvironmentsTests : IClassFixture<ApiFixture>
     }
 
     [Fact]
-    public async Task ThePages_ActivateAUsbOnlyWithAnItmsWebsite_AndTheFormsOfTheOldPagesChangeNothing()
+    public async Task ThePages_ActivateAUsbOnlyWithAChoiceAboutItms_AndTheFormsOfTheOldPagesChangeNothing()
     {
         string staging = await Profile("Page staging", "staging", "https://page-staging.example.test", StagingKey);
         await using (var c = await _f.Db.OpenAsync())
@@ -381,7 +381,7 @@ public sealed class HubApiEnvironmentsTests : IClassFixture<ApiFixture>
         Assert.Equal(HttpStatusCode.OK, made.StatusCode);
         string shown = await made.Content.ReadAsStringAsync();
         string id = await _f.ScalarAsync<string>("SELECT registration_id FROM usb_devices WHERE label = 'Activated with a website'");
-        Assert.Contains("Activated " + id + ". It sends to Page staging (staging).", shown); Assert.Contains("env-staging", shown); Assert.DoesNotContain(StagingKey, shown);
+        Assert.Contains("Activated " + id + ". ITMS submission is enabled: it sends to Page staging (staging).", shown); Assert.Contains("env-staging", shown); Assert.DoesNotContain(StagingKey, shown);
         Assert.Equal(staging + "/true", await _f.ScalarAsync<string>("SELECT integration_code || '/' || itms_submit FROM usb_devices WHERE registration_id = @r", ("r", id)));
         Assert.Equal(1L, await _f.ScalarAsync<long>("SELECT count(*) FROM audit_logs WHERE action = 'USB_ITMS_DESTINATION' AND target = @r AND actor_user_id = 'touhidul' AND old_value = 'none'", ("r", id)));
         Assert.Contains("Page staging", await b.GetStringAsync("/dashboard/usbs?q=Activated+with+a+website"));
@@ -413,7 +413,7 @@ public sealed class HubApiEnvironmentsTests : IClassFixture<ApiFixture>
         Assert.Equal(codes, await _f.ScalarAsync<long>("SELECT count(*) FROM usb_events WHERE registration_id = @r", ("r", id)));
         Assert.Equal(7L, await _f.ScalarAsync<long>("SELECT count(*) FROM audit_logs WHERE action = 'FORBIDDEN_CHANGE' AND actor_user_id = 'env-admin'"));
         string adminPage = await admin.GetStringAsync("/dashboard/usbs/" + id);
-        Assert.Contains("Only a Super Admin can change the ITMS website of a USB.", adminPage); Assert.DoesNotContain("<select name=\"connection\"", adminPage); Assert.DoesNotContain(StagingKey, adminPage);
+        Assert.Contains("Only a Super Admin can allow or stop ITMS submission for a USB.", adminPage); Assert.DoesNotContain("<select name=\"connection\"", adminPage); Assert.DoesNotContain(StagingKey, adminPage);
 
         // The pages of API & Environments are gone: their addresses lead to API Connections, and their forms change nothing.
         Assert.Equal("/dashboard/connect", (await b.GetAsync("/dashboard/api")).Headers.Location!.OriginalString);

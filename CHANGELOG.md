@@ -2,6 +2,52 @@
 
 All notable changes to BBTech Laptop Tool. Dates are in YYYY-MM-DD format.
 
+## [2.12.2] - 2026-12-21 - Inspection Hub: the whole workflow, as ITMS reports it
+
+Notes: [docs/RELEASE-2.12.2.md](docs/RELEASE-2.12.2.md). Inspection Hub only; the Laptop Tool is the 2.12.1 program
+with the new version number.
+
+- **Dashboard**: the card "Workflow & QC" (QC counters from the USBs only) is replaced by **Workflow**: laptops
+  inspected, waiting to reach ITMS, received by ITMS, then the stages ITMS reports: Pending initial QC, Hardware,
+  Software, QC, E-commerce, Pending Final Inspection, Pending Final QC, Final check failed, Approved for delivery,
+  Delivered, Rejected at initial QC. A laptop sent several times is counted once.
+- **Nothing is assumed**: every stage after "Received by ITMS" is what the laptop's own ITMS website answered. When
+  ITMS has not answered (not asked yet, unreachable, key refused, an ITMS without the status address) the laptop is
+  counted under **Stage not available** with the reason, and the last stage ITMS did report is kept.
+- **ITMS submissions**: new column **Stage in ITMS** with the QC channel (FC = Facebook & Carousell, SHP = Shopee).
+- **How**: every 2 minutes the Hub asks each enabled ITMS website (`POST /api/devices/requests/status`) for up to
+  200 confirmed requests, with that connection's own key. The question carries request ids only; the answer a stage
+  word, the channel and a time. No inspection, price or customer passes through the Hub, the Hub does not forward
+  inspections, and a connection is never asked about another connection's laptops.
+- Migration 030 (additive: five columns on `itms_submissions`, one index). Undo script included.
+
+## [2.12.1] - 2026-12-21 - Laptop Tool: faster start and sending, new Send to ITMS window
+
+Notes and measurements: [docs/RELEASE-2.12.1.md](docs/RELEASE-2.12.1.md). Laptop Tool only; the Hub is unchanged.
+
+- **Start**: a USB that was confirmed before opens from its saved activation, under the unchanged offline rule, and
+  the Hub is asked in the background. The Hub's answer replaces the saved one as soon as it arrives; a suspended,
+  revoked or lost USB is stopped then. Until the Hub answers, the header says "Confirming…", never "Connected".
+  Without a usable saved activation the Hub is asked with one request instead of a whole sync pass.
+- **Connections**: one open connection to the Hub and one to ITMS for the whole run, instead of a new one per request.
+- **Identity**: the computer and USB evidence are read once and in parallel, without walking the partition
+  associations. The evidence sent to the Hub is unchanged (compared on Windows CI).
+- **Detection**: one WMI connection per namespace, duplicated questions asked once, battery and drive-health
+  questions side by side. The progress box names what was found and what is still being read.
+- **Send to ITMS**: new window (laptop, destination with environment, result). "Received" appears when ITMS answers;
+  the Hub is told in the background. A Hub answer younger than 15 seconds is not asked for again.
+- **ITMS submission permission per USB** (Hub and Laptop Tool): the list of ITMS websites, at activation and on the
+  USB's page, has one more choice, "No permission (not approved for ITMS submission)". Such a USB is activated and
+  inspects as any other, has no ITMS website, and is refused every address and key by the Hub. The Laptop Tool hides
+  Send to ITMS and says "ITMS submission is not enabled for this USB." USB Management shows Enabled or Disabled and
+  the website for each USB. This part needs the Hub of this version; the Laptop Tool part also works with Hub 2.12.0.
+- **QR code window**: the code is at the top and always whole on the screen, the text is below it. The code is drawn
+  with a whole number of screen pixels per square (it was resized by a fraction before). The window says where the
+  code is scanned in ITMS: Devices, Inspection Queue, Physical Scanner or Camera Scanner. Scanned into Lookup Barcode
+  the whole text is searched for as a serial number and ITMS answers "No Matching Device Found". The content of the
+  code is unchanged and was read back with ITMS's own scanner library, decoder and intake check.
+- Unchanged: the ITMS contract, request ids, duplicate protection, one ITMS website per USB, waiting and retry.
+
 ## [2.12.0] - 2026-12-21 - API Connections: one ITMS website per USB
 
 Notes: [docs/RELEASE-2.12.0.md](docs/RELEASE-2.12.0.md). Guide: [docs/API-CONNECTIONS.md](docs/API-CONNECTIONS.md).

@@ -43,14 +43,8 @@ namespace BBTech.LaptopTool.UI.Views
             Background = (Brush)Application.Current.FindResource("AppBackground");
             Foreground = (Brush)Application.Current.FindResource("TextPrimary");
 
-            var mainPanel = new StackPanel { Margin = new Thickness(24) };
-
-            if (!string.IsNullOrEmpty(notice))
-                mainPanel.Children.Add(new TextBlock
-                {
-                    Text = notice, FontSize = 13, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12),
-                    Foreground = (Brush)Application.Current.FindResource(presetPayload == null ? "WarnBrush" : "TextMuted"),
-                });
+            // 2.12.1: the code is at the top of the window and always whole on the screen; everything to read is below it.
+            var mainPanel = new StackPanel { Margin = new Thickness(0, 12, 0, 0) };
 
             // 1. Header
             mainPanel.Children.Add(new TextBlock
@@ -62,11 +56,11 @@ namespace BBTech.LaptopTool.UI.Views
             });
             mainPanel.Children.Add(new TextBlock
             {
-                Text = "Scan this code with the 2D barcode scanner or a camera to send the laptop to ITMS. No internet is needed here.",
+                Text = WhereToScan,
                 FontSize = 13,
-                Foreground = (Brush)Application.Current.FindResource("TextMuted"),
+                Foreground = (Brush)Application.Current.FindResource("TextPrimary"),
                 TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(0, 0, 0, 14)
+                Margin = new Thickness(0, 0, 0, 12)
             });
 
             // 2. Device Specs Summary Card
@@ -112,6 +106,13 @@ namespace BBTech.LaptopTool.UI.Views
             summaryBorder.Child = summaryPanel;
             mainPanel.Children.Add(summaryBorder);
 
+            if (!string.IsNullOrEmpty(notice))
+                mainPanel.Children.Add(new TextBlock
+                {
+                    Text = notice, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10),
+                    Foreground = (Brush)Application.Current.FindResource(presetPayload == null ? "WarnBrush" : "TextMuted"),
+                });
+
             // 4. QR Code Image Container
             var qrBorder = new Border
             {
@@ -119,31 +120,31 @@ namespace BBTech.LaptopTool.UI.Views
                 BorderBrush = (Brush)Application.Current.FindResource("CardBorder"),
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(6),
-                Padding = new Thickness(22),
+                Padding = new Thickness(QrPadding),
                 HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0, 0, 0, 10)
+                SnapsToDevicePixels = true,
+                UseLayoutRounding = true
             };
 
+            // The picture is shown one image pixel on one screen pixel (see RenderCurrentQrCode): never resized, so every
+            // square of the code has the same width.
             _qrImage = new Image
             {
-                Width = 440,
-                Height = 440,
-                Stretch = Stretch.Uniform,
+                Stretch = Stretch.Fill,
                 SnapsToDevicePixels = true,
                 UseLayoutRounding = true
             };
             RenderOptions.SetBitmapScalingMode(_qrImage, BitmapScalingMode.NearestNeighbor);
             RenderOptions.SetEdgeMode(_qrImage, EdgeMode.Aliased);
             qrBorder.Child = _qrImage;
-            mainPanel.Children.Add(qrBorder);
 
             // 5. Status & Telemetry
             _statusText = new TextBlock
             {
                 FontSize = 12,
                 Foreground = (Brush)Application.Current.FindResource("TextMuted"),
-                TextAlignment = TextAlignment.Center,
-                Margin = new Thickness(0, 0, 0, 16)
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 4)
             };
             mainPanel.Children.Add(_statusText);
 
@@ -199,11 +200,17 @@ namespace BBTech.LaptopTool.UI.Views
             btnPanel.Children.Add(copyBtn);
             btnPanel.Children.Add(saveBtn);
             btnPanel.Children.Add(closeBtn);
-            mainPanel.Children.Add(btnPanel);
+            btnPanel.Margin = new Thickness(0, 12, 0, 0);
 
-            // Small or scaled screens: the window stays on the screen and its buttons stay reachable.
+            // Small or scaled screens: the code and the buttons are always on the screen; only the text below the code scrolls.
             MaxHeight = SystemParameters.WorkArea.Height;
-            Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = mainPanel };
+            var root = new DockPanel { Margin = new Thickness(24, 18, 24, 18), LastChildFill = true };
+            DockPanel.SetDock(btnPanel, Dock.Bottom);
+            DockPanel.SetDock(qrBorder, Dock.Top);
+            root.Children.Add(btnPanel);
+            root.Children.Add(qrBorder);
+            root.Children.Add(new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = mainPanel });
+            Content = root;
 
             // 7. Prepare payload and render mandatory UTF-8 JSON QR code
             try
@@ -234,8 +241,50 @@ namespace BBTech.LaptopTool.UI.Views
 
             Loaded += (s, e) =>
             {
+                // The real scale of the screen this window is on is known now: draw again if it is not the one assumed.
+                double scale = ScreenScale();
+                if (Math.Abs(scale - _drawnScale) > 0.001) RenderCurrentQrCode();
                 AppLog.Info($"[QR-Diag] Stage 7: QrCodeWindow displayed successfully. WindowSize={ActualWidth:0}x{ActualHeight:0}, ImageSize={_qrImage.ActualWidth:0}x{_qrImage.ActualHeight:0}, ImageVisible={_qrImage.IsVisible}, ImageHasSource={(_qrImage.Source != null)}.");
             };
+        }
+
+        /// <summary>Where this code belongs in ITMS. Scanned into Lookup Barcode it is searched for as a serial number and never found.</summary>
+        public const string WhereToScan =
+            "Where to scan it: in ITMS open Devices, Inspection Queue, press Physical Scanner or Camera Scanner, then scan this code. " +
+            "It does not work on the Lookup Barcode page: that page only looks up a serial number or a stock barcode. No internet is needed on this laptop.";
+
+        private const int QuietZone = 4;         // the white margin the QR standard asks for, in squares
+        private const double QrPadding = 10;     // more white around it
+        private double _drawnScale;
+
+        /// <summary>
+        /// Screen pixels for one square of the code: the largest whole number with which the code and its white margin
+        /// fit into <paramref name="availableSide"/> (in WPF units) at this screen scale; never under 2, never over 8.
+        /// </summary>
+        public static int ModulePixels(int modules, int quietZone, double availableSide, double screenScale)
+        {
+            int total = modules + 2 * quietZone;
+            int px = (int)Math.Floor(availableSide * Math.Max(0.5, screenScale) / total);
+            return Math.Max(2, Math.Min(8, px));
+        }
+
+        /// <summary>The side the code may take: the window's width, and the screen's height less the title bar, the buttons and room for some text.</summary>
+        private double AvailableSide()
+        {
+            double byWidth = Width - 48 - 2 * QrPadding - 2;
+            double byHeight = SystemParameters.WorkArea.Height - 250;
+            return Math.Max(260, Math.Min(byWidth, byHeight));
+        }
+
+        private double ScreenScale()
+        {
+            try
+            {
+                var source = PresentationSource.FromVisual(this) ?? (Application.Current?.MainWindow == null ? null : PresentationSource.FromVisual(Application.Current.MainWindow));
+                double m = source?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
+                return m > 0 ? m : 1.0;
+            }
+            catch (Exception) { return 1.0; }
         }
 
         private QrCodeEncoder RenderCurrentQrCode()
@@ -269,9 +318,11 @@ namespace BBTech.LaptopTool.UI.Views
             bool matrixSuccess = qr.Modules != null && qr.Size > 0 && blackCount > 0;
             AppLog.Info($"[QR-Diag] Stage 3 & 4: Format=UTF-8 JSON, PayloadBytes={qr.DataBytes}, EncodingMode={qr.EncodingMode}, SelectedVersion={qr.Version}, SelectedEcc={qr.ErrorCorrection}, MaxCapacity={qr.MaxCapacityBytes} bytes, MatrixDimensions={qr.Size}x{qr.Size}, MatrixGenerationSuccess={matrixSuccess} (ActiveModules={blackCount}/{qr.Size * qr.Size}).");
 
-            // Crisp integer module size for instant scanning
-            int modulePixelSize = qr.Version > 25 ? 4 : (qr.Version > 14 ? 5 : 6);
-            byte[] bmpBytes = qr.ToBmp(modulePixelSize: modulePixelSize, quietZoneModules: 5);
+            // A whole number of screen pixels for each square, as large as fits above the buttons on this screen.
+            double scale = ScreenScale();
+            _drawnScale = scale;
+            int modulePixelSize = ModulePixels(qr.Size, QuietZone, AvailableSide(), scale);
+            byte[] bmpBytes = qr.ToBmp(modulePixelSize: modulePixelSize, quietZoneModules: QuietZone);
 
             using (var ms = new MemoryStream(bmpBytes))
             {
@@ -283,6 +334,8 @@ namespace BBTech.LaptopTool.UI.Views
                 bitmap.Freeze();
 
                 _qrImage.Source = bitmap;
+                _qrImage.Width = bitmap.PixelWidth / scale;     // one image pixel on one screen pixel
+                _qrImage.Height = bitmap.PixelHeight / scale;
                 bool bitmapSuccess = bitmap.PixelWidth > 0 && bitmap.PixelHeight > 0;
                 AppLog.Info($"[QR-Diag] Stage 5 & 6: BitmapGenerationSuccess={bitmapSuccess}, Dimensions={bitmap.PixelWidth}x{bitmap.PixelHeight}, Dpi={bitmap.DpiX:0}x{bitmap.DpiY:0}, ImageControlAssigned=True.");
             }
@@ -313,7 +366,7 @@ namespace BBTech.LaptopTool.UI.Views
                 if (dialog.ShowDialog() == true)
                 {
                     var qr = QrCodeEncoder.EncodeText(_compactUtf8Payload, EccLevel.L);
-                    byte[] bmpBytes = qr.ToBmp(modulePixelSize: 6, quietZoneModules: 5);
+                    byte[] bmpBytes = qr.ToBmp(modulePixelSize: 6, quietZoneModules: QuietZone);
                     File.WriteAllBytes(dialog.FileName, bmpBytes);
                     MessageBox.Show("QR code image saved successfully (UTF-8 JSON).", "Saved", MessageBoxButton.OK, MessageBoxImage.Information);
                 }
