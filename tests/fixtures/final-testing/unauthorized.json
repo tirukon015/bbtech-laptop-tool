@@ -1,0 +1,5 @@
+{
+  "success": false,
+  "code": "UNAUTHORIZED",
+  "error": "Unauthorized: invalid or missing API key."
+}

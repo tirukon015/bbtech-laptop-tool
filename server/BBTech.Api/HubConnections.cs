@@ -79,7 +79,7 @@ public static class ConnectionRoutes
         static IResult Told(string path, bool good, string text) => Results.Redirect(path + "?ok=" + (good ? "1" : "0") + "&msg=" + Uri.EscapeDataString(text));
 
         web.MapGet("/connect", (HttpContext ctx, Database db) => signed(ctx, db, async (u, c, p, tz) =>
-            DashboardPages.Page("API Connections", HubPages.ConnectionList(await ItmsConnections.ListAsync(c), DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), IntegrationStore.MayManage(u)), u)));
+            DashboardPages.Page("ITMS API Connections", HubPages.ConnectionList(await ItmsConnections.ListAsync(c), DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), IntegrationStore.MayManage(u)), u)));
 
         web.MapGet("/connect/new", (HttpContext ctx, Database db) => signed(ctx, db, (u, c, p, tz) =>
             Task.FromResult(!IntegrationStore.MayManage(u) ? OnlyBoss(u) : DashboardPages.Page("Add an API connection",
@@ -103,7 +103,10 @@ public static class ConnectionRoutes
             if (r == null) return Gone(u);
             var sent = await ItmsConnections.SubmissionsAsync(c, code, "", "", 10, 0);
             return DashboardPages.Page((string)r["name"], HubPages.ConnectionDetail(r, await ItmsConnections.UsbsAsync(c, code), sent.Rows, sent.Counts, await ItmsConnections.HistoryAsync(c, code),
-                DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), IntegrationStore.MayManage(u)), u);
+                DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), IntegrationStore.MayManage(u)) +
+                // 2.15.0: the scheduled refresh of laptop history from this ITMS website (off unless a Super Admin switches it on).
+                HubPages.HistoryRefreshSetting((await Sql.RowsAsync(c, null, "SELECT code, trace_refresh_enabled, trace_refresh_minutes, trace_refresh_last_at, trace_refresh_not_before FROM integrations WHERE code = @c", ("c", code))).First(),
+                    DashboardAuth.Csrf(ctx), IntegrationStore.MayManage(u)), u);
         }));
 
         web.MapPost("/connect/{code}", (HttpContext ctx, string code, Database db, IntegrationHttp http) => posted(ctx, db, async (u, c, f) =>
@@ -153,6 +156,20 @@ public static partial class HubPages
         ? "Enable \"" + r["name"] + "\"? This is a PRODUCTION connection: USBs assigned to it will send real laptops to " + r["base_url"] + "."
         : "Enable \"" + r["name"] + "\" (" + r["environment"] + ")?";
 
+    /// <summary>How the Hub and the USBs prove who they are to this ITMS website. Never the key itself.</summary>
+    private static string AuthText(Dictionary<string, object> r) => (r.GetValueOrDefault("auth_type") as string ?? "API_KEY") switch
+    {
+        "BEARER" => "Bearer token in the Authorization header",
+        "BASIC" => "User name and password (Basic)",
+        "NONE" => "None",
+        _ => "API key in the " + (string.IsNullOrEmpty(r.GetValueOrDefault("auth_header") as string) ? "x-itms-api-key" : (string)r["auth_header"]) + " header",
+    };
+
+    /// <summary>The last problem recorded for a connection, with its time, in words. Empty when none was ever recorded.</summary>
+    private static string LastErrorText(Dictionary<string, object> r) =>
+        r.GetValueOrDefault("last_error_at") == null || string.IsNullOrEmpty(r.GetValueOrDefault("last_error") as string) ? ""
+            : E(Connections.Explain((string)r["last_error"], r).Title is "Unexpected answer." ? HubText.Plain((string)r["last_error"]) : Connections.Explain((string)r["last_error"], r).Title) + " <span class=\"muted\">" + When(r["last_error_at"]) + "</span>";
+
     private static string When(object t) => t == null || t.ToString().Length == 0 ? "never" : E(t);   // stored times arrive as UTC text; the page shows them in the Hub's time zone
 
     private static string UsbCount(object n) => Convert.ToInt64(n, CultureInfo.InvariantCulture) is var c && c == 1 ? "1 USB" : c + " USBs";
@@ -160,7 +177,7 @@ public static partial class HubPages
     /// <summary>System Settings, API Connections: every ITMS website this Hub knows, one card each.</summary>
     public static string ConnectionList(List<Dictionary<string, object>> rows, string csrf, string message, bool good, bool mayManage)
     {
-        var sb = new StringBuilder("<h2>API Connections</h2><p class=\"lead\">The ITMS websites that laptops are sent to. Each USB sends to exactly one of them, chosen when the USB is activated.</p>").Append(Notice(message, good));
+        var sb = new StringBuilder("<h2>ITMS API Connections</h2><p class=\"lead\">The ITMS websites that laptops are sent to, side by side. Each has its own address and its own API key. Each USB sends to exactly one of them, chosen when the USB is activated; nothing is ever moved from one to another.</p>").Append(Notice(message, good));
         if (mayManage) sb.Append("<p><a class=\"btn primary\" href=\"/dashboard/connect/new\">").Append(HubIcons.Svg("plus", 16)).Append("Add connection</a></p>");
         else sb.Append("<div class=\"callout\" role=\"status\">").Append(HubIcons.Svg("warn")).Append("<span>You can view this page. Only a Super Admin can change an API connection.</span></div>");
         if (rows.Count == 0)
@@ -183,6 +200,8 @@ public static partial class HubPages
           .Append("<span class=\"addr\">").Append(((string)r["base_url"]).Length == 0 ? "Address not entered" : E(r["base_url"])).Append("</span>")
           .Append("<span class=\"foot\">").Append(Pill(h)).Append("<span>").Append(on ? "Enabled" : "Disabled").Append("</span></span>")
           .Append("<span class=\"addr wrap\">").Append(E(h.Detail)).Append("</span>")
+          .Append("<span class=\"addr wrap\">Last successful synchronization: ").Append(When(r["last_ok_at"])).Append("</span>")
+          .Append(LastErrorText(r) is { Length: > 0 } le ? "<span class=\"addr wrap\">Last error: " + le + "</span>" : "")
           .Append("<span class=\"acts\">");
         if (mayManage)
         {
@@ -228,7 +247,7 @@ public static partial class HubPages
         var h = Connections.HealthOf(r);
         bool on = (bool)r["enabled"], tested = r["last_test_ok"] is true;
         var sb = new StringBuilder("<h2>").Append(E(name)).Append(" ").Append(EnvBadge(r["environment"])).Append("</h2>").Append(Notice(message, good))
-            .Append("<p><a href=\"/dashboard/connect\">All API connections</a></p>");
+            .Append("<p><a href=\"/dashboard/connect\">All ITMS API connections</a></p>");
         if (mayManage)
         {
             sb.Append("<div class=\"actions\">");
@@ -243,7 +262,11 @@ public static partial class HubPages
           .Append("<tr><th scope=\"row\">Enabled</th><td>").Append(on ? "<b>Yes</b>" : "No").Append("</td></tr>")
           .Append("<tr><th scope=\"row\">Environment</th><td>").Append(EnvBadge(r["environment"])).Append("</td></tr>")
           .Append("<tr><th scope=\"row\">Website</th><td>").Append(((string)r["base_url"]).Length == 0 ? "<span class=\"warn\">Not entered</span>" : E(r["base_url"])).Append("</td></tr>")
+          .Append("<tr><th scope=\"row\">API base URL</th><td>").Append(((string)r["base_url"]).Length == 0 ? "<span class=\"warn\">Not entered</span>" : "<span class=\"mono\">" + E(((string)r["base_url"]).TrimEnd('/')) + "/api</span>").Append("</td></tr>")
+          .Append("<tr><th scope=\"row\">Authentication method</th><td>").Append(E(AuthText(r))).Append("</td></tr>")
           .Append("<tr><th scope=\"row\">API key</th><td>").Append(CredentialText(r)).Append("</td></tr>")
+          .Append("<tr><th scope=\"row\">Last successful synchronization</th><td>").Append(When(r["last_ok_at"])).Append(" <span class=\"muted\">the last time this ITMS website accepted this connection's key: a test, a laptop received, or an answer to the Hub</span></td></tr>")
+          .Append("<tr><th scope=\"row\">Last error</th><td>").Append(LastErrorText(r) is { Length: > 0 } lastError ? lastError : "<span class=\"muted\">None recorded</span>").Append("</td></tr>")
           .Append("<tr><th scope=\"row\">Last test</th><td>").Append(When(r["last_test_at"])).Append(r["last_test_ok"] is true ? ", succeeded" : r["last_test_ok"] is false ? ", failed" : "").Append("</td></tr>");
         if (r["last_test_ok"] is false)
         {
@@ -268,24 +291,6 @@ public static partial class HubPages
         if (history.Count > 0)
             sb.Append("<details class=\"adv\"><summary>Change history</summary>").Append(Table(history, (k, row) => k == "occurred_at" ? When(row[k]) : k == "action" ? E(HubText.Plain(((string)row[k]).Replace("API_", ""))) : null,
                 ("occurred_at", "When"), ("actor_name", "Who"), ("action", "What"), ("old_value", "Before"), ("new_value", "After"))).Append("</details>");
-        return sb.ToString();
-    }
-
-    /// <summary>ITMS submissions: every laptop a USB reported sending, with the ITMS website and environment it went to and how it ended.</summary>
-    public static string ItmsSubmissions(List<Dictionary<string, object>> rows, Dictionary<string, long> counts, List<Dictionary<string, object>> connections, string connection, string outcome, string usb, string pager)
-    {
-        var sb = new StringBuilder("<h2>ITMS submissions</h2><p class=\"lead\">Laptops sent to ITMS by the Laptop Tool. Each USB sends straight to its own ITMS website and reports here only how it ended; the laptop's details do not pass through the Hub.</p>");
-        sb.Append("<div class=\"statline\"><div><b>").Append(counts["received"]).Append("</b>received by ITMS</div><div class=\"").Append(counts["waiting"] > 0 ? "w" : "").Append("\"><b>").Append(counts["waiting"])
-          .Append("</b>waiting on a USB</div><div class=\"").Append(counts["rejected"] > 0 ? "w" : "").Append("\"><b>").Append(counts["rejected"]).Append("</b>rejected by ITMS</div></div>");
-        sb.Append("<form class=\"filters\" method=\"get\" action=\"/dashboard/itms\">")
-          .Append(Choice("connection", "ITMS website", new[] { ("", "All") }.Concat(connections.Select(c => ((string)c["code"], c["name"] + " (" + c["environment"] + ")"))), connection ?? ""))
-          .Append(Choice("outcome", "Outcome", new[] { ("", "All"), ("received", "Received"), ("waiting", "Waiting"), ("rejected", "Rejected") }, outcome ?? ""))
-          .Append(string.IsNullOrEmpty(usb) ? "" : "<input type=\"hidden\" name=\"usb\" value=\"" + E(usb) + "\">")
-          .Append("<button>Show</button>").Append(string.IsNullOrEmpty(connection + outcome + usb) ? "" : "<a class=\"btn\" href=\"/dashboard/itms\">Clear</a>").Append("</form>");
-        if (!string.IsNullOrEmpty(usb)) sb.Append("<p class=\"muted\">Only USB <a href=\"/dashboard/usbs/").Append(U(usb)).Append("\">").Append(E(usb)).Append("</a>.</p>");
-        if (rows.Count == 0) return sb.Append("<div class=\"empty\">").Append(counts.Values.Sum() == 0 ? "No laptop has been sent to ITMS yet." : "Nothing matches.").Append("</div>").ToString();
-        sb.Append(SubmissionTable(rows, true, true)).Append(pager);
-        sb.Append("<p class=\"muted\"><b>Waiting</b> means the laptop is saved on its USB and ITMS has not confirmed it: the ITMS website was not reachable, or the USB could not send. It is sent again to the same ITMS website, with the same request, so it can never arrive twice or reach another ITMS website. <b>Rejected</b> means ITMS refused the details; it is not sent again.</p>");
         return sb.ToString();
     }
 }

@@ -1,0 +1,5 @@
+{
+  "success": false,
+  "code": "NOT_APPROVED",
+  "error": "Final QC has not approved this laptop yet."
+}

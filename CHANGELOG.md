@@ -2,6 +2,36 @@
 
 All notable changes to BBTech Laptop Tool. Dates are in YYYY-MM-DD format.
 
+## [2.15.0] - 2026-12-22 - Final Testing before delivery, Update Existing Laptop, Mark as Shipped
+
+Notes: [docs/RELEASE-2.15.0.md](docs/RELEASE-2.15.0.md). The Laptop Tool part needs an ITMS with the Final Testing
+routes (`/api/devices/final-testing/...`); with an older ITMS the tool says "This ITMS does not support Final
+Testing updates yet" and changes nothing.
+
+- **Final Testing before delivery**: a workflow of its own, separate from Hardware Testing and the first
+  inspection, opened from Home, from TEST and from DETECT. The steps are always shown:
+  Final Testing > Approval > Ready for Shipment > Shipped.
+- **Find the existing ITMS laptop** by ITMS laptop ID, Stock ID or the hardware serial of the computer, never by
+  model name. The ITMS record is shown and must be confirmed as the laptop on the bench. A different hardware
+  serial stops the work; no serial on record, or several matches, need the Stock ID from the label.
+- **Tester sign-in** with the ITMS login and a personal Laptop Tool code. The code is kept in memory only.
+- **Checklist from ITMS**: Pass, Fail, Not tested, and N/A where ITMS allows it, a remark per item, overall remarks
+  and issues. Results this tool already has are shown beside an item and offered; nothing is filled in.
+- **Update Existing Laptop** sends the test to the laptop ITMS already has. "Send as New Request" is shown as not
+  the action for an existing laptop. A failed update never becomes a new request.
+- **Approval**: "Waiting for Final QC approval in ITMS (by a different person)" with Check approval.
+- **Mark as Shipped**: only when ITMS allows it and a person who may ship has signed in. One shipment event per
+  laptop round: a second click or a retry sends the same ids. "Shipped" is shown only after ITMS confirms.
+- Everything is saved on the USB before it is sent. The first inspection flow and its ITMS request are unchanged.
+- **Every test attempt goes to the Inspection Hub** ([docs/platform/TEST-EVENTS.md](docs/platform/TEST-EVENTS.md)):
+  each time a test is run, by whom and when, repair notes, the selected test list, decisions and deleted records, not
+  only the last result of each test in a sealed inspection. Earlier records of a laptop are sent when the laptop is
+  on the bench again. Sealed inspections and what ITMS receives are unchanged. It needs an Inspection Hub that takes
+  test records; with an older Hub they wait on the USB and nothing else is affected.
+- A test run in a test window now also records when it began. How a result is decided did not change.
+- The Final Testing client was run against the ITMS test website (Host STG): 45 checks, all passed
+  (`tests/BBTech.FinalTesting.StgCheck`).
+
 ## [2.14.0] - 2026-12-22 - Blue top bar, minimal inspection overview, speaker test media
 
 Notes: [docs/RELEASE-2.14.0.md](docs/RELEASE-2.14.0.md). Laptop Tool only; the Inspection Hub is the 2.12.2 program.

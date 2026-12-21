@@ -564,7 +564,7 @@ public sealed class IntegrationPlatformTests : IClassFixture<ApiFixture>
         string detail = await boss.GetStringAsync("/dashboard/connect/" + itms);
         Assert.Contains("<h3>USBs that send here</h3>", detail); Assert.Contains(usb.Id, detail); Assert.Contains("PAGES-SN-1", detail); Assert.Contains("1 received by ITMS", detail);
         string sent = await boss.GetStringAsync("/dashboard/itms?connection=" + itms);
-        Assert.Contains("<h2>ITMS submissions</h2>", sent); Assert.Contains("PAGES-SN-1", sent); Assert.Contains("ITMS pages J", sent); Assert.Contains("env-staging", sent);
+        Assert.Contains("<h2>Submissions</h2>", sent); Assert.Contains("PAGES-SN-1", sent); Assert.Contains("ITMS pages J", sent); Assert.Contains("env-staging", sent);
 
         // 2.12.0: a connection that is not ITMS has no screen: not in the list, no page of its own, and nothing left of the
         // screens for reporting, routing, the delivery queues and the guided set-up.

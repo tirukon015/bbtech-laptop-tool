@@ -581,6 +581,13 @@ namespace BBTech.LaptopTool.UI.Views
             }
         }
 
+        /// <summary>2.15: "Final Testing before delivery" for the laptop that was just read. Nothing is sent by opening it.</summary>
+        private void FinalTesting_Click(object sender, RoutedEventArgs e)
+        {
+            if (_busy) return;
+            (Window.GetWindow(this) as MainWindow)?.ShowFinalTesting();
+        }
+
         private void QrCode_Click(object sender, RoutedEventArgs e)
         {
             if (_result == null || _busy)

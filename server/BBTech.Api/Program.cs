@@ -518,6 +518,14 @@ v2.MapPost("/itms/submissions", async (HttpContext ctx, Database db) =>
     var usb = await UsbRegistry.ForWorkstationAsync(conn, null, WorkstationAuth.Current(ctx).Id);
     return (await ItmsPermission.ReportAsync(conn, usb, b)).ToResult();
 });
+// 2.15.0: test records, one per attempt (docs/platform/TEST-EVENTS.md). Stored once per event id; one bad event never fails the others.
+v2.MapPost("/laptops/test-events", async (HttpContext ctx, Database db) =>
+{
+    string body = await V2.ReadBodyAsync(ctx, TestAttemptStore.MaxBodyBytes);
+    await using var conn = await db.OpenAsync();
+    var usb = await UsbRegistry.ForWorkstationAsync(conn, null, WorkstationAuth.Current(ctx).Id);
+    return (await TestAttemptStore.IngestAsync(conn, usb, body)).ToResult();
+});
 v2.MapPost("/laptops/work-events", async (HttpContext ctx, Database db) =>
 {
     var b = await V2.ReadObjectAsync(ctx) ?? new();
@@ -858,7 +866,7 @@ async Task<IResult> Signed(HttpContext ctx, Database db, Func<ServerUser, Npgsql
 web.MapGet("", (HttpContext ctx, Database db, IConfiguration cfg, ItmsRelayOptions itms) => Signed(ctx, db, async (u, c, p, tz) =>
 {
     var summary = db.ReadAsync(x => Dashboard.SummaryAsync(x, p, tz)); var overview = db.ReadAsync(x => OverviewData.LoadAsync(x, p, tz, cfg, itms));
-    return DashboardPages.Page("Dashboard", DashboardPages.Overview(p, await summary, await overview), u);
+    return DashboardPages.Page("Overview", DashboardPages.Overview(p, await summary, await overview), u);
 }));
 web.MapGet("/usbs", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
 {
@@ -866,7 +874,11 @@ web.MapGet("/usbs", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, 
     var all = await Dashboard.UsbTableAsync(c, p, tz);
     var ready = await ItmsPermission.ReadinessAllAsync(c);
     bool boss = IntegrationStore.MayManage(u);
-    return DashboardPages.Page("USB devices", HubPages.UsbList(all, retired, q, V2.Q(ctx, "msg"), V2.Q(ctx, "ok") != "0", ready, V2.Q(ctx, "status") ?? "", V2.Q(ctx, "itms") ?? "", boss) +
+    // 2.15.0: a refused second registration comes back here with the registration that already exists.
+    string existingBlock = "";
+    if (V2.Q(ctx, "existing") is { Length: > 0 } existingId && await HubQueries.UsbAsync(c, existingId) is { } existing)
+        existingBlock = HubPages.UsbAlreadyRegistered(existing, ready.TryGetValue(existingId, out var existingItms) ? existingItms : ("NOT_A_USB", null), V2.Q(ctx, "tried") ?? (string)existing["label"], boss);
+    return DashboardPages.Page("USB devices", HubPages.UsbList(all, retired, q, V2.Q(ctx, "msg"), V2.Q(ctx, "ok") != "0", ready, V2.Q(ctx, "status") ?? "", V2.Q(ctx, "itms") ?? "", boss, DashboardAuth.Csrf(ctx), existingBlock) +
         HubPages.ActivateUsbForm(DashboardAuth.Csrf(ctx), await StaffDirectoryStore.DepartmentsAsync(c), await ItmsConnections.AvailableAsync(c), boss), u);
 }));
 // One page that asks for the reason and confirms a lifecycle action; it posts to the same /status and /revoke routes as the USB's own page.
@@ -889,7 +901,8 @@ web.MapGet("/list", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, 
 web.MapGet("/laptops/{id:guid}", (HttpContext ctx, Guid id, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
 {
     var l = await Dashboard.LaptopAsync(c, id, tz);
-    return l == null ? Results.NotFound() : DashboardPages.Page("Laptop", HubPages.Notice(Msg(ctx), Good(ctx)) + DashboardPages.Laptop(l) +
+    return l == null ? Results.NotFound() : DashboardPages.Page("Laptop", HubPages.Notice(Msg(ctx), Good(ctx)) +
+        "<p><a class=\"btn\" href=\"/dashboard/trace/" + id + "\">Full history: every test attempt, QC, timeline and ITMS</a></p>" + DashboardPages.Laptop(l) +
         HubPages.LaptopWorkBlock(DashboardAuth.Csrf(ctx), await LaptopWork.StateAsync(c, id), await LaptopWork.TimelineAsync(c, id), await LaptopWork.ChangesAsync(c, id, false),
             await ActiveEmployeesAsync(c), u.UserId, await LaptopWork.InspectionSessionsAsync(c, id)), u);
 }));
@@ -972,9 +985,14 @@ static string Msg(HttpContext ctx) => V2.Q(ctx, "msg");
 static bool Good(HttpContext ctx) => V2.Q(ctx, "ok") != "0";
 static Task<List<Dictionary<string, object>>> ActiveEmployeesAsync(Npgsql.NpgsqlConnection c) =>
     Sql.RowsAsync(c, null, "SELECT user_id, employee_number, name FROM users WHERE active AND deleted_at IS NULL AND employee_kind = 'EMPLOYEE' ORDER BY name");
-static IResult Back(string path, ApiReply r, string okMessage) =>
-    Results.Redirect(path + (path.Contains('?') ? "&" : "?") + "ok=" + (r.Status < 300 ? "1" : "0") + "&msg=" +
-        Uri.EscapeDataString(r.Status < 300 ? okMessage : (r.Body.GetValueOrDefault("message") as string ?? "The change was refused.")));
+static IResult Back(string path, ApiReply r, string okMessage)
+{
+    // The message goes into the query, which stands before the part after "#" (the place on the page to jump to).
+    int hash = path.IndexOf('#');
+    string page = hash < 0 ? path : path.Substring(0, hash), anchor = hash < 0 ? "" : path.Substring(hash);
+    return Results.Redirect(page + (page.Contains('?') ? "&" : "?") + "ok=" + (r.Status < 300 ? "1" : "0") + "&msg=" +
+        Uri.EscapeDataString(r.Status < 300 ? okMessage : (r.Body.GetValueOrDefault("message") as string ?? "The change was refused.")) + anchor);
+}
 
 AccountRoutes.Map(web, Signed, Posted);
 HardwarePages.Map(web, Signed, Posted);
@@ -982,6 +1000,8 @@ PerformancePages.Map(web, Signed);
 UsbGroupRoutes.Map(web, Signed, Posted, Back);
 ConnectionRoutes.Map(web, Signed, Posted, Back);
 UsbIdentity.Map(web, Signed, Posted, Back);
+UsbManagementRoutes.Map(web, Signed, Posted, Back);
+TraceRoutes.Map(web, Signed, Posted, Back);
 
 // Activating a USB (Super Admin): its name, its ITMS website, and the one-time code that puts it on the stick, in one step.
 web.MapPost("/usbs", (HttpContext ctx, Database db) => Posted(ctx, db, async (u, c, f) =>
@@ -998,7 +1018,14 @@ web.MapPost("/usbs", (HttpContext ctx, Database db) => Posted(ctx, db, async (u,
         if (available.All(a => (string)a["code"] != connection)) return Back("/dashboard/usbs", ApiReply.Error(400, "CONNECTION_REQUIRED", "Choose the ITMS website this USB should send to, or \"" + HubPages.NoItmsText + "\"."), "");
     }
     if (string.IsNullOrWhiteSpace(f["label"])) return Back("/dashboard/usbs", ApiReply.Error(400, "NAME_REQUIRED", "Give the USB a name."), "");
-    var r = await UsbRegistry.RegisterAsync(c, f["label"], f["department"], "", "", u.UserId);   // USBs are shared devices: no assignee
+    if (UsbIdentity.NameProblem(f["label"]) is string badName) return Back("/dashboard/usbs", ApiReply.Error(400, "INVALID_NAME", badName), "");
+    var r = await UsbRegistry.RegisterAsync(c, f["label"].ToString().Trim(), f["department"], "", "", u.UserId);   // USBs are shared devices: no assignee
+    // 2.15.0: this name already belongs to a USB in use. Nothing was created and that registration was not touched: show it.
+    if (r.Status == 409 && r.Body.GetValueOrDefault("error") as string == UsbRegistry.AlreadyRegisteredCode && r.Body["existing_registration_id"] is string taken && taken.Length > 0)
+    {
+        await ServerAudit.WriteAsync(c, null, u.UserId, u.Name, "USB_DUPLICATE_REFUSED", taken, "", "", "second registration with the name " + f["label"].ToString().Trim(), null);
+        return Results.Redirect("/dashboard/usbs?existing=" + Uri.EscapeDataString(taken) + "&tried=" + Uri.EscapeDataString(f["label"].ToString().Trim()) + "#existing");
+    }
     if (r.Status >= 300) return Back("/dashboard/usbs", r, "");
     string id = (string)r.Body["registration_id"]; // the API key in r.Body is discarded: USBs get their key by enrollment code
     ApiReply assigned = null;
@@ -1027,9 +1054,14 @@ async Task<IResult> UsbPage(HttpContext ctx, ServerUser u, Npgsql.NpgsqlConnecti
     var groups = await UsbGroups.ListAsync(c);
     var readiness = await ItmsPermission.ReadinessAsync(c, id);
     bool boss = IntegrationStore.MayManage(u);
+    // 2.15.0: a second registration of a stick that already has one shows that existing registration and how to settle it.
+    string otherId = usb.GetValueOrDefault("duplicate_of") as string;
+    var other = string.IsNullOrEmpty(otherId) ? null : await HubQueries.UsbAsync(c, otherId);
+    string duplicateBlock = HubPages.UsbDuplicateBlock(usb, other, other == null ? default : await ItmsPermission.ReadinessAsync(c, otherId), csrf, boss);
     return DashboardPages.Page(id, HubPages.UsbDetail(usb, csrf, code, codeExpires, message, good,
         await HubQueries.UsbEventsAsync(c, id, null, 200), await HubQueries.SyncLogAsync(c, id, 50), await HubQueries.RecentReceiptsAsync(c, id, 25), cfg, readiness, boss,
-        HubPages.UsbItms(usb, csrf, boss, (await ItmsConnections.SubmissionsAsync(c, "", "", id, 10, 0)).Rows, await ItmsConnections.AvailableAsync(c), readiness)) +
+        HubPages.UsbItms(usb, csrf, boss, (await ItmsConnections.SubmissionsAsync(c, "", "", id, 10, 0)).Rows, await ItmsConnections.AvailableAsync(c), readiness),
+        duplicateBlock, HubPages.UsbActivationHistory(await UsbManagement.ActivationHistoryAsync(c, id))) +
         HubPages.UsbGroupBlock(usb, groups, csrf) +
         HubPages.UsbSecurity(id, csrf, await Installations.ListAsync(c, id), hw, pinResetCode, hold), u);
 }
@@ -1078,16 +1110,8 @@ web.MapGet("/analytics", (HttpContext ctx, Database db) => Signed(ctx, db, async
 web.MapGet("/sync", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
     DashboardPages.Page("Sync and backup", HubPages.Sync(p, await Dashboard.UsbTableAsync(c, p, tz), await HubQueries.ReceiptsPerDayAsync(c, p, tz),
         await HubQueries.SyncLogAsync(c, null, 100), await HubQueries.RecentReceiptsAsync(c, null, 50)), u)));
-web.MapGet("/itms", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
-{
-    string connection = V2.Q(ctx, "connection") ?? "", outcome = V2.Q(ctx, "outcome") ?? "", usb = V2.Q(ctx, "usb") ?? "";
-    if (outcome is not ("received" or "waiting" or "rejected")) outcome = "";
-    const int size = 100; int pg = HardwarePages.PageNumber(ctx);
-    var data = await ItmsConnections.SubmissionsAsync(c, connection, outcome, usb, size, (pg - 1) * size);
-    string path = "/dashboard/itms?" + string.Join("&", new[] { ("connection", connection), ("outcome", outcome), ("usb", usb) }.Where(x => x.Item2.Length > 0).Select(x => x.Item1 + "=" + Uri.EscapeDataString(x.Item2)));
-    return DashboardPages.Page("ITMS submissions", HubPages.ItmsSubmissions(data.Rows, data.Counts, await ItmsConnections.ListAsync(c), connection, outcome, usb,
-        HardwarePages.Pager(path.TrimEnd('?'), pg, size, data.Rows.Count, data.Total)), u);
-}));
+SubmissionRoutes.Map(web, Signed, Posted);
+LifecycleRoutes.Map(web, Signed, Posted);
 web.MapGet("/recovery", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
     DashboardPages.Page("Storage and recovery", HubPages.Recovery(await HubQueries.UsbEventsAsync(c, null, HubPages.RecoveryEventTypes, 500),
         // The latest sync of each USB, one index lookup per USB (not a pass over the whole sync log).

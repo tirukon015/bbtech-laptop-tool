@@ -237,6 +237,21 @@ namespace BBTech.LaptopTool.Services
             return sent;
         }
 
+        /// <summary>
+        /// 2.15: ITMS refused the key in a Final Testing request. The address and key are forgotten, exactly as after a
+        /// refused Send to ITMS, so the next contact with the Hub fetches the current ones.
+        /// </summary>
+        public static void ForgetCredential()
+        {
+            lock (Gate)
+            {
+                var auth = _auth;
+                _auth = ItmsAuthorization.FromHub(new Dictionary<string, object>(StringComparer.Ordinal)
+                    { ["allowed"] = auth.Allowed, ["sha256"] = "", ["valid_hours"] = (long)auth.ValidHours }, auth.ConfirmedAtUtc ?? DateTime.UtcNow);
+            }
+            Notify();
+        }
+
         /// <summary>Where a sending is.</summary>
         public enum SendStep { AskingHub, SendingToItms }
 

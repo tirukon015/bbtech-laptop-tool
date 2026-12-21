@@ -190,3 +190,31 @@
     draw();
   });
 })();
+(function () {
+  'use strict';
+  // USB Management: the row checkboxes, Select all, Clear selection and the counter of the bulk bar. The form works
+  // without this: the checkboxes and "select all that match the filter" are ordinary form fields the server reads.
+  var bar = document.querySelector('[data-bulk]');
+  if (!bar) return;
+  var form = bar.closest('form'), rows = Array.prototype.slice.call(form.querySelectorAll('[data-bulk-row]'));
+  var all = bar.querySelector('[data-bulk-all]'), head = form.querySelector('[data-bulk-head]'), clear = bar.querySelector('[data-bulk-clear]');
+  var count = bar.querySelector('[data-bulk-count]'), acts = Array.prototype.slice.call(bar.querySelectorAll('[data-bulk-act]'));
+  function chosen() { return rows.filter(function (r) { return r.checked; }).length; }
+  function draw() {
+    var n = chosen(), every = n === rows.length && n > 0;
+    count.firstChild.textContent = String(n);
+    all.checked = every;
+    if (head) { head.checked = every; head.indeterminate = n > 0 && !every; }
+    clear.hidden = n === 0;
+    acts.forEach(function (b) { b.disabled = n === 0; });
+    rows.forEach(function (r) { var tr = r.closest('tr'); if (tr) tr.classList.toggle('picked', r.checked); });
+    bar.classList.toggle('on', n > 0);
+  }
+  function setAll(on) { rows.forEach(function (r) { r.checked = on; }); draw(); }
+  if (head) { head.hidden = false; head.addEventListener('change', function () { setAll(head.checked); }); }
+  all.addEventListener('change', function () { setAll(all.checked); });
+  clear.addEventListener('click', function () { setAll(false); });
+  rows.forEach(function (r) { r.addEventListener('change', draw); });
+  window.addEventListener('pageshow', draw);
+  draw();
+})();

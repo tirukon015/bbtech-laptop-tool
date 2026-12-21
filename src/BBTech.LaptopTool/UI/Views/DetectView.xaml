@@ -29,6 +29,14 @@
                             <TextBlock Text="Send to ITMS" Margin="7,0,0,0" VerticalAlignment="Center" TextWrapping="NoWrap" />
                         </StackPanel>
                     </Button>
+                    <!-- 2.15: a workflow of its own for a laptop that already exists in ITMS (not a new request). -->
+                    <Button x:Name="FinalTestingButton" Style="{StaticResource BaseButton}" Margin="0,0,8,8" Click="FinalTesting_Click" MinHeight="34" AutomationProperties.Name="Final Testing before delivery"
+                            ToolTip="For a laptop that is already in ITMS: Final Testing, Approval, Ready for Shipment, Shipped. It updates the existing laptop and does not make a new request.">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE7BF;" FontSize="12" VerticalAlignment="Center" />
+                            <TextBlock Text="Final Testing before delivery" Margin="7,0,0,0" VerticalAlignment="Center" TextWrapping="NoWrap" />
+                        </StackPanel>
+                    </Button>
                     <Button x:Name="RescanButton" Style="{StaticResource BaseButton}" Margin="0,0,8,8" Click="Rescan_Click" MinHeight="34" AutomationProperties.Name="Detect again">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE72C;" VerticalAlignment="Center" />

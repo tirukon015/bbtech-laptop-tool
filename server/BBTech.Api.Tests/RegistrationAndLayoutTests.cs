@@ -222,8 +222,8 @@ public sealed class RegistrationAndLayoutTests : IClassFixture<ApiFixture>, IDis
             Assert.Contains("<script src=\"/dashboard/assets/hub.js?v=", html);
             Assert.DoesNotContain(" style=", html);
             Assert.DoesNotContain("<style", html);
-            // Seven sections, with the current page marked, and the small-screen menu toggle.
-            foreach (var g in new[] { "Dashboard", "Employees &amp; Performance", "Laptop Inspections", "USB Management", "Workflow &amp; QC", "Reports", "System Settings" }) Assert.Contains("<span class=\"label\">" + g + "</span>", html);
+            // The nine sections, with the current page marked, and the small-screen menu toggle.
+            foreach (var g in new[] { "Overview", "Laptop Traceability", "Laptop Lifecycle", "Employee Activity", "USB Management", "Submissions", "ITMS API Connections", "Activity History", "System Settings" }) Assert.Contains("<span class=\"label\">" + g + "</span>", html);
             Assert.Contains("aria-current=\"page\"", html);
             Assert.Matches("<label class=\"menubtn\" for=\"menu\">.*?Menu</label>", html);
             Assert.Contains("class=\"crumb\"", html);

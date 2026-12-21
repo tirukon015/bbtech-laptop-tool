@@ -168,19 +168,50 @@ public static class UsbRegistry
     /// </summary>
     public static async Task<ApiReply> RegisterAsync(NpgsqlConnection conn, string label, string department, string assignedTo, string notes, string by)
     {
+        // 2.15.0: a name that a USB in use already has is that USB. The existing registration is named in the answer
+        // and nothing is created or changed. The check here gives the plain answer; the unique index
+        // ux_usb_devices_name decides when two requests arrive together.
+        if (await ExistingByNameAsync(conn, null, label) is string taken) return AlreadyRegistered(taken, label);
         await using var tx = await conn.BeginTransactionAsync();
         int number = (int)(long)await Sql.ScalarAsync(conn, tx, "SELECT nextval('usb_registration_seq')");
         string regId = UsbRegistrationId.FromNumber(number).ToString();
         string key = NewKey();
         Guid ws = await InsertWorkstationAsync(conn, tx, regId + " g1", key);
-        await Sql.ExecAsync(conn, tx,
-            @"INSERT INTO usb_devices (registration_id, number, label, workstation_id, department, assigned_to, notes, registered_by)
-              VALUES (@r, @n, @l, @w, @d, @a, @no, @b)",
-            ("r", regId), ("n", number), ("l", label ?? ""), ("w", ws), ("d", department ?? ""), ("a", assignedTo ?? ""), ("no", notes ?? ""), ("b", by ?? ""));
+        try
+        {
+            await Sql.ExecAsync(conn, tx,
+                @"INSERT INTO usb_devices (registration_id, number, label, workstation_id, department, assigned_to, notes, registered_by)
+                  VALUES (@r, @n, @l, @w, @d, @a, @no, @b)",
+                ("r", regId), ("n", number), ("l", label ?? ""), ("w", ws), ("d", department ?? ""), ("a", assignedTo ?? ""), ("no", notes ?? ""), ("b", by ?? ""));
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation && ex.ConstraintName == NameIndex)
+        {
+            // Another request registered this name a moment ago. Nothing of this attempt is kept.
+            await tx.RollbackAsync();
+            return AlreadyRegistered(await ExistingByNameAsync(conn, null, label) ?? "", label);
+        }
         await EventAsync(conn, tx, regId, 1, "REGISTERED", by, label);
         await ServerAudit.WriteAsync(conn, tx, by, by, "USB_REGISTERED", regId, "", "generation 1", label ?? "", null);
         await tx.CommitAsync();
         return ApiReply.Ok(new Dictionary<string, object> { ["registration_id"] = regId, ["generation"] = 1L, ["api_key"] = key, ["workstation_id"] = ws.ToString("D") });
+    }
+
+    public const string NameIndex = "ux_usb_devices_name", FingerprintIndex = "ux_usb_devices_fingerprint", AlreadyRegisteredCode = "USB_ALREADY_REGISTERED";
+
+    /// <summary>The USB in use (not retired) that already has this name, compared without regard to case and spacing. Null when the name is free.</summary>
+    public static async Task<string> ExistingByNameAsync(NpgsqlConnection conn, NpgsqlTransaction tx, string label, string except = null) =>
+        (string)await Sql.ScalarAsync(conn, tx,
+            @"SELECT registration_id FROM usb_devices
+              WHERE status <> 'RETIRED' AND NOT name_exempt AND bbtech_usb_name_key(@l) <> '' AND bbtech_usb_name_key(label) = bbtech_usb_name_key(@l)
+                AND registration_id <> @x ORDER BY number LIMIT 1", ("l", label ?? ""), ("x", except ?? ""));
+
+    /// <summary>The refusal of a second registration: it names the existing one, which is left exactly as it is.</summary>
+    public static ApiReply AlreadyRegistered(string existingId, string label)
+    {
+        var r = ApiReply.Error(409, AlreadyRegisteredCode, "A USB named \"" + (label ?? "").Trim() + "\" is already registered" + (existingId.Length == 0 ? "" : " as " + existingId) +
+            ". Nothing was created or changed. Open the existing registration to edit it, or choose another name.");
+        r.Body["existing_registration_id"] = existingId;
+        return r;
     }
 
     /// <summary>
@@ -235,16 +266,41 @@ public static class UsbRegistry
         return ApiReply.Ok(new Dictionary<string, object> { ["registration_id"] = id.ToString(), ["status"] = status });
     }
 
-    public static async Task<ApiReply> UpdateAsync(NpgsqlConnection conn, string registrationId, string label, string department, string assignedTo, string notes, string by)
+    /// <summary>
+    /// Changes what administrators entered for a USB: name, home department, assignee (kept from before 2.2.0) and notes.
+    /// A null value is left as it is. The id, credential, status, ITMS website and history are never touched here. Each
+    /// change is written to the USB's history and the audit log with the value before and after.
+    /// </summary>
+    public static async Task<ApiReply> UpdateAsync(NpgsqlConnection conn, string registrationId, string label, string department, string assignedTo, string notes, string by, string byName = null)
     {
         if (!UsbRegistrationId.TryParse(registrationId, out var id)) return ApiReply.Error(400, "INVALID_USB_ID", "Not a USB registration id.");
-        int n = await Sql.ExecAsync(conn, null,
-            @"UPDATE usb_devices SET label = COALESCE(@l, label), department = COALESCE(@d, department),
-                     assigned_to = COALESCE(@a, assigned_to), notes = COALESCE(@n, notes) WHERE registration_id = @r",
-            ("l", label), ("d", department), ("a", assignedTo), ("n", notes), ("r", id.ToString()));
-        if (n == 0) return ApiReply.Error(404, "USB_NOT_FOUND", "No USB with that registration id.");
-        await ServerAudit.WriteAsync(conn, null, by, by, "USB_UPDATED", id.ToString(), "", "", "", null);
-        return ApiReply.Ok(new Dictionary<string, object> { ["registration_id"] = id.ToString() });
+        await using var tx = await conn.BeginTransactionAsync();
+        var rows = await Sql.RowsAsync(conn, tx, "SELECT generation, label, department, assigned_to, notes FROM usb_devices WHERE registration_id = @r FOR UPDATE", ("r", id.ToString()));
+        if (rows.Count == 0) return ApiReply.Error(404, "USB_NOT_FOUND", "No USB with that registration id.");
+        var old = rows[0];
+        var changed = new List<(string Field, string Old, string New)>();
+        void Note(string field, string column, string value) { if (value != null && value != (old[column] as string ?? "")) changed.Add((field, old[column] as string ?? "", value)); }
+        Note("name", "label", label); Note("department", "department", department); Note("assigned to", "assigned_to", assignedTo); Note("notes", "notes", notes);
+        if (changed.Count == 0) return ApiReply.Ok(new Dictionary<string, object> { ["registration_id"] = id.ToString(), ["changed"] = new List<object>() });
+        bool renamed = changed.Any(c => c.Field == "name");
+        try
+        {
+            await Sql.ExecAsync(conn, tx,
+                @"UPDATE usb_devices SET label = COALESCE(@l, label), department = COALESCE(@d, department),
+                         assigned_to = COALESCE(@a, assigned_to), notes = COALESCE(@n, notes),
+                         name_exempt = CASE WHEN @renamed THEN false ELSE name_exempt END WHERE registration_id = @r",
+                ("l", label), ("d", department), ("a", assignedTo), ("n", notes), ("renamed", renamed), ("r", id.ToString()));
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation && ex.ConstraintName == NameIndex)
+        {
+            await tx.RollbackAsync();
+            return AlreadyRegistered(await ExistingByNameAsync(conn, null, label, id.ToString()) ?? "", label);
+        }
+        string before = string.Join("; ", changed.Select(c => c.Field + ": " + (c.Old.Length == 0 ? "none" : c.Old))), after = string.Join("; ", changed.Select(c => c.Field + ": " + (c.New.Length == 0 ? "none" : c.New)));
+        await EventAsync(conn, tx, id.ToString(), (int)(long)old["generation"], "REGISTRATION_EDITED", by, before + " -> " + after);
+        await ServerAudit.WriteAsync(conn, tx, by, byName ?? by, "USB_UPDATED", id.ToString(), before, after, "", null);
+        await tx.CommitAsync();
+        return ApiReply.Ok(new Dictionary<string, object> { ["registration_id"] = id.ToString(), ["changed"] = changed.Select(c => (object)c.Field).ToList() });
     }
 
     /// <summary>The USB reports its state; the reply tells it who it is and what the server expects of it.</summary>
@@ -316,7 +372,8 @@ public static class UsbRegistry
         string json = CanonicalJson.Write(clean);
         var prevRows = await Sql.RowsAsync(conn, null, "SELECT hardware_identity::text AS j, hardware_identity_generation AS g, identity_hold FROM usb_devices WHERE registration_id = @r", ("r", usb.RegistrationId));
         if (prevRows.Count == 0) return null;
-        if (!string.IsNullOrEmpty(prevRows[0]["identity_hold"] as string)) return IdentityHeld(usb);
+        if (prevRows[0]["identity_hold"] is string held && held.Length > 0)
+            return held.StartsWith(DuplicateHoldPrefix, StringComparison.Ordinal) ? IdentityHeld(usb, held.Substring(DuplicateHoldPrefix.Length)) : IdentityHeld(usb);
         Dictionary<string, object> old = null;
         try { old = prevRows[0]["j"] is string pj ? CanonicalJson.ParseLenient(pj) as Dictionary<string, object> : null; } catch (FormatException) { }
         bool sameGeneration = prevRows[0]["g"] is long pg ? pg == usb.Generation : prevRows[0]["g"] is int pi && pi == usb.Generation;
@@ -331,18 +388,41 @@ public static class UsbRegistry
                 ("r", usb.RegistrationId), ("g", usb.Generation), ("d", detail + " (held for an administrator)"));
             return IdentityHeld(usb);
         }
-        await Sql.ExecAsync(conn, null, "UPDATE usb_devices SET hardware_identity = @j::jsonb, hardware_identity_at = now(), hardware_identity_generation = @g WHERE registration_id = @r",
-            ("j", json), ("g", usb.Generation), ("r", usb.RegistrationId));
+        try
+        {
+            await Sql.ExecAsync(conn, null,
+                "UPDATE usb_devices SET hardware_identity = @j::jsonb, hardware_identity_at = now(), hardware_identity_generation = @g, hardware_fingerprint = bbtech_usb_fingerprint(@j::jsonb) WHERE registration_id = @r",
+                ("j", json), ("g", usb.Generation), ("r", usb.RegistrationId));
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation && ex.ConstraintName == FingerprintIndex)
+        {
+            // 2.15.0: this stick already belongs to another registration in use. That registration is left exactly as it
+            // is (its ITMS website, permission, status and history); this one is held until a Super Admin settles it.
+            string other = (string)await Sql.ScalarAsync(conn, null,
+                @"SELECT registration_id FROM usb_devices WHERE status <> 'RETIRED' AND NOT fingerprint_exempt AND hardware_fingerprint = bbtech_usb_fingerprint(@j::jsonb)
+                    AND registration_id <> @r ORDER BY number LIMIT 1", ("j", json), ("r", usb.RegistrationId)) ?? "";
+            string detail = DuplicateHoldPrefix + (other.Length == 0 ? "another registration" : other);
+            await Sql.ExecAsync(conn, null, "UPDATE usb_devices SET identity_hold = @d, duplicate_of = NULLIF(@o, ''), hardware_identity = @j::jsonb, hardware_identity_at = now(), hardware_identity_generation = @g WHERE registration_id = @r",
+                ("d", detail), ("o", other), ("j", json), ("g", usb.Generation), ("r", usb.RegistrationId));
+            await Sql.ExecAsync(conn, null, "UPDATE usb_enrollments SET expires_at = now() WHERE registration_id = @r AND used_at IS NULL AND expires_at > now()", ("r", usb.RegistrationId));
+            await Sql.ExecAsync(conn, null, "INSERT INTO usb_events (registration_id, generation, type, actor, detail) VALUES (@r, @g, 'USB_DUPLICATE_BLOCKED', 'server', @d)",
+                ("r", usb.RegistrationId), ("g", usb.Generation), ("d", detail + " (held for a Super Admin; the existing registration was not changed)"));
+            await ServerAudit.WriteAsync(conn, null, "server", "server", "USB_DUPLICATE_BLOCKED", usb.RegistrationId, "", other, "same hardware serial number", null);
+            return IdentityHeld(usb, other);
+        }
         return null;
     }
 
-    public static ApiReply IdentityHeld(UsbRow usb) => ApiReply.Error(403, "USB_IDENTITY_CHANGED",
-        "This USB's credential is being used from a different stick than the one it was enrolled on. Ask an administrator to check " + usb.RegistrationId + " in the bbtech Inspection Hub.");
+    public const string DuplicateHoldPrefix = "Duplicate registration: this physical USB is already registered as ";
+
+    public static ApiReply IdentityHeld(UsbRow usb, string duplicateOf = null) => ApiReply.Error(403, "USB_IDENTITY_CHANGED", duplicateOf != null
+        ? "This USB is already registered in the bbtech Inspection Hub" + (duplicateOf.Length == 0 ? "" : " as " + duplicateOf) + ". The second registration " + usb.RegistrationId + " is on hold. Ask a Super Admin to open it in the Inspection Hub."
+        : "This USB's credential is being used from a different stick than the one it was enrolled on. Ask an administrator to check " + usb.RegistrationId + " in the bbtech Inspection Hub.");
 
     /// <summary>The administrator accepts the stick now reporting (clears the hold; the next report becomes the evidence).</summary>
     public static async Task<ApiReply> AcceptIdentityAsync(NpgsqlConnection conn, string registrationId, string by)
     {
-        int n = await Sql.ExecAsync(conn, null, "UPDATE usb_devices SET identity_hold = '', hardware_identity = NULL, hardware_identity_generation = NULL WHERE registration_id = @r", ("r", registrationId ?? ""));
+        int n = await Sql.ExecAsync(conn, null, "UPDATE usb_devices SET identity_hold = '', hardware_identity = NULL, hardware_identity_generation = NULL, hardware_fingerprint = '', duplicate_of = CASE WHEN name_exempt OR fingerprint_exempt THEN duplicate_of END WHERE registration_id = @r", ("r", registrationId ?? ""));
         if (n == 0) return ApiReply.Error(404, "USB_NOT_FOUND", "No USB with that registration id.");
         await Sql.ExecAsync(conn, null, "INSERT INTO usb_events (registration_id, generation, type, actor, detail) SELECT @r, generation, 'USB_IDENTITY_ACCEPTED', @a, '' FROM usb_devices WHERE registration_id = @r",
             ("r", registrationId), ("a", by ?? ""));

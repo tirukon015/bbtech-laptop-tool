@@ -8,7 +8,7 @@ public sealed record ReportPeriod(string Name, DateOnly From, DateOnly ToExclusi
 {
     public string Label => ToExclusive.DayNumber - From.DayNumber == 1
         ? From.ToString("d MMM yyyy", CultureInfo.InvariantCulture)
-        : From.ToString("d MMM yyyy", CultureInfo.InvariantCulture) + " – " + ToExclusive.AddDays(-1).ToString("d MMM yyyy", CultureInfo.InvariantCulture);
+        : From.ToString("d MMM yyyy", CultureInfo.InvariantCulture) + " to " + ToExclusive.AddDays(-1).ToString("d MMM yyyy", CultureInfo.InvariantCulture);
 
     /// <summary>today, yesterday, week (Monday start), month, year, or custom (from/to inclusive, yyyy-MM-dd).</summary>
     public static ReportPeriod Parse(string name, string from, string to, DateOnly today)
@@ -184,6 +184,7 @@ public static class Dashboard
         Sql.RowsAsync(conn, null, $@"
             SELECT u.registration_id, u.label, u.status, u.generation, u.department, u.last_seen_at, u.last_sync_at, u.app_version, u.registered_at,
                    u.storage_free_bytes, u.storage_total_bytes, u.pending_records, u.group_id,
+                   u.identity_hold, u.name_exempt, u.fingerprint_exempt, u.duplicate_note, u.hardware_fingerprint,
                    (SELECT g.name FROM usb_groups g WHERE g.group_id = u.group_id AND g.archived_at IS NULL) AS group_name,
                    count(i.inspection_id) AS inspections, count(DISTINCT i.laptop_id) AS unique_laptops,
                    count(i.inspection_id) FILTER (WHERE o.state = 'WAITING') AS pending_itms,

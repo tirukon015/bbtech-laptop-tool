@@ -1,0 +1,290 @@
+{
+  "success": true,
+  "server_time": "2026-12-21T19:44:43.661Z",
+  "final_qc_required": true,
+  "checklist_version": "2",
+  "checklist": [
+    {
+      "key": "identity",
+      "label": "Correct laptop and serial number",
+      "group": "Identity and record",
+      "allow_na": false
+    },
+    {
+      "key": "brand_model",
+      "label": "Correct brand and model",
+      "group": "Identity and record",
+      "allow_na": false
+    },
+    {
+      "key": "storage_ram",
+      "label": "Storage and RAM match the record",
+      "group": "Identity and record",
+      "allow_na": false
+    },
+    {
+      "key": "power_boot",
+      "label": "Powers on and boots to Windows",
+      "group": "Power and boot",
+      "allow_na": false
+    },
+    {
+      "key": "screen",
+      "label": "Screen and display",
+      "group": "Display",
+      "allow_na": false
+    },
+    {
+      "key": "touchscreen",
+      "label": "Touchscreen responds (touch models)",
+      "group": "Display",
+      "allow_na": true
+    },
+    {
+      "key": "keyboard",
+      "label": "Keyboard and touchpad",
+      "group": "Keyboard and touchpad",
+      "allow_na": false
+    },
+    {
+      "key": "keyboard_keys",
+      "label": "Every key registers (typing test)",
+      "group": "Keyboard and touchpad",
+      "allow_na": false
+    },
+    {
+      "key": "touchpad",
+      "label": "Touchpad: pointer, click and scroll",
+      "group": "Keyboard and touchpad",
+      "allow_na": false
+    },
+    {
+      "key": "speakers",
+      "label": "Speakers",
+      "group": "Sound and camera",
+      "allow_na": false
+    },
+    {
+      "key": "microphone",
+      "label": "Microphone",
+      "group": "Sound and camera",
+      "allow_na": false
+    },
+    {
+      "key": "camera",
+      "label": "Camera",
+      "group": "Sound and camera",
+      "allow_na": true
+    },
+    {
+      "key": "wifi",
+      "label": "Wi-Fi connects",
+      "group": "Connections",
+      "allow_na": false
+    },
+    {
+      "key": "bluetooth",
+      "label": "Bluetooth",
+      "group": "Connections",
+      "allow_na": true
+    },
+    {
+      "key": "usb_ports",
+      "label": "USB ports",
+      "group": "Connections",
+      "allow_na": false
+    },
+    {
+      "key": "battery",
+      "label": "Battery condition",
+      "group": "Battery and charging",
+      "allow_na": false
+    },
+    {
+      "key": "charging",
+      "label": "Charges when plugged in",
+      "group": "Battery and charging",
+      "allow_na": false
+    },
+    {
+      "key": "charger",
+      "label": "Charger and accessories",
+      "group": "Battery and charging",
+      "allow_na": false
+    },
+    {
+      "key": "windows_activation",
+      "label": "Windows is activated",
+      "group": "Software and storage",
+      "allow_na": false
+    },
+    {
+      "key": "ssd_health",
+      "label": "SSD health (where supported)",
+      "group": "Software and storage",
+      "allow_na": true
+    },
+    {
+      "key": "physical",
+      "label": "Physical condition",
+      "group": "Condition and packing",
+      "allow_na": false
+    },
+    {
+      "key": "cosmetic",
+      "label": "Cosmetic condition matches the listing",
+      "group": "Condition and packing",
+      "allow_na": false
+    },
+    {
+      "key": "packaging",
+      "label": "Cleanliness and packaging",
+      "group": "Condition and packing",
+      "allow_na": false
+    }
+  ],
+  "return_stages": [
+    "Hardware Check",
+    "Software Check",
+    "QC Check"
+  ],
+  "matches": [
+    {
+      "device_id": "00000000-0000-4000-8000-000000000001",
+      "stock_id": "ZZ-E2E-1",
+      "hw_serial": "ZZE2EHW0001",
+      "device_name": "ZZ E2E laptop 1",
+      "brand": null,
+      "model": null,
+      "stage": "Posted",
+      "channel": "FC",
+      "sale": {
+        "sold": false,
+        "delivery_status": null,
+        "sold_at": null
+      },
+      "final": {
+        "workflow_status": "pending_final_qc",
+        "workflow_label": "Pending Final QC",
+        "approved": false,
+        "round": {
+          "check_id": "00000000-0000-4000-8000-000000000002",
+          "round_no": 1,
+          "status": "pending_final_qc",
+          "status_label": "Pending Final QC",
+          "source": "laptop_tool",
+          "record_id": "00000000-0000-4000-8000-000000000003",
+          "inspection_result": "pass",
+          "inspected_by_name": "Sample Person 2",
+          "inspected_at": "2026-12-21T19:44:43.499231+00:00",
+          "notes": "ZZ E2E all good (Laptop Tool client check)",
+          "issues": null,
+          "checklist": {
+            "wifi": "pass",
+            "camera": "pass",
+            "screen": "pass",
+            "battery": "pass",
+            "charger": "pass",
+            "charging": "pass",
+            "cosmetic": "pass",
+            "identity": "pass",
+            "keyboard": "pass",
+            "physical": "pass",
+            "speakers": "pass",
+            "touchpad": "pass",
+            "bluetooth": "pass",
+            "packaging": "pass",
+            "usb_ports": "pass",
+            "microphone": "pass",
+            "power_boot": "pass",
+            "ssd_health": "na",
+            "brand_model": "pass",
+            "storage_ram": "pass",
+            "touchscreen": "na",
+            "keyboard_keys": "pass",
+            "windows_activation": "pass"
+          },
+          "checklist_remarks": {
+            "battery": "92 percent"
+          },
+          "qc_decision": null,
+          "qc_by_name": null,
+          "qc_at": null,
+          "qc_notes": null,
+          "return_stage": null,
+          "closed_reason": null
+        }
+      },
+      "shipment": null,
+      "shipment_status": "not_shipped",
+      "rounds": [
+        {
+          "check_id": "00000000-0000-4000-8000-000000000002",
+          "round_no": 1,
+          "status": "pending_final_qc",
+          "status_label": "Pending Final QC",
+          "source": "laptop_tool",
+          "record_id": "00000000-0000-4000-8000-000000000003",
+          "inspection_result": "pass",
+          "inspected_by_name": "Sample Person 2",
+          "inspected_at": "2026-12-21T19:44:43.499231+00:00",
+          "notes": "ZZ E2E all good (Laptop Tool client check)",
+          "issues": null,
+          "checklist": {
+            "wifi": "pass",
+            "camera": "pass",
+            "screen": "pass",
+            "battery": "pass",
+            "charger": "pass",
+            "charging": "pass",
+            "cosmetic": "pass",
+            "identity": "pass",
+            "keyboard": "pass",
+            "physical": "pass",
+            "speakers": "pass",
+            "touchpad": "pass",
+            "bluetooth": "pass",
+            "packaging": "pass",
+            "usb_ports": "pass",
+            "microphone": "pass",
+            "power_boot": "pass",
+            "ssd_health": "na",
+            "brand_model": "pass",
+            "storage_ram": "pass",
+            "touchscreen": "na",
+            "keyboard_keys": "pass",
+            "windows_activation": "pass"
+          },
+          "checklist_remarks": {
+            "battery": "92 percent"
+          },
+          "qc_decision": null,
+          "qc_by_name": null,
+          "qc_at": null,
+          "qc_notes": null,
+          "return_stage": null,
+          "closed_reason": null
+        }
+      ],
+      "inspections": [],
+      "timeline": [
+        {
+          "at": "2026-12-21T19:44:43.499231+00:00",
+          "title": "Final Testing passed",
+          "detail": "pending_inspection to pending_final_qc: ZZ E2E all good (Laptop Tool client check)",
+          "actor": "Sample Person 2"
+        },
+        {
+          "at": "2026-12-21T19:44:43.499231+00:00",
+          "title": "Sent to Final Testing",
+          "detail": "Round 1: Started from the Laptop Tool",
+          "actor": "Sample Person 2"
+        }
+      ],
+      "can_test": false,
+      "cannot_test_reason": "This laptop has passed Final Testing and is waiting for Final QC.",
+      "can_ship": false,
+      "cannot_ship_reason": "Final QC has not approved this laptop yet."
+    }
+  ]
+}

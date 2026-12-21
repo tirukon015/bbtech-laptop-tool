@@ -32,7 +32,7 @@ jobs:
 
       # Opens every screen off-screen in light and dark. Finds XAML errors that the build cannot see.
       - name: Render check (screens as PNG)
-        timeout-minutes: 10
+        timeout-minutes: 20
         run: dotnet run --project tests/BBTech.LaptopTool.RenderCheck -c Release -- render-check
 
       # Timings only (identity, hardware detection, one Hub request on a new and on an open connection). Never fails the job.

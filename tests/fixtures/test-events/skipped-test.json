@@ -1,0 +1,57 @@
+{
+  "events": [
+    {
+      "category": "HARDWARE",
+      "comment": "No camera fitted on this model",
+      "completed_at": "2026-12-21T01:12:00Z",
+      "content_sha256": "57c7b1a1dd2d3dee2fb45799e76044b581aee7a69d33a2f0791a7aa3f3a0ad85",
+      "definition_version": 1,
+      "definitions_sha256": "0b0a909c246327a4e29301ab8a60e1f59f46351c54246d06e1e0f5fd007b12eb",
+      "definitions_version": "1",
+      "deleted": false,
+      "deletes_event_id": null,
+      "department": "Hardware",
+      "department_code": "HARDWARE",
+      "details": null,
+      "event_id": "00000000-0000-4000-8000-000000000041",
+      "kind": "TEST",
+      "laptop": {
+        "board_serial": "L1HF0001",
+        "identity_key": "serial:LENOVO:SERIALEX01",
+        "identity_method": "SERIAL",
+        "manufacturer": "LENOVO",
+        "model": "ThinkPad T14 Gen 2",
+        "serial_number": "SERIALEX01",
+        "system_uuid": "6A3F2C10-1B2D-11B2-A85C-D5A1A3B0C9E1"
+      },
+      "local_inspection_id": "insp-local-1",
+      "operator": {
+        "employee_id": "dept:Hardware",
+        "name": "Hardware bench 1"
+      },
+      "origin": "LIVE",
+      "required": false,
+      "sealed_inspection_id": null,
+      "sequence": 1,
+      "session_id": "first-00000000000040008000000000000041",
+      "session_number": 1,
+      "skip_allowed": false,
+      "started_at": null,
+      "status": "SKIPPED",
+      "test_id": "Camera",
+      "test_name": "Camera",
+      "tester": {
+        "department": "Hardware",
+        "employee_id": "dept:Hardware",
+        "employee_ref": null,
+        "name": "Hardware bench 1"
+      },
+      "tester_source": "SESSION_OPERATOR",
+      "tool_version": "2.15.0",
+      "usb_registration_id": "BBT-USB-0007",
+      "utc_offset_minutes": 480,
+      "workstation_id": "a1b2c3d4e5f60718"
+    }
+  ],
+  "format": "bbtech-test-events/1"
+}

@@ -384,6 +384,7 @@ namespace BBTech.LaptopTool.RenderCheck
             Draw(folder, "itms-send-6-production", () => ItmsSendWindow.ForPreview(Sample(), SampleItms("Own Server Production", "production", true), null, "BBT-USB-0012"), 0, 0);
             Draw(folder, "itms-send-7-not-assigned", () => ItmsSendWindow.ForPreview(Sample(), SampleItms("", "", false), null, "BBT-USB-0012"), 0, 0);
             Draw(folder, "itms-send-8-narrow", () => ItmsSendWindow.ForPreview(Sample(), test, received, "BBT-USB-0012"), 440, 700);
+            try { FinalTestingScreens(folder, shell, test); } catch (Exception ex) { _current = Path.GetFileName(folder) + "/final-testing"; Fail(ex); }
             // The two activation results are recorded with buttons on the Software screen; they have no test window.
             foreach (HardwareTest kind in Enum.GetValues(typeof(HardwareTest)).Cast<HardwareTest>().Where(k => k != HardwareTest.SoftwareOfficeActivation && k != HardwareTest.SoftwareWindowsActivation))
                 Draw(folder, "test-" + kind.ToString().ToLowerInvariant(), () => new TestHostWindow(new TestItem(kind, TestText.Name(kind)), TestPanelFactory.Create(kind)), 1120, 720);
@@ -430,6 +431,98 @@ namespace BBTech.LaptopTool.RenderCheck
             }
             finally { InspectionManager.PreviewHistory = null; }
             shell.Close();
+        }
+
+        /// <summary>
+        /// 2.15 "Final Testing before delivery" in each state, from made-up ITMS answers (no Hub, no ITMS, nothing saved):
+        /// finding the laptop, a serial that does not match, several matches, the checklist, waiting for approval,
+        /// ready for shipment, a shipment ITMS has not confirmed, shipped, the sign-in and the Update Existing Laptop window.
+        /// </summary>
+        private static void FinalTestingScreens(string folder, MainWindow shell, BBTech.Core.Integration.ItmsAuthorization itms)
+        {
+            const string device = "0b5c2c8e-5a0e-4f0b-9a55-2d9a4f6f1001", check = "7a1d3f52-11aa-4c6b-8e21-000000000001";
+            string Round(string status, string label) => "{\"check_id\":\"" + check + "\",\"round_no\":1,\"status\":\"" + status + "\",\"status_label\":\"" + label + "\",\"source\":\"itms\",\"record_id\":null,\"inspection_result\":\"fail\",\"inspected_by_name\":\"Sample Employee B\",\"inspected_at\":\"2026-12-20T03:00:00Z\",\"notes\":null,\"issues\":\"Key F5 did not register\",\"checklist\":{},\"checklist_remarks\":{},\"qc_decision\":null,\"qc_by_name\":null,\"qc_at\":null,\"qc_notes\":null,\"return_stage\":\"Hardware Check\",\"closed_reason\":null}";
+            string Laptop(string id, string stock, string serial, bool sold) => "{\"device_id\":\"" + id + "\",\"stock_id\":\"" + stock + "\",\"hw_serial\":" + (serial == null ? "null" : "\"" + serial + "\"") +
+                ",\"device_name\":\"Lenovo ThinkPad T14 Gen 3\",\"brand\":\"Lenovo\",\"model\":\"ThinkPad T14 Gen 3\",\"stage\":\"Posted\",\"channel\":\"FC\",\"sale\":{\"sold\":" + (sold ? "true" : "false") + ",\"delivery_status\":" + (sold ? "\"pending\"" : "null") + ",\"sold_at\":null}," +
+                "\"final\":{\"workflow_status\":\"pending_final_testing\",\"workflow_label\":\"Pending Final Testing\",\"approved\":false,\"round\":" + Round("inspection_failed", "Failed, sent back") + "},\"shipment\":null,\"rounds\":[" + Round("inspection_failed", "Failed, sent back") + "]," +
+                "\"inspections\":[{\"request_no\":1075,\"overall_result\":\"PASS\",\"tested_by\":\"Sample Employee A\",\"created_at\":\"2026-12-01T03:00:00Z\",\"decision\":\"create_new\",\"decision_label\":\"Registered as new\",\"decided_by_name\":\"Sample Employee C\",\"decided_at\":\"2026-12-01T05:00:00Z\"}]," +
+                "\"timeline\":[{\"at\":\"2026-12-20T03:10:00Z\",\"title\":\"Sent back to Hardware Check\",\"detail\":\"Key F5 did not register\",\"actor\":\"Sample Employee B\"},{\"at\":\"2026-12-01T05:00:00Z\",\"title\":\"Registered\",\"detail\":null,\"actor\":\"Sample Employee C\"}]," +
+                "\"can_test\":true,\"cannot_test_reason\":null,\"can_ship\":false,\"cannot_ship_reason\":\"Final QC has not approved this laptop yet.\"}";
+            string items = string.Join(",", new[]
+            {
+                ("identity", "Correct laptop and serial number", "Identity and record", false), ("brand_model", "Correct brand and model", "Identity and record", false),
+                ("screen", "Screen and display", "Display", false), ("touchscreen", "Touchscreen responds (touch models)", "Display", true),
+                ("keyboard_keys", "Every key registers (typing test)", "Keyboard and touchpad", false), ("touchpad", "Touchpad: pointer, click and scroll", "Keyboard and touchpad", false),
+                ("speakers", "Speakers", "Sound and camera", false), ("camera", "Camera", "Sound and camera", true), ("wifi", "Wi-Fi connects", "Connections", false),
+                ("battery", "Battery condition", "Battery and charging", false), ("ssd_health", "SSD health (where supported)", "Software and storage", true), ("packaging", "Cleanliness and packaging", "Condition and packing", false),
+            }.Select(i => "{\"key\":\"" + i.Item1 + "\",\"label\":\"" + i.Item2 + "\",\"group\":\"" + i.Item3 + "\",\"allow_na\":" + (i.Item4 ? "true" : "false") + "}"));
+            BBTech.Core.FinalTesting.FinalLookup Lookup(params string[] laptops) => BBTech.Core.FinalTesting.FinalLookup.FromJson(
+                "{\"success\":true,\"server_time\":\"2026-12-22T08:00:00Z\",\"final_qc_required\":true,\"checklist_version\":\"2\",\"checklist\":[" + items + "],\"return_stages\":[\"Hardware Check\",\"Software Check\",\"QC Check\"],\"matches\":[" + string.Join(",", laptops) + "]}");
+
+            var one = Lookup(Laptop(device, "LNV014", "SAMPLE0001", false));
+            BBTech.Core.FinalTesting.FinalTestingRecord Record(Action<BBTech.Core.FinalTesting.FinalTestingRecord> change = null)
+            {
+                var r = new BBTech.Core.FinalTesting.FinalTestingRecord
+                {
+                    RecordId = "e847bc4e-d81e-482f-9be5-0320adb84e74", DeviceId = device, StockId = "LNV014", HwSerial = "SAMPLE0001", ItmsHwSerial = "SAMPLE0001", DeviceName = "Lenovo ThinkPad T14 Gen 3", Stage = "Posted",
+                    ChecklistVersion = "2", Checklist = one.Checklist.ToList(), ReturnStages = one.ReturnStages.ToList(), CreatedAt = "2026-12-22T08:05:00.000Z", ProfileName = "House Test", Environment = "test", Profile = "sample",
+                };
+                change?.Invoke(r);
+                return r;
+            }
+            void Confirmed(BBTech.Core.FinalTesting.FinalTestingRecord r, string next)
+            {
+                foreach (var i in r.Checklist) r.Answers[i.Key] = i.AllowNa ? "na" : "pass";
+                r.Result = "pass"; r.TesterName = "Sample Tester"; r.TesterPersonId = "sample"; r.TestedAt = "2026-12-22T08:30:00.000Z"; r.SubmitState = BBTech.Core.FinalTesting.FinalSendState.Confirmed;
+                r.CheckId = check; r.RoundNo = 2; r.RoundStatus = next == "final_qc" ? "pending_final_qc" : "approved"; r.RoundStatusLabel = next == "final_qc" ? "Pending Final QC" : "Approved"; r.Next = next;
+                r.WorkflowStatus = next == "final_qc" ? "pending_final_qc" : "approved"; r.WorkflowLabel = next == "final_qc" ? "Pending Final QC" : "Approved for Sale/Delivery"; r.ItmsCheckedAt = "2026-12-22T08:40:00.000Z";
+                r.CanShip = next != "final_qc"; r.Approved = next != "final_qc"; r.CannotShipReason = next == "final_qc" ? "Final QC has not approved this laptop yet." : "";
+                if (next != "final_qc") { r.QcDecision = "approved"; r.QcByName = "Sample Approver"; }
+            }
+            var history = SampleReview("FC", true);
+
+            var screens = new List<(string Name, Func<UserControl> View)>
+            {
+                ("1-find", () => FinalTestingView.ForPreview(shell, "SAMPLE0001", null, null)),
+                ("2-found-confirm", () => FinalTestingView.ForPreview(shell, "SAMPLE0001", one, null, bench: true)),
+                ("3-serial-mismatch", () => FinalTestingView.ForPreview(shell, "SAMPLE0001", Lookup(Laptop(device, "LNV014", "OTHERSERIAL9", false)), null)),
+                ("4-no-serial-on-record", () => FinalTestingView.ForPreview(shell, "SAMPLE0001", Lookup(Laptop(device, "LNV014", null, false)), null)),
+                ("5-several-matches", () => FinalTestingView.ForPreview(shell, "SAMPLE0001", Lookup(Laptop(device, "LNV014", "SAMPLE0001", false), Laptop("0b5c2c8e-5a0e-4f0b-9a55-2d9a4f6f1002", "LNV019", null, false)), null, chosenDeviceId: device)),
+                ("6-no-match", () => FinalTestingView.ForPreview(shell, "SAMPLE0001", Lookup(), null)),
+                ("7-checklist-empty", () => FinalTestingView.ForPreview(shell, "SAMPLE0001", null, Record(), history: history)),
+                ("8-checklist-in-progress", () => FinalTestingView.ForPreview(shell, "SAMPLE0001", null, Record(r =>
+                {
+                    r.Answers["identity"] = "pass"; r.Answers["brand_model"] = "pass"; r.Answers["screen"] = "pass"; r.Answers["keyboard_keys"] = "fail"; r.Answers["camera"] = "na"; r.Answers["wifi"] = "not_tested";
+                    r.Remarks["keyboard_keys"] = "F5 does not register"; r.Issues = "Key F5 does not register."; r.Result = "fail"; r.ReturnStage = "Hardware Check";
+                }), testerSignedIn: true, history: history)),
+                ("9-waiting-for-approval", () => FinalTestingView.ForPreview(shell, "SAMPLE0001", null, Record(r => Confirmed(r, "final_qc")), testerSignedIn: true)),
+                ("10-ready-for-shipment", () => FinalTestingView.ForPreview(shell, "SAMPLE0001", null, Record(r => Confirmed(r, "ready_for_shipment")), testerSignedIn: true)),
+                ("11-shipment-not-confirmed", () => FinalTestingView.ForPreview(shell, "SAMPLE0001", null, Record(r =>
+                {
+                    Confirmed(r, "ready_for_shipment");
+                    r.Shipment = new BBTech.Core.FinalTesting.FinalShipmentEvent { EventId = "11111111-2222-4333-8444-555555555555", OperatorName = "Sample Tester", OperatorPersonId = "sample", ShippedAt = "2026-12-22T09:00:00.000Z",
+                        State = BBTech.Core.FinalTesting.FinalSendState.Unconfirmed, Attempts = 1, LastMessage = "ITMS could not be reached. Check the internet connection and try again: sending the same again is safe." };
+                }), testerSignedIn: true)),
+                ("12-shipped", () => FinalTestingView.ForPreview(shell, "SAMPLE0001", null, Record(r =>
+                {
+                    Confirmed(r, "ready_for_shipment");
+                    r.Shipment = new BBTech.Core.FinalTesting.FinalShipmentEvent { EventId = "11111111-2222-4333-8444-555555555555", OperatorName = "Sample Tester", ShippedAt = "2026-12-22T09:00:00.000Z", State = BBTech.Core.FinalTesting.FinalSendState.Confirmed,
+                        ItmsShipmentId = "9c9c9c9c-22bb-4c6b-8e21-000000000002", ItmsShippedAt = "2026-12-22T09:00:02Z", ItmsShippedByName = "Sample Tester", SaleUpdated = true, DeliveryStatus = "shipped", ConfirmedAt = "2026-12-22T09:00:03.000Z" };
+                }), testerSignedIn: true)),
+            };
+            foreach (var v in screens)
+            {
+                try { shell.Preview("final", "Final Testing before delivery", v.View()); } catch (Exception ex) { _current = Path.GetFileName(folder) + "/final-" + v.Name; Fail(ex); continue; }
+                Draw(folder, "final-" + v.Name, () => shell, 1366, v.Name.StartsWith("7") || v.Name.StartsWith("8") ? 1500 : 860);
+                if (v.Name.StartsWith("8") || v.Name.StartsWith("2")) Draw(folder, "final-" + v.Name + "-1366x768-at-125", () => shell, 1092, 580);
+            }
+            Draw(folder, "final-sign-in", () => FinalSignInWindow.ForPreview(false), 0, 0);
+            Draw(folder, "final-sign-in-refused", () => FinalSignInWindow.ForPreview(true, "ITMS did not recognise this login and personal code. Check both and try again."), 0, 0);
+            Draw(folder, "final-update-1-ready", () => FinalUpdateWindow.ForPreview(Record(r => { Confirmed(r, "final_qc"); r.SubmitState = ""; r.CheckId = ""; r.RoundNo = 0; }), itms), 0, 0);
+            Draw(folder, "final-update-2-not-confirmed", () => FinalUpdateWindow.ForPreview(Record(r => { Confirmed(r, "final_qc"); r.SubmitState = BBTech.Core.FinalTesting.FinalSendState.Unconfirmed; r.CheckId = ""; r.SubmitLastMessage = "ITMS did not answer in time. Try again: sending the same again is safe."; }), itms), 0, 0);
+            Draw(folder, "final-update-3-older-itms", () => FinalUpdateWindow.ForPreview(Record(r => { Confirmed(r, "final_qc"); r.SubmitState = ""; r.CheckId = ""; }), itms, "Fail", "ITMS did not accept the Final Testing", BBTech.Core.FinalTesting.FinalCode.NotSupportedSentence), 0, 0);
+            Draw(folder, "final-update-4-narrow", () => FinalUpdateWindow.ForPreview(Record(r => Confirmed(r, "final_qc")), itms), 460, 700);
+            shell.Preview("start", "Home", new StartView(shell));
         }
 
         /// <summary>

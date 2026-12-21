@@ -251,6 +251,8 @@ namespace BBTech.LaptopTool.UI.Views
                 L.T("General Testing for a quick check, or Departmental Testing for Hardware, Software and QC work."),
                 () => { AppLog.Info("Home: TEST"); _shell.ShowStart(StartPage.Test); }, 420, true));
             sp.Children.Add(cards);
+            // 2.15: a workflow of its own, for a laptop that ITMS already has. One quiet row, so Home keeps its two modules.
+            sp.Children.Add(FinalTestingRow(() => { AppLog.Info("Home: Final Testing before delivery"); _shell.ShowFinalTesting(); }));
             RenderFooter();
             sp.Children.Add(_footer);
         }
@@ -286,6 +288,32 @@ namespace BBTech.LaptopTool.UI.Views
                 L.T("The official work of a department, recorded for the department and the employee who did it."),
                 () => _shell.ShowStart(StartPage.Departments), 420, false));
             sp.Children.Add(cards);
+            sp.Children.Add(FinalTestingRow(() => { AppLog.Info("TEST: Final Testing before delivery"); _shell.ShowFinalTesting(); }));
+        }
+
+        /// <summary>The way into "Final Testing before delivery": one wide button under the modules.</summary>
+        private static UIElement FinalTestingRow(Action click)
+        {
+            var icons = (FontFamily)Application.Current.FindResource("IconFont");
+            var row = new DockPanel { LastChildFill = true };
+            var disc = new Border
+            {
+                Width = 44, Height = 44, CornerRadius = new CornerRadius(22), Background = Ui.Res("BrandSoft"), Margin = new Thickness(0, 0, 16, 0), VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock { Text = "\uE7BF", FontFamily = icons, FontSize = 18, Foreground = Ui.Res("AccentText"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+            };
+            DockPanel.SetDock(disc, Dock.Left);
+            row.Children.Add(disc);
+            var go = new TextBlock { Text = "\uE76C", FontFamily = icons, FontSize = 14, Foreground = Ui.Res("TextMuted"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
+            DockPanel.SetDock(go, Dock.Right);
+            row.Children.Add(go);
+            var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            text.Children.Add(new TextBlock { Text = L.T("Final Testing before delivery"), FontSize = 18, FontWeight = FontWeights.SemiBold, Foreground = Ui.Res("TextPrimary"), TextWrapping = TextWrapping.Wrap });
+            text.Children.Add(new TextBlock { Text = L.T("For a laptop that is already in ITMS: Final Testing, Approval, Ready for Shipment, Shipped. Updates the existing laptop; it does not make a new request."), FontSize = 13, Foreground = Ui.Res("TextMuted"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
+            row.Children.Add(text);
+            var b = new Button { Content = row, Style = Ui.St("TileButton"), MaxWidth = 864, Margin = new Thickness(12, 4, 12, 0), Padding = new Thickness(22, 14, 22, 14), HorizontalContentAlignment = HorizontalAlignment.Stretch };
+            System.Windows.Automation.AutomationProperties.SetName(b, L.T("Final Testing before delivery"));
+            b.Click += (s, e) => click();
+            return b;
         }
 
         private void BuildGeneral(StackPanel sp)

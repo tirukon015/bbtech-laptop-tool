@@ -443,3 +443,100 @@ Rollback: `sudo cp -a /root/nginx-backup-20261206T031443/sites-available/inspect
 7. Rollback: `sudo ln -sfn /srv/apps/bbtech-inspection-hub/releases/v2.12.1 /srv/apps/bbtech-inspection-hub/current.new && sudo mv -T
    /srv/apps/bbtech-inspection-hub/current.new /srv/apps/bbtech-inspection-hub/current && sudo systemctl restart bbtech-inspection-hub`.
    2.12.1 runs on the migrated database (it does not read the new columns).
+
+## 2.15.0 (prepared 2026-12-22, not deployed yet: notes for the deployment)
+
+1. Change: beside **Stage in ITMS** the Hub shows **Final Testing in ITMS**, **Shipment in ITMS** and **ITMS last
+   answered**, read from four optional fields of the stage answer it already asks for (`final_testing_status`,
+   `final_tested_at`, `shipment_status`, `shipped_at`). The Hub does not receive or pass on the Final Testing and
+   shipment update: the Laptop Tool sends it straight to ITMS. ITMS stage `DELIVERED` is now shown as **Sold**
+   (the stored word is unchanged).
+2. Migration `031_itms_final_testing_shipment.sql` (additive): five nullable columns on `itms_submissions`
+   (`itms_final_testing_status`, `itms_final_tested_at`, `itms_shipment_status`, `itms_shipped_at`,
+   `itms_reported_at`) and one fill of `itms_reported_at` from the last successful stage check. It runs by itself
+   when the Hub starts. Expect 31 migrations afterwards; submissions, USBs and inspections must be unchanged.
+3. An ITMS website that does not send the new fields yet keeps working: stage as before, Final Testing and shipment
+   shown as "Not reported by ITMS".
+4. Rollback: switch `current` back to the previous release and restart, as for 2.12.2. The previous release runs on
+   the migrated database (it does not read the new columns). To remove the columns as well:
+   `deploy/inspection-hub/rollback/031_itms_final_testing_shipment.down.sql`.
+
+### 2.15.0, second part: Hub management (prepared 2026-12-22, not deployed)
+
+5. Change: USB Management can edit a registration, act on many USBs at once and refuses a second registration of
+   the same USB; **Laptop Lifecycle** shows the counts ITMS reports for the seven stages and the laptops behind
+   each; **Submissions** has search, a page per submission with its history, and Retry; **ITMS API Connections**
+   shows last success and last error. Described in `docs/API-CONNECTIONS.md`. The sidebar keeps its design; its
+   entries are now Overview, Laptop Inspections, Laptop Lifecycle, Employees & Performance, USB Management,
+   Submissions, ITMS API Connections, Workflow & QC, Reports, Activity History, System Settings.
+6. Migrations, all additive, run by themselves when the Hub starts. Expect 34 afterwards.
+   - `032_usb_duplicate_protection.sql`: five columns on `usb_devices` (`hardware_fingerprint`, `name_exempt`,
+     `fingerprint_exempt`, `duplicate_of`, `duplicate_note`), two functions, two partial unique indexes
+     (`ux_usb_devices_name`, `ux_usb_devices_fingerprint`) and the table `usb_bulk_runs`. USBs that already share
+     a name or a hardware serial number are **not** changed, merged or deleted: the oldest keeps the name, each
+     later one is marked "Possible duplicate" (exempt from the index, with a `DUPLICATE_FLAGGED` line in its
+     history) and keeps working until a Super Admin settles it.
+   - `033_itms_lifecycle.sql`: the table `itms_lifecycle` (last answer per connection).
+   - `034_itms_submission_history.sql`: the table `itms_submission_events` with one "Earlier state" line per
+     existing submission, three nullable columns on `itms_submissions` (`retry_requested_at`,
+     `retry_requested_by`, `retry_result`) and an index on the serial number.
+7. Check after the migration: row counts of every existing table are unchanged, except `usb_events` (one line more
+   per USB marked as a possible duplicate) and `schema_migrations` (34). `SELECT registration_id, duplicate_of,
+   duplicate_note FROM usb_devices WHERE name_exempt OR fingerprint_exempt` lists the USBs to look at.
+8. No new setting. The lifecycle counts are asked by the same worker as the stages (`Itms:StatusWorker`), every 6
+   minutes. The ITMS website must have `POST /api/devices/lifecycle`; one that does not is shown as "does not
+   report lifecycle counts yet".
+9. Rollback: switch `current` back and restart. The previous release runs on the migrated database, with one
+   thing to know: it does not maintain `hardware_fingerprint`, and it can be refused by the unique name index when
+   somebody registers a name that is in use (it then shows an error instead of the existing registration). To
+   remove the additions: `deploy/inspection-hub/rollback/034_...`, `033_...`, `032_...down.sql`, in that order.
+   They leave USBs, history and the audit log as they are; the history of submissions and of bulk runs is dropped
+   with their tables.
+10. Rehearsal done on 2026-12-22 on a throwaway PostgreSQL 18 with the Hub's own migrations 001 to 031 and
+    test-only seed data (12 USBs with two duplicate pairs, 240 submissions): 032 to 034 applied, row counts
+    compared per table, the three rollbacks run, and the migrations applied again. The backup of the live Hub
+    could not be read by the account that did the work, so the rehearsal did **not** use real data: repeat the
+    row count check on a restored copy of the live backup before deploying.
+
+### 2.15.0, third part: laptop history and traceability (prepared 2026-12-22, not deployed)
+
+11. Change: the Hub stores every attempt of every test (sent by Laptop Tool 2.15 and copied from the sealed
+    inspections it already holds), shows the full history of a laptop on one page, shows what each employee
+    recorded, and can show what ITMS knows about a laptop beside its own records. Described in
+    `docs/platform/TRACEABILITY.md`. The sidebar keeps its design; its entries are now the owner's nine:
+    Overview, Laptop Traceability, Laptop Lifecycle, Employee Activity, USB Management, Submissions, ITMS API
+    Connections, Activity History, System Settings. The pages that were entries of their own are tabs now:
+    Inspection history, Laptop status, Laptops in period, Hardware history and Returns under Laptop Traceability;
+    QC approvals, E-commerce Final QC and Change approvals under Laptop Lifecycle; Performance, Employees,
+    Departments, Reports and Testing analytics under Employee Activity; General Testing under System Settings.
+    Every address is unchanged.
+12. Migrations, both additive, run by themselves when the Hub starts. Expect 36 afterwards.
+    - `035_test_attempts.sql`: tables `test_attempts`, `test_attempt_deletions`, `test_attempt_conflicts`,
+      `traceability_backfill_runs`, `traceability_backfill_items`, two functions with their triggers, and three
+      indexes on existing tables (`ix_laptops_serial_upper`, `ix_inspections_system_uuid`,
+      `ix_inspections_board_serial`).
+    - `036_itms_traceability.sql`: tables `itms_laptop_links`, `itms_history_snapshots` with seven child tables,
+      `correction_events`, `traceability_sync_log`, `hub_references_sent`, and five columns on `integrations`
+      for the scheduled refresh (off by default).
+13. Check after the migration: the row count of every existing table is unchanged except `schema_migrations`
+    (36). The new tables are empty.
+14. After the deployment, a Super Admin opens **Laptop Traceability > Backfill** and presses the button. It copies
+    the test results of the sealed inspections into the new table in steps; press again while it says paused.
+    It can be run again at any time and does not count anything twice. Until it has run, laptops inspected before
+    2.15 show a note instead of their tests.
+15. No new setting. The scheduled refresh of laptop history from ITMS is off for every connection and uses the
+    same worker as the stage checks (`Itms:StatusWorker`) when a Super Admin switches it on. An ITMS website
+    needs `POST /api/devices/traceability` and `/api/devices/traceability/references`; one without them is shown
+    as "This ITMS does not provide this yet".
+16. Rollback: switch `current` back and restart. The previous release runs on the migrated database. Laptop Tools
+    on 2.15 then get 404 for their test records, keep them and send them later. To remove the additions:
+    `deploy/inspection-hub/rollback/036_itms_traceability.down.sql`, then `035_test_attempts.down.sql`. They
+    leave every earlier table as it is. Test records received from Laptop Tools are dropped with their table and
+    the USBs will not send them again: dump `test_attempts`, `test_attempt_deletions` and
+    `test_attempt_conflicts` first.
+17. Rehearsal done on 2026-12-22 on a throwaway PostgreSQL 18 with test-only data put in through the Hub's own
+    addresses (3 laptops, 3 sealed inspections, 141 test records, 1 USB): the two rollbacks run on the migrated
+    copy (17 tables, 5 columns and 2 functions removed, every other table's row count unchanged), then 035 and
+    036 applied again by the Hub's own migration command (row counts unchanged, second run "up to date"). The
+    rehearsal did **not** use real data: repeat the row count check on a restored copy of the live backup before
+    deploying.

@@ -348,7 +348,7 @@ namespace BBTech.Core.Storage
         /// Records a completed or updated test result for a department (Hardware, QC) on a device.
         /// Each test run creates a new test record preserving full historical traceability (Test #1, Test #2...).
         /// </summary>
-        public TestResultRecord RecordTest(string deviceId, string testId, string testName, string status, string operatorName, string department, string comment = null, string details = null, string inspectionId = null, string operatorId = null)
+        public TestResultRecord RecordTest(string deviceId, string testId, string testName, string status, string operatorName, string department, string comment = null, string details = null, string inspectionId = null, string operatorId = null, DateTime? startedAt = null)
         {
             if (string.IsNullOrWhiteSpace(deviceId)) throw new ArgumentException("A device id is required.", nameof(deviceId));
             if (string.IsNullOrWhiteSpace(testId)) throw new ArgumentException("A test id is required.", nameof(testId));
@@ -371,7 +371,9 @@ namespace BBTech.Core.Storage
                     OperatorName = string.IsNullOrWhiteSpace(operatorName) ? "Technician" : operatorName.Trim(),
                     OperatorId = operatorId,
                     Department = string.IsNullOrWhiteSpace(department) ? "Hardware" : department.Trim(),
-                    StartedAt = now,
+                    // 2.15: the moment the test really began, when the caller measured it (the test window opened). Only for
+                    // a finished result and never later than its end; otherwise, as before, the moment of saving.
+                    StartedAt = finished && startedAt.HasValue && startedAt.Value <= now ? startedAt.Value : now,
                     CompletedAt = finished ? now : (DateTime?)null,
                 };
                 Write(new JournalEntry { Kind = JournalEntry.KindResult, Result = r });
@@ -453,6 +455,16 @@ namespace BBTech.Core.Storage
                 return _allResults.Where(r => !r.Deleted && r.DeviceId == deviceId)
                                   .OrderBy(r => r.CompletedAt ?? r.StartedAt ?? DateTime.MinValue).ToList();
             }
+        }
+
+        /// <summary>
+        /// 2.15: every row of a laptop in the order of the journal, deleted ones included (marked <c>Deleted</c>, content
+        /// as recorded). For the upload of test records to the Hub; screens use <see cref="GetDeviceHistory"/>.
+        /// </summary>
+        public List<TestResultRecord> GetDeviceRows(string deviceId)
+        {
+            if (string.IsNullOrWhiteSpace(deviceId)) return new List<TestResultRecord>();
+            lock (_sync) return _allResults.Where(r => r.DeviceId == deviceId).Select(r => Clone(r)).ToList();
         }
 
         /// <summary>Returns all latest results across tests for a device in a department.</summary>

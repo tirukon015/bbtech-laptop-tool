@@ -164,56 +164,61 @@ public static partial class HubPages
         { ("", "Any"), ("ready", "Enabled, ready to send"), ("attention", "Enabled, not ready"), ("not", "Disabled") };
 
     public static string UsbList(List<Dictionary<string, object>> all, bool showRetired, string q, string message, bool good,
-        Dictionary<string, (string Reason, Dictionary<string, object> Connection)> itms = null, string status = "", string itmsFilter = "", bool mayManage = false)
+        Dictionary<string, (string Reason, Dictionary<string, object> Connection)> itms = null, string status = "", string itmsFilter = "", bool mayManage = false, string csrf = "", string existingBlock = "")
     {
         itms ??= new();
         status = (status ?? "").ToUpperInvariant();
         if (status == "RETIRED") showRetired = true;
         string ReasonOf(Dictionary<string, object> u) => itms.TryGetValue((string)u["registration_id"], out var r) ? r.Reason : "NOT_A_USB";
-        string ConnOf(Dictionary<string, object> u) => itms.TryGetValue((string)u["registration_id"], out var r) && r.Connection != null ? r.Connection["name"] + " " + r.Connection["environment"] : "";
         Dictionary<string, object> ConnRow(Dictionary<string, object> u) => itms.TryGetValue((string)u["registration_id"], out var r) ? r.Connection : null;
-        bool ItmsMatch(Dictionary<string, object> u)
-        {
-            string perm = ItmsReadiness.PermissionOf(ReasonOf(u)), st = ItmsReadiness.StatusOf(ReasonOf(u));
-            return itmsFilter switch
-            {
-                "ready" => st == ItmsReadiness.Ready,
-                "attention" => perm == "AUTHORISED" && st != ItmsReadiness.Ready,
-                "not" => perm != "AUTHORISED",
-                _ => true,
-            };
-        }
         int retired = all.Count(u => (string)u["status"] == "RETIRED");
-        var rows = all.Where(u => (showRetired || (string)u["status"] != "RETIRED") && (status.Length == 0 || (string)u["status"] == status) && ItmsMatch(u) &&
-            (q.Length == 0 || ((string)u["registration_id"] + " " + u["label"] + " " + u["status"] + " " + u["department"] + " " + u.GetValueOrDefault("group_name") + " " + u["app_version"] + " " + ConnOf(u)).Contains(q, StringComparison.OrdinalIgnoreCase))).ToList();
-        var sb = new StringBuilder("<h2>USB devices</h2>").Append(Notice(message, good));
-        sb.Append("<form class=\"filters\" method=\"get\" action=\"/dashboard/usbs\" role=\"search\">").Append(Field("q", "Search", q, "type=\"search\" placeholder=\"USB id, name, group, version\" size=\"24\""))
-          .Append(Choice("status", "Status", new[] { ("", "Any"), ("ACTIVE", "Active"), ("SUSPENDED", "Suspended"), ("LOST", "Lost"), ("RETIRED", "Retired") }, status))
+        // 2.15.0: the same filter decides what the page shows and what "select all that match the filter" acts on.
+        var rows = UsbManagement.Filter(all, itms, showRetired, q, status, itmsFilter);
+        bool bulk = mayManage && !string.IsNullOrEmpty(csrf);
+        var sb = new StringBuilder("<h2>USB devices</h2>").Append(Notice(message, good)).Append(existingBlock);
+        sb.Append("<form class=\"filters\" method=\"get\" action=\"/dashboard/usbs\" role=\"search\">").Append(Field("q", "Search", q, "type=\"search\" placeholder=\"USB id, name, group, version, serial\" size=\"24\""))
+          .Append(Choice("status", "Status", new[] { ("", "Any"), ("ACTIVE", "Active"), ("SUSPENDED", "Disabled (suspended)"), ("LOST", "Lost"), ("RETIRED", "Archived (retired)") }, status))
           .Append(Choice("itms", "ITMS", UsbItmsFilters, itmsFilter ?? ""))
           .Append("<label class=\"check\"><input type=\"checkbox\" name=\"retired\" value=\"1\"").Append(showRetired ? " checked" : "").Append("> Show retired (").Append(retired).Append(")</label><button>Show</button>")
           .Append(q.Length > 0 || showRetired || status.Length > 0 || !string.IsNullOrEmpty(itmsFilter) ? "<a class=\"btn\" href=\"/dashboard/usbs\">Clear</a>" : "")
-          .Append("<a class=\"btn\" href=\"/dashboard/usb-labels\">").Append(HubIcons.Svg("print", 15)).Append("Print labels</a></form>");
+          .Append("<a class=\"btn\" href=\"/dashboard/usb-labels\">").Append(HubIcons.Svg("print", 15)).Append("Print labels</a>")
+          .Append(mayManage ? "<a class=\"btn primary\" href=\"#activate\">" + HubIcons.Svg("plus", 15) + "Register a USB</a>" : "").Append("</form>");
         if (all.Count == 0) sb.Append("<div class=\"empty\">No USB is activated yet. Activate the first one below, then enter its code in the Laptop Tool.</div>");
         else if (rows.Count == 0) sb.Append("<div class=\"empty\">No USB matches.").Append(retired > 0 && !showRetired ? " Retired USBs are hidden: tick Show retired to include them." : "").Append("</div>");
         else
         {
-            sb.Append("<div class=\"tablewrap\"><table class=\"usbtable\"><tr><th scope=\"col\">USB id and name</th><th scope=\"col\">Status</th><th scope=\"col\">ITMS submission</th><th scope=\"col\">Last sync and connection</th><th scope=\"col\">App</th><th scope=\"col\">Registered</th><th scope=\"col\">Inspections</th><th scope=\"col\"><span class=\"vh\">Actions</span></th></tr>");
+            if (bulk) sb.Append("<form method=\"post\" action=\"/dashboard/usbs/bulk\" class=\"bulkform\" id=\"bulk\"><input type=\"hidden\" name=\"csrf\" value=\"").Append(E(csrf)).Append("\">")
+                        .Append(BulkBar(rows.Count, q, status, itmsFilter, showRetired));
+            sb.Append("<div class=\"tablewrap\"><table class=\"usbtable\"><tr>")
+              .Append(bulk ? "<th scope=\"col\" class=\"sel\"><input type=\"checkbox\" data-bulk-head hidden aria-label=\"Select all " + rows.Count + " USBs shown\"><span class=\"vh\">Select</span></th>" : "")
+              .Append("<th scope=\"col\">USB id and name</th><th scope=\"col\">Status</th><th scope=\"col\">ITMS submission</th><th scope=\"col\">Last sync and connection</th><th scope=\"col\">App</th><th scope=\"col\">Registered</th><th scope=\"col\">Inspections</th><th scope=\"col\"><span class=\"vh\">Actions</span></th></tr>");
             foreach (var u in rows)
             {
-                string id = (string)u["registration_id"], st = (string)u["status"], open = "/dashboard/usbs/" + U(id), conn = ConnOf(u);
-                sb.Append("<tr><td><span class=\"usbcell\">").Append(UsbIdChip(id)).Append("<a class=\"lname\" href=\"").Append(open).Append("\">").Append(string.IsNullOrEmpty(u["label"] as string) ? "Open" : E(u["label"])).Append("</a>")
+                string id = (string)u["registration_id"], st = (string)u["status"], open = "/dashboard/usbs/" + U(id);
+                bool held = !string.IsNullOrEmpty(u.GetValueOrDefault("identity_hold") as string), dup = held && ((string)u["identity_hold"]).StartsWith(UsbRegistry.DuplicateHoldPrefix, StringComparison.Ordinal);
+                sb.Append("<tr>");
+                if (bulk) sb.Append("<td class=\"sel\"><input type=\"checkbox\" name=\"ids\" value=\"").Append(E(id)).Append("\" data-bulk-row aria-label=\"Select ").Append(E(id)).Append(' ').Append(E(u["label"])).Append("\"></td>");
+                sb.Append("<td><span class=\"usbcell\">").Append(UsbIdChip(id)).Append("<a class=\"lname\" href=\"").Append(open).Append("\">").Append(string.IsNullOrEmpty(u["label"] as string) ? "Open" : E(u["label"])).Append("</a>")
                   .Append(u.GetValueOrDefault("group_name") == null ? "" : "<span class=\"lname muted\">Group: <a href=\"/dashboard/usb-groups/" + E(u["group_id"]) + "\">" + E(u["group_name"]) + "</a></span>").Append("</span></td>")
-                  .Append("<td data-l=\"Status\">").Append(Status(st)).Append("</td><td data-l=\"ITMS submission\">").Append(st == "RETIRED" ? "" : UsbItmsCell(ReasonOf(u), ConnRow(u)))
+                  .Append("<td data-l=\"Status\">").Append(Status(st))
+                  .Append(dup ? "<br><a class=\"warn\" href=\"" + open + "#duplicate\">Held: duplicate registration</a>" : held ? "<br><a class=\"warn\" href=\"" + open + "\">Held: different stick</a>" : "")
+                  .Append(!held && (u.GetValueOrDefault("name_exempt") is true || u.GetValueOrDefault("fingerprint_exempt") is true && (u.GetValueOrDefault("duplicate_note") as string ?? "").StartsWith("Migration", StringComparison.Ordinal)) ? "<br><a class=\"warn\" href=\"" + open + "#duplicate\">Possible duplicate</a>" : "")
+                  .Append("</td><td data-l=\"ITMS submission\">").Append(st == "RETIRED" ? "" : UsbItmsCell(ReasonOf(u), ConnRow(u)))
                   .Append("</td><td data-l=\"Last sync\">Synced ").Append(E(u["last_sync_at"] ?? "never")).Append(u["not_synced_today"] is true && st == "ACTIVE" ? " <span class=\"warn\">not today</span>" : "")
                   .Append("<br><span class=\"muted\">Seen ").Append(E(u["last_seen_at"] ?? "never")).Append("</span></td><td class=\"nw\" data-l=\"App\">").Append(E(u["app_version"])).Append("</td><td class=\"nw\" data-l=\"Registered\">").Append(E(HubText.Times(u.GetValueOrDefault("registered_at") as string ?? "")).Split(',')[0])
                   .Append("</td><td data-l=\"Inspections\">").Append(E(u["inspections"])).Append(" <span class=\"muted\">(").Append(E(u["unique_laptops"])).Append(" laptops)</span>")
                   .Append("<br><span class=\"muted\">Waiting: ").Append(u["pending_records"] == null ? "not reported" : E(u["pending_records"]) + " upload").Append("</span>")
-                  .Append("</td><td class=\"act\"><details class=\"rowmenu\"><summary>Actions</summary><span class=\"rowacts\"><a href=\"").Append(open).Append("\">Open</a><a href=\"").Append(open).Append("/label\">Label</a>");
+                  .Append("</td><td class=\"act\"><details class=\"rowmenu\"><summary>Actions</summary><span class=\"rowacts\"><a href=\"").Append(open).Append("\">Open</a>")
+                  .Append(mayManage && st != "RETIRED" ? "<a href=\"" + open + "/edit\">Edit</a>" : "").Append("<a href=\"").Append(open).Append("/label\">Label</a>");
                 foreach (string a in mayManage ? UsbActionsFor(st) : Array.Empty<string>())
-                    sb.Append("<a").Append(a is "retire" or "revoke" or "lost" ? " class=\"danger\"" : "").Append(" href=\"").Append(open).Append("/action?do=").Append(a).Append("\">").Append(E(UsbActions[a].Label)).Append("</a>");
+                    sb.Append("<a").Append(a is "retire" or "revoke" or "lost" ? " class=\"danger\"" : "").Append(" href=\"").Append(open).Append("/action?do=").Append(a).Append("\">").Append(E(UsbActionLabel(a))).Append("</a>");
                 sb.Append("</span></details></td></tr>");
             }
-            sb.Append("</table></div><p class=\"muted\">Each USB keeps its id for good; the name can be changed on its page. Inspections and laptops are for the chosen period (today unless a period is in the address). Waiting is what the USB last reported as not uploaded to the Hub. ITMS website is where the USB sends laptops, and whether it can send now. Only a Super Admin can activate a USB, change its ITMS website or change its status; every such action is written to the audit log.");
+            sb.Append("</table></div>");
+            if (bulk) sb.Append("</form>");
+            sb.Append("<p class=\"muted\">").Append(rows.Count).Append(rows.Count == 1 ? " USB shown. " : " USBs shown. ")
+              .Append(bulk ? "Tick USBs, or select all that match the filter, then choose an action above the table. Every bulk action first shows the USBs it will change and asks for confirmation. " : "")
+              .Append("Each USB keeps its id for good; the name can be changed on its page. Inspections and laptops are for the chosen period (today unless a period is in the address). Waiting is what the USB last reported as not uploaded to the Hub. ITMS website is where the USB sends laptops, and whether it can send now. Only a Super Admin can activate a USB, change its ITMS website or change its status; every such action is written to the audit log.");
             if (retired > 0 && !showRetired) sb.Append(" ").Append(retired).Append(" retired USB(s) hidden.");
             sb.Append("</p>");
         }
@@ -240,11 +245,13 @@ public static partial class HubPages
 
     public static string UsbDetail(Dictionary<string, object> u, string csrf, string code, string codeExpires, string message, bool good,
         List<Dictionary<string, object>> events, List<Dictionary<string, object>> sync, List<Dictionary<string, object>> receipts, EffectiveConfig config,
-        (string Reason, Dictionary<string, object> Connection)? itms = null, bool mayManage = true, string itmsBlock = "")
+        (string Reason, Dictionary<string, object> Connection)? itms = null, bool mayManage = true, string itmsBlock = "", string top = "", string activation = "")
     {
         string id = (string)u["registration_id"], status = (string)u["status"];
         var sb = new StringBuilder();
-        sb.Append(UsbIdentityBlock(u, csrf)).Append(Notice(message, good));
+        sb.Append(UsbIdentityBlock(u, csrf)).Append(Notice(message, good)).Append(top);
+        if (mayManage && status != "RETIRED")
+            sb.Append("<p class=\"acts\"><a class=\"btn primary\" href=\"/dashboard/usbs/").Append(U(id)).Append("/edit\">Edit registration</a> <a class=\"btn\" href=\"#itms\">ITMS submission</a> <a class=\"btn\" href=\"#activation\">Activation history</a> <a class=\"btn\" href=\"#submissions\">Submission history</a></p>");
         if (code != null)
             sb.Append("<div class=\"code\"><p>One-time enrollment code (shown only now, valid until ").Append(E(codeExpires)).Append("):</p><p class=\"big\">").Append(E(code))
               .Append("</p><p class=\"muted\">Start BBTech Laptop Tools from the USB and enter this code on the activation screen. The code works once; making a new code cancels this one.</p></div>");
@@ -259,6 +266,7 @@ public static partial class HubPages
         Row("Credential generation", u["generation"]);
         Row("Home department", string.IsNullOrEmpty(u["department"] as string) ? "none (any department)" : u["department"]);
         Row("Use", "Shared device: any active employee may use it; each inspection records who performed it");
+        if (!string.IsNullOrEmpty(u.GetValueOrDefault("notes") as string)) Row("Notes", u["notes"]);
         if (!string.IsNullOrEmpty(u.GetValueOrDefault("assigned_to") as string)) Row("Assigned to (recorded before 2.2.0, not used)", u["assigned_to"]);
         Row("Last sync", u.GetValueOrDefault("last_sync_at") ?? "never");
         Row("Registered", u["registered_at"]);
@@ -287,6 +295,7 @@ public static partial class HubPages
         }
         else sb.Append("<h3>Actions</h3><p class=\"muted\">Only a Super Admin can change this USB's status, credential or ITMS submission.</p>");
 
+        sb.Append(activation);
         sb.Append("<h3>Formatting, recovery and history</h3>").Append(Table(events, ("occurred_at", "When"), ("type", "Event"), ("generation", "Gen."), ("actor", "By"), ("detail", "Detail")));
         sb.Append("<h3>Connections (sync)</h3>").Append(Table(sync, (k, r) => k is "storage_free_bytes" ? E(Bytes(r[k])) : null,
             ("at", "When"), ("app_version", "App"), ("config_version", "Config"), ("local_records", "On USB"), ("pending_records", "Waiting"), ("storage_free_bytes", "Free")));
@@ -509,7 +518,10 @@ public static partial class HubPages
     public static string UsbSecurity(string id, string csrf, List<Dictionary<string, object>> installations, Dictionary<string, object> hardwareIdentity, string pinResetCode, string identityHold = "")
     {
         var sb = new StringBuilder();
-        if (!string.IsNullOrEmpty(identityHold))
+        if (!string.IsNullOrEmpty(identityHold) && identityHold.StartsWith(UsbRegistry.DuplicateHoldPrefix, StringComparison.Ordinal))
+            sb.Append("<h3 class=\"bad\">Held: duplicate registration</h3><p class=\"muted\">See <a href=\"#duplicate\">the existing registration</a> at the top of this page. After the existing registration is archived, accepting the stick here lets this registration take it over.</p>")
+              .Append(Form("/dashboard/usbs/" + U(id) + "/accept-identity", csrf, "", "Accept the stick now in use", "", "Accept the stick now in use for " + id + "? If the other registration of this stick is still in use, this one is held again at its next sync."));
+        else if (!string.IsNullOrEmpty(identityHold))
             sb.Append("<h3 class=\"bad\">Held: different stick</h3><p class=\"bad notice\">This USB's credential was used from a stick that does not match the one it was enrolled on (")
               .Append(E(identityHold)).Append("). Every sync from it is refused. If the change is expected (for example the stick was replaced and its files restored), accept it; otherwise ")
               .Append("leave it held, or mark the USB lost and enroll the real stick again.</p>")

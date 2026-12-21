@@ -8,6 +8,9 @@ namespace BBTech.Api;
 public sealed record OverviewData(List<Dictionary<string, object>> Attention, List<Dictionary<string, object>> Recent, Dictionary<string, object> Counts, ReportPeriod ChartPeriod,
     List<Dictionary<string, object>> Chart, HubHistory.BackupFile LastBackup, string BackupProblem, bool ItmsConfigured, bool ItmsOn)
 {
+    /// <summary>2.15.0: laptops per lifecycle stage as each ITMS website last reported them (see <see cref="ItmsLifecycle"/>).</summary>
+    public List<ItmsLifecycle.SiteCounts> Lifecycle { get; init; } = new();
+
     public static async Task<OverviewData> LoadAsync(NpgsqlConnection c, ReportPeriod p, string tz, IConfiguration cfg, ItmsRelayOptions itms)
     {
         // One day alone is not a trend: show the two weeks that end with it.
@@ -23,13 +26,14 @@ public sealed record OverviewData(List<Dictionary<string, object>> Attention, Li
         foreach (var kv in await LaptopWork.DepartmentCountsAsync(c)) counts["work:" + kv.Key] = kv.Value;
         counts["changes_pending"] = await Sql.ScalarAsync(c, null, "SELECT count(*) FROM material_changes WHERE status = 'PENDING'");
         foreach (var kv in await ItmsStatusSync.CountsAsync(c)) counts["flow:" + kv.Key] = kv.Value;
+        foreach (var kv in await ItmsStatusSync.ReportedAsync(c)) counts["flow:" + kv.Key] = kv.Value;
         var (stagesOk, stagesProblem) = await ItmsStatusSync.HealthAsync(c);
         counts["flow_checked_at"] = stagesOk.HasValue ? HubTime.Show(stagesOk.Value, HubText.Zone) : "";
         counts["flow_problem"] = stagesProblem;
         counts["laptops"] = await Sql.ScalarAsync(c, null, "SELECT count(*) FROM laptop_work_status");
         return new OverviewData(await Dashboard.AttentionAsync(c), recent, counts, chart, await Dashboard.DailyAsync(c, chart, tz),
             files.OrderByDescending(f => f.ModifiedUtc).FirstOrDefault(f => f.Name.EndsWith(".dump", StringComparison.Ordinal)), problem,
-            !string.IsNullOrWhiteSpace(itms.BaseUrl), PlatformSettings.IsTrue(await PlatformSettings.AllAsync(c), PlatformSettings.RelayEnabled));
+            !string.IsNullOrWhiteSpace(itms.BaseUrl), PlatformSettings.IsTrue(await PlatformSettings.AllAsync(c), PlatformSettings.RelayEnabled)) { Lifecycle = await ItmsLifecycle.LoadAsync(c) };
     }
 }
 
@@ -69,7 +73,7 @@ public static partial class DashboardPages
     {
         var f = (Dictionary<string, object>)summary["figures"];
         string q = E(PeriodQuery(p));
-        var sb = new StringBuilder("<h2>Dashboard</h2><p class=\"lead\">").Append(E(p.Label)).Append(" · last USB sync ").Append(E(summary["as_of"] ?? "never")).Append("</p>")
+        var sb = new StringBuilder("<h2>Overview</h2><p class=\"lead\">").Append(E(p.Label)).Append(" · last USB sync ").Append(E(summary["as_of"] ?? "never")).Append("</p>")
             .Append(PeriodBar(p, "/dashboard")).Append("<div class=\"board\">");
 
         // Inspections: the five figures and the trend, in one card.
@@ -82,6 +86,10 @@ public static partial class DashboardPages
         sb.Append("<h4>Inspections ").Append(monthly ? "per month" : "per day").Append(" <span class=\"muted\">").Append(E(x.ChartPeriod.Label)).Append("</span></h4>").Append(Chart(x.ChartPeriod, x.Chart)).Append("</section>");
 
         sb.Append("<section class=\"card w4\"><div class=\"cardhead\"><div><h3>Needs attention</h3><p>What nobody has handled yet.</p></div></div>").Append(Attention(p, f, summary, x)).Append("</section>");
+
+        // 2.15.0: where the laptops are now, in the seven stages of the workflow, exactly as each ITMS website counted them.
+        sb.Append("<section class=\"card\" id=\"lifecycle\"><div class=\"cardhead\"><div><h3>Laptop lifecycle</h3><p>Laptops in each stage right now, counted by ITMS. Open a stage to see its laptops.</p></div><a class=\"more\" href=\"/dashboard/lifecycle\">Laptop Lifecycle</a></div>")
+          .Append(LifecycleBoard(x.Lifecycle, "", false, false)).Append("</section>");
 
         // The latest inspections the Hub received, whatever the period above.
         sb.Append("<section class=\"card w5\"><div class=\"cardhead\"><div><h3>Recent inspections</h3><p>The latest the Hub has received.</p></div><a class=\"more\" href=\"/dashboard/inspections\">Inspection history</a></div>");
@@ -102,7 +110,7 @@ public static partial class DashboardPages
         long F(string k) => L(x.Counts.GetValueOrDefault("flow:" + k));
         string Step(string label, long n, string href, string cls = "") =>
             "<a class=\"" + (n > 0 ? cls : "") + "\" href=\"" + href + "\"><b>" + n.ToString("#,0", CultureInfo.InvariantCulture) + "</b><span>" + E(label) + "</span></a>";
-        sb.Append("<section class=\"card w4\"><div class=\"cardhead\"><div><h3>Workflow</h3><p>From inspection to delivery. Stages after &ldquo;Received by ITMS&rdquo; are reported by ITMS.</p></div><a class=\"more\" href=\"/dashboard/itms\">ITMS submissions</a></div><div class=\"kv\">")
+        sb.Append("<section class=\"card w4\"><div class=\"cardhead\"><div><h3>Workflow</h3><p>From inspection to sale. Stages after &ldquo;Received by ITMS&rdquo; are reported by ITMS.</p></div><a class=\"more\" href=\"/dashboard/itms\">ITMS submissions</a></div><div class=\"kv\">")
           .Append(Step("Laptops inspected", L(x.Counts.GetValueOrDefault("laptops")), "/dashboard/work"))
           .Append(Step("Waiting to reach ITMS", F("waiting"), "/dashboard/itms?outcome=waiting", "w"))
           .Append(Step("Received by ITMS", F("received"), "/dashboard/itms?outcome=received", "g"));
@@ -115,6 +123,19 @@ public static partial class DashboardPages
         if (F("received") == 0) sb.Append("No laptop has been confirmed by an ITMS website yet.");
         else if (flowChecked.Length > 0) sb.Append("ITMS last answered ").Append(E(flowChecked)).Append(". ");
         if (F("unknown") > 0) sb.Append("Stage not available: ").Append(E(ItmsStatusSync.ErrorText(flowProblem))).Append(" Nothing is assumed for these laptops.");
+        // 2.15.0: Final Testing and shipment, as ITMS reported them. Shown only for the laptops ITMS confirmed; never a Hub status.
+        if (F("received") > 0)
+        {
+            string Part(long n, string words) => n.ToString("#,0", CultureInfo.InvariantCulture) + " " + words;
+            long ftKnown = ItmsStatusSync.FinalTestingStates.Sum(s => F("ft:" + s.Code)), shipKnown = ItmsStatusSync.ShipmentStates.Sum(s => F("ship:" + s.Code));
+            sb.Append("</p><p class=\"muted\">Final Testing reported by ITMS: ")
+              .Append(ftKnown == 0 ? "not reported for any laptop yet" : string.Join(", ", new[] { Part(F("ft:pending_final_testing"), "pending Final Testing"), Part(F("ft:pending_final_qc"), "pending Final QC"),
+                  Part(F("ft:approved"), "approved"), Part(F("ft:failed"), "failed"), Part(F("ft:none"), "not started"), Part(F("ft:"), "not reported") }))
+              .Append(". Shipment reported by ITMS: ")
+              .Append(shipKnown == 0 ? "not reported for any laptop yet" : string.Join(", ", new[] { Part(F("ship:shipped"), "shipped"), Part(F("ship:delivered"), "delivered"),
+                  Part(F("ship:not_shipped"), "not shipped"), Part(F("ship:"), "not reported") }))
+              .Append(". These are recorded in ITMS only. Nothing in the Hub changes them.");
+        }
         sb.Append("</p><p class=\"muted\">Inspection work recorded on the USBs (Hardware, Software/QC): <a href=\"/dashboard/work\">Laptop status</a>")
           .Append(L(x.Counts.GetValueOrDefault("changes_pending")) > 0 ? " · <a href=\"/dashboard/changes\">" + Count(L(x.Counts.GetValueOrDefault("changes_pending")), "change to approve", "changes to approve") + "</a>" : "")
           .Append("</p></section>");
