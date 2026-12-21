@@ -16,13 +16,17 @@ namespace BBTech.LaptopTool.Detect
         {
             try
             {
-                var design = Wmi.Query("SELECT DesignedCapacity FROM BatteryStaticData", @"root\wmi");
-                var full = Wmi.Query("SELECT FullChargedCapacity FROM BatteryFullChargedCapacity", @"root\wmi");
+                // Three separate questions to Windows: asked at the same time, not one after the other.
+                var tDesign = System.Threading.Tasks.Task.Run(() => Wmi.Query("SELECT DesignedCapacity FROM BatteryStaticData", @"root\wmi"));
+                var tFull = System.Threading.Tasks.Task.Run(() => Wmi.Query("SELECT FullChargedCapacity FROM BatteryFullChargedCapacity", @"root\wmi"));
+                var tCycles = System.Threading.Tasks.Task.Run(() => Wmi.Query("SELECT CycleCount FROM BatteryCycleCount", @"root\wmi"));
+                var design = tDesign.GetAwaiter().GetResult();
+                var full = tFull.GetAwaiter().GetResult();
                 if (design.Count == 0 && full.Count == 0) return null;
 
                 long d = design.Sum(o => Wmi.Long(o, "DesignedCapacity"));
                 long f = full.Sum(o => Wmi.Long(o, "FullChargedCapacity"));
-                var cycles = Wmi.Query("SELECT CycleCount FROM BatteryCycleCount", @"root\wmi").Select(o => Wmi.Int(o, "CycleCount")).Where(c => c > 0).ToList();
+                var cycles = tCycles.GetAwaiter().GetResult().Select(o => Wmi.Int(o, "CycleCount")).Where(c => c > 0).ToList();
                 var b = new BatteryDetails
                 {
                     Present = d > 0 || f > 0,

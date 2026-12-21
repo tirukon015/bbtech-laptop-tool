@@ -508,6 +508,9 @@ namespace BBTech.LaptopTool.Detect
         {
             // Which disk Windows runs from is a separate question to Windows: asked at the same time as the drive list.
             var systemDisksTask = Task.Run(() => WindowsSystemDiskNumbers());
+            // The drives' health counters are a third separate question; the SSD health step that follows this one
+            // uses this answer (same detection, at most 20 seconds old) instead of asking after the drive list is in.
+            Task.Run(() => Wmi.Shared(ReliabilityQuery, StorageNs, seconds: 20));
             var disks = Wmi.Query("SELECT FriendlyName, SerialNumber, MediaType, BusType, Size, HealthStatus, SpindleSpeed, DeviceId FROM MSFT_PhysicalDisk", StorageNs);
             foreach (var d in disks)
             {
@@ -613,9 +616,13 @@ namespace BBTech.LaptopTool.Detect
         /// provide them (typically without administrator rights, or unsupported drives). Values are only
         /// filled when actually reported; nothing is estimated.
         /// </summary>
-        public static bool ReadReliability(List<StorageDevice> devices)
+        private const string ReliabilityQuery = "SELECT DeviceId, Wear, PowerOnHours, Temperature FROM MSFT_StorageReliabilityCounter";
+
+        /// <param name="fresh">A rescan asked for by the user: the counters are read again now, never taken from the
+        /// read that the same detection started a moment ago.</param>
+        public static bool ReadReliability(List<StorageDevice> devices, bool fresh = false)
         {
-            var rows = Wmi.Query("SELECT DeviceId, Wear, PowerOnHours, Temperature FROM MSFT_StorageReliabilityCounter", StorageNs);
+            var rows = fresh ? Wmi.Query(ReliabilityQuery, StorageNs) : Wmi.Shared(ReliabilityQuery, StorageNs, seconds: 20);
             if (rows.Count == 0) return false;
             foreach (var row in rows)
             {
@@ -681,11 +688,17 @@ namespace BBTech.LaptopTool.Detect
             if (biv.Ok && biv.Value.Present) b = biv.Value;
             else if (biv.Message != null) notes.Add(biv.Message);
 
-            // 2. Windows battery WMI classes (fallback if the tool is missing or failed).
-            if (b == null || b.HealthPercent == null) b = Merge(b, BatteryFallbacks.FromWmi());
-
-            // 3. powercfg battery report (fallback; built into Windows).
-            if (b == null || b.HealthPercent == null) b = Merge(b, BatteryFallbacks.FromPowercfg());
+            if (b == null || b.HealthPercent == null)
+            {
+                // 2. Windows battery WMI classes (fallback if the tool is missing or failed).
+                // 3. powercfg battery report (fallback; built into Windows), used only when WMI gives no health.
+                // The order of preference is unchanged. When WMI has not answered after half a second, the battery
+                // report is started beside it instead of after it, so a slow WMI answer no longer delays the report.
+                var wmi = Task.Run(() => BatteryFallbacks.FromWmi());
+                Task<BatteryDetails> report = wmi.Wait(500) ? null : Task.Run(() => BatteryFallbacks.FromPowercfg());
+                b = Merge(b, wmi.GetAwaiter().GetResult());
+                if (b == null || b.HealthPercent == null) b = Merge(b, (report ?? Task.Run(() => BatteryFallbacks.FromPowercfg())).GetAwaiter().GetResult());
+            }
 
             if (b == null || !b.Present)
             {

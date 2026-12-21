@@ -2,6 +2,23 @@
 
 All notable changes to BBTech Laptop Tool. Dates are in YYYY-MM-DD format.
 
+## [2.12.1] - 2026-12-21 - Laptop Tool: faster start and sending, new Send to ITMS window
+
+Notes and measurements: [docs/RELEASE-2.12.1.md](docs/RELEASE-2.12.1.md). Laptop Tool only; the Hub is unchanged.
+
+- **Start**: a USB that was confirmed before opens from its saved activation, under the unchanged offline rule, and
+  the Hub is asked in the background. The Hub's answer replaces the saved one as soon as it arrives; a suspended,
+  revoked or lost USB is stopped then. Until the Hub answers, the header says "Confirming…", never "Connected".
+  Without a usable saved activation the Hub is asked with one request instead of a whole sync pass.
+- **Connections**: one open connection to the Hub and one to ITMS for the whole run, instead of a new one per request.
+- **Identity**: the computer and USB evidence are read once and in parallel, without walking the partition
+  associations. The evidence sent to the Hub is unchanged (compared on Windows CI).
+- **Detection**: one WMI connection per namespace, duplicated questions asked once, battery and drive-health
+  questions side by side. The progress box names what was found and what is still being read.
+- **Send to ITMS**: new window (laptop, destination with environment, result). "Received" appears when ITMS answers;
+  the Hub is told in the background. A Hub answer younger than 15 seconds is not asked for again.
+- Unchanged: the ITMS contract, request ids, duplicate protection, one ITMS website per USB, waiting and retry.
+
 ## [2.12.0] - 2026-12-21 - API Connections: one ITMS website per USB
 
 Notes: [docs/RELEASE-2.12.0.md](docs/RELEASE-2.12.0.md). Guide: [docs/API-CONNECTIONS.md](docs/API-CONNECTIONS.md).
