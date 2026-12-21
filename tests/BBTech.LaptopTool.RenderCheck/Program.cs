@@ -375,7 +375,11 @@ namespace BBTech.LaptopTool.RenderCheck
                 Add(Departments.Qc, qc[i], i == 2 ? "FAIL" : i == 4 ? "WARNING" : i == 5 ? "SKIPPED" : "PASS", null, null, i == 2 ? "Right click does not register" : null);
             }
             if (channel != null) Add(Departments.Qc, LifecycleEvents.SalesChannel, "PASS", "Sample Employee C", null, channel);
-            if (passed) Add(Departments.Qc, LifecycleEvents.QcDecision, "PASS", "Sample Employee C");
+            if (passed)
+            {
+                Add(Departments.Qc, LifecycleEvents.QcDecision, "PASS", "Sample Employee C");
+                Add(Departments.Qc, LifecycleEvents.DeviceSnapshot, "PASS", null);   // the hardware recheck before delivery is already there, so the screen starts none
+            }
             return h;
         }
 

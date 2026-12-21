@@ -151,13 +151,18 @@ namespace BBTech.LaptopTool.UI.Views
         }
 
         private bool _checking;
+        /// <summary>
+        /// The recheck is started once per screen. Without this a recheck that saves nothing (the snapshot failed, or the
+        /// records cannot be written) would start again on every refresh it causes, without end.
+        /// </summary>
+        private bool _rechecked;
 
         public void Refresh(LifecycleState s)
         {
             if (s == null || !s.ReadyForItms) { Visibility = Visibility.Collapsed; return; }
             Visibility = Visibility.Visible;
             // Before delivery the hardware is checked again against the QC PASS (a swapped part cancels the PASS).
-            if (s.DeliverySnapshot == null && !_checking) RecheckHardware();
+            if (s.DeliverySnapshot == null && !_checking && !_rechecked) RecheckHardware();
             var root = new StackPanel();
             string tone = s.Status == LifecycleStatus.ReadyForDelivery ? "Pass" : s.Status == LifecycleStatus.DeliveryHold ? "Fail" : "Neutral";
             var head = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
@@ -218,7 +223,7 @@ namespace BBTech.LaptopTool.UI.Views
 
         private async void RecheckHardware()
         {
-            _checking = true;
+            _checking = true; _rechecked = true;
             try { await _mgr.CaptureSnapshotAsync(true, "FINAL_CHECK"); }
             catch (Exception ex) { AppLog.Warn("Final-check hardware snapshot failed: " + ex.Message); }
             finally { _checking = false; _changed?.Invoke(); }
