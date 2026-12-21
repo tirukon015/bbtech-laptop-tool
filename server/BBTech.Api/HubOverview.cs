@@ -16,7 +16,7 @@ public sealed record OverviewData(List<Dictionary<string, object>> Attention, Li
         var counts = (await Sql.RowsAsync(c, null, @"
             SELECT (SELECT count(DISTINCT laptop_id) FROM hardware_changes WHERE reviewed_at IS NULL AND kind IN ('REPLACED', 'ADDED', 'REMOVED', 'DETERIORATED')) AS changed_laptops,
                    (SELECT count(*) FROM laptop_returns WHERE status = 'OPEN') AS open_returns,
-                   (SELECT count(*) FROM itms_outbox WHERE state NOT IN ('SYSTEM_ACCEPTED', 'REVIEWER_APPROVED', 'REVIEWER_REJECTED', 'CANCELLED')) AS itms_waiting,
+                   (SELECT count(*) FROM itms_submissions WHERE outcome IN ('PENDING', 'FAILED', 'UNAUTHORIZED')) AS itms_waiting,
                    (SELECT count(*) FROM usb_devices WHERE status = 'ACTIVE') AS active_usbs"))[0];
         var recent = await Sql.RowsAsync(c, null, @"SELECT inspection_id, manufacturer, model, serial_number, outcome, mode, operator_name, completed_at
             FROM inspections WHERE is_latest ORDER BY completed_at DESC LIMIT 7");
@@ -106,7 +106,7 @@ public static partial class DashboardPages
           .Append("<a class=\"btn\" href=\"/dashboard/usbs\">").Append(HubIcons.Svg("usbs", 16)).Append("USB devices</a>")
           .Append("<a class=\"btn\" href=\"/dashboard/qc-approvals\">").Append(HubIcons.Svg("inspections", 16)).Append("QC approvals</a>")
           .Append("<a class=\"btn\" href=\"/dashboard/reports?").Append(q).Append("\">").Append(HubIcons.Svg("analytics", 16)).Append("Reports</a>")
-          .Append("<a class=\"btn\" href=\"/dashboard/api\">").Append(HubIcons.Svg("keys", 16)).Append("API &amp; Environments</a>")
+          .Append("<a class=\"btn\" href=\"/dashboard/connect\">").Append(HubIcons.Svg("keys", 16)).Append("API Connections</a>")
           .Append("</div></section>");
         return sb.Append("</div>").ToString();
     }

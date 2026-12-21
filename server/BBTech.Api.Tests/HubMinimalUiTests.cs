@@ -44,7 +44,7 @@ public sealed class HubMinimalUiTests : IClassFixture<ApiFixture>
     {
         "/dashboard", "/dashboard/inspections", "/dashboard/work", "/dashboard/qc-approvals", "/dashboard/final-qc", "/dashboard/changes", "/dashboard/list?figure=unique_laptops",
         "/dashboard/hardware", "/dashboard/returns", "/dashboard/analytics", "/dashboard/employees", "/dashboard/departments", "/dashboard/usbs", "/dashboard/activations",
-        "/dashboard/general-testing", "/dashboard/config", "/dashboard/wifi", "/dashboard/api", "/dashboard/updates", "/dashboard/settings", "/dashboard/sync", "/dashboard/backups",
+        "/dashboard/general-testing", "/dashboard/config", "/dashboard/wifi", "/dashboard/connect", "/dashboard/updates", "/dashboard/settings", "/dashboard/sync", "/dashboard/backups",
         "/dashboard/recovery", "/dashboard/itms", "/dashboard/connections", "/dashboard/audit", "/dashboard/health", "/dashboard/accounts", "/dashboard/signin-settings", "/dashboard/account", "/dashboard/usb-groups",
     };
 
@@ -106,7 +106,7 @@ public sealed class HubMinimalUiTests : IClassFixture<ApiFixture>
         foreach (string moved in new[] { "System status", "<h3>USB devices</h3>", "Laptops by status" }) Assert.DoesNotContain(moved, html);
         // What left the Dashboard is on Reports: every figure of the period.
         string reports = await b.GetStringAsync("/dashboard/reports?period=year");
-        foreach (string label in new[] { "Repeat inspections", "Identity unverified", "Pending ITMS", "Department mismatches", "Clock suspect" }) Assert.Contains(label, reports);
+        foreach (string label in new[] { "Repeat inspections", "Identity unverified", "Waiting for ITMS", "Department mismatches", "Clock suspect" }) Assert.Contains(label, reports);
         Assert.True(Regex.Matches(reports, "class=\"fig[ \"]").Count > 15);
     }
 
@@ -317,7 +317,7 @@ public sealed class HubMinimalUiTests : IClassFixture<ApiFixture>
         // Top bar: search goes to the inspection history; the quick tasks are links to existing pages.
         Assert.Contains("<form class=\"topsearch\" method=\"get\" action=\"/dashboard/inspections\" role=\"search\">", html);
         Assert.Contains("aria-label=\"Find a laptop or inspection\"", html);
-        foreach (string href in new[] { "/dashboard/usbs#register", "/dashboard/employees#add", "/dashboard/returns", "/dashboard/api#add", "/dashboard/reports" }) Assert.Contains("<a href=\"" + href + "\">", html);
+        foreach (string href in new[] { "/dashboard/usbs#activate", "/dashboard/employees#add", "/dashboard/returns", "/dashboard/connect/new", "/dashboard/reports" }) Assert.Contains("<a href=\"" + href + "\">", html);
         Assert.Contains("role=\"group\" aria-label=\"Colour theme\"", html);
         // Account area: initials, name, role, sign-out as a POST with the session's protection (no link signs anyone out).
         Assert.Matches("<span class=\"avatar\" aria-hidden=\"true\">[A-Z?]{1,2}</span>", html);
@@ -327,9 +327,9 @@ public sealed class HubMinimalUiTests : IClassFixture<ApiFixture>
         Assert.Matches("class=\"sidestat\"[^>]*><b>\\d+</b> inspections? today", html);
         Assert.Contains(" of " + active + " USBs synced today</a>", html);
         // The targets of the quick tasks exist.
-        Assert.Contains("<h3 id=\"register\">Register a USB</h3>", html);
+        Assert.Contains("<h3 id=\"activate\">Activate a USB</h3>", html);
         Assert.Contains("id=\"add\"", await b.GetStringAsync("/dashboard/employees"));
-        Assert.Contains("<h3 id=\"add\">Add a profile</h3>", await b.GetStringAsync("/dashboard/api"));
+        Assert.Contains("name=\"base_url\"", await b.GetStringAsync("/dashboard/connect/new"));
     }
 
     [Fact]
@@ -352,7 +352,7 @@ public sealed class HubMinimalUiTests : IClassFixture<ApiFixture>
         Assert.Contains("<nav class=\"tabs\" aria-label=\"USB Management\">", usbs);
         string settings = await b.GetStringAsync("/dashboard/settings");
         Assert.Contains("<div class=\"split\"><nav class=\"subnav\" aria-label=\"System Settings\">", settings);
-        Assert.Equal(new[] { "Configuration", "Integrations", "Operations", "Access" }, Regex.Matches(settings, "<span class=\"tgl\">([^<]+)</span>").Select(m => m.Groups[1].Value).ToArray());
+        Assert.Equal(new[] { "Configuration", "ITMS", "Operations", "Access" }, Regex.Matches(settings, "<span class=\"tgl\">([^<]+)</span>").Select(m => m.Groups[1].Value).ToArray());
         Assert.Contains("<a href=\"/dashboard/settings\" class=\"on\" aria-current=\"page\">Settings</a>", settings);
         Assert.DoesNotContain("environment file, never here", settings);
     }
@@ -379,13 +379,17 @@ public sealed class HubMinimalUiTests : IClassFixture<ApiFixture>
     }
 
     [Fact]
-    public async Task ApiProfiles_AreCards_ThatNeverShowACredential()
+    public async Task ApiConnections_AreCards_ThatNeverShowACredential()
     {
         var b = await SignedIn();
-        string html = await b.GetStringAsync("/dashboard/api");
+        await _f.ItmsWebsite();
+        string html = await b.GetStringAsync("/dashboard/connect");
         Assert.Contains("<div class=\"conns\">", html);
-        Assert.Matches("<a class=\"conn\" href=\"/dashboard/api/itms\">", html);
-        Assert.Contains("<div class=\"statline\">", html);
-        Assert.DoesNotContain("type=\"password\" value=\"", html);
+        Assert.Matches("<div class=\"conn[ \"]", html); Assert.Contains("href=\"/dashboard/connect/itms\"", html);
+        Assert.Contains("https://itms.example.test", html); Assert.Contains("Connected", html);
+        Assert.DoesNotContain("type=\"password\" value=\"", html); Assert.DoesNotContain("0123456789abcd", html);
+        // The old address of this page leads here.
+        var old = await b.GetAsync("/dashboard/api");
+        Assert.Equal(HttpStatusCode.Redirect, old.StatusCode); Assert.Equal("/dashboard/connect", old.Headers.Location!.OriginalString);
     }
 }

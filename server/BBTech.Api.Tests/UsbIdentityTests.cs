@@ -67,7 +67,7 @@ public sealed class UsbIdentityTests : IClassFixture<ApiFixture>
         var usb = await _f.NewUsb("Searchable Owl");
         string list = await b.GetStringAsync("/dashboard/usbs");
         Assert.Contains("data-copy=\"" + usb.Id + "\"", list);
-        foreach (string head in new[] { "USB id and name", "Status", "ITMS", "Last sync and connection", "App", "Registered" }) Assert.Contains(">" + head + "</th>", list);
+        foreach (string head in new[] { "USB id and name", "Status", "ITMS website", "Last sync and connection", "App", "Registered" }) Assert.Contains(">" + head + "</th>", list);
         Assert.Contains(usb.Id, await b.GetStringAsync("/dashboard/usbs?q=searchable+owl"));
         Assert.Contains(usb.Id, await b.GetStringAsync("/dashboard/usbs?q=" + usb.Id));
         Assert.DoesNotContain(usb.Id, await b.GetStringAsync("/dashboard/usbs?status=SUSPENDED"));

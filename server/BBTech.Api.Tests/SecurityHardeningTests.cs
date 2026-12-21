@@ -76,17 +76,20 @@ public sealed class SecurityHardeningTests : IClassFixture<ApiFixture>
     {
         foreach (string p in new[] { "/dashboard/wifi", "/dashboard/settings", "/dashboard/connections", "/dashboard/connections/1f0e7c3e-0000-4000-8000-000000000001/revoke",
                      "/dashboard/accounts/someone/access", "/dashboard/accounts/someone/invite", "/dashboard/updates/2.8.0/status", "/dashboard/signin-settings/test-email",
-                     "/dashboard/connect/new", "/dashboard/connect/itms/test", "/dashboard/connect/queue/itms/x/1/cancel", "/dashboard/api/itms" })   // 2.9.0: every connection form, by path as well
+                     "/dashboard/connect/new", "/dashboard/connect/itms/test", "/dashboard/connect/queue/itms/x/1/cancel", "/dashboard/api/itms",   // 2.9.0: every connection form, by path as well
+                     // 2.12.0: activating a USB and everything that decides whether and where it sends
+                     "/dashboard/usbs", "/dashboard/usbs/BBT-USB-0001/itms", "/dashboard/usbs/BBT-USB-0001/status", "/dashboard/usbs/BBT-USB-0001/revoke", "/dashboard/usbs/BBT-USB-0001/enrollment", "/dashboard/usbs/BBT-USB-0001/accept-identity" })
             Assert.True(DashboardAuth.SuperAdminOnly(p), p);
-        foreach (string p in new[] { "/dashboard/usbs", "/dashboard/usbs/BBT-USB-0001/status", "/dashboard/account/password", "/dashboard/account/sessions", "/dashboard/employees", "/dashboard/config",
+        foreach (string p in new[] { "/dashboard/usbs/BBT-USB-0001/rename", "/dashboard/usbs/BBT-USB-0001/group", "/dashboard/usbsx", "/dashboard/account/password", "/dashboard/account/sessions", "/dashboard/employees", "/dashboard/config",
                      "/dashboard/connectx", "/dashboard/apix", "/v2/inspections", "/dashboard/settingsx" })
             Assert.False(DashboardAuth.SuperAdminOnly(p), p);
 
         await Person("sec-admin", "Admin");
         var b = Browser();
         await Post(b, "/dashboard/login", ("user", "sec-admin"), ("password", Password));
-        string csrf = Regex.Match(await b.GetStringAsync("/dashboard/usbs"), "name=\"csrf\" value=\"([0-9a-f]+)\"").Groups[1].Value;
+        string csrf = Regex.Match(await b.GetStringAsync("/dashboard/account"), "name=\"csrf\" value=\"([0-9a-f]+)\"").Groups[1].Value;
         Assert.NotEqual("", csrf);
+        long usbs = await _f.ScalarAsync<long>("SELECT count(*) FROM usb_devices");
         string settings = await _f.ScalarAsync<string>("SELECT string_agg(key || '=' || value, ';' ORDER BY key) FROM platform_settings");
         long wifi = await _f.ScalarAsync<long>("SELECT count(*) FROM wifi_networks"), keys = await _f.ScalarAsync<long>("SELECT count(*) FROM integration_keys");
 
@@ -99,6 +102,7 @@ public sealed class SecurityHardeningTests : IClassFixture<ApiFixture>
             ("/dashboard/accounts/touhidul/access", new[] { ("enabled", "0"), ("csrf", csrf) }),
             ("/dashboard/accounts/kamal/invite", new[] { ("email", "planted@example.test"), ("csrf", csrf) }),
             ("/dashboard/updates/9.9.9/status", new[] { ("status", "WITHDRAWN"), ("csrf", csrf) }),
+            ("/dashboard/usbs", new[] { ("label", "Sec bench"), ("connection", "itms"), ("csrf", csrf) }),   // 2.12.0: activating a USB decides what may reach ITMS
         })
         {
             var r = await Post(b, url, form);
@@ -109,10 +113,11 @@ public sealed class SecurityHardeningTests : IClassFixture<ApiFixture>
         Assert.Equal(wifi, await _f.ScalarAsync<long>("SELECT count(*) FROM wifi_networks"));
         Assert.Equal(keys, await _f.ScalarAsync<long>("SELECT count(*) FROM integration_keys"));
         Assert.True(await _f.ScalarAsync<bool>("SELECT coalesce((SELECT sign_in_enabled FROM hub_accounts WHERE user_id = 'touhidul'), true)"));
-        Assert.Equal(6L, await _f.ScalarAsync<long>("SELECT count(*) FROM audit_logs WHERE action = 'FORBIDDEN_CHANGE' AND actor_user_id = 'sec-admin'"));
-        // What an administrator runs day to day stays theirs: their own password page, and USB work.
+        Assert.Equal(usbs, await _f.ScalarAsync<long>("SELECT count(*) FROM usb_devices"));
+        Assert.Equal(7L, await _f.ScalarAsync<long>("SELECT count(*) FROM audit_logs WHERE action = 'FORBIDDEN_CHANGE' AND actor_user_id = 'sec-admin'"));
+        // What an administrator runs day to day stays theirs: their own account, and reading the USB pages.
         Assert.NotEqual(HttpStatusCode.Forbidden, (await Post(b, "/dashboard/account/sessions", ("csrf", csrf))).StatusCode);
-        Assert.NotEqual(HttpStatusCode.Forbidden, (await Post(b, "/dashboard/usbs", ("label", "Sec bench"), ("csrf", csrf))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await b.GetAsync("/dashboard/usbs")).StatusCode);
     }
 
     [Fact]

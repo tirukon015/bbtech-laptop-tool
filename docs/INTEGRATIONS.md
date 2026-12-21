@@ -1,5 +1,11 @@
 # Integrations: ITMS submission and employee performance reporting (2.9.0, ITMS readiness 2.10.0)
 
+> **2.12.0: read [API-CONNECTIONS.md](API-CONNECTIONS.md) first.** The connection screens, the guided set-up, the
+> default connection, backup connections, the group profile and the delivery-queue pages described below were
+> removed. ITMS connections are managed on one page and each USB has exactly one. The Hub relay and employee
+> performance reporting are switched off and have no screen; their server code, tables and the formats described here
+> are unchanged and unused. The address guard (section 3) and the data model (section 7) still apply.
+
 Every system the Inspection Hub sends data to is a **connection**, managed in one place:
 **System Settings, Connections** (`/dashboard/connect`). This document describes how connections, routing, the two
 delivery queues and the employee performance format work, and what is still needed from the other systems' owners.

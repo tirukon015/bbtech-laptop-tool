@@ -125,7 +125,7 @@ namespace BBTech.LaptopTool.UI.Views
                 bool low = space.HasValue && space.Value.Free < minFree;
                 _status.Children.Add(Rows(
                     ("USB id", reg == null ? "Not registered — enroll it with a code from an administrator (Recovery tab)" : reg.RegistrationId + " · credential generation " + reg.Generation + (string.IsNullOrEmpty(UsbName(reg)) ? "" : " · " + UsbName(reg)), reg == null ? "WarnBrush" : null),
-                    ("ITMS permission", ItmsService.Authorization.PermissionText, ItmsService.Authorization.Permission == BBTech.Core.Integration.ItmsStatus.Authorised ? "PassBrush" : null),
+                    ("ITMS website", ItmsService.Authorization.DestinationText + " (chosen in the Inspection Hub)", ItmsService.Authorization.Permission == BBTech.Core.Integration.ItmsStatus.Authorised ? "PassBrush" : null),
                     ("Sending to ITMS", ItmsService.StatusText() + " (Sync now also refreshes it)", ItmsService.StatusText() == "Ready to send" ? "PassBrush" : "WarnBrush"),
                     ("Records stored on", PlatformRecordService.OnUsb ? "this USB" : "this laptop's fallback folder (the USB is not writable)", PlatformRecordService.OnUsb ? null : "WarnBrush"),
                     ("bbtech Inspection Hub", client.IsConfigured ? SettingsService.Store.EffectiveBbtechApiUrl : "not set up on this USB", client.IsConfigured ? null : "WarnBrush"),

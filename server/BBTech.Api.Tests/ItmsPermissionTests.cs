@@ -4,8 +4,10 @@ using Xunit;
 namespace BBTech.Api.Tests;
 
 /// <summary>
-/// 2.4.0: the permission to send to ITMS is separate from activation, the credential is stored only encrypted,
-/// and it is handed only to an active, unheld, permitted USB. Every secret here is a made-up test value.
+/// 2.4.0: sending to ITMS is separate from activation, the credential is stored only encrypted, and it is handed only
+/// to an active, unheld USB that may send. 2.12.0: a USB may send when a Super Admin assigned it an ITMS website
+/// (its own connection); there is no other permission, no group profile and no default connection.
+/// Every secret here is a made-up test value.
 /// </summary>
 [Collection("itms-integration")]   // these tests change the one ITMS integration row, so they must not run beside each other
 public sealed class ItmsPermissionTests : IClassFixture<ApiFixture>
@@ -18,11 +20,14 @@ public sealed class ItmsPermissionTests : IClassFixture<ApiFixture>
     private static readonly ServerUser Boss = new() { UserId = "touhidul", Name = "Touhidul", Role = "Super Admin", RoleIsAdmin = true, Active = true };
     private static readonly ServerUser PlainAdmin = new() { UserId = "plain", Name = "Plain Admin", Role = "Admin", RoleIsAdmin = true, Active = true };
 
-    private async Task Configure(string key = TestKey, bool enabled = true)
+    /// <summary>The 'itms' connection with an address and a key, tested (a stand-in answers as ITMS does) and switched on: only then can a USB be given it.</summary>
+    private async Task Configure(string key = TestKey)
     {
         await using var c = await _f.Db.OpenAsync();
         Assert.Equal(200, (await IntegrationStore.RotateAsync(c, "itms", key, Boss)).Status);
-        Assert.Equal(200, (await IntegrationStore.SaveAsync(c, "itms", "https://itms.example.test", "test", enabled, Boss)).Status);
+        Assert.Equal(200, (await IntegrationStore.SaveAsync(c, "itms", "https://itms.example.test", "test", false, Boss)).Status);
+        Assert.Equal(200, (await IntegrationStore.TestAsync(c, "itms", new HttpClient(new Stub { Answer = (HttpStatusCode)422 }), Boss)).Status);
+        Assert.Equal(200, (await IntegrationStore.SetEnabledAsync(c, "itms", true, Boss)).Status);
     }
 
     private static async Task<Dictionary<string, object>> Permission(HttpClient usb)
@@ -33,11 +38,11 @@ public sealed class ItmsPermissionTests : IClassFixture<ApiFixture>
     }
 
     [Fact]
-    public async Task AnActivatedUsb_MayNotSend_UntilTheSeparatePermissionIsGranted()
+    public async Task AnActivatedUsb_MayNotSend_UntilAnItmsWebsiteIsAssignedToIt_EvenWhenAnEnabledConnectionExists()
     {
-        await Configure();
+        await Configure();   // an ITMS connection that is switched on (and still flagged as the default of before 2.12) grants nothing
         var usb = await _f.NewUsb("ITMS default off");
-        Assert.False(await _f.ScalarAsync<bool>("SELECT itms_submit FROM usb_devices WHERE registration_id = @r", ("r", usb.Id)));
+        Assert.False(await _f.ScalarAsync<bool>("SELECT itms_submit OR integration_code IS NOT NULL FROM usb_devices WHERE registration_id = @r", ("r", usb.Id)));
 
         var p = await Permission(usb.Http);
         Assert.Equal(false, p["allowed"]); Assert.Equal("NOT_PERMITTED", p["reason"]); Assert.Equal("", p["sha256"]);
@@ -52,15 +57,19 @@ public sealed class ItmsPermissionTests : IClassFixture<ApiFixture>
     }
 
     [Fact]
-    public async Task OnlyASuperAdmin_WithAReason_GrantsThePermission_AndItIsAudited()
+    public async Task OnlyASuperAdmin_AssignsTheItmsWebsite_AndItIsAudited()
     {
         await Configure();
         var usb = await _f.NewUsb("ITMS grant");
         await using var c = await _f.Db.OpenAsync();
-        Assert.Equal(403, (await ItmsPermission.SetAsync(c, usb.Id, true, "bench 1 sends specifications", PlainAdmin)).Status);
-        Assert.Equal(400, (await ItmsPermission.SetAsync(c, usb.Id, true, " ", Boss)).Status);
-        Assert.Equal(200, (await ItmsPermission.SetAsync(c, usb.Id, true, "bench 1 sends specifications", Boss)).Status);
-        Assert.Equal(409, (await ItmsPermission.SetAsync(c, usb.Id, true, "again", Boss)).Status);
+        var refused = await IntegrationStore.AssignAsync(c, usb.Id, "itms", PlainAdmin);
+        Assert.Equal(403, refused.Status); Assert.Equal("SUPER_ADMIN_REQUIRED", refused.Body["error"]);
+        Assert.Equal(DBNull.Value, await _f.ScalarAsync<object>("SELECT integration_code FROM usb_devices WHERE registration_id = @r", ("r", usb.Id)));
+        Assert.Equal(404, (await IntegrationStore.AssignAsync(c, usb.Id, "no-such-connection", Boss)).Status);
+        Assert.Equal(400, (await IntegrationStore.AssignAsync(c, "not a usb id", "itms", Boss)).Status);
+        Assert.Equal(200, (await IntegrationStore.AssignAsync(c, usb.Id, "itms", Boss)).Status);
+        Assert.Equal(409, (await IntegrationStore.AssignAsync(c, usb.Id, "itms", Boss)).Status);
+        Assert.Equal("itms/true", await _f.ScalarAsync<string>("SELECT integration_code || '/' || itms_submit FROM usb_devices WHERE registration_id = @r AND itms_granted_by = 'touhidul'", ("r", usb.Id)));
 
         var p = await Permission(usb.Http);
         Assert.Equal(true, p["allowed"]); Assert.Equal(64, ((string)p["sha256"]).Length); Assert.Equal(24L, p["valid_hours"]);
@@ -71,14 +80,19 @@ public sealed class ItmsPermissionTests : IClassFixture<ApiFixture>
         var cred = (Dictionary<string, object>)BBTech.Core.Records.CanonicalJson.Parse(await resp.Content.ReadAsStringAsync());
         Assert.Equal(TestKey, cred["api_key"]); Assert.Equal("https://itms.example.test", cred["base_url"]); Assert.Equal(p["sha256"], cred["sha256"]);
 
-        Assert.Equal(1L, await _f.ScalarAsync<long>("SELECT count(*) FROM audit_logs WHERE action = 'ITMS_PERMISSION_GRANTED' AND target = @r AND actor_user_id = 'touhidul' AND details = 'bench 1 sends specifications'", ("r", usb.Id)));
-        Assert.Equal(1L, await _f.ScalarAsync<long>("SELECT count(*) FROM usb_events WHERE registration_id = @r AND type = 'ITMS_PERMISSION_GRANTED'", ("r", usb.Id)));
+        Assert.Equal(1L, await _f.ScalarAsync<long>("SELECT count(*) FROM audit_logs WHERE action = 'USB_ITMS_DESTINATION' AND target = @r AND actor_user_id = 'touhidul' AND old_value = 'none' AND new_value LIKE 'itms (%, test)'", ("r", usb.Id)));
+        Assert.Equal(1L, await _f.ScalarAsync<long>("SELECT count(*) FROM usb_events WHERE registration_id = @r AND type = 'ITMS_PROFILE_ASSIGNED' AND actor = 'touhidul' AND detail LIKE 'itms (%'", ("r", usb.Id)));
         Assert.Equal(1L, await _f.ScalarAsync<long>("SELECT count(*) FROM usb_events WHERE registration_id = @r AND type = 'ITMS_CREDENTIAL_DELIVERED'", ("r", usb.Id)));
 
-        // Withdrawn: refused at once, and the history says who and why.
-        Assert.Equal(200, (await ItmsPermission.SetAsync(c, usb.Id, false, "bench closed", Boss)).Status);
+        // Taken away (also a Super Admin's decision only): refused at once, and the history says who.
+        Assert.Equal(403, (await IntegrationStore.AssignAsync(c, usb.Id, "", PlainAdmin)).Status);
+        Assert.Equal(HttpStatusCode.OK, (await usb.Http.GetAsync("/v2/itms/credential")).StatusCode);
+        Assert.Equal(200, (await IntegrationStore.AssignAsync(c, usb.Id, "", Boss)).Status);
         Assert.Equal(HttpStatusCode.Forbidden, (await usb.Http.GetAsync("/v2/itms/credential")).StatusCode);
-        Assert.Equal("bench closed", await _f.ScalarAsync<string>("SELECT itms_reason FROM usb_devices WHERE registration_id = @r AND itms_revoked_by = 'touhidul'", ("r", usb.Id)));
+        Assert.Equal("NOT_PERMITTED", (await Permission(usb.Http))["reason"]);
+        Assert.True(await _f.ScalarAsync<bool>("SELECT integration_code IS NULL AND NOT itms_submit FROM usb_devices WHERE registration_id = @r AND itms_revoked_by = 'touhidul'", ("r", usb.Id)));
+        Assert.Equal(1L, await _f.ScalarAsync<long>("SELECT count(*) FROM audit_logs WHERE action = 'USB_ITMS_DESTINATION' AND target = @r AND actor_user_id = 'touhidul' AND old_value = 'itms' AND new_value = 'none'", ("r", usb.Id)));
+        Assert.Equal(2L, await _f.ScalarAsync<long>("SELECT count(*) FROM usb_events WHERE registration_id = @r AND type = 'ITMS_PROFILE_ASSIGNED'", ("r", usb.Id)));
     }
 
     [Fact]
@@ -87,7 +101,7 @@ public sealed class ItmsPermissionTests : IClassFixture<ApiFixture>
         await Configure();
         var usb = await _f.NewUsb("ITMS suspended");
         await using var c = await _f.Db.OpenAsync();
-        Assert.Equal(200, (await ItmsPermission.SetAsync(c, usb.Id, true, "test grant", Boss)).Status);
+        Assert.Equal(200, (await IntegrationStore.AssignAsync(c, usb.Id, "itms", Boss)).Status);
         Assert.Equal(HttpStatusCode.OK, (await usb.Http.GetAsync("/v2/itms/credential")).StatusCode);
 
         await UsbRegistry.SetStatusAsync(c, usb.Id, "SUSPENDED", "test", "touhidul");
@@ -95,7 +109,7 @@ public sealed class ItmsPermissionTests : IClassFixture<ApiFixture>
         Assert.Equal(HttpStatusCode.Forbidden, status); Assert.Equal("USB_NOT_ACTIVE", body["error"]);
         var (_, beat) = await usb.Http.Send(HttpMethod.Post, "/v2/usb/heartbeat", "{}");
         Assert.Equal("USB_NOT_ACTIVE", ((Dictionary<string, object>)beat["itms"])["reason"]);   // the USB learns to drop its copy
-        Assert.Equal(409, (await ItmsPermission.SetAsync(c, (await _f.NewUsb("ITMS inactive grant")).Id, false, "nothing to withdraw", Boss)).Status);
+        Assert.Equal(409, (await IntegrationStore.AssignAsync(c, (await _f.NewUsb("ITMS inactive grant")).Id, "", Boss)).Status);   // nothing to take away
 
         await UsbRegistry.SetStatusAsync(c, usb.Id, "ACTIVE", "test", "touhidul");
         await Sql.ExecAsync(c, null, "UPDATE usb_devices SET identity_hold = 'test hold' WHERE registration_id = @r", ("r", usb.Id));
@@ -113,7 +127,7 @@ public sealed class ItmsPermissionTests : IClassFixture<ApiFixture>
         await Configure();
         var usb = await _f.NewUsb("ITMS rotate");
         await using var c = await _f.Db.OpenAsync();
-        await ItmsPermission.SetAsync(c, usb.Id, true, "test grant", Boss);
+        Assert.Equal(200, (await IntegrationStore.AssignAsync(c, usb.Id, "itms", Boss)).Status);
         string before = (string)(await Permission(usb.Http))["sha256"];
 
         string stored = await _f.ScalarAsync<string>("SELECT secret FROM integrations WHERE code = 'itms'");
@@ -128,14 +142,21 @@ public sealed class ItmsPermissionTests : IClassFixture<ApiFixture>
         Assert.NotEqual(before, (string)(await Permission(usb.Http))["sha256"]);
         Assert.Equal(1L, await _f.ScalarAsync<long>("SELECT count(*) FROM audit_logs WHERE action = 'API_CREDENTIAL_ROTATED' AND new_value = 'ends in 5432'"));
 
-        // Disabled or without a credential: nobody may send, permitted or not.
+        // Disabled or without a credential: nobody may send, assigned or not.
         Assert.Equal(200, (await IntegrationStore.SaveAsync(c, "itms", "https://itms.example.test", "test", false, Boss)).Status);
         Assert.Equal("TEST_REQUIRED", (await Permission(usb.Http))["reason"]);   // the rotated key was never tested
         Assert.Equal("CONNECTION_TEST_REQUIRED", (await Permission(usb.Http))["status"]);
-        Assert.Equal(200, (await IntegrationStore.ClearAsync(c, "itms", Boss)).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await usb.Http.GetAsync("/v2/itms/credential")).StatusCode);
+        Assert.Equal("NOT_TESTED", (await IntegrationStore.SetEnabledAsync(c, "itms", true, Boss)).Body["error"]);
+        // 2.12.0 has no function that erases the key of a connection in use (only removing the connection does), so the
+        // state "the key is gone" is written directly, as after a restore without the encryption keys.
+        await _f.ExecAsync("UPDATE integrations SET secret = '', secret_hint = '' WHERE code = 'itms'");
+        Assert.Equal("NOT_CONFIGURED", (await Permission(usb.Http))["reason"]);
+        Assert.Equal("NO_CREDENTIAL", (await IntegrationStore.SetEnabledAsync(c, "itms", true, Boss)).Body["error"]);
         Assert.Equal(409, (await IntegrationStore.SaveAsync(c, "itms", "https://itms.example.test", "test", true, Boss)).Status);
         Assert.Equal(400, (await IntegrationStore.SaveAsync(c, "itms", "http://itms.example.test", "test", false, Boss)).Status);   // not HTTPS
         Assert.Equal(400, (await IntegrationStore.SaveAsync(c, "itms", "https://user:pw@itms.example.test", "test", false, Boss)).Status);
+        Assert.False(await _f.ScalarAsync<bool>("SELECT enabled FROM integrations WHERE code = 'itms'"));
     }
 
     private sealed class Stub : HttpMessageHandler
@@ -186,44 +207,45 @@ public sealed class ItmsPermissionTests : IClassFixture<ApiFixture>
     }
 
     [Fact]
-    public async Task TheHubPages_ManageTheIntegration_WithoutEverShowingTheCredential()
+    public async Task TheHubPages_AssignAUsbItsItmsWebsite_WithoutEverShowingTheCredential()
     {
-        await using (var c = await _f.Db.OpenAsync())
-        {
-            await DashboardAuth.SetPasswordAsync(c, "touhidul", Password, "test");
-            await IntegrationStore.ClearAsync(c, "itms", Boss);
-        }
+        await Configure();
+        await using (var c = await _f.Db.OpenAsync()) await DashboardAuth.SetPasswordAsync(c, "touhidul", Password, "test");
         var b = _f.Factory.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = true });
         await b.PostAsync("/dashboard/login", new FormUrlEncodedContent(new Dictionary<string, string> { ["user"] = "touhidul", ["password"] = Password }));
-        string page = await b.GetStringAsync("/dashboard/api");
+        string page = await b.GetStringAsync("/dashboard/connect");
+        Assert.Contains("<h2>API Connections</h2>", page); Assert.Contains("https://itms.example.test", page); Assert.DoesNotContain(TestKey, page); Assert.DoesNotContain("dp1:", page);
+        page = await b.GetStringAsync("/dashboard/connect/itms");
+        Assert.DoesNotContain(TestKey, page); Assert.DoesNotContain("dp1:", page); Assert.Contains("ends in ••••abcd", page); Assert.Contains("https://itms.example.test", page);
         string csrf = System.Text.RegularExpressions.Regex.Match(page, "name=\"csrf\" value=\"([0-9a-f]+)\"").Groups[1].Value;
-        Assert.Contains("API &amp; Environments", page); Assert.Contains("Not set", page);
         Task<HttpResponseMessage> Post(string url, params (string, string)[] f) =>
             b.PostAsync(url, new FormUrlEncodedContent(f.Append(("csrf", csrf)).Select(x => new KeyValuePair<string, string>(x.Item1, x.Item2))));
-
-        Assert.Contains("ok=1", (await Post("/dashboard/api/itms/credential", ("secret", TestKey))).Headers.Location!.OriginalString);
-        // 2.10.0: this page cannot switch on a connection that has not passed a test (it could before; Connections never could).
-        Assert.Contains("ok=0", (await Post("/dashboard/api/itms", ("base_url", "https://itms.example.test/"), ("environment", "staging"), ("enabled", "true"))).Headers.Location!.OriginalString);
-        Assert.False(await _f.ScalarAsync<bool>("SELECT enabled FROM integrations WHERE code = 'itms'"));
-        Assert.Contains("ok=1", (await Post("/dashboard/api/itms", ("base_url", "https://itms.example.test/"), ("environment", "staging"), ("enabled", "false"))).Headers.Location!.OriginalString);
-        await using (var tc = await _f.Db.OpenAsync()) Assert.Equal(200, (await IntegrationStore.TestAsync(tc, "itms", new HttpClient(new Stub { Answer = (HttpStatusCode)422 }), Boss)).Status);
-        Assert.Contains("ok=1", (await Post("/dashboard/api/itms", ("base_url", "https://itms.example.test/"), ("environment", "staging"), ("enabled", "true"))).Headers.Location!.OriginalString);
-        Assert.True(await _f.ScalarAsync<bool>("SELECT enabled FROM integrations WHERE code = 'itms'"));
-        Assert.Equal(HttpStatusCode.Forbidden, (await b.PostAsync("/dashboard/api/itms/credential", new FormUrlEncodedContent(new Dictionary<string, string> { ["csrf"] = "0", ["secret"] = TestKey }))).StatusCode);
-        page = await b.GetStringAsync("/dashboard/api");
-        Assert.DoesNotContain(TestKey, page); Assert.Contains("ends in ••••abcd", page); Assert.Contains("https://itms.example.test", page);
+        // The pages that API Connections replaced only lead there.
+        Assert.Equal("/dashboard/connect", (await b.GetAsync("/dashboard/api")).Headers.Location!.OriginalString);
+        Assert.Equal("/dashboard/connect/itms", (await b.GetAsync("/dashboard/api/itms")).Headers.Location!.OriginalString);
 
         var usb = await _f.NewUsb("ITMS page");
-        string usbPage = await b.GetStringAsync("/dashboard/usbs/" + usb.Id);
-        Assert.Contains("Sending to ITMS", usbPage); Assert.Contains("Never granted", usbPage);
-        Assert.Contains("ok=0", (await Post("/dashboard/usbs/" + usb.Id + "/itms", ("allow", "true"), ("reason", ""))).Headers.Location!.OriginalString);
-        Assert.Contains("ok=1", (await Post("/dashboard/usbs/" + usb.Id + "/itms", ("allow", "true"), ("reason", "bench test"))).Headers.Location!.OriginalString);
-        usbPage = await b.GetStringAsync("/dashboard/usbs/" + usb.Id);
-        Assert.Contains("Withdraw permission", usbPage); Assert.DoesNotContain(TestKey, usbPage);
-        Assert.Contains(usb.Id, await b.GetStringAsync("/dashboard/api"));
-        Assert.Contains("ok=1", (await Post("/dashboard/api/permission-hours", ("hours", "12"))).Headers.Location!.OriginalString);
-        Assert.Equal(12L, (await Permission(usb.Http))["valid_hours"]);
-        await Post("/dashboard/api/permission-hours", ("hours", "24"));
+        string at = "/dashboard/usbs/" + usb.Id;
+        string usbPage = await b.GetStringAsync(at);
+        Assert.Contains("<h3 id=\"itms\">ITMS website</h3>", usbPage); Assert.Contains("<b>No ITMS website</b>", usbPage); Assert.Contains("<select name=\"connection\">", usbPage);
+        Assert.Contains("ok=0", (await Post(at + "/itms", ("connection", ""))).Headers.Location!.OriginalString);                       // nothing chosen, nothing to take away
+        Assert.Contains("ok=0", (await Post(at + "/itms", ("connection", "no-such-connection"))).Headers.Location!.OriginalString);
+        Assert.Equal(HttpStatusCode.Forbidden, (await b.PostAsync(at + "/itms", new FormUrlEncodedContent(new Dictionary<string, string> { ["csrf"] = "0", ["connection"] = "itms" }))).StatusCode);
+        Assert.Equal("NOT_PERMITTED", (await Permission(usb.Http))["reason"]);
+        string to = Uri.UnescapeDataString((await Post(at + "/itms", ("connection", "itms"))).Headers.Location!.OriginalString);
+        Assert.Contains("ok=1", to); Assert.Contains("This USB now sends to", to); Assert.DoesNotContain(TestKey, to);
+        Assert.Equal(true, (await Permission(usb.Http))["allowed"]);
+        usbPage = await b.GetStringAsync(at);
+        Assert.Contains("href=\"/dashboard/connect/itms\"", usbPage); Assert.Contains("None: stop sending to ITMS", usbPage); Assert.Contains("Ready to send", usbPage);
+        Assert.DoesNotContain(TestKey, usbPage); Assert.DoesNotContain("dp1:", usbPage);
+        page = await b.GetStringAsync("/dashboard/connect/itms");
+        Assert.Contains(usb.Id, page); Assert.DoesNotContain(TestKey, page);                                                        // the connection lists the USBs that send to it
+        Assert.DoesNotContain(TestKey, await b.GetStringAsync("/dashboard/usbs"));
+        Assert.DoesNotContain(TestKey, await b.GetStringAsync("/dashboard/itms?usb=" + usb.Id));
+        to = Uri.UnescapeDataString((await Post(at + "/itms", ("connection", ""))).Headers.Location!.OriginalString);
+        Assert.Contains("ok=1", to); Assert.Contains("no longer sends to ITMS", to);
+        Assert.Equal("NOT_PERMITTED", (await Permission(usb.Http))["reason"]);
+        Assert.Equal(0L, await _f.ScalarAsync<long>("SELECT count(*) FROM audit_logs WHERE (old_value || new_value || details || target) LIKE '%' || @k || '%'", ("k", TestKey)));
     }
 
     /// <summary>A stand-in for ITMS: records what it was sent and answers like the real endpoint. Nothing leaves this process.</summary>
@@ -245,7 +267,7 @@ public sealed class ItmsPermissionTests : IClassFixture<ApiFixture>
     }
 
     [Fact]
-    public async Task EndToEnd_ThePermittedUsbSendsDirectlyToItms_TheHubOnlyLearnsTheOutcome_AndRevocationStopsIt()
+    public async Task EndToEnd_TheAssignedUsbSendsDirectlyToItms_TheHubOnlyLearnsTheOutcome_AndTakingTheWebsiteAwayStopsIt()
     {
         await Configure();
         var usb = await _f.NewUsb("ITMS end to end");
@@ -264,14 +286,14 @@ public sealed class ItmsPermissionTests : IClassFixture<ApiFixture>
             Assert.Contains("\"schema_version\":\"1.0\"", payload.Replace(" ", ""));      // the ITMS contract is unchanged
             var entry = box.Enqueue(requestId, "sn:E2EITMS0001", "E2EITMS0001", "Lenovo ThinkPad", payload, "2.4.0");
 
-            // 1. Activated but not permitted: the Hub says no, no key is handed over, nothing reaches ITMS, the laptop waits.
+            // 1. Activated but no ITMS website assigned: the Hub says no, no key is handed over, nothing reaches ITMS, the laptop waits.
             var auth = await client.ItmsCredentialAsync(await client.ItmsPermissionAsync());
             Assert.False(auth.Allowed); Assert.False(auth.HasCredential);
             entry = await sender.SendAsync(entry, auth);
             Assert.Empty(itms.Seen); Assert.True(entry.IsPending);
 
-            // 2. Permission granted in the Hub: the USB fetches the key into memory and sends by itself.
-            Assert.Equal(200, (await ItmsPermission.SetAsync(c, usb.Id, true, "end to end test", Boss)).Status);
+            // 2. The ITMS website is assigned in the Hub: the USB fetches the key into memory and sends by itself.
+            Assert.Equal(200, (await IntegrationStore.AssignAsync(c, usb.Id, "itms", Boss)).Status);
             auth = await client.ItmsCredentialAsync(await client.ItmsPermissionAsync());
             Assert.True(auth.Allowed); Assert.True(auth.HasCredential); Assert.Equal(24, auth.ValidHours);
             entry = await sender.SendAsync(entry, auth);
@@ -291,6 +313,10 @@ public sealed class ItmsPermissionTests : IClassFixture<ApiFixture>
             // 5. The key is replaced in the Hub: the old one is refused by ITMS and reported honestly; a fresh fetch works again.
             const string newKey = "test-only-itms-key-ROTATED-11223344";
             Assert.Equal(200, (await IntegrationStore.RotateAsync(c, "itms", newKey, Boss)).Status);
+            // 2.12.0: a replaced key switches the connection off until it has passed a test, so no USB is handed an unchecked key.
+            Assert.Equal("TEST_REQUIRED", (await Permission(usb.Http))["reason"]);
+            Assert.Equal(200, (await IntegrationStore.TestAsync(c, "itms", new HttpClient(new Stub { Answer = (HttpStatusCode)422 }), Boss)).Status);
+            Assert.Equal(200, (await IntegrationStore.SetEnabledAsync(c, "itms", true, Boss)).Status);
             itms.AcceptKey = newKey;
             string id2 = Guid.NewGuid().ToString("D");
             var second = box.Enqueue(id2, "sn:E2EITMS0002", "E2EITMS0002", "Lenovo ThinkPad", BBTech.Core.Integration.ItmsPayload.BuildInspectionPayload(detection, id2), "2.4.0");
@@ -302,15 +328,15 @@ public sealed class ItmsPermissionTests : IClassFixture<ApiFixture>
             second = await sender.SendAsync(second, fresh);
             Assert.Equal(BBTech.Core.Integration.ItmsOutboxState.Received, second.State);
 
-            // 6. Permission withdrawn: the next check says no and nothing more is sent.
-            Assert.Equal(200, (await ItmsPermission.SetAsync(c, usb.Id, false, "end of test", Boss)).Status);
+            // 6. The ITMS website is taken away: the next check says no and nothing more is sent.
+            Assert.Equal(200, (await IntegrationStore.AssignAsync(c, usb.Id, "", Boss)).Status);
             int before = itms.Seen.Count;
             var revoked = (await client.ItmsPermissionAsync()).KeepingCredentialOf(fresh);
             Assert.False(revoked.Allowed); Assert.False(revoked.HasCredential);
             string id3 = Guid.NewGuid().ToString("D");
             var third = await sender.SendAsync(box.Enqueue(id3, "sn:E2EITMS0003", "E2EITMS0003", "Lenovo ThinkPad", payload, "2.4.0"), revoked);
             Assert.True(third.IsPending); Assert.Equal(before, itms.Seen.Count);
-            Assert.Contains("A Super Admin can grant it", third.LastMessage);   // 2.10.0: says who, and where
+            Assert.Contains("A Super Admin can assign one", third.LastMessage);   // 2.10.0: says who, and where
         }
         finally
         {

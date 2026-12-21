@@ -66,13 +66,18 @@ public sealed class HubPagesTests : IClassFixture<ApiFixture>
     public async Task RegisterEnrollRevoke_FromThePages_WithTheCodeShownOnceAndNoKeyEverShown()
     {
         var b = await SignedIn();
+        string website = await _f.ItmsWebsite();                                     // 2.12.0: activation names the USB's ITMS website
         string csrf = Csrf(await b.GetStringAsync("/dashboard/usbs"));
-        var reg = await Post(b, "/dashboard/usbs", csrf, ("label", "Page enrolled"), ("department", "Hardware"), ("assigned_to", "Bench 7"));
-        Assert.Equal(HttpStatusCode.Redirect, reg.StatusCode);
-        string detailUrl = reg.Headers.Location!.OriginalString;
-        string id = Regex.Match(detailUrl, "BBT-USB-[0-9]+").Value;
+        var reg = await Post(b, "/dashboard/usbs", csrf, ("label", "Page enrolled"), ("department", "Hardware"), ("assigned_to", "Bench 7"), ("connection", website));
+        Assert.Equal(HttpStatusCode.OK, reg.StatusCode);                             // the USB's page with its first one-time code, in this response only
+        string activated = await reg.Content.ReadAsStringAsync();
+        string id = Regex.Match(activated, "Activated (BBT-USB-[0-9]+)").Groups[1].Value;
+        string firstCode = Regex.Match(activated, "[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}").Value;
+        Assert.NotEqual("", id); Assert.NotEmpty(firstCode);
+        string detailUrl = "/dashboard/usbs/" + id;
         string detail = await b.GetStringAsync(detailUrl);
-        Assert.Contains("Page enrolled", detail);
+        Assert.Contains("Page enrolled", detail); Assert.DoesNotContain(firstCode, detail);
+        Assert.Equal(website, await _f.ScalarAsync<string>("SELECT integration_code FROM usb_devices WHERE registration_id = @r", ("r", id)));
         Assert.DoesNotContain("bbt_", detail);                                       // the USB key is never shown
 
         var codePage = await Post(b, "/dashboard/usbs/" + id + "/enrollment", csrf, ("minutes", "15"));

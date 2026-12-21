@@ -7,7 +7,8 @@ using Xunit;
 namespace BBTech.Api.Tests;
 
 /// <summary>
-/// 2.7.0: USB groups, the employee trends, and the page's own dialogs and messages. Every address and key is a made-up test value.
+/// 2.7.0: USB groups, the employee trends, and the page's own dialogs and messages. 2.12.0: a group only keeps USBs
+/// together; it decides nothing about where a USB sends. Every address and key is a made-up test value.
 /// </summary>
 [Collection("itms-integration")]
 public sealed class UsbGroupTests : IClassFixture<ApiFixture>
@@ -27,8 +28,17 @@ public sealed class UsbGroupTests : IClassFixture<ApiFixture>
         Assert.Equal(200, made.Status);
         string code = (string)made.Body["code"];
         Assert.Equal(200, (await IntegrationStore.RotateAsync(c, code, key, Boss)).Status);
-        Assert.Equal(200, (await IntegrationStore.SaveAsync(c, code, url, environment, true, Boss)).Status);
+        Assert.Equal(200, (await IntegrationStore.SaveAsync(c, code, url, environment, false, Boss)).Status);
+        Assert.Equal(200, (await IntegrationStore.TestAsync(c, code, new HttpClient(new AcceptsTheKey()), Boss)).Status);   // a connection is switched on only after a test that succeeded
+        Assert.Equal(200, (await IntegrationStore.SetEnabledAsync(c, code, true, Boss)).Status);
         return code;
+    }
+
+    /// <summary>Stands in for an ITMS website during the connection test: the key is accepted, the empty test body refused (422). Nothing leaves this process.</summary>
+    private sealed class AcceptsTheKey : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+            Task.FromResult(new HttpResponseMessage((HttpStatusCode)422) { Content = new StringContent("{}") });
     }
 
     private async Task<HttpClient> SignedIn()
@@ -47,7 +57,7 @@ public sealed class UsbGroupTests : IClassFixture<ApiFixture>
     }
 
     [Fact]
-    public async Task AGroup_IsNamedOnce_OnlyAdministratorsChangeIt_AndOnlyASuperAdminChoosesItsProfile()
+    public async Task AGroup_IsNamedOnce_AndOnlyAdministratorsChangeIt()
     {
         await using var c = await _f.Db.OpenAsync();
         Assert.Equal(403, (await UsbGroups.CreateAsync(c, "Rules bench", "", Viewer)).Status);
@@ -56,72 +66,78 @@ public sealed class UsbGroupTests : IClassFixture<ApiFixture>
         Assert.Equal(200, made.Status);
         int id = Convert.ToInt32(made.Body["group_id"]);
         Assert.Equal(409, (await UsbGroups.CreateAsync(c, "rules BENCH", "", PlainAdmin)).Status);
+        Assert.Equal(403, (await UsbGroups.UpdateAsync(c, id, "Rules bench A", "first floor", Viewer)).Status);
         Assert.Equal(409, (await UsbGroups.UpdateAsync(c, id, "Rules bench", "first floor", PlainAdmin)).Status);
         Assert.Equal(200, (await UsbGroups.UpdateAsync(c, id, "Rules bench A", "first floor", PlainAdmin)).Status);
-
-        string code = await Profile("Rules group staging", "staging", "https://rules-staging.example.test", GroupKey);
-        Assert.Equal(403, (await UsbGroups.SetProfileAsync(c, id, code, PlainAdmin)).Status);       // where laptops go is the Super Admin's decision
-        Assert.Equal(404, (await UsbGroups.SetProfileAsync(c, id, "no-such-profile", Boss)).Status);
-        Assert.Equal(200, (await UsbGroups.SetProfileAsync(c, id, code, Boss)).Status);
-        Assert.Equal(409, (await UsbGroups.SetProfileAsync(c, id, code, Boss)).Status);
-        // A profile a group uses cannot be archived from under it.
-        var refused = await IntegrationStore.ArchiveAsync(c, code, Boss);
-        Assert.Equal(409, refused.Status); Assert.Equal("IN_USE", refused.Body["error"]);
-        Assert.Equal(1L, await _f.ScalarAsync<long>("SELECT count(*) FROM audit_logs WHERE action = 'USB_GROUP_PROFILE' AND new_value = @p", ("p", code)));
         Assert.Equal(1L, await _f.ScalarAsync<long>("SELECT count(*) FROM audit_logs WHERE action = 'USB_GROUP_CREATED' AND new_value = 'Rules bench'"));
+        Assert.Equal(1L, await _f.ScalarAsync<long>("SELECT count(*) FROM audit_logs WHERE action = 'USB_GROUP_CHANGED' AND new_value = 'Rules bench A'"));
     }
 
     [Fact]
-    public async Task AUsbSendsToItsOwnProfile_ElseItsGroups_ElseTheDefault_AndGroupsNeverGrantPermission()
+    public async Task AUsbSendsOnlyToItsOwnItmsWebsite_AGroupNeverDecidesOrGrantsIt_AndMovingBetweenGroupsChangesNothing()
     {
-        string groupProfile = await Profile("Order group staging", "staging", "https://group-staging.example.test", GroupKey);
+        string legacy = await Profile("Order group staging", "staging", "https://group-staging.example.test", GroupKey);
         string ownProfile = await Profile("Order own production", "production", "https://own-itms.example.test", OwnKey);
         var a = await _f.NewUsb("group member a");
         var b = await _f.NewUsb("group member b");
         await using var c = await _f.Db.OpenAsync();
         int id = Convert.ToInt32((await UsbGroups.CreateAsync(c, "Order bench", "", PlainAdmin)).Body["group_id"]);
-        Assert.Equal(200, (await UsbGroups.SetProfileAsync(c, id, groupProfile, Boss)).Status);
-        string before = (string)(await ItmsPermission.ProfileOfAsync(c, a.Id))?["code"];
+        // Before 2.12 a group could have a profile. The column is still there and no function writes it any more, so the
+        // value of such a group is written directly: it must decide nothing.
+        Assert.Equal(1, await _f.ExecAsync("UPDATE usb_groups SET integration_code = @p WHERE group_id = @g", ("p", legacy), ("g", id)));
+        async Task<string> Destination(string usb) => (string)(await ItmsPermission.ProfileOfAsync(c, usb))?["code"];
+        async Task<string> Stored(string usb) => await _f.ScalarAsync<object>("SELECT integration_code FROM usb_devices WHERE registration_id = @r", ("r", usb)) as string;
 
         Assert.Equal(403, (await UsbGroups.AssignAsync(c, a.Id, id, Viewer)).Status);
         Assert.Equal(404, (await UsbGroups.AssignAsync(c, a.Id, 999999, PlainAdmin)).Status);
-        // 2.8.0: this group sends somewhere else than the default, so the move changes where the USB's laptops go.
-        // That is a Super Admin's decision, exactly like the group's profile itself; an administrator is refused.
-        Assert.Equal(403, (await UsbGroups.AssignAsync(c, a.Id, id, PlainAdmin)).Status);
-        Assert.Equal(before, (string)(await ItmsPermission.ProfileOfAsync(c, a.Id))?["code"]);
-        Assert.Equal(200, (await UsbGroups.AssignAsync(c, a.Id, id, Boss)).Status);
-        Assert.Equal(409, (await UsbGroups.AssignAsync(c, a.Id, id, Boss)).Status);
-        Assert.Equal(200, (await UsbGroups.AssignAsync(c, b.Id, id, Boss)).Status);
-        Assert.Equal(groupProfile, (await ItmsPermission.ProfileOfAsync(c, a.Id))["code"]);
+        // A move between groups changes nothing about where a USB sends, so an administrator may make it.
+        Assert.Equal(200, (await UsbGroups.AssignAsync(c, a.Id, id, PlainAdmin)).Status);
+        Assert.Equal(409, (await UsbGroups.AssignAsync(c, a.Id, id, PlainAdmin)).Status);
+        Assert.Equal(200, (await UsbGroups.AssignAsync(c, b.Id, id, PlainAdmin)).Status);
 
-        // Joining a group grants nothing: the USB still has no permission to send.
+        // Joining a group grants nothing and resolves nothing: the USB has no ITMS website and may not send.
+        Assert.Null(await Destination(a.Id)); Assert.Null(await Stored(a.Id));
         Assert.False(await _f.ScalarAsync<bool>("SELECT itms_submit FROM usb_devices WHERE registration_id = @r", ("r", a.Id)));
-        Assert.Equal(HttpStatusCode.Forbidden, (await a.Http.Send(HttpMethod.Get, "/v2/itms/credential")).Status);
-        Assert.Equal(200, (await ItmsPermission.SetAsync(c, a.Id, true, "group test", Boss)).Status);
-        Assert.Equal(GroupKey, (await a.Http.Send(HttpMethod.Get, "/v2/itms/credential")).Body["api_key"]);
+        var (status, body) = await a.Http.Send(HttpMethod.Get, "/v2/itms/credential");
+        Assert.Equal(HttpStatusCode.Forbidden, status); Assert.Equal("ITMS_NOT_PERMITTED", body["error"]); Assert.DoesNotContain("api_key", body.Keys);
+        Assert.Equal("NOT_PERMITTED", (await ItmsPermission.ReadinessAsync(c, a.Id)).Reason);
 
-        // The USB's own profile wins over the group's; the other member is untouched.
+        // Its own ITMS website, assigned by a Super Admin only; the other member of the group is untouched.
+        Assert.Equal(403, (await IntegrationStore.AssignAsync(c, a.Id, ownProfile, PlainAdmin)).Status);
         Assert.Equal(200, (await IntegrationStore.AssignAsync(c, a.Id, ownProfile, Boss)).Status);
         Assert.Equal(OwnKey, (await a.Http.Send(HttpMethod.Get, "/v2/itms/credential")).Body["api_key"]);
-        Assert.Equal(groupProfile, (await ItmsPermission.ProfileOfAsync(c, b.Id))["code"]);
-        Assert.Equal(200, (await IntegrationStore.AssignAsync(c, a.Id, "", Boss)).Status);
-        Assert.Equal(groupProfile, (await ItmsPermission.ProfileOfAsync(c, a.Id))["code"]);
+        Assert.Null(await Destination(b.Id));
+        Assert.Equal(HttpStatusCode.Forbidden, (await b.Http.Send(HttpMethod.Get, "/v2/itms/credential")).Status);
 
-        // A group with members cannot be archived; leaving the group returns the USB to what it had before.
+        // Leaving the group, joining another, coming back: the USB keeps sending to its own ITMS website and to no other.
+        int other = Convert.ToInt32((await UsbGroups.CreateAsync(c, "Order bench 2", "", PlainAdmin)).Body["group_id"]);
+        foreach (int g in new[] { 0, other, id })
+        {
+            Assert.Equal(200, (await UsbGroups.AssignAsync(c, a.Id, g, PlainAdmin)).Status);
+            Assert.Equal(ownProfile, await Stored(a.Id)); Assert.Equal(ownProfile, await Destination(a.Id));
+            Assert.Equal(OwnKey, (await a.Http.Send(HttpMethod.Get, "/v2/itms/credential")).Body["api_key"]);
+        }
+        Assert.Equal(0L, await _f.ScalarAsync<long>("SELECT count(*) FROM usb_events WHERE registration_id = @r AND type = 'ITMS_CREDENTIAL_DELIVERED' AND detail LIKE '%' || @p || '%'", ("r", a.Id), ("p", legacy)));
+
+        // The website taken away: the USB stops sending, although it is still in the group.
+        Assert.Equal(200, (await IntegrationStore.AssignAsync(c, a.Id, "", Boss)).Status);
+        Assert.Null(await Destination(a.Id));
+        Assert.Equal(HttpStatusCode.Forbidden, (await a.Http.Send(HttpMethod.Get, "/v2/itms/credential")).Status);
+
+        // A group with members cannot be archived.
         Assert.Equal(409, (await UsbGroups.ArchiveAsync(c, id, PlainAdmin)).Status);
-        Assert.Equal(403, (await UsbGroups.AssignAsync(c, a.Id, 0, PlainAdmin)).Status);              // leaving changes the destination too
-        Assert.Equal(200, (await UsbGroups.AssignAsync(c, a.Id, 0, Boss)).Status);
-        Assert.Equal(before, (string)(await ItmsPermission.ProfileOfAsync(c, a.Id))?["code"]);
-        // A USB with a profile of its own sends there whatever its group: an administrator may move it freely.
+        Assert.Equal(200, (await UsbGroups.AssignAsync(c, a.Id, 0, PlainAdmin)).Status);
         Assert.Equal(200, (await IntegrationStore.AssignAsync(c, b.Id, ownProfile, Boss)).Status);
         Assert.Equal(200, (await UsbGroups.AssignAsync(c, b.Id, 0, PlainAdmin)).Status);
-        Assert.Equal(ownProfile, (await ItmsPermission.ProfileOfAsync(c, b.Id))["code"]);
+        Assert.Equal(ownProfile, await Destination(b.Id));
         Assert.Equal(200, (await UsbGroups.ArchiveAsync(c, id, PlainAdmin)).Status);
         Assert.Equal(404, (await UsbGroups.AssignAsync(c, a.Id, id, PlainAdmin)).Status);            // an archived group takes no member
         Assert.Equal(200, (await UsbGroups.CreateAsync(c, "Order bench", "", PlainAdmin)).Status);     // and frees its name
+        // The connection the group once named was never in use by it: it can be removed.
+        Assert.Equal(200, (await IntegrationStore.ArchiveAsync(c, legacy, Boss)).Status);
 
-        Assert.Equal(2L, await _f.ScalarAsync<long>("SELECT count(*) FROM usb_events WHERE registration_id = @r AND type = 'GROUP_CHANGED'", ("r", a.Id)));
-        Assert.Equal(2L, await _f.ScalarAsync<long>("SELECT count(*) FROM audit_logs WHERE action = 'USB_GROUP_MEMBER' AND target = @r", ("r", a.Id)));
+        Assert.Equal(5L, await _f.ScalarAsync<long>("SELECT count(*) FROM usb_events WHERE registration_id = @r AND type = 'GROUP_CHANGED'", ("r", a.Id)));
+        Assert.Equal(5L, await _f.ScalarAsync<long>("SELECT count(*) FROM audit_logs WHERE action = 'USB_GROUP_MEMBER' AND target = @r", ("r", a.Id)));
         // Nothing else about the USB moved.
         Assert.Equal("ACTIVE", await _f.ScalarAsync<string>("SELECT status FROM usb_devices WHERE registration_id = @r", ("r", a.Id)));
     }

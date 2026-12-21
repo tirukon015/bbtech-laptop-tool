@@ -11,7 +11,7 @@ Sign in at `https://inspection.neksdev.tech/dashboard`. Colour theme, sign-out a
 
 The sidebar is grouped: **Monitor** (Overview, Inspection history, Laptops, Hardware history, Returns, Analytics) · **People & devices**
 (Employees, Departments, USB devices, Activations) · **Configuration** (General Testing, Remote configuration, Wi-Fi,
-Updates, Settings) · **Data & system** (Sync & backup, Server backups, Storage & recovery, ITMS, Connected systems, Audit, System health) ·
+Updates, Settings) · **Data & system** (Sync & backup, Server backups, Storage & recovery, API Connections, ITMS submissions, Read access keys, Audit, System health) ·
 **Sign-in** (Sign-in accounts, Sign-in & email, My account). On a phone or narrow window it opens with the **Menu** button. Required fields are marked with a red \*.
 
 | Area | What you do there |
@@ -19,7 +19,8 @@ Updates, Settings) · **Data & system** (Sync & backup, Server backups, Storage 
 | Overview | Figures for the chosen period, what needs attention, system status, inspections per day, the latest inspections |
 | Hardware history | Find a laptop by serial, asset number, model or part serial; see its hardware and every scan; review changes; ask for a new scan; compare scans ([HARDWARE-HISTORY.md](HARDWARE-HISTORY.md)) |
 | Returns | Compare a returned laptop with its original hardware and write down the findings. Open a return from the laptop's hardware page; print the page for a report |
-| Connected systems | Keys for ITMS and other BBTech systems. A key is shown once; revoke it here |
+| Read access keys | Keys with which other BBTech systems read from the Hub. A key is shown once; revoke it here |
+| API Connections | The ITMS websites laptops are sent to (Super Admin). See [API-CONNECTIONS.md](API-CONNECTIONS.md) |
 | Sign-in accounts | Invite an administrator by email, suspend or allow sign-in |
 | Sign-in & email | Whether Google sign-in and email work, test email, messages sent ([AUTHENTICATION-SETUP.md](AUTHENTICATION-SETUP.md)) |
 | My account | Your email address, password, Google sign-in and signed-in devices |
@@ -32,7 +33,7 @@ Updates, Settings) · **Data & system** (Sync & backup, Server backups, Storage 
 | Analytics | General vs Departmental, inspection department vs performer's registered department, employees, models, tests |
 | Sync & backup · Server backups · Storage & recovery | USB uploads and receipts; nightly server backups; USB free space and records not yet backed up; formatting and recovery history |
 | Remote configuration · Wi-Fi · Updates | Settings per scope (all, department, USB); BBTECH Wi-Fi networks; desktop releases (checksum-verified) |
-| ITMS · Audit · Settings | Relay delivery state; every administrative change; policy switches |
+| ITMS submissions · Audit · Settings | What each USB sent to which ITMS website and how it ended; every administrative change; policy switches |
 
 Tables with more than 8 rows have a search box, sorting by column and **Save as CSV**. Inspection history and Audit search all
 records, 100 per page, and **Save all matches as CSV** exports everything that matches (up to 50,000 rows). All times are in the reporting
@@ -40,7 +41,8 @@ time zone.
 
 ## A new BBTECH USB (one time)
 
-1. **USB devices** → *Register a USB* (label) → open it → **Create enrollment code** (shown once, 15 minutes, works once).
+1. **USB devices** → *Activate a USB* (Super Admin): its name and the ITMS website it sends to. The enrollment code
+   is shown at once (shown once, works once). An ITMS website must be enabled under **API Connections** first.
 2. Copy the EXE onto the stick, start it on any computer, enter the code → **Activate**. Nothing else: the Hub
    address is built in and the USB receives its own credential (unique, revocable, stored encrypted on the stick).
 3. From then on the USB works on **any compatible computer** and needs no further setup. See
@@ -113,3 +115,10 @@ registered USBs over HTTPS with a SHA-256 check, and kept on the USB only in its
   every earlier record. See [LAPTOP-STATUS-AND-FINAL-QC.md](LAPTOP-STATUS-AND-FINAL-QC.md).
 - Deploying Hub 2.4.2 applies migration 020 (one new table, the status view replaced by a wider one). Take the
   backup first, as for every deployment. Desktop 2.3.1 and 2.4.0 keep working with Hub 2.4.2.
+
+## New in 2.12.0
+
+- **API Connections** (System Settings): one page for every ITMS website. Add, test, enable, disable, remove.
+- **Activate a USB** asks which ITMS website the USB sends to. Each USB has exactly one; only a Super Admin changes it.
+- Only a Super Admin can activate a USB or change a USB's status, credential or ITMS website.
+- Full description and first set-up: [API-CONNECTIONS.md](API-CONNECTIONS.md).

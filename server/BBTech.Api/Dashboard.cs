@@ -73,8 +73,8 @@ public static class Dashboard
                    count(*) FILTER (WHERE i.outcome = 'UNKNOWN')                      AS unknown,
                    count(*) FILTER (WHERE i.department_mismatch)                      AS department_mismatches,
                    count(*) FILTER (WHERE i.clock_suspect)                            AS clock_suspect,
-                   count(*) FILTER (WHERE o.state IS NOT NULL AND o.state NOT IN ('SYSTEM_ACCEPTED', 'REVIEWER_APPROVED', 'REVIEWER_REJECTED')) AS pending_itms
-            FROM inspections i LEFT JOIN itms_outbox o USING (inspection_id, revision)
+                   count(*) FILTER (WHERE o.state = 'WAITING') AS pending_itms
+            FROM inspections i {ItmsSent.Join}
             WHERE {InPeriod}", P(p, tz)))[0];
 
         long verified = (long)row["verified_inspections"], unique = (long)row["unique_laptops"];
@@ -111,7 +111,7 @@ public static class Dashboard
         ["unknown"] = "i.outcome = 'UNKNOWN'",
         ["department_mismatches"] = "i.department_mismatch",
         ["clock_suspect"] = "i.clock_suspect",
-        ["pending_itms"] = "o.state IS NOT NULL AND o.state NOT IN ('SYSTEM_ACCEPTED', 'REVIEWER_APPROVED', 'REVIEWER_REJECTED')",
+        ["pending_itms"] = "o.state = 'WAITING'",
     };
 
     public static readonly Dictionary<string, string> LaptopFigures = new(StringComparer.Ordinal)
@@ -128,8 +128,8 @@ public static class Dashboard
         return await Sql.RowsAsync(conn, null, $@"
             SELECT i.inspection_id, i.revision, i.mode, i.outcome, i.completed_at, ((i.completed_at AT TIME ZONE @tz)::date)::text AS local_date,
                    i.usb_registration_id, i.operator_name, i.department, i.department_mismatch, i.manufacturer, i.model, i.serial_number,
-                   i.identity_method, i.laptop_id, i.clock_suspect, coalesce(o.state, 'NONE') AS itms_state
-            FROM inspections i LEFT JOIN itms_outbox o USING (inspection_id, revision)
+                   i.identity_method, i.laptop_id, i.clock_suspect, coalesce(o.state, 'NOT_SENT') AS itms_state
+            FROM inspections i {ItmsSent.Join}
             WHERE {InPeriod} AND ({filter})
               AND (@usb::text IS NULL OR i.usb_registration_id = @usb)
               AND (@serial::text IS NULL OR upper(i.serial_number) LIKE '%' || upper(@serial) || '%')
@@ -186,21 +186,21 @@ public static class Dashboard
                    u.storage_free_bytes, u.storage_total_bytes, u.pending_records, u.group_id,
                    (SELECT g.name FROM usb_groups g WHERE g.group_id = u.group_id AND g.archived_at IS NULL) AS group_name,
                    count(i.inspection_id) AS inspections, count(DISTINCT i.laptop_id) AS unique_laptops,
-                   count(i.inspection_id) FILTER (WHERE o.state IS NOT NULL AND o.state NOT IN ('SYSTEM_ACCEPTED', 'REVIEWER_APPROVED', 'REVIEWER_REJECTED')) AS pending_itms,
+                   count(i.inspection_id) FILTER (WHERE o.state = 'WAITING') AS pending_itms,
                    (u.last_sync_at IS NULL OR u.last_sync_at < date_trunc('day', now() AT TIME ZONE @tz) AT TIME ZONE @tz) AS not_synced_today
             FROM usb_devices u
             LEFT JOIN inspections i ON i.usb_registration_id = u.registration_id AND {InPeriod}
-            LEFT JOIN itms_outbox o ON o.inspection_id = i.inspection_id AND o.revision = i.revision
+            {ItmsSent.Join}
             GROUP BY u.registration_id ORDER BY u.number", P(p, tz));
 
     public static async Task<Dictionary<string, object>> LaptopAsync(NpgsqlConnection conn, Guid laptopId, string tz)
     {
         var l = await Sql.RowsAsync(conn, null, "SELECT * FROM laptops WHERE laptop_id = @l", ("l", laptopId));
         if (l.Count == 0) return null;
-        var inspections = await Sql.RowsAsync(conn, null, @"
+        var inspections = await Sql.RowsAsync(conn, null, $@"
             SELECT i.inspection_id, i.revision, i.mode, i.outcome, i.completed_at, ((i.completed_at AT TIME ZONE @tz)::date)::text AS local_date,
-                   i.usb_registration_id, i.operator_name, i.department, coalesce(o.state, 'NONE') AS itms_state
-            FROM inspections i LEFT JOIN itms_outbox o USING (inspection_id, revision)
+                   i.usb_registration_id, i.operator_name, i.department, coalesce(o.state, 'NOT_SENT') AS itms_state
+            FROM inspections i {ItmsSent.Join}
             WHERE i.laptop_id = @l AND i.is_latest ORDER BY i.completed_at", ("l", laptopId), ("tz", tz));
         var r = l[0];
         r["inspections"] = inspections.Cast<object>().ToList();
@@ -220,6 +220,10 @@ public static class Dashboard
                 ("i", inspectionId), ("r", (int)(long)r["revision"]))).Cast<object>().ToList();
             var status = await InspectionStore.RevisionStatusAsync(conn, inspectionId, r);
             r["delivery"] = status;
+            // Where this revision was sent by the Laptop Tool itself: the ITMS website, its environment, and how it ended.
+            r["itms_sent"] = (await Sql.RowsAsync(conn, null,
+                @"SELECT s.registration_id, s.outcome, s.error_category, s.attempts, s.last_reported_at, s.environment, coalesce(n.name, s.integration_code) AS connection_name
+                  FROM itms_submissions s LEFT JOIN integrations n ON n.code = s.integration_code WHERE s.request_id = @q ORDER BY s.last_reported_at DESC", ("q", Guid.Parse(Convert.ToString(r["itms_request_id"]))))).Cast<object>().ToList();
         }
         return new Dictionary<string, object> { ["inspection_id"] = inspectionId.ToString("D"), ["revisions"] = rows.Cast<object>().ToList() };
     }

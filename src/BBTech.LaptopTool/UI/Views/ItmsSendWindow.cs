@@ -107,7 +107,7 @@ namespace BBTech.LaptopTool.UI.Views
             _btnResend = new Button { Content = "Send again as a _new request", Style = St("BaseButton"), MinWidth = 130, Margin = new Thickness(6, 4, 0, 4), Visibility = Visibility.Collapsed };
             _btnResend.Click += async (s, e) => await SendAsync(true);
             // 2.10.0: after an administrator changes something in the Hub, there is no need to wait for the next sync.
-            _btnRefresh = new Button { Content = "_Refresh permission", Style = St("BaseButton"), MinWidth = 120, Margin = new Thickness(6, 4, 0, 4),
+            _btnRefresh = new Button { Content = "_Refresh from Hub", Style = St("BaseButton"), MinWidth = 120, Margin = new Thickness(6, 4, 0, 4),
                                        ToolTip = "Syncs with the Inspection Hub now and asks again whether this USB may send to ITMS. Nothing is sent to ITMS." };
             _btnRefresh.Click += async (s, e) => await RefreshAsync();
             _btnClose = new Button { Content = "_Close", Style = St("BaseButton"), MinWidth = 90, Margin = new Thickness(6, 4, 0, 4), IsCancel = true };
@@ -164,14 +164,13 @@ namespace BBTech.LaptopTool.UI.Views
             var gate = auth.Check(DateTime.UtcNow);
             if (!PlatformRecordService.IsEnrolled)
             {
-                _permission.Text = "Not possible: this USB has not been activated. An administrator activates it in the Inspection Hub, and then allows it to send to ITMS.";
+                _permission.Text = "Not possible: this USB has not been activated. A Super Admin activates it in the Inspection Hub and chooses its ITMS website.";
                 Tone(_permissionBox, "Warn");
                 return;
             }
             string usb = PlatformRecordService.Registration?.RegistrationId.ToString() ?? "";
             string name = PlatformRecordService.Status.UsbLabel;
-            _permission.Text = "USB " + usb + (string.IsNullOrEmpty(name) ? "" : " (" + name + ")") + "\n" + ItmsService.Explain(auth, DateTime.UtcNow)
-                + (gate == ItmsGate.Ready && !string.IsNullOrEmpty(auth.Environment) && auth.Environment != "production" ? " (ITMS " + auth.Environment + " system)" : "");
+            _permission.Text = "USB " + usb + (string.IsNullOrEmpty(name) ? "" : " (" + name + ")") + "\n" + ItmsService.Explain(auth, DateTime.UtcNow);
             Tone(_permissionBox, gate == ItmsGate.Ready ? "Pass" : gate == ItmsGate.NotPermitted ? "Fail" : "Warn");
         }
 

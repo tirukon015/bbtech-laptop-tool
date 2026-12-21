@@ -140,6 +140,75 @@ namespace BBTech.Core.Tests
             Assert.Equal(ProductionKey, http.Seen.Single().Headers.GetValues("x-itms-api-key").Single());
         }
 
+        // ---- 2.12.0: a request belongs to the ITMS website the USB had when it was made ----
+
+        [Fact]
+        public async Task A_request_is_bound_to_the_USBs_website_when_it_is_made_and_never_goes_to_another_even_untried()
+        {
+            var http = new Stub();
+            var sender = new DirectItmsSender(Outbox(), http, null, () => _now);
+            string id = Guid.NewGuid().ToString("D");
+            // Made while the USB sends to staging, and never tried (the laptop was offline).
+            var entry = Outbox().Enqueue(id, "laptop-5", "TEST-SN-12", "Test laptop", Payload, "2.12.0", Staging());
+            Assert.Equal("itms-staging", entry.Profile); Assert.Equal("staging", entry.Environment); Assert.Equal(0, entry.Attempts);
+            Assert.Equal("itms-staging", Outbox().Find(id).ProfileName);                 // also after a restart
+
+            // The Super Admin gives the USB the production website. The waiting request is not sent there.
+            entry = await sender.SendAsync(Outbox().Find(id), Production());
+            Assert.Empty(http.Seen);
+            Assert.True(entry.IsPending); Assert.Equal(0, entry.Attempts); Assert.Equal("ENVIRONMENT_CHANGED", entry.LastCategory);
+            Assert.Contains("itms-staging (STAGING)", entry.LastMessage); Assert.Contains("itms-production (PRODUCTION)", entry.LastMessage);
+            Assert.Equal("staging", Outbox().Find(id).Environment);
+
+            // Nothing is lost: given its website back, the same request goes out, to staging, with the staging key.
+            entry = await sender.SendAsync(Outbox().Find(id), Staging());
+            Assert.Equal(ItmsOutboxState.Received, entry.State);
+            Assert.Equal("staging-itms.example.test", http.Seen.Single().RequestUri.Host);
+            Assert.Equal(StagingKey, http.Seen.Single().Headers.GetValues("x-itms-api-key").Single());
+        }
+
+        [Fact]
+        public async Task Two_websites_in_the_same_environment_are_still_two_destinations()
+        {
+            var http = new Stub();
+            var sender = new DirectItmsSender(Outbox(), http, null, () => _now);
+            var own = Auth("itms-production", "production", "https://itms.example.test", ProductionKey);
+            var vercel = Auth("itms-vercel", "production", "https://itms-vercel.example.test", "test-only-vercel-key-000000000");
+            string id = Guid.NewGuid().ToString("D");
+            var entry = await sender.SendAsync(Outbox().Enqueue(id, "laptop-6", "TEST-SN-13", "Test laptop", Payload, "2.12.0", own), vercel);
+            Assert.Empty(http.Seen); Assert.Equal("ENVIRONMENT_CHANGED", entry.LastCategory); Assert.Equal("itms-production", entry.Profile);
+        }
+
+        [Fact]
+        public void A_request_made_without_an_assigned_website_is_bound_to_none()
+        {
+            var denied = ItmsAuthorization.FromHub(new Dictionary<string, object> { ["allowed"] = false, ["reason"] = "NOT_PERMITTED", ["profile"] = "itms-staging", ["environment"] = "staging" }, _now);
+            Assert.False(Outbox().Enqueue(Guid.NewGuid().ToString("D"), "k", "S", "T", Payload, "2.12.0", denied).HasDestination);
+            Assert.False(Outbox().Enqueue(Guid.NewGuid().ToString("D"), "k2", "S2", "T", Payload, "2.12.0", ItmsAuthorization.Unknown()).HasDestination);
+            Assert.False(Outbox().Enqueue(Guid.NewGuid().ToString("D"), "k3", "S3", "T", Payload, "2.12.0").HasDestination);
+        }
+
+        [Fact]
+        public void The_waiting_file_names_the_website_but_never_holds_its_address_or_key()
+        {
+            string id = Guid.NewGuid().ToString("D");
+            Outbox().Enqueue(id, "laptop-7", "TEST-SN-14", "Test laptop", Payload, "2.12.0", Staging());
+            string text = File.ReadAllText(Path.Combine(_root, ItmsOutbox.Folder, id + ".json"));
+            Assert.Contains("\"profile\":\"itms-staging\"", text);
+            Assert.DoesNotContain(StagingKey, text); Assert.DoesNotContain("example.test", text);
+        }
+
+        [Fact]
+        public void The_screen_names_the_one_website_and_its_environment()
+        {
+            Assert.Equal("itms-staging (STAGING)", Staging().DestinationText);
+            Assert.Equal("This USB sends to itms-staging (STAGING).", Staging().Describe(_now));
+            Assert.Equal("Not confirmed yet", ItmsAuthorization.Unknown().DestinationText);
+            var none = ItmsAuthorization.FromHub(new Dictionary<string, object> { ["allowed"] = false, ["reason"] = "NOT_PERMITTED", ["permission"] = "NOT_AUTHORISED", ["status"] = "NOT_AUTHORISED" }, _now);
+            Assert.Equal("None assigned", none.DestinationText);
+            Assert.DoesNotContain(StagingKey, Staging().DestinationText + Staging().Describe(_now) + Staging());
+        }
+
         [Fact]
         public async Task A_waiting_request_written_by_2_4_is_still_read_and_sent()
         {

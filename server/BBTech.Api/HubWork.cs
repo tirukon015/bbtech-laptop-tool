@@ -244,7 +244,7 @@ public static class HubHistory
             @"SELECT i.inspection_id, i.revision, i.mode, i.work_category, i.outcome, i.department, i.operator_name, i.operator_employee_id,
                      i.performer_department, i.department_mismatch, i.department_override, i.usb_registration_id, i.manufacturer, i.model,
                      i.serial_number, i.completed_at, i.received_at, i.receipt_id, o.state AS itms_status
-              FROM inspections i LEFT JOIN itms_outbox o ON o.inspection_id = i.inspection_id AND o.revision = i.revision
+              FROM inspections i " + ItmsSent.Join + @"
               WHERE (@q = '' OR i.serial_number ILIKE '%' || @q || '%' OR i.operator_name ILIKE '%' || @q || '%' OR i.operator_employee_id ILIKE '%' || @q || '%'
                      OR i.department ILIKE '%' || @q || '%' OR i.usb_registration_id ILIKE '%' || @q || '%' OR i.inspection_id::text = @q)
                 AND (@c = '' OR i.work_category = @c) AND (@m = '' OR i.mode = @m)
@@ -272,14 +272,14 @@ public static class HubHistory
                      i.is_latest, CASE WHEN i.is_latest THEN 'yes' ELSE 'no (superseded)' END AS current, i.operator_employee_ref,
                      (SELECT count(*) FROM inspections r WHERE r.inspection_id = i.inspection_id) AS revisions
               FROM m JOIN inspections i ON i.inspection_id = m.inspection_id AND i.revision = m.revision
-                     LEFT JOIN itms_outbox o ON o.inspection_id = i.inspection_id AND o.revision = i.revision
+                     " + ItmsSent.Join + @"
               ORDER BY i.completed_at DESC, i.inspection_id",
             ("q", f.Q), ("c", f.Category), ("m", f.Mode), ("r", f.Outcome), ("from", f.From), ("to", f.To), ("tz", tz), ("l", limit), ("o", offset), ("all", f.AllRevisions));
 
     public static async Task<(Dictionary<string, object> row, InspectionDocument doc)> InspectionAsync(NpgsqlConnection conn, Guid id)
     {
         var rows = await Sql.RowsAsync(conn, null,
-            @"SELECT i.*, o.state AS itms_status FROM inspections i LEFT JOIN itms_outbox o ON o.inspection_id = i.inspection_id AND o.revision = i.revision
+            @"SELECT i.*, o.state AS itms_status FROM inspections i " + ItmsSent.Join + @"
               WHERE i.inspection_id = @i ORDER BY i.revision DESC LIMIT 1", ("i", id));
         if (rows.Count == 0) return (null, null);
         InspectionDocument doc = null;

@@ -65,6 +65,29 @@ public static class PlatformTestKit
         return ((string)body["registration_id"], key, f.Client(key));
     }
 
+    private sealed class AcceptingItms : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+            Task.FromResult(new HttpResponseMessage((HttpStatusCode)422) { Content = new StringContent("{}") });   // what ITMS answers to the empty test request once it accepted the key
+    }
+
+    /// <summary>
+    /// 2.12.0: a USB is activated only with an ITMS website. Makes the connection every Hub is installed with ("itms")
+    /// usable, the way a Super Admin does: address and key (made-up test values), a test (answered here, nothing leaves
+    /// the process), then switched on. Returns its code.
+    /// </summary>
+    public static async Task<string> ItmsWebsite(this ApiFixture f)
+    {
+        var boss = new ServerUser { UserId = "touhidul", Name = "Touhidul", Role = "Super Admin", RoleIsAdmin = true, Active = true };
+        await using var c = await f.Db.OpenAsync();
+        if (await f.ScalarAsync<bool>("SELECT enabled FROM integrations WHERE code = 'itms'")) return "itms";
+        Assert.Equal(200, (await IntegrationStore.RotateAsync(c, "itms", "test-only-itms-key-0123456789abcd", boss)).Status);
+        Assert.Equal(200, (await IntegrationStore.SaveAsync(c, "itms", "https://itms.example.test", "test", false, boss)).Status);
+        Assert.Equal(200, (await IntegrationStore.TestAsync(c, "itms", new HttpClient(new AcceptingItms()), boss)).Status);
+        Assert.Equal(200, (await IntegrationStore.SetEnabledAsync(c, "itms", true, boss)).Status);
+        return "itms";
+    }
+
     public static Dictionary<string, object> M(this object o) => (Dictionary<string, object>)o;
     public static List<object> L(this object o) => (List<object>)o;
 }
