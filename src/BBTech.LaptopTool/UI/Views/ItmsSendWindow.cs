@@ -582,7 +582,7 @@ namespace BBTech.LaptopTool.UI.Views
         private static StackPanel Section(string caption)
         {
             var sp = new StackPanel();
-            sp.Children.Add(new TextBlock { Text = caption, FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = Res("TextMuted"), Margin = new Thickness(2, 0, 0, 6) });
+            sp.Children.Add(new TextBlock { Text = caption, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Res("TextMuted"), Margin = new Thickness(2, 0, 0, 6) });
             sp.Children.Add(new Border { Style = St("Card"), Child = new StackPanel() });
             return sp;
         }
@@ -623,7 +623,7 @@ namespace BBTech.LaptopTool.UI.Views
         private static Border Pill() => new Border
         {
             CornerRadius = new CornerRadius(9), Padding = new Thickness(8, 1, 8, 2), BorderThickness = new Thickness(1), VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed,
-            Child = new TextBlock { FontSize = 11, FontWeight = FontWeights.SemiBold },
+            Child = new TextBlock { FontSize = 12, FontWeight = FontWeights.SemiBold },
         };
 
         private static Brush Res(string k) => (Brush)Application.Current.FindResource(k);
