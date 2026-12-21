@@ -421,3 +421,25 @@ Rollback: `sudo cp -a /root/nginx-backup-20261206T031443/sites-available/inspect
 7. Rollback: `sudo ln -sfn /srv/apps/bbtech-inspection-hub/releases/v2.12.0 /srv/apps/bbtech-inspection-hub/current.new && sudo mv -T
    /srv/apps/bbtech-inspection-hub/current.new /srv/apps/bbtech-inspection-hub/current && sudo systemctl restart bbtech-inspection-hub`.
    2.12.0 runs on the same database; a USB activated with no permission is shown there with ITMS website "None".
+
+## 2.12.2 (2026-12-21)
+
+1. Before: `releases/v2.12.1`, healthy, 29 migrations, 12 USBs, 3 submissions (all received by the Host STG ITMS).
+   One ITMS connection is enabled: `test-server-host-stg`. No production ITMS connection exists on the Hub.
+2. Change: Dashboard card **Workflow** and column **Stage in ITMS**; the Hub asks each enabled ITMS connection for
+   the stage of the requests it confirmed (see `docs/API-CONNECTIONS.md`). Migration `030` (additive).
+3. Backup `hub-20261221T105132Z.dump`, checksums verified. Rehearsal on a copy of it with the new package and the
+   stage check switched off: migration 030 applied, USBs and inspections unchanged, Dashboard, ITMS submissions and
+   Laptop status opened signed in (an account made in the copy only) at 1366 and 390 px: all 200, no script error,
+   no sideways scrolling.
+4. Package `bbtech-inspection-hub-v2.12.0-11-gaa2399c-linux-x64.tar.gz` (SHA-256
+   `60e431f3cfd9beeb42c118b8b6f108c7730b60b6883b2250e278fa675331e445`, commit aa2399c) extracted to
+   `releases/v2.12.2`, switched with the health guard: healthy after 1 s, no warning or error in the log.
+5. After: 30 migrations. Submissions (the columns that existed before), USBs and inspections have the same checksums
+   as in the backup. 40 s after the start the three submissions carried `PENDING_INITIAL_QC`, answered by the Host
+   STG ITMS; its Inspection Queue holds the same three laptops as not yet reviewed.
+   `deploy/healthcheck.sh https://inspection.neksdev.tech` all OK.
+6. Not done on production: signing in (the Workflow card was seen only in the rehearsal copy).
+7. Rollback: `sudo ln -sfn /srv/apps/bbtech-inspection-hub/releases/v2.12.1 /srv/apps/bbtech-inspection-hub/current.new && sudo mv -T
+   /srv/apps/bbtech-inspection-hub/current.new /srv/apps/bbtech-inspection-hub/current && sudo systemctl restart bbtech-inspection-hub`.
+   2.12.1 runs on the migrated database (it does not read the new columns).
