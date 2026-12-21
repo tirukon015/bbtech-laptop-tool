@@ -10,6 +10,9 @@ Notes: [docs/RELEASE-2.14.0.md](docs/RELEASE-2.14.0.md). Laptop Tool only; the I
   together with the coloured test icons and status pills of 2.13.0.
 - **Inspection overview is minimal by default**: inspection number, status, who has the laptop and the sales channel.
   **Details** opens the department steps, the handover actions and the links; the choice is remembered.
+- **Test selection restored and extended**: Required / All tests, Add More Tests, Add New Test, Add Departmental
+  Test, Add Tester, View Selected Tests, View Test History with a tester filter. Results are never rewritten.
+- **Send to ITMS**: "Update the request in ITMS" beside "Send as a new request".
 - **Fixed "BBTech test media is unavailable"**: the public download has no video clip (its licence is unknown), so
   the speaker and headphone tests had no media. The program now makes its own BBTech speaker test sequence and
   says which part is playing; a real failure says why.

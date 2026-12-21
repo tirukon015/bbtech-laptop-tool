@@ -1,7 +1,8 @@
 # Release 2.14.0 (2026-12-22)
 
-Laptop Tool: the BBTech blue top bar is back, the inspection overview is minimal and opens on request, and the
-speaker and headphone tests always have test media. The Inspection Hub program is unchanged from 2.12.2.
+Laptop Tool: the BBTech blue top bar is back, the test selection of the first version is restored and extended
+(add tests, new tests, testers), the inspection overview is minimal and opens on request, Send to ITMS can update
+a request, and the speaker and headphone tests always have test media. The Inspection Hub program is unchanged from 2.12.2.
 
 The Windows program is **not code-signed** (unsigned preview): Windows SmartScreen will warn when it is started.
 
@@ -33,7 +34,7 @@ SALES CHANNEL  [FC: Facebook & Carousel]  [SHP: Shopee]
 - The choice is remembered on the USB and is the same on every department screen and after a restart.
 - Opening and closing only changes what is shown. No result, note or selection is touched.
 - Problems are never folded away: "Hardware changed after QC PASS" and "Returned by QC" show in both views.
-- The Hardware Tests list, Required / All tests, the selected count, Add tests and the overall result are unchanged.
+- The Hardware Tests tiles and the overall result are unchanged.
 
 ## "BBTech test media is unavailable": cause and fix
 
@@ -58,6 +59,36 @@ progress work as before, and the test notes record how far it was played.
 Camera and microphone tests were not changed. They were read through for this release: both already say whether
 no device was found, access is denied in Windows privacy settings, or the device is in use.
 
+## Test selection restored, and extended
+
+Checked against the history: the first version (`f5918b4`) had REQUIRED / ALL TESTS, "+ Add Tests", Remove and a
+"Tested by" picker. They were disconnected in `59aca4c` and deleted in `46d1ccc`. They are back as one compact
+toolbar above the test list, and extended:
+
+| Button | What it does |
+| --- | --- |
+| **Required / All tests** (Hardware) | All tests puts the optional tests in the main list. |
+| **Add More Tests** | Picks tests that are not shown yet; they become tiles. An optional tile has a small "Remove from selection": it only hides the tile, the result stays in the history and in the saved inspection. Required tests cannot be removed. |
+| **Add New Test** | A test with a title typed by the employee, recorded with Pass or Fail and remarks. New in this release; it did not exist before. |
+| **Add Departmental Test** | Continues on the same laptop and inspection in another department's screen. Results stay under their own department. |
+| **Tester / Add Tester** | Several employees can work on one inspection. Each new result names its tester; earlier results are never rewritten. New in this release. |
+| **View Selected Tests** | Every selected test with its state (passed, failed, pending), who did it and when, and "n selected, n done, n remaining". |
+| **View Test History** | All results, now with a Tester filter. Details show tester, department, time, result, remarks and inspection number. |
+
+- The selection is stored as a record of its own per change. A new inspection starts with the required tests.
+- Known limits: tests made on the laptop are in the saved inspection and in the ITMS request, but not yet in the
+  CSV/JSON export. The Inspection Hub still names the employee who finishes as the inspector of the whole inspection.
+- There is no button called "Main Test": Required is the main set.
+
+## Send to ITMS: update or new
+
+After ITMS has confirmed a laptop, the window offers two buttons side by side:
+
+- **Update the request in ITMS**: sends the laptop as it is now and names the request it replaces. ITMS (Host STG
+  build of 2026-12-23 or later) closes the earlier request when it is still waiting and shows "Update of #n" with
+  what changed. An ITMS without that build stores it as a normal new request.
+- **Send as a new request**: as before, a second request.
+
 ## Unchanged from 2.13.0
 
 Hardware details (memory modules, generation, rated and configured speed, slots; drive interface, kind, maker),
@@ -72,7 +103,8 @@ No long dashes in new or changed text.
 
 See the release page for the counts of the Windows build that produced the download.
 
-- New unit tests: `SpeakerTestSequenceTests` (the file is a complete stereo WAV, a left-only part is silent on the
+- New unit tests: `TestSelectionTests` (selection, tests made on the laptop, two testers in one inspection, earlier
+  records stay byte-identical), the update reference in the ITMS request, and `SpeakerTestSequenceTests` (the file is a complete stereo WAV, a left-only part is silent on the
   right and the other way round, no clipping, the part names follow the time).
 - Screen check on Windows, light and dark: QC with the overview minimal and opened, in a narrow window, and every
   test window including Speaker and Headphone.
