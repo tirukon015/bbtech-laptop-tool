@@ -73,7 +73,7 @@ namespace BBTech.LaptopTool.UI.Tests
             DockPanel.SetDock(reset, Dock.Right);
             top.Children.Insert(0, reset);
             // Optional: opens the step-by-step checks in their own window and comes back here. Never required.
-            var advanced = B("Advanced Mouse Testing", (s, e) => OpenAdvanced());
+            var advanced = B("Advanced Mouse Testing (optional)", (s, e) => OpenAdvanced());
             advanced.ToolTip = "Optional. Pointer movement, single, double and right click, scrolling, two fingers and gestures, checked one by one. You can come back without finishing.";
             System.Windows.Automation.AutomationProperties.SetName(advanced, "Advanced Mouse Testing (optional)");
             DockPanel.SetDock(advanced, Dock.Right);

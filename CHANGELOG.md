@@ -2,6 +2,23 @@
 
 All notable changes to BBTech Laptop Tool. Dates are in YYYY-MM-DD format.
 
+## [2.13.0] - 2026-12-21 - Coloured test screens, simple touchpad test, sales channel (FC / SHP)
+
+Notes: [docs/RELEASE-2.13.0.md](docs/RELEASE-2.13.0.md). Laptop Tool only; the Inspection Hub is the 2.12.2 program.
+
+- **Design of release 2.2.0 restored** (2.3.0 had made it grey): every test icon has its own colour on Hardware,
+  Software and QC; results are soft coloured pills; the inspection header has a coloured status badge and four
+  tinted department steps; the QC readiness card is tinted by its state.
+- **Touchpad**: the simple test of 2.2.0 is the default again. The step-by-step test is **Advanced Mouse Testing
+  (optional)**: a button in the touchpad test, never required, never recorded as failed when it is left out.
+- **Sales channel**: QC chooses **FC: Facebook & Carousel** or **SHP: Shopee** in the header of the QC screen. It
+  is shown on every department screen and beside the QC decision, and "Sales channel: not selected" until chosen.
+  Never chosen by the program; QC PASS asks for it.
+- **ITMS**: the request carries the channel as `fc_shp`; without a choice the request is unchanged. ITMS already
+  reads it (the reviewer's form opens with it selected), so ITMS and the Hub need no change.
+- Fixed: the hardware recheck before delivery could start again without end when it could save nothing.
+- No long dashes in new or changed text.
+
 ## [2.12.2] - 2026-12-21 - Inspection Hub: the whole workflow, as ITMS reports it
 
 Notes: [docs/RELEASE-2.12.2.md](docs/RELEASE-2.12.2.md). Inspection Hub only; the Laptop Tool is the 2.12.1 program

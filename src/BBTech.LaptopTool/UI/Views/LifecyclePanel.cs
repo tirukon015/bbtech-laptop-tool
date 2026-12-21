@@ -63,7 +63,7 @@ namespace BBTech.LaptopTool.UI.Views
 
             // The inspection being worked on, and what the departments have saved in it. Derived from the records every time.
             var session = _mgr.LatestInspection();
-            string tone = session.Overall == DepartmentState.Failed ? "Fail" : session.Overall == DepartmentState.Completed ? "Pass" : "Neutral";
+            string tone = session.Overall == DepartmentState.Failed ? "Fail" : session.Overall == DepartmentState.Completed ? "Pass" : session.Overall == DepartmentState.InProgress ? "Warn" : "Neutral";
             var status = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             string mark = tone == "Pass" ? "\u2713 " : tone == "Fail" ? "\u2715 " : "";
             status.Children.Add(new TextBlock { Text = "Inspection " + session.Number, FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Res("TextPrimary") });
@@ -277,7 +277,7 @@ namespace BBTech.LaptopTool.UI.Views
                 });
             var text = new StackPanel { VerticalAlignment = VerticalAlignment.Top };
             Grid.SetColumn(text, 1);
-            var line = new StackPanel { Orientation = Orientation.Horizontal };
+            var line = new WrapPanel();   // on a narrow window the state goes under the name instead of being cut off
             line.Children.Add(new TextBlock { Text = d.Department, FontWeight = FontWeights.Bold, FontSize = 14, Foreground = Res("TextPrimary") });
             string mark = tone == "Pass" ? "\u2713 " : tone == "Fail" ? "\u2715 " : tone == "Warn" ? "\u25CF " : "\u25CB ";
             line.Children.Add(new TextBlock { Text = mark + d.Label, FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(8, 2, 0, 0), Foreground = Res(tone + "Brush") });
@@ -313,7 +313,7 @@ namespace BBTech.LaptopTool.UI.Views
         /// <summary>The department steps in one row of four; two rows of two when the window is narrow.</summary>
         private sealed class UniformGrid2 : System.Windows.Controls.Primitives.UniformGrid
         {
-            public UniformGrid2() { Columns = 4; SizeChanged += (o, e) => { int c = e.NewSize.Width < 640 ? 2 : 4; if (Columns != c) Columns = c; }; }
+            public UniformGrid2() { Columns = 4; SizeChanged += (o, e) => { int c = e.NewSize.Width < 700 ? 2 : 4; if (Columns != c) Columns = c; }; }
             public void Add(UIElement e) => Children.Add(e);
         }
     }

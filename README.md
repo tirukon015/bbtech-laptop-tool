@@ -7,7 +7,7 @@ BBTech's **laptop lifecycle, traceability and QC system**. A portable Windows to
 | **Organization** | BBTech |
 | **Lead Developer / System Architect** | Touhidul Islam Rukon ([@tirukon015](https://github.com/tirukon015)) |
 | **Platform** | Windows 10 / Windows 11, x64 |
-| **Version** | 2.12.0 (see [CHANGELOG](CHANGELOG.md) and [release notes](docs/RELEASE-2.12.0.md)) |
+| **Version** | 2.13.0 (see [CHANGELOG](CHANGELOG.md) and [release notes](docs/RELEASE-2.13.0.md)) |
 | **Status** | The production state of the Inspection Hub is in the last entry of [docs/platform/INSPECTION_HUB_DEPLOYMENT.md](docs/platform/INSPECTION_HUB_DEPLOYMENT.md). The Windows Laptop Tool is **not code-signed yet** (no certificate): releases 2.10.0 to 2.12.0 carry it as an unsigned preview (2.8.0 and 2.9.0 carry none), and the Hub's stable update channel, which takes only signed programs, still offers 2.2.0. Automated tests: 323 Hub and 1,382 Laptop Tool tests on every change. Acceptance on real laptops and USBs, and a real ITMS submission, are still to be done. Every open item: [docs/ISSUE-REGISTER.md](docs/ISSUE-REGISTER.md). **Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** · documentation index: [docs/README.md](docs/README.md) |
 
 ---
