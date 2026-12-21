@@ -1,7 +1,9 @@
 # Release 2.12.1: faster start and sending, new Send to ITMS window (Laptop Tool only)
 
 State on 2026-12-21: built and tested by CI; **not published on GitHub** (no release, no tag) at the owner's request.
-The Inspection Hub in production stays on 2.12.0 and needs no change. The Windows program is not code-signed
+The Hub in production runs this version since 2026-12-21 (docs/platform/INSPECTION_HUB_DEPLOYMENT.md). Downloads:
+`https://inspection.neksdev.tech/downloads/laptop-tool/2.12.1/` (`BBTech-Laptop-Tool-2.12.1.exe`,
+`BBTech-Laptop-Tool-2.12.1-win-x64-portable.zip`, `SHA256SUMS.txt`). The Windows program is not code-signed
 ([CODE-SIGNING.md](CODE-SIGNING.md)).
 
 ## What was slow, and what changed
@@ -63,8 +65,7 @@ permission (not approved for ITMS submission)**, at activation and on the USB's 
   USB." The change arrives at the next sync. Laptops that were already waiting on the USB stay there and are not
   sent. Inspection, detection, reports, QR codes, history and sync are unchanged.
 * The Laptop Tool part works with the Hub 2.12.0 in production (there: USB's page, ITMS website, "None"). Activating
-  a USB without an ITMS website, and the new wording in USB Management, need this version of the Hub. **The Hub in
-  production was not changed.**
+  a USB without an ITMS website, and the new wording in USB Management, need this version of the Hub.
 
 ## QR code
 
