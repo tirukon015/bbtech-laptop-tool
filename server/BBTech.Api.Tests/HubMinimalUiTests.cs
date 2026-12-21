@@ -53,7 +53,8 @@ public sealed class HubMinimalUiTests : IClassFixture<ApiFixture>
     {
         var b = await SignedIn();
         var labels = Regex.Matches(Sidebar(await b.GetStringAsync("/dashboard")), "<span class=\"label\">(.*?)</span>").Select(m => WebUtility.HtmlDecode(m.Groups[1].Value)).ToArray();
-        Assert.Equal(new[] { "Dashboard", "Employees & Performance", "Laptop Inspections", "USB Management", "Workflow & QC", "Reports", "System Settings" }, labels);
+        Assert.Equal(new[] { "Overview", "Laptop Inspections", "Laptop Lifecycle", "Employees & Performance", "USB Management", "Submissions", "ITMS API Connections",
+            "Workflow & QC", "Reports", "Activity History", "System Settings" }, labels);
     }
 
     [Fact]
@@ -80,7 +81,8 @@ public sealed class HubMinimalUiTests : IClassFixture<ApiFixture>
             Assert.True(r.StatusCode == HttpStatusCode.OK, page + " → " + (int)r.StatusCode);
             // The page knows which section it belongs to: one sidebar entry is marked, and a tab when the section has several pages.
             Assert.Single(Regex.Matches(Sidebar(html), "class=\"item on\""));
-            if (page != "/dashboard") Assert.Contains("class=\"on\" aria-current=\"page\"", html);
+            // 2.15.0: Submissions, ITMS API Connections and Activity History are sidebar entries of their own, so they have no tab to mark.
+            if (page is not ("/dashboard" or "/dashboard/itms" or "/dashboard/connect" or "/dashboard/audit")) Assert.Contains("class=\"on\" aria-current=\"page\"", html);
         }
         // The new pages open as well, and a detail page keeps its section marked.
         foreach (string page in new[] { "/dashboard/performance", "/dashboard/reports", "/dashboard/performance?period=year", "/dashboard/reports?period=custom&from=2025-01-01&to=2025-01-31" })
@@ -230,11 +232,11 @@ public sealed class HubMinimalUiTests : IClassFixture<ApiFixture>
         var b = await SignedIn();
         var usb = await _f.NewUsb("Lifecycle stick 7Q");
         string open = "/dashboard/usbs/" + usb.Id;
-        string Row(string html) => Regex.Match(html, "<tr><td><span class=\"usbcell\"><span class=\"usbid\"><span class=\"mono\">" + Regex.Escape(usb.Id) + "</span>.*?</tr>", RegexOptions.Singleline).Value;
+        string Row(string html) => Regex.Match(html, "<td><span class=\"usbcell\"><span class=\"usbid\"><span class=\"mono\">" + Regex.Escape(usb.Id) + "</span>.*?</tr>", RegexOptions.Singleline).Value;
 
         string list = await b.GetStringAsync("/dashboard/usbs");
         string row = Row(list);
-        foreach (string action in new[] { ">Open</a>", "action?do=suspend\">Suspend</a>", "action?do=lost\">Mark lost</a>", "action?do=retire\">Retire</a>", "action?do=revoke\">Revoke credential</a>" }) Assert.Contains(action, row);
+        foreach (string action in new[] { ">Open</a>", "action?do=suspend\">Disable (suspend)</a>", "action?do=lost\">Mark lost</a>", "action?do=retire\">Archive (retire)</a>", "action?do=revoke\">Revoke credential</a>" }) Assert.Contains(action, row);
         // The three operations are told apart on the page.
         foreach (string term in new[] { "Retire (remove from use)", "Revoke credential", "Eject from Windows" }) Assert.Contains("<b>" + term + "</b>", list);
 
@@ -248,7 +250,7 @@ public sealed class HubMinimalUiTests : IClassFixture<ApiFixture>
         Assert.Contains("ok=1", (await Post(b, open + "/status", csrf, ("status", "SUSPENDED"), ("reason", "bench closed"))).Headers.Location!.OriginalString);
         var doc = SealedInspection.Seal(PlatformTestKit.Document(serial: "LIFECYC01", usb: usb.Id));
         Assert.Equal(HttpStatusCode.Forbidden, (await usb.Http.Upload(doc)).Status);
-        Assert.Contains("action?do=activate\">Reactivate</a>", Row(await b.GetStringAsync("/dashboard/usbs")));
+        Assert.Contains("action?do=activate\">Enable (make active)</a>", Row(await b.GetStringAsync("/dashboard/usbs")));
         // Reactivate: uploads accepted again.
         Assert.Contains("ok=1", (await Post(b, open + "/status", csrf, ("status", "ACTIVE"), ("reason", "bench open"))).Headers.Location!.OriginalString);
         Assert.Equal(HttpStatusCode.Created, (await usb.Http.Upload(doc)).Status);
@@ -316,7 +318,7 @@ public sealed class HubMinimalUiTests : IClassFixture<ApiFixture>
         string html = await b.GetStringAsync("/dashboard/usbs");
         // Seven sections in four groups, in the agreed order.
         Assert.Equal(new[] { "Overview", "Operations", "Insight", "System" }, Regex.Matches(html, "<span class=\"gl\">([^<]+)</span>").Select(m => m.Groups[1].Value).ToArray());
-        Assert.Equal(7, Regex.Matches(Sidebar(html), "class=\"item").Count);
+        Assert.Equal(11, Regex.Matches(Sidebar(html), "class=\"item").Count);
         // Top bar: search goes to the inspection history; the quick tasks are links to existing pages.
         Assert.Contains("<form class=\"topsearch\" method=\"get\" action=\"/dashboard/inspections\" role=\"search\">", html);
         Assert.Contains("aria-label=\"Find a laptop or inspection\"", html);
@@ -355,7 +357,7 @@ public sealed class HubMinimalUiTests : IClassFixture<ApiFixture>
         Assert.Contains("<nav class=\"tabs\" aria-label=\"USB Management\">", usbs);
         string settings = await b.GetStringAsync("/dashboard/settings");
         Assert.Contains("<div class=\"split\"><nav class=\"subnav\" aria-label=\"System Settings\">", settings);
-        Assert.Equal(new[] { "Configuration", "ITMS", "Operations", "Access" }, Regex.Matches(settings, "<span class=\"tgl\">([^<]+)</span>").Select(m => m.Groups[1].Value).ToArray());
+        Assert.Equal(new[] { "Configuration", "Operations", "Access" }, Regex.Matches(settings, "<span class=\"tgl\">([^<]+)</span>").Select(m => m.Groups[1].Value).ToArray());
         Assert.Contains("<a href=\"/dashboard/settings\" class=\"on\" aria-current=\"page\">Settings</a>", settings);
         Assert.DoesNotContain("environment file, never here", settings);
     }

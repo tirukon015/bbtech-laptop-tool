@@ -214,7 +214,7 @@ public sealed class ItmsPermissionTests : IClassFixture<ApiFixture>
         var b = _f.Factory.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = true });
         await b.PostAsync("/dashboard/login", new FormUrlEncodedContent(new Dictionary<string, string> { ["user"] = "touhidul", ["password"] = Password }));
         string page = await b.GetStringAsync("/dashboard/connect");
-        Assert.Contains("<h2>API Connections</h2>", page); Assert.Contains("https://itms.example.test", page); Assert.DoesNotContain(TestKey, page); Assert.DoesNotContain("dp1:", page);
+        Assert.Contains("<h2>ITMS API Connections</h2>", page); Assert.Contains("https://itms.example.test", page); Assert.DoesNotContain(TestKey, page); Assert.DoesNotContain("dp1:", page);
         page = await b.GetStringAsync("/dashboard/connect/itms");
         Assert.DoesNotContain(TestKey, page); Assert.DoesNotContain("dp1:", page); Assert.Contains("ends in ••••abcd", page); Assert.Contains("https://itms.example.test", page);
         string csrf = System.Text.RegularExpressions.Regex.Match(page, "name=\"csrf\" value=\"([0-9a-f]+)\"").Groups[1].Value;

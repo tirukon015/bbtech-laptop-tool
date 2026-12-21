@@ -187,7 +187,7 @@ public sealed class ConnectionsTests : IClassFixture<ApiFixture>
             Uri.UnescapeDataString((await b.PostAsync(url, new FormUrlEncodedContent(f.Append(("csrf", csrf)).Select(x => new KeyValuePair<string, string>(x.Item1, x.Item2))))).Headers.Location!.OriginalString);
         (string, string)[] Fields(string url, string key, string environment = "staging") => new[] { ("name", "Page ITMS"), ("environment", environment), ("base_url", url), ("secret", key) };
 
-        Assert.Contains("<h2>API Connections</h2>", list); Assert.Contains(">API Connections</a>", list); Assert.Contains("Add connection</a>", list);
+        Assert.Contains("<h2>ITMS API Connections</h2>", list); Assert.Contains("<span class=\"label\">ITMS API Connections</span>", list); Assert.Contains("Add connection</a>", list);
         Assert.DoesNotContain(" style=", list);
 
         // One form: name, environment, address and key, and nothing technical.
@@ -258,7 +258,7 @@ public sealed class ConnectionsTests : IClassFixture<ApiFixture>
         var v = app.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = true });
         await v.PostAsync("/dashboard/login", new FormUrlEncodedContent(new Dictionary<string, string> { ["user"] = "conn-viewer", ["password"] = Password }));
         string seen = await v.GetStringAsync("/dashboard/connect");
-        Assert.Contains("<h2>API Connections</h2>", seen); Assert.Contains("Page ITMS", seen); Assert.Contains("Only a Super Admin can change an API connection.", seen);
+        Assert.Contains("<h2>ITMS API Connections</h2>", seen); Assert.Contains("Page ITMS", seen); Assert.Contains("Only a Super Admin can change an API connection.", seen);
         Assert.DoesNotContain("Add connection</a>", seen); Assert.DoesNotContain("/test\"", seen); Assert.DoesNotContain("/disable\"", seen); Assert.DoesNotContain(Key, seen);
         string one = await v.GetStringAsync("/dashboard/connect/page-itms");
         Assert.DoesNotContain("name=\"secret\"", one); Assert.DoesNotContain("/remove\"", one); Assert.DoesNotContain("/disable\"", one); Assert.DoesNotContain(Key, one);

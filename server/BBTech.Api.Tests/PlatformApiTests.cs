@@ -54,12 +54,21 @@ public static class PlatformTestKit
     public static Task<(HttpStatusCode Status, Dictionary<string, object> Body)> Upload(this HttpClient http, SealedInspection s) =>
         http.Send(HttpMethod.Post, "/v2/inspections", s.ToEnvelopeJson());
 
+    private static int _usbNumber;
+
     public static string Obj(params (string, object)[] kv) => CanonicalJson.Write(kv.ToDictionary(x => x.Item1, x => x.Item2));
 
     /// <summary>Registers a USB through the admin API and returns its id and a client using its key.</summary>
-    public static async Task<(string Id, string Key, HttpClient Http)> NewUsb(this ApiFixture f, string label = "Bench 1", string department = "Hardware")
+    /// <remarks>
+    /// 2.15.0: a name belongs to one USB in use, so every test USB gets a name of its own: the default name is numbered,
+    /// and a name another test of the same class already used gets a number added.
+    /// </remarks>
+    public static async Task<(string Id, string Key, HttpClient Http)> NewUsb(this ApiFixture f, string label = null, string department = "Hardware")
     {
+        label ??= "Bench " + Interlocked.Increment(ref _usbNumber);
         var (status, body) = await f.Client(f.AdminKey, "touhidul").Send(HttpMethod.Post, "/v2/admin/usb", Obj(("label", label), ("department", department)));
+        if (status == HttpStatusCode.Conflict && (string)body["error"] == UsbRegistry.AlreadyRegisteredCode)
+            (status, body) = await f.Client(f.AdminKey, "touhidul").Send(HttpMethod.Post, "/v2/admin/usb", Obj(("label", label + " #" + Interlocked.Increment(ref _usbNumber)), ("department", department)));
         Assert.Equal(HttpStatusCode.OK, status);
         string key = (string)body["api_key"];
         return ((string)body["registration_id"], key, f.Client(key));
