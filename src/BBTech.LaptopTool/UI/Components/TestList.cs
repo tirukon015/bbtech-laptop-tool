@@ -20,6 +20,43 @@ namespace BBTech.LaptopTool.UI.Components
         public string Description { get; set; }
         public string Id => Kind.ToString();
 
+        /// <summary>
+        /// 2.13: the colour of a test's icon tile, the same in the light and the dark theme (the icon itself is white).
+        /// These are the colours of release 2.2.0 (its Hardware screen), brought back after 2.3.0 made every icon grey.
+        /// A test that exists on several screens has one colour everywhere; the Software and QC checks that 2.2.0 drew
+        /// in grey take a colour of the same set.
+        /// </summary>
+        public static string ToneFor(HardwareTest kind)
+        {
+            switch (kind)
+            {
+                case HardwareTest.Keyboard: case HardwareTest.SoftwareKeyboard: case HardwareTest.SoftwareHotkeys: return "#2563EB";
+                case HardwareTest.Touchpad: case HardwareTest.SoftwareTouchpad: return "#7C3AED";
+                case HardwareTest.Display: case HardwareTest.SoftwareDisplay: return "#0891B2";
+                case HardwareTest.ScreenColour: return "#DB2777";
+                case HardwareTest.Battery: return "#16A34A";
+                case HardwareTest.Storage: return "#D97706";
+                case HardwareTest.Camera: case HardwareTest.SoftwareCamera: return "#0F766E";
+                case HardwareTest.Microphone: case HardwareTest.SoftwareMicrophone: return "#9333EA";
+                case HardwareTest.Speaker: case HardwareTest.SoftwareAudio: return "#EA580C";
+                case HardwareTest.WiFi: return "#0284C7";
+                case HardwareTest.Usb: return "#475569";
+                case HardwareTest.Ram: return "#4F46E5";
+                case HardwareTest.Headphone: return "#C2410C";
+                case HardwareTest.Bluetooth: return "#1D4ED8";
+                case HardwareTest.Mouse: case HardwareTest.SoftwareMouse: case HardwareTest.SoftwareScroll: return "#64748B";
+                case HardwareTest.PhysicalInspection: return "#78716C";
+                case HardwareTest.OtherInspection: return "#6B7280";
+                case HardwareTest.SoftwareDrivers: return "#0F766E";
+                case HardwareTest.QcWindows: return "#0284C7";
+                case HardwareTest.QcSoftware: return "#4F46E5";
+                case HardwareTest.QcActivation: return "#16A34A";
+                case HardwareTest.QcAccessories: return "#D97706";
+                case HardwareTest.QcOverall: return "#2563EB";
+                default: return "#64748B";
+            }
+        }
+
         /// <summary>One icon per test, the same on every screen (Segoe MDL2 Assets).</summary>
         public static string GlyphFor(HardwareTest kind)
         {
@@ -58,7 +95,7 @@ namespace BBTech.LaptopTool.UI.Components
     /// </summary>
     public sealed class TestList : UserControl
     {
-        private sealed class Row { public TestEntry Entry; public TextBlock Status, Latest, Action; public Button Run, History, Details; public TestResultRecord Record; }
+        private sealed class Row { public TestEntry Entry; public TextBlock Status, Latest, Action; public Border Badge; public Button Run, History, Details; public TestResultRecord Record; }
 
         /// <summary>
         /// 2.11: the laptop's records. When set, each tile names the employee who actually performed the test and offers
@@ -86,8 +123,11 @@ namespace BBTech.LaptopTool.UI.Components
                 row.Action = new TextBlock { Text = first, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Ui.Res("AccentText"), VerticalAlignment = VerticalAlignment.Center };
                 DockPanel.SetDock(row.Action, Dock.Right);
                 foot.Children.Add(row.Action);
-                row.Status = new TextBlock { FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
-                foot.Children.Add(row.Status);
+                // The result as a soft coloured pill (2.2.0): green passed, red failed, amber warning, grey not tested.
+                row.Status = new TextBlock { FontSize = 12, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+                row.Badge = new Border { CornerRadius = new CornerRadius(4), Padding = new Thickness(8, 3, 8, 3), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 8, 0), Background = Ui.Res("NeutralSoft"), Child = row.Status };
+                foot.Children.Add(row.Badge);
                 body.Children.Add(foot);
 
                 var top = new StackPanel();
@@ -109,8 +149,9 @@ namespace BBTech.LaptopTool.UI.Components
                 head.Children.Add(row.Details);
                 head.Children.Add(new Border
                 {
-                    Width = 38, Height = 38, CornerRadius = new CornerRadius(8), Background = Ui.Res("NeutralSoft"), HorizontalAlignment = HorizontalAlignment.Left,
-                    Child = new TextBlock { Text = e.Glyph ?? TestEntry.GlyphFor(e.Kind), FontFamily = icons, FontSize = 17, Foreground = Ui.Res("TextSecondary"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+                    Width = 40, Height = 40, CornerRadius = new CornerRadius(10), HorizontalAlignment = HorizontalAlignment.Left,
+                    Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(TestEntry.ToneFor(e.Kind))),
+                    Child = new TextBlock { Text = e.Glyph ?? TestEntry.GlyphFor(e.Kind), FontFamily = icons, FontSize = 18, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
                 });
                 top.Children.Add(head);
                 top.Children.Add(new TextBlock { Text = e.Title, FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Ui.Res("TextPrimary"), Margin = new Thickness(0, 12, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis });
@@ -154,7 +195,8 @@ namespace BBTech.LaptopTool.UI.Components
                 row.Status.TextTrimming = TextTrimming.CharacterEllipsis;
                 row.Status.ToolTip = by == null ? null : by.Known ? "Tested by " + by.Name + (by.EmployeeRef.Length > 0 ? " (" + by.EmployeeRef + ")" : "") + ", " + by.Department
                     : "The tester's name is chosen when the inspection is saved.";
-                row.Status.Foreground = Ui.Res(d.Tone == "Neutral" ? "TextMuted" : d.Tone + "Brush");
+                row.Status.Foreground = Ui.Res(d.Tone + "Brush");
+                row.Badge.Background = Ui.Res(d.Tone + "Soft");
                 row.Latest.Text = d.Done ? HistoryWindow.Who(r, by) + (string.IsNullOrWhiteSpace(r.Comment) ? "" : "  ·  " + r.Comment) : "";
                 row.Latest.ToolTip = row.Latest.Text.Length == 0 ? null : row.Latest.Text;
                 row.Latest.Visibility = row.Latest.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;

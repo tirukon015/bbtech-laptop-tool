@@ -19,7 +19,7 @@ namespace BBTech.Core.Testing
                 case "PASS": return Make("✓", "Passed", "Pass", true);
                 case "FAIL": return Make("✕", "Failed", "Fail", true);
                 case "WARNING": return Make("!", "Warning", "Warn", true);
-                case "SKIPPED": return Make("–", "Skipped", "Neutral", true);
+                case "SKIPPED": return Make("-", "Skipped", "Neutral", true);
                 case "COULD NOT CHECK": return Make("?", "Could not check", "Neutral", true);
                 case "TESTING": return Make("…", "Not finished", "Neutral", false);
                 default: return Make("○", "Not tested", "Neutral", false);

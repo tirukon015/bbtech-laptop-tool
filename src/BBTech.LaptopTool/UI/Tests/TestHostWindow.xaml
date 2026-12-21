@@ -39,7 +39,8 @@
                                  BorderBrush="{StaticResource CardBorder}" BorderThickness="1" />
                     </DockPanel>
                 </StackPanel>
-                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <StackPanel x:Name="ResultButtons" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="BackBtn" Style="{StaticResource BaseButton}" Click="Cancel_Click" Visibility="Collapsed" MinWidth="96" Height="36" />
                     <Button Style="{StaticResource LinkButton}" Content="Close" Click="Cancel_Click" Margin="0,0,12,0" AutomationProperties.Name="Close without result" FontSize="12" />
                     <Button AutomationProperties.Name="Skip" ToolTip="Leave this test out. It is recorded as skipped, not as passed." Style="{StaticResource BaseButton}" Click="Skip_Click" Margin="0,0,8,0" MinWidth="64" Height="36">
                         <StackPanel Orientation="Horizontal">

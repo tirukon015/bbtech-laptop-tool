@@ -413,7 +413,15 @@ namespace BBTech.LaptopTool.Services
 
         /// <summary>Every event recorded for this laptop, oldest first.</summary>
         public List<TestResultRecord> History() =>
+            PreviewHistory != null ? PreviewHistory() :
             Repo == null || Device == null ? new List<TestResultRecord>() : Repo.GetDeviceHistory(Device.DeviceId);
+
+        /// <summary>
+        /// Screen check only (tests/BBTech.LaptopTool.RenderCheck): made-up records drawn in place of this laptop's own, so
+        /// the screens can be looked at with every state and colour. Nothing in the program sets it, and nothing is saved
+        /// from it: saving always goes to the laptop's real records.
+        /// </summary>
+        public static Func<List<TestResultRecord>> PreviewHistory { get; set; }
 
         /// <summary>Where this laptop is in the BBTech lifecycle (recomputed from its full history).</summary>
         public LifecycleState Lifecycle() => LaptopLifecycle.Evaluate(WorkHistory(), MasterDataService.Requirements);
@@ -632,6 +640,30 @@ namespace BBTech.LaptopTool.Services
             TellHub(BBTech.Core.Records.WorkEvent.IssueReport, rec, LatestInspection(), reportedBy, latest?.Status == "PASS" || latest?.Status == "FAIL" ? latest.Status : "",
                 description.Trim(), ("", "", "", "", (section ?? "").Trim()));
             return rec;
+        }
+
+        /// <summary>2.13: the sales channel QC chose in the latest inspection ("FC" or "SHP"), or null when none was chosen yet.</summary>
+        public string SalesChannel() => CanSave ? SalesChannels.ForLaptop(History()) : null;
+
+        /// <summary>Who chose the current sales channel and when (null when none was chosen).</summary>
+        public TestResultRecord SalesChannelRecord() => CanSave ? SalesChannels.CurrentRecord(SalesChannels.LatestInspection(History())) : null;
+
+        /// <summary>
+        /// QC chooses the sales channel of this laptop (FC or SHP). Only in the QC department and never in General Testing.
+        /// Choosing the channel that is already chosen saves nothing, so the history has one record per real change.
+        /// </summary>
+        public TestResultRecord SetSalesChannel(string code)
+        {
+            string channel = SalesChannels.Normalize(code);
+            if (channel == null) throw new ArgumentException("Choose FC or SHP.");
+            var op = SettingsService.Store.CurrentOperator;
+            if (op == null || !op.Active) throw new UnauthorizedAccessException("Choose a department before choosing the sales channel.");
+            if (SettingsService.Store.InGeneralTesting) throw new InvalidOperationException("The sales channel is a QC decision. It cannot be chosen in General Testing.");
+            if (!string.Equals(SessionDepartment(), Departments.Qc, StringComparison.OrdinalIgnoreCase))
+                throw new UnauthorizedAccessException("Only QC chooses the sales channel.");
+            if (!CanSave) throw new InvalidOperationException("Results cannot be saved for this laptop. " + StoreMessage);
+            if (SalesChannel() == channel) return SalesChannelRecord();
+            return Save(op, LifecycleEvents.SalesChannel, "Sales channel", "PASS", Departments.Qc, channel, null, false);
         }
 
         /// <summary>Who actually performed this test (the employee named when its work was saved), never the person looking at it now.</summary>

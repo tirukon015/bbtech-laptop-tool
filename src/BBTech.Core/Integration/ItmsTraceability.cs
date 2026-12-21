@@ -199,6 +199,9 @@ namespace BBTech.Core.Integration
             qc.Add("decided_by", Or(state.QcDecision?.OperatorName));
             qc.Add("decided_at", Iso(state.QcDecision?.CompletedAt));
             qc.Add("basis", state.QcDecision?.Details ?? "");
+            // 2.13: only when QC chose one, so a record without a choice reads exactly as before.
+            string channel = SalesChannels.ForLaptop(history);
+            if (channel != null) qc.Add("sales_channel", channel);
             qc.Add("reworked_items", state.PreviousIssues.Select(i => (object)new JsonObject
             {
                 { "department", i.Department }, { "test_id", i.TestId }, { "test_name", i.TestName }, { "fail_count", i.FailCount },

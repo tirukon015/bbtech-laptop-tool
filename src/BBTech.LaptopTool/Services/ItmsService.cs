@@ -165,10 +165,29 @@ namespace BBTech.LaptopTool.Services
             string requestId = RequestIdFor(d, asNewRequest);
             if (box.Find(requestId) != null) { requestId = Guid.NewGuid().ToString("D"); }
             d.SubmissionId = requestId;
-            string payload = ItmsPayload.BuildInspectionPayload(d, requestId);
+            string payload = ItmsPayload.BuildInspectionPayload(d, requestId, salesChannel: SalesChannelFor(d));
             var e = box.Enqueue(requestId, key, ItmsDevicePayload.From(d).SerialNumber, ((d.Brand ?? "") + " " + (d.Model ?? "")).Trim(), payload, AppPaths.Version, Authorization);
             Notify();
             return e;
+        }
+
+        /// <summary>
+        /// 2.13: the sales channel QC chose for this laptop (FC or SHP), read from the laptop's own records; null when QC
+        /// has not chosen one or the records cannot be read. Sending never waits for it and never fails because of it.
+        /// </summary>
+        public static string SalesChannelFor(DetectionResult d)
+        {
+            try
+            {
+                var identity = IdentityFactory.From(d);
+                if (!identity.HasStrongIdentifier) return null;
+                var repo = QcStoreService.Current;
+                if (repo == null) { if (!QcStoreService.Open(identity).Ok) return null; repo = QcStoreService.Current; }
+                var match = repo?.FindDevice(identity);
+                if (match?.Device == null || match.Status == BBTech.Core.Identity.MatchStatus.Conflict) return null;
+                return BBTech.Core.Testing.SalesChannels.ForLaptop(repo.GetDeviceHistory(match.Device.DeviceId));
+            }
+            catch (Exception ex) { AppLog.Warn("The sales channel could not be read for the ITMS request: " + ex.Message); return null; }
         }
 
         private static string RequestIdFor(DetectionResult d, bool asNew)

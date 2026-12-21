@@ -31,15 +31,29 @@ namespace BBTech.LaptopTool.UI.Tests
 
         public TestOutcome Outcome { get; private set; }
 
-        public TestHostWindow(TestItem item, TestPanelBase panel)
+        public TestHostWindow(TestItem item, TestPanelBase panel) : this(item.Name + " test", panel, null) { }
+
+        /// <summary>
+        /// 2.13: with <paramref name="backLabel"/> the window is for trying something out (Advanced Mouse Testing): it has
+        /// no result buttons and no note, only one button that goes back. It never produces an <see cref="Outcome"/>.
+        /// </summary>
+        public TestHostWindow(string title, TestPanelBase panel, string backLabel)
         {
             InitializeComponent();
             _panel = panel;
-            Title = item.Name + " test – BBTech Laptop Tool";
-            TitleText.Text = item.Name + " test";
+            Title = title + " - BBTech Laptop Tool";
+            TitleText.Text = title;
+            if (backLabel != null)
+            {
+                _practice = true;
+                foreach (UIElement child in ResultButtons.Children) child.Visibility = Visibility.Collapsed;
+                BackBtn.Content = backLabel;
+                System.Windows.Automation.AutomationProperties.SetName(BackBtn, backLabel);
+                BackBtn.Visibility = Visibility.Visible;
+            }
             InstructionsText.Text = panel.Instructions;
             PanelHost.Content = panel;
-            CommentRow.Visibility = panel.AllowComment ? Visibility.Visible : Visibility.Collapsed;
+            CommentRow.Visibility = panel.AllowComment && backLabel == null ? Visibility.Visible : Visibility.Collapsed;
             MainWindow.FitToScreen(this, 1120, 800);
 
             // Short windows (1280×720 / 1366×768 at 150%+): one-line instructions (full text in the
@@ -104,8 +118,12 @@ namespace BBTech.LaptopTool.UI.Tests
             SuggestionBox.Visibility = Visibility.Visible;
         }
 
+        /// <summary>True for a window that only tries something out: it can never produce a result.</summary>
+        private readonly bool _practice;
+
         private void Finish(TestState state)
         {
+            if (_practice) { Close(); return; }
             string blocked = _panel.BlockedReason(state);
             if (blocked != null) { Dialogs.Info(this, TestText.Label(state) + " not possible", blocked); return; }
             string doubt = _panel.ConfirmReason(state);

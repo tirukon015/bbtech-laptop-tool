@@ -29,7 +29,7 @@ namespace BBTech.LaptopTool.UI.Views
         private static readonly List<TestEntry> Tests = new List<TestEntry>
         {
             T(HardwareTest.Keyboard, "Keyboard", "Press every key once"),
-            T(HardwareTest.Touchpad, "Touchpad", "Movement, clicks, scrolling and surface"),
+            T(HardwareTest.Touchpad, "Touchpad", "Movement, clicks and scrolling"),
             T(HardwareTest.Display, "Display", "Dead pixels, lines and backlight"),
             T(HardwareTest.ScreenColour, "Screen Colour", "Colour, evenness and banding"),
             T(HardwareTest.Battery, "Battery Health", "Measured health, wear and cycles"),

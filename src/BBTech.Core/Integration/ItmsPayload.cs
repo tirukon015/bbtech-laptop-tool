@@ -141,6 +141,8 @@ namespace BBTech.Core.Integration
         public JsonObject Traceability { get; set; }
         /// <summary>SHA-256 of the compact traceability JSON (sent as "traceability_sha256"; ITMS may echo it back).</summary>
         public string TraceabilitySha256 => Traceability == null ? null : ItmsTraceability.Sha256(Traceability);
+        /// <summary>2.13: the sales channel QC chose ("FC" or "SHP"), sent as "fc_shp"; null when none was chosen.</summary>
+        public string SalesChannel { get; set; }
 
         public ItmsSubmission(string requestId, ItmsDevicePayload device, DetectionResult detection = null)
         {
@@ -156,6 +158,7 @@ namespace BBTech.Core.Integration
         public JsonObject ToJsonObject()
         {
             var o = new JsonObject { { "request_id", RequestId }, { "device", Device.ToJsonObject() } };
+            if (BBTech.Core.Testing.SalesChannels.Normalize(SalesChannel) != null) o.Add("fc_shp", BBTech.Core.Testing.SalesChannels.Normalize(SalesChannel));
             if (Traceability != null) { o.Add("bbtech_traceability", Traceability); o.Add("traceability_sha256", TraceabilitySha256); }
             return o;
         }

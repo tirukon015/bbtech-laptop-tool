@@ -221,6 +221,7 @@ namespace BBTech.Core.Integration
             {
                 // Everything traceable about this laptop goes with it (built from the stored records only).
                 Traceability = ItmsTraceability.Build(device, _repo.GetDeviceHistory(device.DeviceId), Requirements),
+                SalesChannel = BBTech.Core.Testing.SalesChannels.ForLaptop(_repo.GetDeviceHistory(device.DeviceId)),
             };
             record = _repo.TransitionSync(record.SyncId, TransmissionState.Sending);
             ItmsSendResult result;
