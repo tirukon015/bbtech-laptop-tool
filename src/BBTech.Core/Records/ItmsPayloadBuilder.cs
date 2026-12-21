@@ -68,6 +68,10 @@ namespace BBTech.Core.Records
                 ["storage_devices"] = StorageDevices(doc),
                 ["record_sha256"] = sealedRecord.Sha256,
             };
+            // 2.13: memory as the record holds it (total, slots, every module). Left out when the record has none.
+            var memory = MemoryDetails(doc);
+            if (memory != null) payload["memory_details"] = memory;
+            payload["storage_device_count"] = (long)OrderedDrives(doc).Count(d => d.Get("bus_type") != "USB");
             var battery = doc.Components.FirstOrDefault(c => c.Category == "battery");
             if (battery != null && IntValue(battery, "health_percent") is long bh) payload["battery_details"] = new Dictionary<string, object> { ["health_percent"] = bh };
             if (includeRecord) payload["bbtech_record"] = CanonicalJson.Parse(sealedRecord.RecordJson);
@@ -180,6 +184,43 @@ namespace BBTech.Core.Records
             }
         }
 
+        /// <summary>
+        /// 2.13: "memory_details" from the record's memory summary and its modules, in the same shape the direct request
+        /// uses. A value the record does not hold is left out. Null when the record has no memory information at all.
+        /// </summary>
+        private static Dictionary<string, object> MemoryDetails(InspectionDocument doc)
+        {
+            var summary = doc.Components.FirstOrDefault(c => c.Category == "memory");
+            var modules = doc.Components.Where(c => c.Category == "ram_module").ToList();
+            if (summary == null && modules.Count == 0) return null;
+            var m = new Dictionary<string, object>(StringComparer.Ordinal);
+            long? total = summary == null ? null : IntValue(summary, "installed_bytes");
+            if (total == null && modules.Count > 0 && modules.All(x => IntValue(x, "capacity_bytes").HasValue)) total = modules.Sum(x => IntValue(x, "capacity_bytes").Value);
+            if (total.HasValue) m["total_bytes"] = total.Value;
+            m["from_modules"] = modules.Count > 0;
+            long populated = modules.Count(x => (IntValue(x, "capacity_bytes") ?? 0) > 0);
+            if (populated > 0) m["populated_slots"] = populated;
+            long? slots = summary == null ? null : IntValue(summary, "total_slots");
+            if (slots.HasValue && slots.Value >= populated && populated > 0) { m["total_slots"] = slots.Value; m["empty_slots"] = slots.Value - populated; }
+            var types = modules.Select(x => x.Get("memory_type")).Where(t => !string.IsNullOrEmpty(t)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (types.Count > 0) m["type"] = types.Count == 1 ? types[0] : "Mixed";
+            long Speed(RecordComponent x) => IntValue(x, "configured_speed_mts") ?? IntValue(x, "rated_speed_mts") ?? 0;
+            var speeds = modules.Select(Speed).Where(v => v > 0).Distinct().ToList();
+            if (speeds.Count == 1) m["speed_mhz"] = speeds[0];
+            m["modules"] = modules.Where(x => (IntValue(x, "capacity_bytes") ?? 0) > 0).Select(x =>
+            {
+                var o = new Dictionary<string, object>(StringComparer.Ordinal) { ["capacity_bytes"] = IntValue(x, "capacity_bytes").Value, ["speed_mhz"] = Speed(x) };
+                if (IntValue(x, "rated_speed_mts") is long rated) o["rated_speed_mhz"] = rated;
+                if (IntValue(x, "configured_speed_mts") is long configured) o["configured_speed_mhz"] = configured;
+                if (x.Get("memory_type") is string t) o["type"] = t;
+                if (x.Get("slot") is string slot) o["slot"] = slot;
+                if (x.Get("manufacturer") is string mf) o["manufacturer"] = mf;
+                if (x.Get("part_number") is string pn) o["part_number"] = pn;
+                return (object)o;
+            }).ToList();
+            return m;
+        }
+
         private static List<object> StorageDevices(InspectionDocument doc)
         {
             var list = new List<object>();
@@ -193,6 +234,14 @@ namespace BBTech.Core.Records
                 };
                 foreach (var f in new[] { "serial_number", "media_type", "bus_type", "capacity_label", "firmware_version" })
                     if (d.Get(f) is string s) m[f] = s;
+                // 2.13: the interface in one word (an NVMe drive behind a RAID controller is NVMe), the kind of drive and
+                // its maker. Each only when the record supports it.
+                string iface = Parsing.HardwareFacts.StorageInterface(d.Get("bus_type"), null, d.Get("interface"), d.Name);
+                if (iface.Length > 0) m["interface"] = iface;
+                string kind = Parsing.HardwareFacts.StorageKind(d.Get("media_type"), iface, d.Get("bus_type") == "USB");
+                if (kind.Length > 0) m["storage_type"] = kind;
+                string maker = Parsing.HardwareFacts.StorageManufacturer(d.Get("manufacturer"), d.Name);
+                if (maker.Length > 0) m["manufacturer"] = maker;
                 if (IntValue(d, "capacity_bytes") is long cap) m["capacity_bytes"] = cap;
                 if (IntValue(d, "percentage_used") is long used) { m["wear_percent"] = used; m["health_percent"] = Math.Max(0, 100 - used); }
                 if (IntValue(d, "power_on_hours") is long poh) m["power_on_hours"] = poh;

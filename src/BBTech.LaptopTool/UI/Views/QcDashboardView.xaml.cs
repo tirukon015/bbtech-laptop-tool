@@ -118,10 +118,10 @@ namespace BBTech.LaptopTool.UI.Views
             int issues = report.Hardware.Failed.Count + report.Software.Failed.Count + report.QcChecklist.Failed.Count;
             bool ready = state.ReadyForItms || report.CanPass, anyFail = issues > 0 || state.PendingReturn != null;
             string Mark(string name, DepartmentStatus d, bool ok) =>
-                name + (ok && d.Missing.Count == 0 && !d.Failed.Any(f => d.Required.Contains(f.TestId)) ? " ✓ ready" : " ✕ not ready");
-            string summary = Mark("Hardware", report.Hardware, state.HardwareReady) + "   ·   " + Mark("Software", report.Software, state.SoftwareReady) +
-                             "   ·   QC checklist " + report.QcChecklist.Passed.Count(r => report.QcChecklist.Required.Contains(r.TestId)) + " of " + report.QcChecklist.Required.Count +
-                             "   ·   " + issues + (issues == 1 ? " problem" : " problems");
+                name + (ok && d.Missing.Count == 0 && !d.Failed.Any(f => d.Required.Contains(f.TestId)) ? " ready" : " not ready");
+            string summary = Mark("Hardware", report.Hardware, state.HardwareReady) + ", " + Mark("Software", report.Software, state.SoftwareReady) +
+                             ", QC checklist " + report.QcChecklist.Passed.Count(r => report.QcChecklist.Required.Contains(r.TestId)) + " of " + report.QcChecklist.Required.Count +
+                             ", " + issues + (issues == 1 ? " problem" : " problems");
             SetGate(ready ? "PassBrush" : anyFail ? "FailBrush" : "WarnBrush", ready ? "" : "",
                 state.ReadyForItms ? "Ready" : report.CanPass ? "Ready for QC PASS" : "Not ready for QC PASS",
                 summary);
@@ -163,7 +163,7 @@ namespace BBTech.LaptopTool.UI.Views
                 byTest.TryGetValue(id, out var r);
                 var d = ResultDisplay.For(r?.Status);
                 bool badSkip = dept.SkippedNotAllowed.Contains(id);
-                string text = badSkip ? "✕ Must not be skipped" : d.Done ? d.Text : required.Contains(id) ? "○ Not done" : "○ Optional";
+                string text = badSkip ? "Must not be skipped" : d.Done ? d.Word : required.Contains(id) ? "Not done" : "Optional";
 
                 var row = new Grid { Margin = new Thickness(0, 2, 0, 2) };
                 foreach (var w in new[] { new GridLength(170), new GridLength(150), new GridLength(1, GridUnitType.Star) }) row.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
@@ -200,7 +200,7 @@ namespace BBTech.LaptopTool.UI.Views
                 return;
             }
             bool pass = final.Status == "PASS";
-            FinalSummaryText.Text = (pass ? "✓ QC passed" : "✕ QC failed") + " by " + HistoryWindow.Who(final);
+            FinalSummaryText.Text = (pass ? "QC passed" : "QC failed") + " by " + HistoryWindow.Who(final);
             FinalSummaryText.Foreground = (Brush)FindResource(pass ? "PassBrush" : "FailBrush");
             string sold = _mgr.SalesChannel();
             FinalLastResultText.Text = pass ? "Ready for the next step (ITMS)." + (sold == null ? "" : " Sales channel " + SalesChannels.Label(sold) + ".") : !string.IsNullOrEmpty(final.Comment) ? "Reasons: " + final.Comment : "Not ready.";

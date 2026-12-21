@@ -205,9 +205,10 @@ namespace BBTech.LaptopTool.Detect
         }
 
         // ------------------------------------------------------------------ RAM (per physical module)
-        private static string MemoryType(int smbiosType)
+        private static string MemoryType(int smbiosType, int legacyType = 0)
         {
-            switch (smbiosType) { case 20: return "DDR"; case 21: return "DDR2"; case 24: return "DDR3"; case 26: return "DDR4"; case 34: return "DDR5"; case 27: return "LPDDR"; case 28: return "LPDDR2"; case 29: return "LPDDR3"; case 30: return "LPDDR4"; case 35: return "LPDDR5"; default: return null; }
+            string name = BBTech.Core.Parsing.HardwareFacts.MemoryGeneration(smbiosType, legacyType);
+            return name.Length > 0 ? name : null;
         }
 
         private static string FormFactor(int ff) => ff == 12 ? "SODIMM" : ff == 8 ? "DIMM" : ff == 0 ? null : ff.ToString(CultureInfo.InvariantCulture);
@@ -237,8 +238,10 @@ namespace BBTech.LaptopTool.Detect
                    .SetCalculated("ecc", Wmi.Int(m, "DataWidth") > 0 && Wmi.Int(m, "TotalWidth") > 0 ? (Wmi.Int(m, "TotalWidth") > Wmi.Int(m, "DataWidth") ? "true" : "false") : null, "total_width_bits > data_width_bits");
             }
 
-            int slots = 0;
-            foreach (var a in Wmi.Query("SELECT MemoryDevices FROM Win32_PhysicalMemoryArray")) slots += Wmi.Int(a, "MemoryDevices");
+            // 2.13: only arrays of system memory count, and a total smaller than the fitted modules is not a total.
+            int slots = BBTech.Core.Parsing.HardwareFacts.TotalMemorySlots(
+                Wmi.Query("SELECT Use, MemoryDevices FROM Win32_PhysicalMemoryArray").Select(a => new KeyValuePair<int, int>(Wmi.Int(a, "Use"), Wmi.Int(a, "MemoryDevices"))).ToList(),
+                modules.Count) ?? 0;
             long usable = 0;
             foreach (var c in Wmi.Query("SELECT TotalPhysicalMemory FROM Win32_ComputerSystem")) usable = Wmi.Long(c, "TotalPhysicalMemory");
             inv.Add("memory", "Memory summary", "SMBIOS + Windows (WMI)")

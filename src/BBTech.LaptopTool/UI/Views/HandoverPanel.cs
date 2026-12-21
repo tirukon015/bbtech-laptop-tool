@@ -78,26 +78,38 @@ namespace BBTech.LaptopTool.UI.Views
             AutomationProperties.SetName(left, "Now with " + with.Department + ". " + sub);
             grid.Children.Add(left);
 
-            // ---- the actions: forward first, back below it
-            var actions = new StackPanel { VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Right };
+            // ---- the actions in one aligned row: forward (the main one), back or across, report
+            var actions = new WrapPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right };
             string next = DepartmentTransfers.Next(_department);
             if (next != null)
             {
-                var forward = new Button { Style = Ui.St("PrimaryButton"), Content = IconText("\uE72A", "Hand over to " + next), MinWidth = 190, MinHeight = 34,
+                var forward = new Button { Style = Ui.St("PrimaryButton"), Content = IconText("\uE72A", "Hand over to " + next), MinHeight = 34, Padding = new Thickness(14, 5, 14, 5), Margin = new Thickness(8, 3, 0, 3),
                     ToolTip = "This department's work is done: the laptop goes to " + next + "." };
                 forward.Click += (s, e) => Ask(next);
                 actions.Children.Add(forward);
             }
-            var back = new Button { Style = Ui.St("BaseButton"), Content = IconText("\uE72B", "Send back or transfer…"), MinWidth = 190, MinHeight = 34, Margin = new Thickness(0, 6, 0, 0),
+            var back = new Button { Style = Ui.St("BaseButton"), Content = IconText("\uE72B", "Send back or transfer"), MinHeight = 34, Padding = new Thickness(14, 5, 14, 5), Margin = new Thickness(8, 3, 0, 3),
                 ToolTip = "A problem was found: return the laptop to an earlier department, or pass it to any other department. Their finished work opens again." };
             back.Click += (s, e) => Ask(null);
             actions.Children.Add(back);
-            var issue = new Button { Style = Ui.St("LinkButton"), Content = IconText("\uE7BA", "Report issue"), HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 4, 0, 0),
+            var issue = new Button { Style = Ui.St("BaseButton"), Content = IconText("\uE7BA", "Report issue"), MinHeight = 34, Padding = new Thickness(14, 5, 14, 5), Margin = new Thickness(8, 3, 0, 3),
                 ToolTip = "Report a problem with this laptop. It is recorded in the laptop's history and sent to the Inspection Hub." };
             issue.Click += (s, e) => { if (IssueDialog.Ask(Window.GetWindow(this), _mgr, _department, null)) _changed?.Invoke(); };
             actions.Children.Add(issue);
             Grid.SetColumn(actions, 1);
             grid.Children.Add(actions);
+            // On a narrow window the row of actions goes under the text, left aligned, so nothing is squeezed or cut off.
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            void Arrange(double width)
+            {
+                bool narrow = width > 0 && width < 760;
+                Grid.SetColumn(actions, narrow ? 0 : 1); Grid.SetRow(actions, narrow ? 1 : 0); Grid.SetColumnSpan(actions, narrow ? 2 : 1);
+                actions.HorizontalAlignment = narrow ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+                actions.Margin = narrow ? new Thickness(-8, 6, 0, 0) : new Thickness(0);
+            }
+            grid.SizeChanged += (o, e) => Arrange(e.NewSize.Width);
+            Arrange(ActualWidth);
             Child = grid;
         }
 

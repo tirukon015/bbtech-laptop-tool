@@ -34,13 +34,11 @@
 
                 <!-- What Hardware and Software did, and whether QC PASS is possible -->
                 <!-- 2.13: tinted by its state as in 2.2.0: green ready, amber not ready, red problems -->
-                <Border x:Name="HwHandoffBox" Style="{StaticResource Card}" Padding="16,12" Margin="0,0,0,16" Background="{StaticResource NeutralSoft}">
+                <Border x:Name="HwHandoffBox" Style="{StaticResource Card}" Padding="14,10" Margin="0,0,0,16" Background="{StaticResource NeutralSoft}">
                     <StackPanel>
                         <DockPanel LastChildFill="True">
-                            <Button x:Name="ToggleHwResultsBtn" DockPanel.Dock="Right" Style="{StaticResource BaseButton}" Content="Show results" Click="ToggleHwResults_Click" VerticalAlignment="Center" Padding="12,6" MinHeight="32" />
-                            <Border DockPanel.Dock="Left" Width="34" Height="34" CornerRadius="6" Background="{StaticResource CardBackground}" BorderBrush="{StaticResource CardBorder}" BorderThickness="1" Margin="0,0,12,0" VerticalAlignment="Center">
-                                <TextBlock x:Name="HwHandoffIcon" FontFamily="{StaticResource IconFont}" Text="&#xE946;" FontSize="16" Foreground="{StaticResource TextMuted}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                            </Border>
+                            <Button x:Name="ToggleHwResultsBtn" DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Content="Show results" Click="ToggleHwResults_Click" VerticalAlignment="Center" />
+                            <TextBlock x:Name="HwHandoffIcon" DockPanel.Dock="Left" FontFamily="{StaticResource IconFont}" Text="&#xE946;" FontSize="18" Foreground="{StaticResource TextMuted}" VerticalAlignment="Center" Margin="0,0,12,0" />
                             <StackPanel>
                                 <TextBlock x:Name="HwStatusHeading" Text="Checking the preparation results…" FontSize="15" FontWeight="SemiBold" />
                                 <TextBlock x:Name="HwStatusDetail" Style="{StaticResource Muted}" Text="Reading the Hardware and Software results of this laptop." />

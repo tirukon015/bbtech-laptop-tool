@@ -433,13 +433,21 @@ namespace BBTech.LaptopTool.RenderCheck
             r.System.OperatingSystem = "Microsoft Windows 11 Pro"; r.System.WindowsVersion = "23H2"; r.System.WindowsBuild = "22631";
             r.CpuDetails.FullName = "12th Gen Intel Core i5-1245U"; r.CpuDetails.ModelCode = "1245U"; r.CpuDetails.Cores = 10; r.CpuDetails.LogicalProcessors = 12; r.CpuDetails.MaxClockMhz = 1600;
             r.Memory.TotalBytes = 16L << 30;
-            r.Memory.Modules.Add(new MemoryModule { CapacityBytes = 16L << 30, SpeedMhz = 3200, Type = "DDR4", Slot = "ChannelA-DIMM0", Manufacturer = "Sample" });
+            r.Memory.TotalBytes = 24L << 30; r.Ram = "24 GB"; r.Memory.FromModules = true; r.Memory.TotalSlots = 2;
+            r.Memory.Modules.Add(new MemoryModule { CapacityBytes = 16L << 30, SpeedMhz = 3200, RatedMts = 3200, ConfiguredMts = 3200, Type = "DDR4", Slot = "ChannelA-DIMM0", Manufacturer = "Sample", PartNumber = "SAMPLE-16G-3200" });
+            r.Memory.Modules.Add(new MemoryModule { CapacityBytes = 8L << 30, SpeedMhz = 3200, RatedMts = 3200, ConfiguredMts = 3200, Type = "DDR4", Slot = "ChannelB-DIMM0", Manufacturer = "Sample", PartNumber = "SAMPLE-8G-3200" });
             r.StorageDevices.Add(new StorageDevice
             {
                 Model = "SAMPLE NVMe SSD 512GB", CapacityBytes = 512110190592, CapacityLabel = "512 GB", MediaType = "SSD", BusType = "NVMe", SerialNumber = "SAMPLE-DRIVE-01",
                 IsSystemDisk = true, HealthPercent = 100, WearPercentUsed = 2, PowerOnTime = "109 days, 13 hours", Temperature = "46 \u00B0C", HealthAssessment = "Healthy",
-                WindowsHealth = "Healthy", HealthSource = "Hard Disk Sentinel", FirmwareVersion = "1.0",
+                WindowsHealth = "Healthy", HealthSource = "Hard Disk Sentinel", FirmwareVersion = "1.0", Interface = "NVMe", Manufacturer = "Sample",
             });
+            r.StorageDevices.Add(new StorageDevice
+            {
+                Model = "SAMPLE SATA SSD 1TB", CapacityBytes = 1000204886016, CapacityLabel = "1 TB", MediaType = "SSD", BusType = "SATA", Interface = "SATA", SerialNumber = "SAMPLE-DRIVE-02",
+                IsSystemDisk = false, HealthPercent = 97, WearPercentUsed = 3, HealthAssessment = "Healthy", WindowsHealth = "Healthy", HealthSource = "Windows",
+            });
+            r.Storage = "512 GB SSD + 1 TB SSD";
             r.Battery.Present = true; r.Battery.BatteryCount = 1; r.Battery.HealthPercent = 81.1; r.Battery.DesignCapacityMWh = 39300; r.Battery.FullChargeCapacityMWh = 31890;
             r.Battery.CurrentCapacityMWh = 31710; r.Battery.ChargePercent = 99; r.Battery.CycleCount = 350; r.Battery.Chemistry = "LiP"; r.Battery.PowerState = "AC Power"; r.Battery.Source = "BatteryInfoView";
             r.Gpus.Add(new GpuDetails { Name = "Intel Iris Xe Graphics", DriverVersion = "31.0.101.4502" });
