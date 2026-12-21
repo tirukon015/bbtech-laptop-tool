@@ -48,7 +48,20 @@ namespace BBTech.LaptopTool.Services
         {
             var s = SettingsService.Store;
             if (PlatformSyncClient.DefaultComputer == null) PlatformSyncClient.DefaultComputer = MachineIdentity.Computer;
-            return new PlatformSyncClient(s.EffectiveBbtechApiUrl, s.EffectiveBbtechApiKey) { UsbIdentity = MachineIdentity.Usb, KnownWifiSha256 = s.Settings.HubWifiSha256 };
+            return new PlatformSyncClient(s.EffectiveBbtechApiUrl, s.EffectiveBbtechApiKey, HubHttp) { UsbIdentity = MachineIdentity.Usb, KnownWifiSha256 = s.Settings.HubWifiSha256 };
+        }
+
+        /// <summary>
+        /// One connection pool to the Hub for the whole run. Every request used to open its own connection (name lookup,
+        /// TCP and TLS handshake each time); now the connection stays open and is used again.
+        /// </summary>
+        private static readonly System.Net.Http.HttpClient HubHttp = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+
+        /// <summary>True when this USB has a credential from the Hub. Reads no hardware.</summary>
+        private static bool HasCredential()
+        {
+            var s = SettingsService.Store;
+            return new PlatformSyncClient(s.EffectiveBbtechApiUrl, s.EffectiveBbtechApiKey, HubHttp).IsConfigured && Registration != null;
         }
 
         /// <summary>Who may record a Departmental QC PASS (the Hub's list; the QC department's employees until a 2.4.0 Hub has answered).</summary>
@@ -129,14 +142,24 @@ namespace BBTech.LaptopTool.Services
         /// <summary>The activation decision from the last check (null before the first).</summary>
         public static ActivationDecision Activation { get; private set; }
 
-        public static bool IsEnrolled => CreateClient().IsConfigured && Registration != null;
+        public static bool IsEnrolled => HasCredential();
 
         /// <summary>
-        /// Checks with the Hub whether this USB may be used on this computer (a full sync pass); offline, decides from
-        /// the last confirmation and the administrator's offline policy.
+        /// May this USB be used on this computer?
+        ///
+        /// A USB is activated once. When it was confirmed before and the administrator's offline rule still allows it
+        /// (same stick, same computer where computers are bound, inside the offline allowance), the program opens at
+        /// once from that saved activation and asks the Hub in the background; the Hub's answer then replaces the saved
+        /// one, and a USB that was suspended, revoked or lost is stopped as soon as the answer arrives. The decision is
+        /// marked as not yet confirmed until then.
+        ///
+        /// Without a usable saved activation the Hub is asked now with one request (not a whole sync pass). Records,
+        /// configuration and updates follow in the background.
         /// </summary>
-        public static async Task<ActivationDecision> CheckActivationAsync()
+        /// <param name="useSaved">False for "Check again" on the activation screen: always ask the Hub.</param>
+        public static async Task<ActivationDecision> CheckActivationAsync(bool useSaved = true)
         {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
             if (!IsEnrolled)
             {
                 Activation = new ActivationDecision { State = ActivationState.NotEnrolled, ComputerReference = MachineIdentity.Computer.Reference,
@@ -144,14 +167,47 @@ namespace BBTech.LaptopTool.Services
                 Publish(null);
                 return Activation;
             }
-            try { await SyncNowAsync().ConfigureAwait(false); }
+            if (useSaved)
+            {
+                ActivationDecision saved = null;
+                try { saved = SavedDecision(); }
+                catch (Exception ex) { AppLog.Warn("The saved activation could not be read: " + ex.Message); }
+                if (saved != null && saved.MayWork)
+                {
+                    Activation = saved;
+                    Publish(null);
+                    AppLog.Info("[Start] Opened from this USB's saved activation after " + sw.ElapsedMilliseconds + " ms; the Hub is asked in the background.");
+                    TriggerSyncInBackground(sw);
+                    return saved;
+                }
+            }
+            try
+            {
+                // One request, and no long wait when there is no connection: the offline rule decides then.
+                using (var limit = new CancellationTokenSource(TimeSpan.FromSeconds(12)))
+                {
+                    var r = await CreateClient().CheckAsync(Store, AppPaths.Version, limit.Token).ConfigureAwait(false);
+                    ApplyActivation(r);
+                    Publish(r);
+                }
+            }
             catch (Exception ex) { AppLog.Warn("Activation check failed: " + ex.Message); }
-            if (Activation == null || Activation.State == ActivationState.NotEnrolled) Activation = OfflineDecision();
+            if (Activation == null || Activation.State == ActivationState.NotEnrolled || Activation.Unconfirmed) Activation = OfflineDecision();
+            AppLog.Info("[Start] Activation answered after " + sw.ElapsedMilliseconds + " ms: " + Activation.State + ".");
+            if (Activation.MayWork) TriggerSyncInBackground();
             return Activation;
         }
 
         private static ActivationDecision OfflineDecision() =>
             ActivationPolicy.Offline(SettingsService.Store.Authorization, MachineIdentity.Computer.Id, MachineIdentity.VolumeSerial, DateTime.UtcNow, AppPaths.Version);
+
+        /// <summary>The saved activation under the offline rule. The computer is read only when the administrator binds USBs to computers.</summary>
+        private static ActivationDecision SavedDecision()
+        {
+            var a = SettingsService.Store.Authorization;
+            string computer = a != null && a.BindComputer ? MachineIdentity.Computer.Id : a?.ComputerId;
+            return ActivationPolicy.FromSaved(a, computer, MachineIdentity.VolumeSerial, DateTime.UtcNow, AppPaths.Version);
+        }
 
         private static void ApplyActivation(SyncPassResult r)
         {
@@ -190,7 +246,8 @@ namespace BBTech.LaptopTool.Services
                 var st = new PlatformStatus
                 {
                     Activated = Activation?.MayWork == true,
-                    Offline = Activation?.State == ActivationState.OfflineAllowed,
+                    Offline = Activation?.State == ActivationState.OfflineAllowed && !Activation.Unconfirmed,
+                    Confirming = Activation?.Unconfirmed == true,
                     UsbRecognized = Registration != null && OnUsb,
                     RegistrationId = Registration?.RegistrationId.ToString() ?? "",
                     UsbLabel = UsbName(r),
@@ -340,9 +397,18 @@ namespace BBTech.LaptopTool.Services
                 var client = CreateClient();
                 if (RemoteScanService.CanClaim) client.Laptop = MachineIdentity.Laptop;
                 PublishUploading();
-                var result = await client.SyncAsync(Store, AppPaths.Version, runCleanup: OnUsb, ct: ct, checkUpdates: true).ConfigureAwait(false);
+                // The Hub's answer about this USB is acted on as soon as it arrives, before records are uploaded.
+                bool early = false;
+                var result = await client.SyncAsync(Store, AppPaths.Version, runCleanup: OnUsb, ct: ct, checkUpdates: true, afterHeartbeat: r =>
+                {
+                    ApplyActivation(r);
+                    ItmsService.ApplyPermission(r);
+                    Publish(r);
+                    PublishUploading();
+                    early = true;
+                }).ConfigureAwait(false);
                 if (result.UpdateChecked) { UpdateOffer = result.UpdateOffered; if (result.UpdateOffered != null) AppLog.Info("The Hub offers version " + result.UpdateOffered.Version + " (install from USB & Sync → Updates; never during an inspection)."); }
-                ApplyActivation(result);
+                if (!early) ApplyActivation(result);
                 // Test definitions are fetched, verified and stored by the sync pass itself (UsbRecordStore).
                 if (result.TestDefinitionsApplied != null) AppLog.Info("Test configuration updated to version " + result.TestDefinitionsApplied.Version + ".");
                 if (result.WifiReceived != null)
@@ -384,7 +450,7 @@ namespace BBTech.LaptopTool.Services
             TriggerSyncInBackground();
         }
 
-        public static void TriggerSyncInBackground()
+        public static void TriggerSyncInBackground(System.Diagnostics.Stopwatch sinceStart = null)
         {
             Task.Run(async () =>
             {
@@ -393,6 +459,7 @@ namespace BBTech.LaptopTool.Services
                     var client = CreateClient();
                     if (!client.IsConfigured) return;
                     var r = await SyncNowAsync().ConfigureAwait(false);
+                    if (sinceStart != null) AppLog.Info("[Start] First sync pass finished " + sinceStart.ElapsedMilliseconds + " ms after the start: " + (Activation?.State.ToString() ?? "no answer") + ".");
                     if (r.Uploaded > 0 || r.Errors.Count > 0)
                         AppLog.Info("Server backup: " + r.Uploaded + " uploaded, " + r.Failed + " failed, " + r.Deferred + " waiting to retry" + (r.Errors.Count > 0 ? " (" + string.Join("; ", r.Errors) + ")" : ""));
                 }

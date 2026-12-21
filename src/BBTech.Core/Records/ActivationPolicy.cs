@@ -44,6 +44,11 @@ namespace BBTech.Core.Records
         public string Message { get; set; } = "";
         public string ComputerReference { get; set; } = "";
         public DateTime? OfflineUntilUtc { get; set; }
+        /// <summary>
+        /// The program was opened from this USB's saved activation and the Hub has not answered yet in this run. It is
+        /// not "confirmed just now" and not "offline": the question is still on its way.
+        /// </summary>
+        public bool Unconfirmed { get; set; }
         public bool MayWork => State == ActivationState.Activated || State == ActivationState.OfflineAllowed;
     }
 
@@ -54,6 +59,21 @@ namespace BBTech.Core.Records
     /// </summary>
     public static class ActivationPolicy
     {
+        /// <summary>
+        /// At the start of the program, before the Hub has answered: may work begin from the saved activation? Exactly
+        /// the offline rule (same stick, same computer where the administrator binds computers, inside the offline
+        /// allowance, clock not turned back), so a USB that may not work offline never opens this way. The decision is
+        /// marked <see cref="ActivationDecision.Unconfirmed"/>; the Hub's answer replaces it.
+        /// </summary>
+        public static ActivationDecision FromSaved(LocalAuthorization a, string computerId, string usbVolumeSerial, DateTime nowUtc, string appVersion)
+        {
+            var d = Offline(a, computerId, usbVolumeSerial, nowUtc, appVersion);
+            if (d.State != ActivationState.OfflineAllowed) return d;
+            d.Unconfirmed = true;
+            d.Message = "This USB was activated before. The bbtech Inspection Hub is being asked to confirm it.";
+            return d;
+        }
+
         public static ActivationDecision Online(SyncPassResult r, ComputerIdentity computer, string appVersion, string minimumVersion)
         {
             string reference = computer?.Reference ?? "";

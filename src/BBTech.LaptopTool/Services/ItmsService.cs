@@ -22,6 +22,8 @@ namespace BBTech.LaptopTool.Services
         private static readonly object Gate = new object();
         private static ItmsAuthorization _auth = ItmsAuthorization.Unknown();
         private static int _queueRunning;
+        /// <summary>When the Hub last answered a question about this USB's ITMS permission in this run (heartbeat or permission request).</summary>
+        private static DateTime _hubAnsweredUtc = DateTime.MinValue;
 
         /// <summary>What the Hub last said. Never null.</summary>
         public static ItmsAuthorization Authorization { get { lock (Gate) return _auth; } }
@@ -62,6 +64,7 @@ namespace BBTech.LaptopTool.Services
                     else
                     {
                         Set(result.Heartbeat.Itms);
+                        lock (Gate) _hubAnsweredUtc = DateTime.UtcNow;
                         await EnsureCredentialAsync(client, ct).ConfigureAwait(false);
                     }
                 }
@@ -77,6 +80,14 @@ namespace BBTech.LaptopTool.Services
             {
                 AppLog.Warn("ITMS permission could not be refreshed: " + ex.Message);
             }
+        }
+
+        /// <summary>The Hub's answer about ITMS from a heartbeat, taken at once (no request is made here).</summary>
+        public static void ApplyPermission(SyncPassResult result)
+        {
+            if (result == null) return;
+            if (result.UsbBlocked) Set(Denied("USB_NOT_ACTIVE", "This USB is not active."));
+            else if (result.Heartbeat?.Itms != null) { Set(result.Heartbeat.Itms); lock (Gate) _hubAnsweredUtc = DateTime.UtcNow; }
         }
 
         private static async Task EnsureCredentialAsync(PlatformSyncClient client, CancellationToken ct)
@@ -96,14 +107,21 @@ namespace BBTech.LaptopTool.Services
         /// Asks the Hub again, right before a sending. When the Hub cannot be reached, the last answer still counts
         /// until it is older than the Hub allows.
         /// </summary>
-        public static async Task<ItmsAuthorization> ConfirmAsync(CancellationToken ct = default(CancellationToken))
+        /// <param name="freshForSeconds">An answer the Hub gave this many seconds ago or less is used as it is, without
+        /// asking again (the window asks when it opens; pressing Send a moment later need not ask a second time).</param>
+        public static async Task<ItmsAuthorization> ConfirmAsync(CancellationToken ct = default(CancellationToken), int freshForSeconds = 0)
         {
             var client = PlatformRecordService.CreateClient();
             if (!client.IsConfigured) return Authorization;
             try
             {
+                DateTime answered; lock (Gate) answered = _hubAnsweredUtc;
+                var known = Authorization;
+                bool recent = freshForSeconds > 0 && (DateTime.UtcNow - answered).TotalSeconds <= freshForSeconds && (DateTime.UtcNow - answered).TotalSeconds >= 0;
+                if (recent && (!known.Allowed || known.HasCredential)) return known;
+                if (recent) { await EnsureCredentialAsync(client, ct).ConfigureAwait(false); return Authorization; }
                 var fresh = await client.ItmsPermissionAsync(ct).ConfigureAwait(false);
-                if (fresh != null) { Set(fresh); await EnsureCredentialAsync(client, ct).ConfigureAwait(false); }
+                if (fresh != null) { Set(fresh); lock (Gate) _hubAnsweredUtc = DateTime.UtcNow; await EnsureCredentialAsync(client, ct).ConfigureAwait(false); }
             }
             catch (Exception ex) when (ex is System.Net.Http.HttpRequestException || ex is TaskCanceledException)
             {
@@ -170,20 +188,36 @@ namespace BBTech.LaptopTool.Services
         }
 
         /// <summary>One attempt for one laptop, after asking the Hub. The outcome is saved on the USB and told to the Hub.</summary>
-        public static async Task<ItmsOutboxEntry> SendAsync(ItmsOutboxEntry entry, CancellationToken ct = default(CancellationToken))
+        /// <param name="step">Told where the sending really is: <see cref="SendStep"/>. Never ahead of what has happened.</param>
+        public static async Task<ItmsOutboxEntry> SendAsync(ItmsOutboxEntry entry, CancellationToken ct = default(CancellationToken), IProgress<SendStep> step = null)
         {
-            var auth = await ConfirmAsync(ct).ConfigureAwait(false);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            step?.Report(SendStep.AskingHub);
+            var auth = await ConfirmAsync(ct, freshForSeconds: 15).ConfigureAwait(false);
+            long hubMs = sw.ElapsedMilliseconds;
+            if (auth.Check(DateTime.UtcNow) == ItmsGate.Ready) step?.Report(SendStep.SendingToItms);
             var sent = await new DirectItmsSender(Outbox, null, line => AppLog.Info(line)).SendAsync(entry, auth).ConfigureAwait(false);
+            AppLog.Info("[Timing] Send to ITMS: permission " + hubMs + " ms, ITMS " + (sw.ElapsedMilliseconds - hubMs) + " ms, result " + sent.State + (sent.LastCategory.Length > 0 ? " (" + sent.LastCategory + ")" : "") + ".");
             if (sent.LastCategory == "UNAUTHORIZED")
             {
                 // ITMS refused the key: forget it, so the next contact with the Hub fetches the current one.
                 lock (Gate) _auth = ItmsAuthorization.FromHub(new Dictionary<string, object>(StringComparer.Ordinal)
                     { ["allowed"] = auth.Allowed, ["sha256"] = "", ["valid_hours"] = (long)auth.ValidHours }, auth.ConfirmedAtUtc ?? DateTime.UtcNow);
             }
-            await ReportAsync(sent, ct).ConfigureAwait(false);
+            // The result is shown as soon as ITMS has answered. Telling the Hub how it ended is a record for the
+            // administrator; it follows in the background and, if it fails, at the next sync.
+            _ = Task.Run(async () =>
+            {
+                try { await ReportAsync(sent, CancellationToken.None).ConfigureAwait(false); }
+                catch (Exception ex) { AppLog.Warn("The Inspection Hub was not told about the sending this time: " + ex.GetType().Name + ": " + ex.Message); }
+                Notify();
+            });
             Notify();
             return sent;
         }
+
+        /// <summary>Where a sending is.</summary>
+        public enum SendStep { AskingHub, SendingToItms }
 
         private static async Task ReportAsync(ItmsOutboxEntry e, CancellationToken ct)
         {

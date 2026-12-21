@@ -150,11 +150,11 @@
 
         <!-- Progress overlay -->
         <Border x:Name="Overlay" Background="{StaticResource AppBackground}" Opacity="0.85" Visibility="Collapsed">
-            <Border Style="{StaticResource Card}" HorizontalAlignment="Center" VerticalAlignment="Center" Width="420" Padding="24">
+            <Border Style="{StaticResource Card}" HorizontalAlignment="Center" VerticalAlignment="Center" Width="460" Padding="24">
                 <StackPanel>
                     <TextBlock Text="Detecting laptop hardware" Style="{StaticResource H2}" />
                     <ProgressBar IsIndeterminate="True" Height="6" Margin="0,8,0,12" Foreground="{StaticResource Brand}" BorderThickness="0" />
-                    <TextBlock x:Name="ProgressText" Style="{StaticResource Muted}" Text="Starting…" />
+                    <TextBlock x:Name="ProgressText" Style="{StaticResource Muted}" Text="Starting…" TextWrapping="Wrap" LineHeight="20" />
                 </StackPanel>
             </Border>
         </Border>

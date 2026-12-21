@@ -246,7 +246,9 @@ namespace BBTech.LaptopTool.UI
                 ShowActivation(act);
             var lines = new List<string>();
             if (act == null) { ShowStatus("\uE895", "TextMuted", "Checking…", "Activation is being checked."); return; }
-            lines.Add(st.UsbProblem ? "USB authorization problem: " + st.Message : st.Activated ? (st.Offline ? "Activated, working offline" : "Activated") : "Not activated. " + act.Message);
+            lines.Add(st.UsbProblem ? "USB authorization problem: " + st.Message
+                : st.Confirming ? "This USB was activated before. The Inspection Hub is being asked to confirm it; it has not answered yet."
+                : st.Activated ? (st.Offline ? "Activated, working offline" : "Activated") : "Not activated. " + act.Message);
             lines.Add(st.UsbRecognized ? "BBTECH USB " + st.RegistrationId + (string.IsNullOrEmpty(st.UsbLabel) ? "" : " (" + st.UsbLabel + ")") + " is registered" : "Not running from a registered BBTECH USB");
             // 2.10.0: which USB this is, always in sight: its permanent id, then its name from the Hub.
             UsbBadge.Text = st.UsbRecognized ? st.RegistrationId + (string.IsNullOrEmpty(st.UsbLabel) ? "" : "  ·  " + st.UsbLabel) : "";
@@ -266,6 +268,7 @@ namespace BBTech.LaptopTool.UI
             if (st.UsbProblem) ShowStatus("\uE783", "FailBrush", "USB problem", details);
             else if (!st.Activated) ShowStatus("\uE783", "FailBrush", "Not activated", details);
             else if (!st.UsbRecognized) ShowStatus("\uE7BA", "WarnBrush", "USB not recognized", details);
+            else if (st.Confirming) ShowStatus("\uE895", "TextMuted", "Confirming…", details);   // never "Connected" before the Hub has answered
             else if (st.Uploading) ShowStatus("\uE895", "TextMuted", "Backing up…", details);
             else if (st.BackupPending > 0) ShowStatus("\uE7BA", "WarnBrush", st.BackupPending + " waiting for backup", details);
             else if (st.UpdateAvailable) ShowStatus("\uE896", "AccentText", "Update available", details);

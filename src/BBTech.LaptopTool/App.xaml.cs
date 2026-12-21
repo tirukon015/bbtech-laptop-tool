@@ -44,6 +44,20 @@ namespace BBTech.LaptopTool
             TaskScheduler.UnobservedTaskException += (s, a) => { AppLog.Error("Unobserved task exception", a.Exception); a.SetObserved(); };
 
             base.OnStartup(e);
+
+            // Requests carry their body at once (no "Expect: 100-continue" wait) and small requests are not held back
+            // by Nagle's algorithm. Connections to the Hub and to ITMS stay open between requests (shared clients).
+            try
+            {
+                System.Net.ServicePointManager.SecurityProtocol |= System.Net.SecurityProtocolType.Tls12;
+                System.Net.ServicePointManager.Expect100Continue = false;
+                System.Net.ServicePointManager.UseNagleAlgorithm = false;
+                System.Net.ServicePointManager.DefaultConnectionLimit = Math.Max(System.Net.ServicePointManager.DefaultConnectionLimit, 6);
+            }
+            catch (Exception ex) { AppLog.Warn("Network defaults not applied: " + ex.Message); }
+            // Windows' hardware interface (WMI) is connected in the background while the first screen is drawn, so the
+            // first detection does not wait for it.
+            System.Threading.Tasks.Task.Run(() => Wmi.Warm());
             UI.SmoothWheel.Install();
 
             // Windows 10/11 x64 are the supported targets; older systems get a clear notice.
