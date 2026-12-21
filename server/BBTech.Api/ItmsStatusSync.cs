@@ -270,6 +270,13 @@ public sealed class ItmsStatusWorker : BackgroundService
                     await ItmsLifecycle.RunAsync(conn, _http.Client, _log, "", stoppingToken);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException) { _log.LogError(ex, "ITMS lifecycle counts failed; the last successful counts stay shown."); }
+            // 2.15.0: laptop history from ITMS, only for connections where a Super Admin switched the scheduled refresh on. It only reads.
+            try
+            {
+                await using var conn = await _db.OpenAsync(stoppingToken);
+                await ItmsTraceability.ScheduledAsync(conn, _http.Client, _log, stoppingToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException) { _log.LogError(ex, "Scheduled ITMS history refresh failed; the stored answers stay shown."); }
             try { await Task.Delay(TimeSpan.FromMinutes(2), stoppingToken); } catch (OperationCanceledException) { break; }
         }
     }

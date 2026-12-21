@@ -518,6 +518,14 @@ v2.MapPost("/itms/submissions", async (HttpContext ctx, Database db) =>
     var usb = await UsbRegistry.ForWorkstationAsync(conn, null, WorkstationAuth.Current(ctx).Id);
     return (await ItmsPermission.ReportAsync(conn, usb, b)).ToResult();
 });
+// 2.15.0: test records, one per attempt (docs/platform/TEST-EVENTS.md). Stored once per event id; one bad event never fails the others.
+v2.MapPost("/laptops/test-events", async (HttpContext ctx, Database db) =>
+{
+    string body = await V2.ReadBodyAsync(ctx, TestAttemptStore.MaxBodyBytes);
+    await using var conn = await db.OpenAsync();
+    var usb = await UsbRegistry.ForWorkstationAsync(conn, null, WorkstationAuth.Current(ctx).Id);
+    return (await TestAttemptStore.IngestAsync(conn, usb, body)).ToResult();
+});
 v2.MapPost("/laptops/work-events", async (HttpContext ctx, Database db) =>
 {
     var b = await V2.ReadObjectAsync(ctx) ?? new();
@@ -893,7 +901,8 @@ web.MapGet("/list", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, 
 web.MapGet("/laptops/{id:guid}", (HttpContext ctx, Guid id, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
 {
     var l = await Dashboard.LaptopAsync(c, id, tz);
-    return l == null ? Results.NotFound() : DashboardPages.Page("Laptop", HubPages.Notice(Msg(ctx), Good(ctx)) + DashboardPages.Laptop(l) +
+    return l == null ? Results.NotFound() : DashboardPages.Page("Laptop", HubPages.Notice(Msg(ctx), Good(ctx)) +
+        "<p><a class=\"btn\" href=\"/dashboard/trace/" + id + "\">Full history: every test attempt, QC, timeline and ITMS</a></p>" + DashboardPages.Laptop(l) +
         HubPages.LaptopWorkBlock(DashboardAuth.Csrf(ctx), await LaptopWork.StateAsync(c, id), await LaptopWork.TimelineAsync(c, id), await LaptopWork.ChangesAsync(c, id, false),
             await ActiveEmployeesAsync(c), u.UserId, await LaptopWork.InspectionSessionsAsync(c, id)), u);
 }));
@@ -976,9 +985,14 @@ static string Msg(HttpContext ctx) => V2.Q(ctx, "msg");
 static bool Good(HttpContext ctx) => V2.Q(ctx, "ok") != "0";
 static Task<List<Dictionary<string, object>>> ActiveEmployeesAsync(Npgsql.NpgsqlConnection c) =>
     Sql.RowsAsync(c, null, "SELECT user_id, employee_number, name FROM users WHERE active AND deleted_at IS NULL AND employee_kind = 'EMPLOYEE' ORDER BY name");
-static IResult Back(string path, ApiReply r, string okMessage) =>
-    Results.Redirect(path + (path.Contains('?') ? "&" : "?") + "ok=" + (r.Status < 300 ? "1" : "0") + "&msg=" +
-        Uri.EscapeDataString(r.Status < 300 ? okMessage : (r.Body.GetValueOrDefault("message") as string ?? "The change was refused.")));
+static IResult Back(string path, ApiReply r, string okMessage)
+{
+    // The message goes into the query, which stands before the part after "#" (the place on the page to jump to).
+    int hash = path.IndexOf('#');
+    string page = hash < 0 ? path : path.Substring(0, hash), anchor = hash < 0 ? "" : path.Substring(hash);
+    return Results.Redirect(page + (page.Contains('?') ? "&" : "?") + "ok=" + (r.Status < 300 ? "1" : "0") + "&msg=" +
+        Uri.EscapeDataString(r.Status < 300 ? okMessage : (r.Body.GetValueOrDefault("message") as string ?? "The change was refused.")) + anchor);
+}
 
 AccountRoutes.Map(web, Signed, Posted);
 HardwarePages.Map(web, Signed, Posted);
@@ -987,6 +1001,7 @@ UsbGroupRoutes.Map(web, Signed, Posted, Back);
 ConnectionRoutes.Map(web, Signed, Posted, Back);
 UsbIdentity.Map(web, Signed, Posted, Back);
 UsbManagementRoutes.Map(web, Signed, Posted, Back);
+TraceRoutes.Map(web, Signed, Posted, Back);
 
 // Activating a USB (Super Admin): its name, its ITMS website, and the one-time code that puts it on the stick, in one step.
 web.MapPost("/usbs", (HttpContext ctx, Database db) => Posted(ctx, db, async (u, c, f) =>

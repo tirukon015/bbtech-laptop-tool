@@ -114,6 +114,8 @@ public static class DashboardAuth
             // 2.15.0: bulk actions, editing a registration and settling a duplicate change the same things.
             || p == "/usbs/bulk" || p.EndsWith("/edit", StringComparison.Ordinal) || p.EndsWith("/not-duplicate", StringComparison.Ordinal))) return true;
         // 2.15.0: asking ITMS on demand (lifecycle counts, one submission) uses a stored API key: Super Admin only.
+        // 2.15.0: Laptop Traceability. Every change there (asking ITMS, linking, a resolution, sending a reference, held records, backfill) is a POST under /trace/.
+        if (p.StartsWith("/trace/", StringComparison.Ordinal)) return true;
         if (p == "/lifecycle/refresh" || p.StartsWith("/itms/", StringComparison.Ordinal) && p.EndsWith("/retry", StringComparison.Ordinal)) return true;
         return p is "/wifi" or "/settings" or "/connections" || p.StartsWith("/connections/", StringComparison.Ordinal) || p.StartsWith("/connect/", StringComparison.Ordinal)
             || p.StartsWith("/api/", StringComparison.Ordinal) || p.StartsWith("/signin-settings/", StringComparison.Ordinal)
@@ -192,28 +194,43 @@ public static partial class DashboardPages
     public sealed record NavTab(string Href, string Label, string Lead = "", string Group = "");
     public sealed record NavSection(string Href, string Label, string Icon, NavTab[] Tabs, string[] Owns);
 
-    // 2.15.0: the owner's order of the sidebar. The pages keep their addresses; only where they are listed changed.
-    //   Overview (was Dashboard), Laptop Inspections, Laptop Lifecycle (new), Employees & Performance, USB Management,
-    //   Submissions (was System Settings > ITMS submissions), ITMS API Connections (was System Settings > API Connections),
-    //   Workflow & QC, Reports, Activity History (was System Settings > Audit), System Settings.
+    // 2.15.0: the owner's list of the sidebar, in the owner's order: Overview, Laptop Traceability, Laptop Lifecycle, Employee Activity,
+    // USB Management, Submissions, ITMS API Connections, Activity History, System Settings. Every earlier page keeps its address
+    // and its authorization; it is a tab under the nearest of the nine:
+    //   Laptop Inspections (inspection history, laptop status, laptops in period, hardware history, returns) -> Laptop Traceability
+    //   Workflow & QC (QC approvals, E-commerce Final QC, change approvals)                                 -> Laptop Lifecycle
+    //   Workflow & QC > General Testing (which tests every USB offers)                                      -> System Settings
+    //   Employees & Performance (performance, employees, departments) and Reports (reports, analytics)      -> Employee Activity
     public static readonly NavSection[] Sections =
     {
         new("/dashboard", "Overview", "overview", new[] { new NavTab("/dashboard", "Overview") }, Array.Empty<string>()),
-        new("/dashboard/inspections", "Laptop Inspections", "laptops", new[]
+        new("/dashboard/trace", "Laptop Traceability", "laptops", new[]
         {
+            new NavTab("/dashboard/trace", "Find a laptop"),
             new NavTab("/dashboard/inspections", "Inspection history", "Every inspection the Hub has received, with who performed it and the result. Corrections are kept as revisions."),
             new NavTab("/dashboard/work", "Laptop status"),
             new NavTab("/dashboard/list?figure=unique_laptops", "Laptops in period", "Laptops inspected in the chosen period."),
             new NavTab("/dashboard/hardware", "Hardware history", "What is inside each laptop, and what changed since it was first scanned."),
             new NavTab("/dashboard/returns", "Returns", "Laptops that came back: original hardware, hardware now, and what staff found."),
-        }, new[] { "/dashboard/laptops" }),
-        new("/dashboard/lifecycle", "Laptop Lifecycle", "sync", new[] { new NavTab("/dashboard/lifecycle", "Laptop Lifecycle") }, Array.Empty<string>()),
-        new("/dashboard/performance", "Employees & Performance", "employees", new[]
+            new NavTab("/dashboard/trace/held", "Held records"),
+            new NavTab("/dashboard/trace/backfill", "Backfill"),
+        }, new[] { "/dashboard/laptops", "/dashboard/trace" }),
+        new("/dashboard/lifecycle", "Laptop Lifecycle", "sync", new[]
         {
+            new NavTab("/dashboard/lifecycle", "Laptop Lifecycle"),
+            new NavTab("/dashboard/qc-approvals", "QC approvals"),
+            new NavTab("/dashboard/final-qc", "E-commerce Final QC"),
+            new NavTab("/dashboard/changes", "Change approvals"),
+        }, Array.Empty<string>()),
+        new("/dashboard/employee-activity", "Employee Activity", "employees", new[]
+        {
+            new NavTab("/dashboard/employee-activity", "Activity"),
             new NavTab("/dashboard/performance", "Performance", "Inspections per employee in the chosen period: latest revision of each inspection, attributed by employee reference."),
             new NavTab("/dashboard/employees", "Employees"),
             new NavTab("/dashboard/departments", "Departments"),
-        }, Array.Empty<string>()),
+            new NavTab("/dashboard/reports", "Reports", "Every figure for a period, the analytics tables and the exports."),
+            new NavTab("/dashboard/analytics", "Testing analytics", "Test results by period, department and laptop model."),
+        }, new[] { "/dashboard/list" }),
         new("/dashboard/usbs", "USB Management", "usbs", new[]
         {
             new NavTab("/dashboard/usbs", "USB devices", "USBs are shared: any active employee may use any active USB. Each inspection records who performed it."),
@@ -224,23 +241,12 @@ public static partial class DashboardPages
         }, Array.Empty<string>()),
         new("/dashboard/itms", "Submissions", "itms", new[] { new NavTab("/dashboard/itms", "Submissions") }, Array.Empty<string>()),
         new("/dashboard/connect", "ITMS API Connections", "keys", new[] { new NavTab("/dashboard/connect", "ITMS API Connections") }, Array.Empty<string>()),
-        new("/dashboard/qc-approvals", "Workflow & QC", "inspections", new[]
-        {
-            new NavTab("/dashboard/qc-approvals", "QC approvals"),
-            new NavTab("/dashboard/final-qc", "E-commerce Final QC"),
-            new NavTab("/dashboard/changes", "Change approvals"),
-            new NavTab("/dashboard/general-testing", "General Testing", "The tests offered under General Testing on every USB, and which are mandatory."),
-        }, Array.Empty<string>()),
-        new("/dashboard/reports", "Reports", "analytics", new[]
-        {
-            new NavTab("/dashboard/reports", "Reports", "Every figure for a period, the analytics tables and the exports."),
-            new NavTab("/dashboard/analytics", "Testing analytics", "Test results by period, department and laptop model."),
-        }, new[] { "/dashboard/list" }),
         new("/dashboard/audit", "Activity History", "audit", new[] { new NavTab("/dashboard/audit", "Activity History", "Every administrative change and refused request.") }, Array.Empty<string>()),
         new("/dashboard/settings", "System Settings", "settings", new[]
         {
             new NavTab("/dashboard/settings", "Settings", "Hub-wide policies: offline allowance, computer approval, retention, reporting time zone.", "Configuration"),
             new NavTab("/dashboard/config", "Remote configuration", "Settings sent to USBs at their next sync.", "Configuration"),
+            new NavTab("/dashboard/general-testing", "General Testing", "The tests offered under General Testing on every USB, and which are mandatory.", "Configuration"),
             new NavTab("/dashboard/wifi", "Wi-Fi", "BBTECH Wi-Fi networks sent to registered USBs (passwords stored encrypted).", "Configuration"),
             new NavTab("/dashboard/updates", "Updates", "Desktop versions USBs may update to, each checked by SHA-256.", "Configuration"),
             new NavTab("/dashboard/backups", "Server backups", "Nightly backups of the Hub database on the server.", "Operations"),
@@ -278,7 +284,7 @@ public static partial class DashboardPages
 
     private static string GroupOf(NavSection s) => s.Href switch
     {
-        "/dashboard" => "Overview", "/dashboard/reports" => "Insight", "/dashboard/settings" or "/dashboard/audit" => "System", _ => "Operations",
+        "/dashboard" => "Overview", "/dashboard/settings" or "/dashboard/audit" => "System", _ => "Operations",
     };
 
     /// <summary>A count beside a section, only when something there is waiting for someone.</summary>
@@ -288,9 +294,9 @@ public static partial class DashboardPages
         if (f == null) return "";
         var (n, bad, what) = s.Href switch
         {
-            "/dashboard/inspections" => (f.FailedToday, true, "failed today"),
+            "/dashboard/trace" => (f.FailedToday, true, "inspections failed today"),
             "/dashboard/usbs" => (f.UsbAttention, false, "need attention"),
-            "/dashboard/qc-approvals" => (f.ChangesPending, false, "changes waiting for approval"),
+            "/dashboard/lifecycle" => (f.ChangesPending, false, "changes waiting for approval"),
             _ => (0L, false, ""),
         };
         return n <= 0 ? "" : "<span class=\"count" + (bad ? " b" : "") + "\" title=\"" + n + " " + what + "\">" + (n > 99 ? "99+" : n.ToString(CultureInfo.InvariantCulture)) + "<span class=\"vh\"> " + what + "</span></span>";
@@ -416,7 +422,7 @@ public static partial class DashboardPages
         string sync = f == null ? "" : "<a class=\"chip\" href=\"/dashboard/sync\" title=\"Sync &amp; backup\"><span class=\"dot " + (f.ActiveUsbs == 0 ? "" : f.SyncedToday >= f.ActiveUsbs ? "g" : f.SyncedToday == 0 ? "w" : "w") + "\"></span>" +
             f.SyncedToday + " of " + f.ActiveUsbs + " USBs synced today</a>";
         return "<div class=\"topbar\"><label class=\"menubtn\" for=\"menu\">" + HubIcons.Svg("menu", 16) + "Menu</label>" +
-               "<form class=\"topsearch\" method=\"get\" action=\"/dashboard/inspections\" role=\"search\">" + HubIcons.Svg("search", 16) +
+               "<form class=\"topsearch\" method=\"get\" action=\"/dashboard/find\" role=\"search\">" + HubIcons.Svg("search", 16) +
                "<input type=\"search\" name=\"q\" aria-label=\"Find a laptop or inspection\" placeholder=\"Search serial number, employee or USB\"><button>Search</button></form>" +
                "<span class=\"grow\"></span>" + sync + ThemeLinks() +
                "<details class=\"menu\"><summary class=\"btn\">" + HubIcons.Svg("plus", 16) + "New</summary><div>" +
@@ -465,7 +471,7 @@ public static partial class DashboardPages
         sb.Append("<form method=\"get\" action=\"").Append(E(path.Split('?')[0])).Append("\">");
         if (path.Contains("figure=")) sb.Append("<input type=\"hidden\" name=\"figure\" value=\"").Append(E(path.Split("figure=")[1].Split('&')[0])).Append("\">");
         sb.Append("<input type=\"hidden\" name=\"period\" value=\"custom\"><input type=\"date\" aria-label=\"From\" name=\"from\" value=\"").Append(p.From.ToString("yyyy-MM-dd"))
-          .Append("\"> – <input type=\"date\" aria-label=\"To\" name=\"to\" value=\"").Append(p.ToExclusive.AddDays(-1).ToString("yyyy-MM-dd")).Append("\"> <button>Show</button></form></div>");
+          .Append("\"> to <input type=\"date\" aria-label=\"To\" name=\"to\" value=\"").Append(p.ToExclusive.AddDays(-1).ToString("yyyy-MM-dd")).Append("\"> <button>Show</button></form></div>");
         return sb.ToString();
     }
 

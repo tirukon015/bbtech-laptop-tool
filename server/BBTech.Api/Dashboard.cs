@@ -8,7 +8,7 @@ public sealed record ReportPeriod(string Name, DateOnly From, DateOnly ToExclusi
 {
     public string Label => ToExclusive.DayNumber - From.DayNumber == 1
         ? From.ToString("d MMM yyyy", CultureInfo.InvariantCulture)
-        : From.ToString("d MMM yyyy", CultureInfo.InvariantCulture) + " – " + ToExclusive.AddDays(-1).ToString("d MMM yyyy", CultureInfo.InvariantCulture);
+        : From.ToString("d MMM yyyy", CultureInfo.InvariantCulture) + " to " + ToExclusive.AddDays(-1).ToString("d MMM yyyy", CultureInfo.InvariantCulture);
 
     /// <summary>today, yesterday, week (Monday start), month, year, or custom (from/to inclusive, yyyy-MM-dd).</summary>
     public static ReportPeriod Parse(string name, string from, string to, DateOnly today)

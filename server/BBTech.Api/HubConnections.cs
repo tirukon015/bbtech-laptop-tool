@@ -103,7 +103,10 @@ public static class ConnectionRoutes
             if (r == null) return Gone(u);
             var sent = await ItmsConnections.SubmissionsAsync(c, code, "", "", 10, 0);
             return DashboardPages.Page((string)r["name"], HubPages.ConnectionDetail(r, await ItmsConnections.UsbsAsync(c, code), sent.Rows, sent.Counts, await ItmsConnections.HistoryAsync(c, code),
-                DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), IntegrationStore.MayManage(u)), u);
+                DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), IntegrationStore.MayManage(u)) +
+                // 2.15.0: the scheduled refresh of laptop history from this ITMS website (off unless a Super Admin switches it on).
+                HubPages.HistoryRefreshSetting((await Sql.RowsAsync(c, null, "SELECT code, trace_refresh_enabled, trace_refresh_minutes, trace_refresh_last_at, trace_refresh_not_before FROM integrations WHERE code = @c", ("c", code))).First(),
+                    DashboardAuth.Csrf(ctx), IntegrationStore.MayManage(u)), u);
         }));
 
         web.MapPost("/connect/{code}", (HttpContext ctx, string code, Database db, IntegrationHttp http) => posted(ctx, db, async (u, c, f) =>
