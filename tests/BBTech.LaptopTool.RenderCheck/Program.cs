@@ -271,6 +271,7 @@ namespace BBTech.LaptopTool.RenderCheck
             Draw(folder, "hardware-1366x768-at-125", () => Host(new HardwareDashboardView(shell)), 1092, 580);
             Draw(folder, "about", () => new AboutWindow(), 0, 0);
             Draw(folder, "qr", () => new QrCodeWindow(new DetectionResult()), 0, 0);
+            Draw(folder, "qr-2-sample", () => new QrCodeWindow(Sample(), null, "No saved inspection for this laptop yet. This code carries detection data only, under a temporary id."), 0, 0);
             Draw(folder, "itms-send", () => new ItmsSendWindow(new DetectionResult()), 0, 0);
             // The Send to ITMS window in each state, from sample values (no Hub, no ITMS, nothing sent).
             var test = SampleItms("House Test", "test", true);

@@ -22,6 +22,11 @@ Notes and measurements: [docs/RELEASE-2.12.1.md](docs/RELEASE-2.12.1.md). Laptop
   inspects as any other, has no ITMS website, and is refused every address and key by the Hub. The Laptop Tool hides
   Send to ITMS and says "ITMS submission is not enabled for this USB." USB Management shows Enabled or Disabled and
   the website for each USB. This part needs the Hub of this version; the Laptop Tool part also works with Hub 2.12.0.
+- **QR code window**: the code is at the top and always whole on the screen, the text is below it. The code is drawn
+  with a whole number of screen pixels per square (it was resized by a fraction before). The window says where the
+  code is scanned in ITMS: Devices, Inspection Queue, Physical Scanner or Camera Scanner. Scanned into Lookup Barcode
+  the whole text is searched for as a serial number and ITMS answers "No Matching Device Found". The content of the
+  code is unchanged and was read back with ITMS's own scanner library, decoder and intake check.
 - Unchanged: the ITMS contract, request ids, duplicate protection, one ITMS website per USB, waiting and retry.
 
 ## [2.12.0] - 2026-12-21 - API Connections: one ITMS website per USB

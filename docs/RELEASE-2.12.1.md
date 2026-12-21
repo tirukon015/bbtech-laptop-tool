@@ -66,6 +66,22 @@ permission (not approved for ITMS submission)**, at activation and on the USB's 
   a USB without an ITMS website, and the new wording in USB Management, need this version of the Hub. **The Hub in
   production was not changed.**
 
+## QR code
+
+Reported: "the generated QR code is not working in ITMS". The screenshot shows the code read completely by the
+scanner, on ITMS's **Lookup Barcode** page. That page searches for a device whose serial number or barcode equals
+the scanned text, so it answers "No Matching Device Found". The code carries a whole inspection and belongs on
+**Devices → Inspection Queue → Physical Scanner / Camera Scanner**.
+
+Checked with the Laptop Tool's own output (a detection-only code and a saved-inspection code): ITMS's scanner
+library (ZXing) reads both pictures back to the identical text, ITMS's decoder accepts both and its intake check
+finds them valid. Not checked: a real scanner or camera on a real screen.
+
+Changed in the Laptop Tool: the code is at the top of the window and always whole on the screen (on a 768-pixel
+laptop screen part of it was below the fold), the text is below it and says where to scan, and the code is drawn
+with a whole number of screen pixels per square instead of being resized. Not changed: what the code contains.
+Making Lookup Barcode understand an inspection code would be a change in ITMS, not made here.
+
 ## Measurements
 
 Windows CI machine (a virtual machine in a data centre; no battery, no USB stick), same harness before and after.
