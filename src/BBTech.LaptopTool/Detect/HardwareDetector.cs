@@ -184,6 +184,12 @@ namespace BBTech.LaptopTool.Detect
                 {
                     try { SsdHealthEngine.InspectAsync(r).GetAwaiter().GetResult(); }
                     catch (Exception ex) { AppLog.Warn("Automatic SSD health inspection encountered an issue", ex); }
+                    // 2.13: the health step can prove a drive is an NVMe SSD. The summary and the interface follow it,
+                    // so "512 GB" does not stay behind when the drive is now known to be "512 GB SSD".
+                    foreach (var dev in r.StorageDevices)
+                        if (dev.BusType == "NVMe" && dev.Interface != "NVMe") dev.Interface = "NVMe";
+                    string summary = CapacityFormatter.StorageSummary(r.StorageDevices);
+                    if (summary != DetectionResult.Unknown) r.Storage = summary;
                 }, "SSD health diagnosis unavailable.");
             });
 
@@ -456,20 +462,28 @@ namespace BBTech.LaptopTool.Detect
                 if (cap <= 0) continue;
                 int speed = Wmi.Int(m, "ConfiguredClockSpeed");
                 if (speed <= 0) speed = Wmi.Int(m, "Speed");
-                int type = Wmi.Int(m, "SMBIOSMemoryType");
-                if (type == 0) type = Wmi.Int(m, "MemoryType");
                 r.Memory.Modules.Add(new MemoryModule
                 {
                     CapacityBytes = cap,
                     SpeedMhz = speed,
                     RatedMts = Wmi.Int(m, "Speed"),
                     ConfiguredMts = Wmi.Int(m, "ConfiguredClockSpeed"),
-                    Type = MemoryTypeName(type),
+                    Type = HardwareFacts.MemoryGeneration(Wmi.Int(m, "SMBIOSMemoryType"), Wmi.Int(m, "MemoryType")),
                     Slot = Wmi.Str(m, "DeviceLocator"),
                     Manufacturer = Wmi.Str(m, "Manufacturer"),
                     PartNumber = Wmi.Str(m, "PartNumber"),
                 });
             }
+
+            // 2.13: how many slots the laptop has. A separate, short question; no answer leaves the total "not reported".
+            try
+            {
+                var arrays = Wmi.Query("SELECT Use, MemoryDevices FROM Win32_PhysicalMemoryArray", timeoutSeconds: 3)
+                    .Select(a => new KeyValuePair<int, int>(Wmi.Int(a, "Use"), Wmi.Int(a, "MemoryDevices"))).ToList();
+                r.Memory.TotalSlots = HardwareFacts.TotalMemorySlots(arrays, r.Memory.Modules.Count);
+                AppLog.Info("Memory slots: " + (r.Memory.TotalSlots.HasValue ? r.Memory.Modules.Count + " of " + r.Memory.TotalSlots.Value + " used" : "total not reported (" + arrays.Count + " array(s))"));
+            }
+            catch (Exception ex) { AppLog.Warn("Memory slot count not read: " + ex.Message); }
 
             long sum = r.Memory.Modules.Sum(m => m.CapacityBytes);
             if (sum > 0)
@@ -487,17 +501,6 @@ namespace BBTech.LaptopTool.Detect
             r.Ram = CapacityFormatter.FormatRamFromVisible(visible);
             if (visible <= 0) r.AddWarning("Memory size could not be read.");
         }
-
-        private static string MemoryTypeName(int t)
-        {
-            switch (t)
-            {
-                case 20: return "DDR"; case 21: return "DDR2"; case 24: return "DDR3"; case 26: return "DDR4";
-                case 27: return "LPDDR"; case 28: return "LPDDR2"; case 29: return "LPDDR3"; case 30: return "LPDDR4";
-                case 34: return "DDR5"; case 35: return "LPDDR5";
-                default: return "";
-            }
-        }
     }
 
     internal static class StorageProvider
@@ -511,7 +514,15 @@ namespace BBTech.LaptopTool.Detect
             // The drives' health counters are a third separate question; the SSD health step that follows this one
             // uses this answer (same detection, at most 20 seconds old) instead of asking after the drive list is in.
             Task.Run(() => Wmi.Shared(ReliabilityQuery, StorageNs, seconds: 20));
-            var disks = Wmi.Query("SELECT FriendlyName, SerialNumber, MediaType, BusType, Size, HealthStatus, SpindleSpeed, DeviceId FROM MSFT_PhysicalDisk", StorageNs);
+            // 2.13: the drive's own device id and maker from Win32_DiskDrive, asked at the same time. It tells an NVMe drive
+            // behind a RAID controller (Intel RST) from a SATA one, which the storage service alone does not.
+            var driveInfoTask = Task.Run(() =>
+            {
+                try { return Wmi.Query("SELECT Index, PNPDeviceID, InterfaceType, Manufacturer FROM Win32_DiskDrive", timeoutSeconds: 4); }
+                catch (Exception ex) { AppLog.Warn("Drive device ids not read: " + ex.Message); return new List<System.Management.ManagementBaseObject>(); }
+            });
+            var disks = Wmi.Query("SELECT FriendlyName, Manufacturer, SerialNumber, MediaType, BusType, Size, HealthStatus, SpindleSpeed, DeviceId FROM MSFT_PhysicalDisk", StorageNs);
+            if (disks.Count == 0) disks = Wmi.Query("SELECT FriendlyName, SerialNumber, MediaType, BusType, Size, HealthStatus, SpindleSpeed, DeviceId FROM MSFT_PhysicalDisk", StorageNs);
             foreach (var d in disks)
             {
                 int bus = Wmi.Int(d, "BusType");
@@ -534,10 +545,21 @@ namespace BBTech.LaptopTool.Detect
                     WindowsHealth = HealthName(Wmi.Int(d, "HealthStatus")),
                     IsExternal = bus == 7, // USB (includes the BBTech pendrive itself)
                     DeviceId = Wmi.Str(d, "DeviceId"),
+                    Manufacturer = Wmi.Str(d, "Manufacturer"),
                 });
             }
 
             if (r.StorageDevices.Count == 0) FillFromDiskDrive(r);
+
+            // Interface and maker of every drive, from both answers. Nothing is assumed when neither says it.
+            var driveInfo = driveInfoTask.GetAwaiter().GetResult();
+            foreach (var dev in r.StorageDevices)
+            {
+                var info = driveInfo.FirstOrDefault(x => Wmi.Str(x, "Index") == dev.DeviceId || dev.DeviceId.EndsWith("PHYSICALDRIVE" + Wmi.Str(x, "Index"), StringComparison.OrdinalIgnoreCase));
+                dev.Interface = HardwareFacts.StorageInterface(dev.BusType, info == null ? null : Wmi.Str(info, "PNPDeviceID"), info == null ? null : Wmi.Str(info, "InterfaceType"), dev.Model);
+                dev.Manufacturer = HardwareFacts.StorageManufacturer(!string.IsNullOrWhiteSpace(dev.Manufacturer) ? dev.Manufacturer : info == null ? "" : Wmi.Str(info, "Manufacturer"), dev.Model);
+                if (dev.Interface == "NVMe" && string.IsNullOrEmpty(dev.MediaType)) dev.MediaType = "SSD";   // NVMe is solid state
+            }
 
             // Which disk Windows runs from (evidence from Windows itself, never "the first / largest drive").
             var systemDisks = systemDisksTask.GetAwaiter().GetResult();
@@ -548,7 +570,7 @@ namespace BBTech.LaptopTool.Detect
             r.StorageDevices = StorageOrdering.ForDisplay(r.StorageDevices);
             r.Storage = CapacityFormatter.StorageSummary(r.StorageDevices);
             if (r.Storage == DetectionResult.Unknown) r.AddWarning("No internal storage drive was detected.");
-            foreach (var d in r.StorageDevices) AppLog.Info("Drive: " + d.DisplayValue + " bus=" + d.BusType + " external=" + d.IsExternal + " system=" + (d.IsSystemDisk.HasValue ? d.IsSystemDisk.Value.ToString() : "not determined") + " health=" + d.WindowsHealth);
+            foreach (var d in r.StorageDevices) AppLog.Info("Drive: " + d.DisplayValue + " bus=" + d.BusType + " interface=" + d.Interface + " maker=" + d.Manufacturer + " external=" + d.IsExternal + " system=" + (d.IsSystemDisk.HasValue ? d.IsSystemDisk.Value.ToString() : "not determined") + " health=" + d.WindowsHealth);
         }
 
         /// <summary>

@@ -2,7 +2,7 @@
 
 All notable changes to BBTech Laptop Tool. Dates are in YYYY-MM-DD format.
 
-## [2.13.0] - 2026-12-21 - Coloured test screens, simple touchpad test, sales channel (FC / SHP)
+## [2.13.0] - 2026-12-21 - Coloured test screens, simple touchpad test, sales channel (FC / SHP), hardware details
 
 Notes: [docs/RELEASE-2.13.0.md](docs/RELEASE-2.13.0.md). Laptop Tool only; the Inspection Hub is the 2.12.2 program.
 
@@ -16,6 +16,12 @@ Notes: [docs/RELEASE-2.13.0.md](docs/RELEASE-2.13.0.md). Laptop Tool only; the I
   Never chosen by the program; QC PASS asks for it.
 - **ITMS**: the request carries the channel as `fc_shp`; without a choice the request is unchanged. ITMS already
   reads it (the reviewer's form opens with it selected), so ITMS and the Hub need no change.
+- **Hardware details restored**: memory slots (used, total, empty), generation, rated and configured speed, every
+  module; each drive's interface (NVMe, SATA), kind (NVMe SSD, SATA SSD, SATA HDD), maker and the drive count. Shown
+  on DETECT with "Not reported" for what the laptop does not say, and sent to ITMS in Send to ITMS and in the QR
+  Code (added keys only). They had stopped reaching ITMS in 2.12.0, when sending went direct.
+- **QC screen refinement**: one icon set, small status marks, department steps without boxed icons, handover actions
+  in one compact row.
 - Fixed: the hardware recheck before delivery could start again without end when it could save nothing.
 - No long dashes in new or changed text.
 

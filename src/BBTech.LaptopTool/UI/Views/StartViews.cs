@@ -19,6 +19,30 @@ namespace BBTech.LaptopTool.UI.Views
         public static Brush Res(string k) => (Brush)Application.Current.FindResource(k);
         public static Style St(string k) => (Style)Application.Current.FindResource(k);
 
+        /// <summary>
+        /// 2.13: the one small icon per state, from the app's icon font (Segoe MDL2 Assets), used wherever a state is
+        /// written: check mark, cross, warning, clock, ring. Text characters such as a typed check mark are not used.
+        /// </summary>
+        public static string StateGlyph(string tone, bool started = false)
+        {
+            switch (tone)
+            {
+                case "Pass": return "\uE73E";
+                case "Fail": return "\uE711";
+                case "Warn": return "\uE7BA";
+                default: return started ? "\uE823" : "\uEA3A";
+            }
+        }
+
+        /// <summary>A state as a small icon and its word, in one colour.</summary>
+        public static StackPanel State(string glyph, string text, Brush brush, double size = 12, bool bold = true)
+        {
+            var sp = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            sp.Children.Add(new TextBlock { Text = glyph, FontFamily = (FontFamily)Application.Current.FindResource("IconFont"), FontSize = size - 2, Foreground = brush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 1, 5, 0) });
+            sp.Children.Add(new TextBlock { Text = text, FontSize = size, FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal, Foreground = brush, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+            return sp;
+        }
+
         public static TextBlock Text(string t, double size = 14, bool bold = false, string brush = "TextPrimary") => new TextBlock
         {
             Text = t, FontSize = size, FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal, TextWrapping = TextWrapping.Wrap,

@@ -208,17 +208,30 @@ namespace BBTech.LaptopTool.UI.Views
             });
             if (procSection != null) DetailsLeft.Children.Add(procSection);
 
+            // 2.13: memory in a fixed order. A value the laptop does not report says "Not reported"; it is not left out.
             var memRows = new List<UIElement>();
             if (!string.IsNullOrWhiteSpace(r.Ram))
-                memRows.Add(Row("Total", r.Ram + (r.Memory.FromModules ? "" : " (estimated from Windows)")));
-            if (r.Memory.Modules != null)
+                memRows.Add(Row("RAM", r.Ram + (r.Memory.FromModules ? "" : " (estimated from Windows)")));
+            if (r.Memory.Modules != null && r.Memory.Modules.Count > 0)
             {
+                string generation = HardwareFacts.MemoryGenerationOf(r.Memory);
+                int speed = HardwareFacts.OperatingSpeedOf(r.Memory);
+                memRows.Add(Row("Memory modules", HardwareFacts.ModulesLabel(r.Memory)));
+                memRows.Add(Row("Generation", HardwareFacts.OrNotReported(generation)));
+                memRows.Add(Row("Speed", speed > 0 ? HardwareFacts.SpeedLabel(r.Memory.Modules.First(m => m.SpeedMhz == speed)) : r.Memory.Modules.Any(m => m.SpeedMhz > 0) ? "Different per module (see below)" : HardwareFacts.NotReported));
+                memRows.Add(Row("Slots used", HardwareFacts.SlotsLabel(r.Memory)));
+                memRows.Add(Row("Empty slots", r.Memory.EmptySlots.HasValue ? r.Memory.EmptySlots.Value.ToString() : HardwareFacts.NotReported));
                 for (int i = 0; i < r.Memory.Modules.Count; i++)
                 {
                     var m = r.Memory.Modules[i];
                     memRows.Add(Row("Module " + (i + 1) + (m.Slot.Length > 0 ? " (" + m.Slot + ")" : ""),
-                        CapacityFormatter.FormatRamFromModules(m.CapacityBytes) + " " + m.Type + (m.SpeedMhz > 0 ? " " + m.SpeedMhz + " MHz" : "")));
+                        CapacityFormatter.FormatRamFromModules(m.CapacityBytes) + ", " + HardwareFacts.OrNotReported(m.Type) + ", " + HardwareFacts.SpeedLabel(m)));
+                    memRows.Add(Row("  Manufacturer, part number", HardwareFacts.OrNotReported(m.Manufacturer) + ", " + HardwareFacts.OrNotReported(m.PartNumber)));
                 }
+            }
+            else if (!string.IsNullOrWhiteSpace(r.Ram))
+            {
+                memRows.Add(Row("Memory modules", "Not reported by this laptop (generation, speed and slots unknown)"));
             }
             var memSection = Section("Memory", memRows.ToArray());
             if (memSection != null) DetailsLeft.Children.Add(memSection);
@@ -241,8 +254,11 @@ namespace BBTech.LaptopTool.UI.Views
                 string status = BBTech.Core.Storage.SsdHealthStatusText.Normalize(!string.IsNullOrEmpty(d.HealthAssessment) ? d.HealthAssessment : d.WindowsHealth);
                 var rows = new List<UIElement>
                 {
-                    Row("Drive", d.DisplayValue + (d.BusType.Length > 0 ? "  ·  " + d.BusType : "") + (d.IsSystemDisk == true ? "  ·  Windows disk" : "")),
-                    Row("Model", d.Model),
+                    Row("Storage device " + (di + 1), d.DisplayValue + (d.IsSystemDisk == true ? " (Windows disk)" : "") + (d.IsExternal ? " (external)" : "")),
+                    Row("Interface", HardwareFacts.OrNotReported(d.InterfaceOrBus)),
+                    Row("Type", HardwareFacts.OrNotReported(d.Kind)),
+                    Row("Manufacturer", HardwareFacts.OrNotReported(d.Manufacturer)),
+                    Row("Model", HardwareFacts.OrNotReported(d.Model)),
                     Row("Serial number", d.SerialNumber),
                     Row("Firmware", d.FirmwareVersion),
                     Row("Health", d.HealthPercent.HasValue ? d.HealthPercent + "%" : notReported),

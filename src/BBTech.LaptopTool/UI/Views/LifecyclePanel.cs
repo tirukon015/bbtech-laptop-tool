@@ -65,7 +65,6 @@ namespace BBTech.LaptopTool.UI.Views
             var session = _mgr.LatestInspection();
             string tone = session.Overall == DepartmentState.Failed ? "Fail" : session.Overall == DepartmentState.Completed ? "Pass" : session.Overall == DepartmentState.InProgress ? "Warn" : "Neutral";
             var status = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            string mark = tone == "Pass" ? "\u2713 " : tone == "Fail" ? "\u2715 " : "";
             status.Children.Add(new TextBlock { Text = "Inspection " + session.Number, FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Res("TextPrimary") });
             status.Children.Add(new Border
             {
@@ -76,8 +75,8 @@ namespace BBTech.LaptopTool.UI.Views
             // 2.13: the coloured status badge of 2.2.0 (2.3.0 had reduced it to grey text).
             status.Children.Add(new Border
             {
-                Background = Res(tone + "Soft"), CornerRadius = new CornerRadius(6), Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
-                Child = new TextBlock { Text = (mark + session.OverallLabel).ToUpperInvariant(), FontSize = 13, FontWeight = FontWeights.Bold, Foreground = Res(tone + "Brush") },
+                Background = Res(tone + "Soft"), CornerRadius = new CornerRadius(9), Padding = new Thickness(9, 2, 9, 3), Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
+                Child = Ui.State(Ui.StateGlyph(tone, true), session.OverallLabel, Res(tone + "Brush")),
             });
             if (_mgr.RestoredRecords > 0)
                 status.Children.Add(new TextBlock { Text = "History restored", Foreground = Res("TextMuted"), FontSize = 12, Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
@@ -85,11 +84,11 @@ namespace BBTech.LaptopTool.UI.Views
             top.Children.Add(status);
 
             var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            var historyBtn = new Button { Style = (Style)Application.Current.FindResource("BaseButton"), Padding = new Thickness(12, 6, 12, 6), MinHeight = 34, Margin = new Thickness(0, 0, 8, 0), ToolTip = "Everything that happened to this laptop" };
+            var historyBtn = new Button { Style = (Style)Application.Current.FindResource("LinkButton"), Margin = new Thickness(0, 0, 4, 0), ToolTip = "Everything that happened to this laptop" };
             historyBtn.Content = IconText("", "History");
             historyBtn.Click += (o, e) => { if (new TimelineWindow(_mgr) { Owner = Window.GetWindow(this) }.ShowDialog() == true) { Refresh(); _changed?.Invoke(); } };
             actions.Children.Add(historyBtn);
-            var evidenceBtn = new Button { Style = (Style)Application.Current.FindResource("BaseButton"), Padding = new Thickness(12, 6, 12, 6), MinHeight = 34, Margin = new Thickness(0, 0, 8, 0), ToolTip = "Real hardware data and measured health of this laptop" };
+            var evidenceBtn = new Button { Style = (Style)Application.Current.FindResource("LinkButton"), Margin = new Thickness(0, 0, 4, 0), ToolTip = "Real hardware data and measured health of this laptop" };
             evidenceBtn.Content = IconText("\uE9D9", "Technical record");
             evidenceBtn.Click += (o, e) => new EvidenceWindow(_mgr) { Owner = Window.GetWindow(this) }.ShowDialog();
             actions.Children.Add(evidenceBtn);
@@ -127,7 +126,7 @@ namespace BBTech.LaptopTool.UI.Views
             // ---- row 2: each department on its own, in any order
             var steps = new UniformGrid2 { Margin = new Thickness(0, 12, 0, 0) };
             steps.Add(Step("\uE950", session.Hardware));
-            steps.Add(Step("\uE74C", session.Software));
+            steps.Add(Step("\uE943", session.Software));
             steps.Add(Step("\uE9D5", session.Qc));
             steps.Add(Step("\uE7BF", session.Ecommerce));
             _root.Children.Add(steps);
@@ -180,10 +179,10 @@ namespace BBTech.LaptopTool.UI.Views
             string channel = SalesChannels.Normalize(code);
             var badge = new Border
             {
-                CornerRadius = new CornerRadius(6), Padding = new Thickness(12, 4, 12, 4), VerticalAlignment = VerticalAlignment.Center,
+                CornerRadius = new CornerRadius(6), Padding = new Thickness(10, 3, 10, 4), VerticalAlignment = VerticalAlignment.Center,
                 Background = channel == null ? Res("WarnSoft") : ChannelBrush(channel),
                 BorderBrush = channel == null ? Res("WarnBrush") : Brushes.Transparent, BorderThickness = new Thickness(channel == null ? 1 : 0),
-                Child = new TextBlock { Text = SalesChannels.Label(channel), FontSize = fontSize, FontWeight = FontWeights.Bold, Foreground = channel == null ? Res("WarnBrush") : Brushes.White },
+                Child = new TextBlock { Text = SalesChannels.Label(channel), FontSize = fontSize, FontWeight = FontWeights.SemiBold, Foreground = channel == null ? Res("WarnBrush") : Brushes.White },
             };
             System.Windows.Automation.AutomationProperties.SetName(badge, SalesChannels.Label(channel));
             return badge;
@@ -218,8 +217,9 @@ namespace BBTech.LaptopTool.UI.Views
                 bool chosen = channel == c;
                 var b = new Button
                 {
-                    Style = (Style)Application.Current.FindResource("BaseButton"), Padding = new Thickness(14, 6, 14, 6), MinHeight = 34, Margin = new Thickness(0, 0, 8, 0),
-                    FontWeight = FontWeights.Bold, Content = (chosen ? "\u2713 " : "") + SalesChannels.Label(c),
+                    Style = (Style)Application.Current.FindResource("BaseButton"), Padding = new Thickness(12, 4, 12, 4), MinHeight = 30, Margin = new Thickness(0, 0, 8, 0),
+                    FontWeight = FontWeights.SemiBold,
+                    Content = chosen ? (object)Ui.State("\uE73E", SalesChannels.Label(c), Brushes.White, 13) : SalesChannels.Label(c),
                     ToolTip = chosen ? "The chosen sales channel." : "Choose " + SalesChannels.Meaning(c) + " as the sales channel of this laptop.",
                 };
                 if (chosen) { b.Background = ChannelBrush(c); b.BorderBrush = ChannelBrush(c); b.Foreground = Brushes.White; }
@@ -263,24 +263,12 @@ namespace BBTech.LaptopTool.UI.Views
         internal static FrameworkElement Step(string glyph, DepartmentProgress d)
         {
             string tone = d.State == DepartmentState.Completed ? "Pass" : d.State == DepartmentState.Failed ? "Fail" : d.State == DepartmentState.InProgress ? "Warn" : "Neutral";
-            // Two columns, so a long name and time wrap inside the step instead of being cut off.
-            var sp = new Grid();
-            sp.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            sp.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            // 2.13: the icon in its bordered tile, in the colour of the department's state (2.2.0).
-            if (!string.IsNullOrEmpty(glyph))
-                sp.Children.Add(new Border
-                {
-                    Width = 38, Height = 38, CornerRadius = new CornerRadius(8), Background = Res("CardBackground"), BorderBrush = Res(tone + "Brush"), BorderThickness = new Thickness(1.5),
-                    Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Top,
-                    Child = new TextBlock { Text = glyph, FontFamily = Icons, FontSize = 17, Foreground = Res(tone + "Brush"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
-                });
             var text = new StackPanel { VerticalAlignment = VerticalAlignment.Top };
-            Grid.SetColumn(text, 1);
             var line = new WrapPanel();   // on a narrow window the state goes under the name instead of being cut off
-            line.Children.Add(new TextBlock { Text = d.Department, FontWeight = FontWeights.Bold, FontSize = 14, Foreground = Res("TextPrimary") });
-            string mark = tone == "Pass" ? "\u2713 " : tone == "Fail" ? "\u2715 " : tone == "Warn" ? "\u25CF " : "\u25CB ";
-            line.Children.Add(new TextBlock { Text = mark + d.Label, FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(8, 2, 0, 0), Foreground = Res(tone + "Brush") });
+            if (!string.IsNullOrEmpty(glyph))
+                line.Children.Add(new TextBlock { Text = glyph, FontFamily = Icons, FontSize = 15, Foreground = Res(tone + "Brush"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 1, 8, 0) });
+            line.Children.Add(new TextBlock { Text = d.Department, FontWeight = FontWeights.SemiBold, FontSize = 14, Foreground = Res("TextPrimary"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) });
+            line.Children.Add(Ui.State(Ui.StateGlyph(tone), d.Label, Res(tone + "Brush")));
             text.Children.Add(line);
             string who;
             if (d.Reopened != null) who = HandoverPanel.ReopenedText(d) + (string.IsNullOrEmpty(d.CompletedBy) ? "" : ". Earlier: " + d.CompletedBy + ", " + When(d.CompletedAt));
@@ -290,10 +278,10 @@ namespace BBTech.LaptopTool.UI.Views
             else who = d.Result == "RETEST" ? "Tested again, not saved yet" : d.Result == "RECHECK" ? "Hardware changed: check again"
                      : d.State == DepartmentState.InProgress ? "Not saved yet" : "Not started";
             if (d.Closing != null && d.Result == "INCOMPLETE") who += ", saved incomplete";
-            text.Children.Add(new TextBlock { Text = who, FontSize = 12, Foreground = Res("TextMuted"), TextWrapping = TextWrapping.Wrap });
-            sp.Children.Add(text);
-            // The whole step is tinted by its state: green done, red failed, amber in progress, grey not started (2.2.0).
-            var tile = new Border { Background = Res(tone + "Soft"), CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 8, 10, 8), Margin = new Thickness(0, 0, 8, 4), Child = sp };
+            text.Children.Add(new TextBlock { Text = who, FontSize = 12, Foreground = Res("TextMuted"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
+            // The whole step is tinted by its state: green done, red failed, amber in progress, grey not started (2.2.0),
+            // with a line in the state's colour on its left. One small icon; no boxed icon tile.
+            var tile = new Border { Background = Res(tone + "Soft"), BorderBrush = Res(tone + "Brush"), BorderThickness = new Thickness(3, 0, 0, 0), CornerRadius = new CornerRadius(6), Padding = new Thickness(10, 7, 10, 8), Margin = new Thickness(0, 0, 8, 4), Child = text };
             System.Windows.Automation.AutomationProperties.SetName(tile, d.Department + ": " + d.Label + ". " + who);
             return tile;
         }

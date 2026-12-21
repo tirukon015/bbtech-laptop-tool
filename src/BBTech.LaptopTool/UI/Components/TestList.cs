@@ -95,7 +95,7 @@ namespace BBTech.LaptopTool.UI.Components
     /// </summary>
     public sealed class TestList : UserControl
     {
-        private sealed class Row { public TestEntry Entry; public TextBlock Status, Latest, Action; public Border Badge; public Button Run, History, Details; public TestResultRecord Record; }
+        private sealed class Row { public TestEntry Entry; public TextBlock Status, Latest, Action, Mark; public Border Badge; public Button Run, History, Details; public TestResultRecord Record; }
 
         /// <summary>
         /// 2.11: the laptop's records. When set, each tile names the employee who actually performed the test and offers
@@ -126,7 +126,13 @@ namespace BBTech.LaptopTool.UI.Components
                 // The result as a soft coloured pill (2.2.0): green passed, red failed, amber warning, grey not tested.
                 row.Status = new TextBlock { FontSize = 12, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
                 row.Badge = new Border { CornerRadius = new CornerRadius(4), Padding = new Thickness(8, 3, 8, 3), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(0, 0, 8, 0), Background = Ui.Res("NeutralSoft"), Child = row.Status };
+                    Margin = new Thickness(0, 0, 8, 0), Background = Ui.Res("NeutralSoft") };
+                // the state's small icon (icon font) and its word
+                row.Mark = new TextBlock { FontFamily = icons, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 1, 5, 0) };
+                var state = new DockPanel();
+                DockPanel.SetDock(row.Mark, Dock.Left);
+                state.Children.Add(row.Mark); state.Children.Add(row.Status);
+                row.Badge.Child = state;
                 foot.Children.Add(row.Badge);
                 body.Children.Add(foot);
 
@@ -149,9 +155,9 @@ namespace BBTech.LaptopTool.UI.Components
                 head.Children.Add(row.Details);
                 head.Children.Add(new Border
                 {
-                    Width = 40, Height = 40, CornerRadius = new CornerRadius(10), HorizontalAlignment = HorizontalAlignment.Left,
+                    Width = 36, Height = 36, CornerRadius = new CornerRadius(8), HorizontalAlignment = HorizontalAlignment.Left,
                     Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(TestEntry.ToneFor(e.Kind))),
-                    Child = new TextBlock { Text = e.Glyph ?? TestEntry.GlyphFor(e.Kind), FontFamily = icons, FontSize = 18, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+                    Child = new TextBlock { Text = e.Glyph ?? TestEntry.GlyphFor(e.Kind), FontFamily = icons, FontSize = 16, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
                 });
                 top.Children.Add(head);
                 top.Children.Add(new TextBlock { Text = e.Title, FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Ui.Res("TextPrimary"), Margin = new Thickness(0, 12, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis });
@@ -191,7 +197,9 @@ namespace BBTech.LaptopTool.UI.Components
                 row.Details.Visibility = d.Done && Manager != null ? Visibility.Visible : Visibility.Collapsed;
                 // "Pass (Riyad)": the employee who actually performed this test, not whoever is looking at it now.
                 var by = d.Done && tester != null ? tester(r) : null;
-                row.Status.Text = d.Text + (by == null ? "" : " (" + TesterAttribution.Short(by) + ")");
+                row.Status.Text = d.Word + (by == null ? "" : " (" + TesterAttribution.Short(by) + ")");
+                row.Mark.Text = r == null || !d.Done ? Ui.StateGlyph("Neutral") : d.Tone == "Neutral" ? (string.Equals(r.Status, "SKIPPED", StringComparison.OrdinalIgnoreCase) ? "\uE738" : "\uE897") : Ui.StateGlyph(d.Tone);
+                row.Mark.Foreground = Ui.Res(d.Tone + "Brush");
                 row.Status.TextTrimming = TextTrimming.CharacterEllipsis;
                 row.Status.ToolTip = by == null ? null : by.Known ? "Tested by " + by.Name + (by.EmployeeRef.Length > 0 ? " (" + by.EmployeeRef + ")" : "") + ", " + by.Department
                     : "The tester's name is chosen when the inspection is saved.";

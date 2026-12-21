@@ -97,6 +97,7 @@ namespace BBTech.Core.Models
                 : m.ConfiguredMts > 0 ? m.ConfiguredMts + " MT/s" : m.SpeedMhz > 0 ? m.SpeedMhz + " MT/s" : m.RatedMts > 0 ? m.RatedMts + " MT/s" : null;
             var memory = Group("Memory").Row("Installed", r.Ram).Row("Type", string.Join(", ", modules.Select(m => m.Type).Where(Known).Distinct()))
                 .Row("Speed", string.Join(", ", modules.Select(Speed).Where(Known).Distinct()));
+            if (modules.Count > 0) memory.Row("Slots used", BBTech.Core.Parsing.HardwareFacts.SlotsLabel(r.Memory));
             if (modules.Count == 0) memory.Row("Modules", null);
             for (int i = 0; i < modules.Count; i++)
                 memory.Row(modules.Count == 1 ? "Module" : "Module " + (i + 1), Join(" · ", CapacityFormatter.FormatRamFromModules(modules[i].CapacityBytes), modules[i].Manufacturer, modules[i].PartNumber, modules[i].Slot));
@@ -108,7 +109,7 @@ namespace BBTech.Core.Models
             foreach (var d in drives)
             {
                 string name = d.IsExternal ? "External drive" : drives.Count(x => !x.IsExternal) == 1 ? "Drive" : "Drive " + ++number;
-                storage.Row(name, Join(" · ", d.DisplayValue, d.BusType, d.Model));
+                storage.Row(name, Join(" · ", d.DisplayValue, d.InterfaceOrBus, d.Model));
                 if (d.IsExternal) continue;
                 var status = SsdHealthStatusText.Parse(d.HealthAssessment);
                 string health = status == SsdHealthStatus.Unknown ? null : SsdHealthStatusText.Normalize(d.HealthAssessment);

@@ -38,10 +38,20 @@ namespace BBTech.Core.Records
                 if (level != "full")
                 {
                     // Keep the system drive's model, status and percentages; drop the rest of the drive detail.
-                    p["storage_devices"] = ((List<object>)p["storage_devices"]).Take(1).Cast<Dictionary<string, object>>()
-                        .Select(d => (object)d.Where(kv => kv.Key == "model" || kv.Key == "health_assessment" || kv.Key == "health_percent" || kv.Key == "wear_percent" || kv.Key == "is_system_drive")
+                    // 2.13: every drive stays, with what it is (size, SSD or HDD, NVMe or SATA); the first also keeps its
+                    // model and health. Before, only the first drive stayed and its type and interface were dropped.
+                    p["storage_devices"] = ((List<object>)p["storage_devices"]).Cast<Dictionary<string, object>>()
+                        .Select((d, i) => (object)d.Where(kv => kv.Key == "capacity_label" || kv.Key == "media_type" || kv.Key == "interface" || kv.Key == "storage_type" || kv.Key == "is_system_drive" ||
+                                                               i == 0 && (kv.Key == "model" || kv.Key == "health_assessment" || kv.Key == "health_percent" || kv.Key == "wear_percent"))
                                               .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal)).ToList();
-                    omitted.Add("additional drives and drive serials");
+                    omitted.Add("drive serials, and the model and health of additional drives");
+                    // Memory keeps its summary (total, generation, speed, slots) and each module's size, generation and speed.
+                    if (p.TryGetValue("memory_details", out object mem) && mem is Dictionary<string, object> md && md.TryGetValue("modules", out object mods) && mods is List<object> list)
+                    {
+                        md["modules"] = list.Cast<Dictionary<string, object>>().Select(x => (object)x.Where(kv => kv.Key == "capacity_bytes" || kv.Key == "speed_mhz" || kv.Key == "type" || kv.Key == "slot")
+                            .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal)).ToList();
+                        omitted.Add("memory module makers and part numbers");
+                    }
                 }
                 if (level == "no-test-notes" || level == "minimal")
                 {
@@ -52,8 +62,11 @@ namespace BBTech.Core.Records
                 {
                     p["tests"] = ((List<object>)p["tests"]).Cast<Dictionary<string, object>>()
                         .Select(t => (object)new Dictionary<string, object>(StringComparer.Ordinal) { ["test_id"] = t["test_id"], ["status"] = t["status"] }).ToList();
-                    p.Remove("storage_devices");
-                    omitted.Add("test names and all drive detail");
+                    // The smallest code still says what each drive is, and the memory summary without the module list.
+                    p["storage_devices"] = ((List<object>)p["storage_devices"]).Cast<Dictionary<string, object>>()
+                        .Select(d => (object)d.Where(kv => kv.Key == "capacity_label" || kv.Key == "storage_type" || kv.Key == "interface").ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal)).ToList();
+                    if (p.TryGetValue("memory_details", out object mem2) && mem2 is Dictionary<string, object> md2) md2.Remove("modules");
+                    omitted.Add("test names, drive models and health, and the memory module list");
                 }
                 string json = CanonicalJson.Write(p);
                 last = new QrHandoverPayload { Json = json, Bytes = Encoding.UTF8.GetByteCount(json), DetailLevel = level, RequestId = (string)p["request_id"] };

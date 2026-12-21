@@ -100,6 +100,12 @@ namespace BBTech.Core.Models
         /// <summary>True when the total is the sum of physical modules (most accurate).</summary>
         public bool FromModules { get; set; }
         public List<MemoryModule> Modules { get; set; } = new List<MemoryModule>();
+        /// <summary>2.13: how many memory slots the laptop has, as its firmware reports it; null when it does not say.</summary>
+        public int? TotalSlots { get; set; }
+        /// <summary>Slots with a module in them (the modules that were found).</summary>
+        public int PopulatedSlots => Modules == null ? 0 : Modules.Count;
+        /// <summary>Slots without a module; null when the total is not reported.</summary>
+        public int? EmptySlots => TotalSlots.HasValue ? System.Math.Max(0, TotalSlots.Value - PopulatedSlots) : (int?)null;
     }
 
     public sealed class MemoryModule
@@ -168,6 +174,18 @@ namespace BBTech.Core.Models
         /// the health is then UNKNOWN, never assumed good.
         /// </summary>
         public Dictionary<string, string> RawHealth { get; set; } = new Dictionary<string, string>();
+
+        /// <summary>2.13: the drive's maker (reported by Windows, or known from the model name); "" when not known.</summary>
+        public string Manufacturer { get; set; } = "";
+        /// <summary>
+        /// 2.13: the drive's interface in one word (NVMe, SATA, ATA, USB, RAID...), corrected where the bus alone is
+        /// misleading (an NVMe drive behind a RAID controller). "" when not reported. See HardwareFacts.StorageInterface.
+        /// </summary>
+        public string Interface { get; set; } = "";
+        /// <summary>The interface to show: the corrected one, else the bus Windows named.</summary>
+        public string InterfaceOrBus => !string.IsNullOrEmpty(Interface) ? Interface : BusType ?? "";
+        /// <summary>"NVMe SSD", "SATA SSD", "SATA HDD", "SSD", "HDD", "USB drive"; "" when the type is not known.</summary>
+        public string Kind => BBTech.Core.Parsing.HardwareFacts.StorageKind(MediaType, InterfaceOrBus, IsExternal);
 
         /// <summary>ITMS-style value, e.g. "512 GB SSD".</summary>
         public string DisplayValue

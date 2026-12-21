@@ -327,12 +327,44 @@ namespace BBTech.Core.Integration
                     { "model", !string.IsNullOrWhiteSpace(primeDisk.Model) ? primeDisk.Model : DetectionResult.Unknown },
                     { "capacity_label", primeDisk.CapacityLabel ?? d.Storage ?? "" },
                 };
+                // 2.13: what the drive is, when known (SSD or HDD, NVMe or SATA). Never a default.
+                if (!string.IsNullOrEmpty(primeDisk.MediaType)) diskObj.Add("media_type", primeDisk.MediaType);
+                if (!string.IsNullOrEmpty(primeDisk.InterfaceOrBus)) diskObj.Add("interface", primeDisk.InterfaceOrBus);
+                if (!string.IsNullOrEmpty(primeDisk.Kind)) diskObj.Add("storage_type", primeDisk.Kind);
                 if (primeDisk.IsSystemDisk.HasValue) diskObj.Add("is_system_disk", primeDisk.IsSystemDisk.Value);
                 int? hp = primeDisk.HealthPercent ?? (primeDisk.WearPercentUsed.HasValue ? Math.Max(0, 100 - primeDisk.WearPercentUsed.Value) : (int?)null);
                 if (hp.HasValue) diskObj.Add("health_percent", hp.Value);
                 diskObj.Add("health_assessment", SsdHealthStatusText.Normalize(primeDisk.HealthAssessment));
 
-                root.Add("storage_devices", new List<object> { diskObj });
+                // The other internal drives, each with only what it is (the code must stay small).
+                var all = new List<object> { diskObj };
+                foreach (var other in StorageOrdering.SystemDiskFirst(d.StorageDevices).Where(x => x != primeDisk && !x.IsExternal))
+                {
+                    var o = new JsonObject { { "capacity_label", other.CapacityLabel ?? "" } };
+                    if (!string.IsNullOrEmpty(other.InterfaceOrBus)) o.Add("interface", other.InterfaceOrBus);
+                    if (!string.IsNullOrEmpty(other.Kind)) o.Add("storage_type", other.Kind);
+                    all.Add(o);
+                }
+                root.Add("storage_devices", all);
+            }
+
+            // 2.13: the memory summary and each module's size, generation and speed (no makers: the code must stay small).
+            if (d.Memory?.Modules != null && d.Memory.Modules.Count > 0)
+            {
+                var mem = new JsonObject { { "total_bytes", d.Memory.TotalBytes }, { "populated_slots", d.Memory.PopulatedSlots } };
+                if (d.Memory.TotalSlots.HasValue) { mem.Add("total_slots", d.Memory.TotalSlots.Value); mem.Add("empty_slots", d.Memory.EmptySlots ?? 0); }
+                string generation = BBTech.Core.Parsing.HardwareFacts.MemoryGenerationOf(d.Memory);
+                if (generation.Length > 0) mem.Add("type", generation);
+                int speed = BBTech.Core.Parsing.HardwareFacts.OperatingSpeedOf(d.Memory);
+                if (speed > 0) mem.Add("speed_mhz", speed);
+                mem.Add("modules", d.Memory.Modules.Select(m =>
+                {
+                    var o = new JsonObject { { "capacity_bytes", m.CapacityBytes } };
+                    if (!string.IsNullOrEmpty(m.Type)) o.Add("type", m.Type);
+                    if (m.SpeedMhz > 0) o.Add("speed_mhz", m.SpeedMhz);
+                    return (object)o;
+                }).ToList());
+                root.Add("memory_details", mem);
             }
 
             return JsonWriter.Serialize(root, indent: false);
@@ -461,12 +493,23 @@ namespace BBTech.Core.Integration
                 { "total_bytes", d.Memory?.TotalBytes ?? 0 },
                 { "from_modules", d.Memory?.FromModules ?? false },
             };
+            // 2.13: slots, generation and speed as the laptop reports them. A total the laptop does not report is left
+            // out (ITMS then says "Not reported"); it is never a guess.
+            if (d.Memory != null && d.Memory.Modules != null && d.Memory.Modules.Count > 0)
+            {
+                memObj.Add("populated_slots", d.Memory.PopulatedSlots);
+                if (d.Memory.TotalSlots.HasValue) { memObj.Add("total_slots", d.Memory.TotalSlots.Value); memObj.Add("empty_slots", d.Memory.EmptySlots ?? 0); }
+                memObj.Add("type", BBTech.Core.Parsing.HardwareFacts.MemoryGenerationOf(d.Memory));
+                memObj.Add("speed_mhz", BBTech.Core.Parsing.HardwareFacts.OperatingSpeedOf(d.Memory));
+            }
             if (d.Memory?.Modules != null)
             {
                 memObj.Add("modules", d.Memory.Modules.Select(m => new JsonObject
                 {
                     { "capacity_bytes", m.CapacityBytes },
                     { "speed_mhz", m.SpeedMhz },
+                    { "rated_speed_mhz", m.RatedMts },
+                    { "configured_speed_mhz", m.ConfiguredMts },
                     { "type", m.Type },
                     { "slot", m.Slot },
                     { "manufacturer", m.Manufacturer },
@@ -474,6 +517,7 @@ namespace BBTech.Core.Integration
                 }).ToList());
             }
             root.Add("memory_details", memObj);
+            if (d.StorageDevices != null) root.Add("storage_device_count", BBTech.Core.Parsing.HardwareFacts.InternalDriveCount(d.StorageDevices));
 
             // 4. Storage Devices: the Windows system disk first (by evidence: IsSystemDisk, see StorageOrdering),
             //    every other drive in detection order. The health assessment is one of the six status words.
@@ -494,6 +538,10 @@ namespace BBTech.Core.Integration
                         { "capacity_label", s.CapacityLabel },
                         { "media_type", s.MediaType },
                         { "bus_type", s.BusType },
+                        { "interface", s.InterfaceOrBus },
+                        { "storage_type", s.Kind },
+                        { "manufacturer", s.Manufacturer },
+                        { "firmware_version", s.FirmwareVersion },
                         { "serial_number", s.SerialNumber },
                         { "partitions_summary", s.PartitionsSummary },
                         { "windows_health", s.WindowsHealth },
