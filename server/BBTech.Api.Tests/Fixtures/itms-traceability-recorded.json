@@ -1,0 +1,257 @@
+{
+ "_note": "Recorded from the Host STG ITMS on 2026-12-21 (POST /api/devices/traceability by Stock ID). Every id is replaced, the Stock ID is replaced and person names are replaced. Nothing else is changed.",
+ "final_checklist": [
+  {
+   "allow_na": false,
+   "group": "Identity and record",
+   "key": "identity",
+   "label": "Correct laptop and serial number",
+   "since": 1
+  },
+  {
+   "allow_na": false,
+   "group": "Identity and record",
+   "key": "brand_model",
+   "label": "Correct brand and model",
+   "since": 1
+  },
+  {
+   "allow_na": false,
+   "group": "Identity and record",
+   "key": "storage_ram",
+   "label": "Storage and RAM match the record",
+   "since": 1
+  },
+  {
+   "allow_na": false,
+   "group": "Power and boot",
+   "key": "power_boot",
+   "label": "Powers on and boots to Windows",
+   "since": 2
+  },
+  {
+   "allow_na": false,
+   "group": "Display",
+   "key": "screen",
+   "label": "Screen and display",
+   "since": 1
+  },
+  {
+   "allow_na": true,
+   "group": "Display",
+   "key": "touchscreen",
+   "label": "Touchscreen responds (touch models)",
+   "since": 2
+  },
+  {
+   "allow_na": false,
+   "group": "Keyboard and touchpad",
+   "key": "keyboard",
+   "label": "Keyboard and touchpad",
+   "since": 1
+  },
+  {
+   "allow_na": false,
+   "group": "Keyboard and touchpad",
+   "key": "keyboard_keys",
+   "label": "Every key registers (typing test)",
+   "since": 2
+  },
+  {
+   "allow_na": false,
+   "group": "Keyboard and touchpad",
+   "key": "touchpad",
+   "label": "Touchpad: pointer, click and scroll",
+   "since": 2
+  },
+  {
+   "allow_na": false,
+   "group": "Sound and camera",
+   "key": "speakers",
+   "label": "Speakers",
+   "since": 2
+  },
+  {
+   "allow_na": false,
+   "group": "Sound and camera",
+   "key": "microphone",
+   "label": "Microphone",
+   "since": 2
+  },
+  {
+   "allow_na": true,
+   "group": "Sound and camera",
+   "key": "camera",
+   "label": "Camera",
+   "since": 2
+  },
+  {
+   "allow_na": false,
+   "group": "Connections",
+   "key": "wifi",
+   "label": "Wi-Fi connects",
+   "since": 2
+  },
+  {
+   "allow_na": true,
+   "group": "Connections",
+   "key": "bluetooth",
+   "label": "Bluetooth",
+   "since": 2
+  },
+  {
+   "allow_na": false,
+   "group": "Connections",
+   "key": "usb_ports",
+   "label": "USB ports",
+   "since": 2
+  },
+  {
+   "allow_na": false,
+   "group": "Battery and charging",
+   "key": "battery",
+   "label": "Battery condition",
+   "since": 1
+  },
+  {
+   "allow_na": false,
+   "group": "Battery and charging",
+   "key": "charging",
+   "label": "Charges when plugged in",
+   "since": 2
+  },
+  {
+   "allow_na": false,
+   "group": "Battery and charging",
+   "key": "charger",
+   "label": "Charger and accessories",
+   "since": 1
+  },
+  {
+   "allow_na": false,
+   "group": "Software and storage",
+   "key": "windows_activation",
+   "label": "Windows is activated",
+   "since": 2
+  },
+  {
+   "allow_na": true,
+   "group": "Software and storage",
+   "key": "ssd_health",
+   "label": "SSD health (where supported)",
+   "since": 1
+  },
+  {
+   "allow_na": false,
+   "group": "Condition and packing",
+   "key": "physical",
+   "label": "Physical condition",
+   "since": 1
+  },
+  {
+   "allow_na": false,
+   "group": "Condition and packing",
+   "key": "cosmetic",
+   "label": "Cosmetic condition matches the listing",
+   "since": 1
+  },
+  {
+   "allow_na": false,
+   "group": "Condition and packing",
+   "key": "packaging",
+   "label": "Cleanliness and packaging",
+   "since": 1
+  }
+ ],
+ "final_qc_required": true,
+ "generated_at": "2026-12-21T20:07:28.479Z",
+ "laptops": [
+  {
+   "board_serial": null,
+   "brand": "DELL",
+   "channel": "FC",
+   "device_id": "00000000-0000-4000-9000-000000000001",
+   "device_name": "DELL LATITUDE 7270 i7 6G",
+   "events": [],
+   "final_qc_approved": false,
+   "final_rounds": [],
+   "hub_references": [],
+   "hw_serial": null,
+   "inspection_reviews": [],
+   "itms_stage": "QC Check",
+   "lifecycle_stage": "initial_qc",
+   "model": "LATITUDE",
+   "model_number": "7270",
+   "registered_at": "2026-07-16T16:31:54.321148+00:00",
+   "removed": false,
+   "shipment_status": "not_shipped",
+   "stage_changes": [
+    {
+     "at": "2026-08-08T05:28:43.503636+00:00",
+     "changed_by": {
+      "id": "00000000-0000-4000-9000-000000000003",
+      "name": "ITMS Person 1"
+     },
+     "from": "Posted",
+     "id": "00000000-0000-4000-9000-000000000002",
+     "to": "Incoming Stock"
+    },
+    {
+     "at": "2026-08-14T06:52:35.616922+00:00",
+     "changed_by": {
+      "id": "00000000-0000-4000-9000-000000000003",
+      "name": "ITMS Person 1"
+     },
+     "from": "Incoming Stock",
+     "id": "00000000-0000-4000-9000-000000000004",
+     "to": "Hardware Check"
+    },
+    {
+     "at": "2026-08-14T06:52:42.73811+00:00",
+     "changed_by": {
+      "id": "00000000-0000-4000-9000-000000000003",
+      "name": "ITMS Person 1"
+     },
+     "from": "Hardware Check",
+     "id": "00000000-0000-4000-9000-000000000005",
+     "to": "QC Check"
+    }
+   ],
+   "stock_id": "ZZT42",
+   "system_uuid": null,
+   "updated_at": "2026-08-14T06:52:42.73811+00:00"
+  }
+ ],
+ "ownership": {
+  "hub": [
+   "test_attempts",
+   "tester_attribution",
+   "inspection_sessions",
+   "inspection_timestamps",
+   "test_remarks",
+   "hardware_snapshots",
+   "inspection_evidence"
+  ],
+  "itms": [
+   "device_id",
+   "stock_id",
+   "itms_stage",
+   "lifecycle_stage",
+   "channel",
+   "inventory",
+   "ecommerce",
+   "sale",
+   "shipment_status",
+   "inspection_reviews",
+   "final_rounds",
+   "stage_changes"
+  ],
+  "shared": {
+   "brand_model": "ITMS holds the catalogued brand and model; the Hub holds what the tool detected. Both are shown with their source.",
+   "hw_serial": "Read from the hardware by the Laptop Tool. ITMS keeps the value it registered; a different value seen by the Hub is a conflict to show, not to overwrite."
+  }
+ },
+ "source": "itms",
+ "success": true,
+ "unregistered_requests": []
+}

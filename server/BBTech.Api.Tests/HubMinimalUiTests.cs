@@ -49,12 +49,12 @@ public sealed class HubMinimalUiTests : IClassFixture<ApiFixture>
     };
 
     [Fact]
-    public async Task TheSidebar_HasExactlyTheSevenSections_InOrder()
+    public async Task TheSidebar_HasExactlyTheNineSections_InOrder()
     {
         var b = await SignedIn();
         var labels = Regex.Matches(Sidebar(await b.GetStringAsync("/dashboard")), "<span class=\"label\">(.*?)</span>").Select(m => WebUtility.HtmlDecode(m.Groups[1].Value)).ToArray();
-        Assert.Equal(new[] { "Overview", "Laptop Inspections", "Laptop Lifecycle", "Employees & Performance", "USB Management", "Submissions", "ITMS API Connections",
-            "Workflow & QC", "Reports", "Activity History", "System Settings" }, labels);
+        Assert.Equal(new[] { "Overview", "Laptop Traceability", "Laptop Lifecycle", "Employee Activity", "USB Management", "Submissions", "ITMS API Connections",
+            "Activity History", "System Settings" }, labels);
     }
 
     [Fact]
@@ -305,7 +305,7 @@ public sealed class HubMinimalUiTests : IClassFixture<ApiFixture>
         Assert.NotNull(served);
         var b = await SignedIn();
         string page = await b.GetStringAsync("/dashboard/general-testing");
-        Assert.Contains("Workflow &amp; QC", page);
+        Assert.Matches("class=\"item on\"[^>]*href=\"/dashboard/settings\"", Sidebar(page));       // 2.15.0: General Testing sits under System Settings
         foreach (string id in mandatory) Assert.Contains(id, page);
     }
 
@@ -316,11 +316,11 @@ public sealed class HubMinimalUiTests : IClassFixture<ApiFixture>
     {
         var b = await SignedIn();
         string html = await b.GetStringAsync("/dashboard/usbs");
-        // Seven sections in four groups, in the agreed order.
-        Assert.Equal(new[] { "Overview", "Operations", "Insight", "System" }, Regex.Matches(html, "<span class=\"gl\">([^<]+)</span>").Select(m => m.Groups[1].Value).ToArray());
-        Assert.Equal(11, Regex.Matches(Sidebar(html), "class=\"item").Count);
-        // Top bar: search goes to the inspection history; the quick tasks are links to existing pages.
-        Assert.Contains("<form class=\"topsearch\" method=\"get\" action=\"/dashboard/inspections\" role=\"search\">", html);
+        // Nine sections in three groups, in the agreed order (2.15.0: the owner's list).
+        Assert.Equal(new[] { "Overview", "Operations", "System" }, Regex.Matches(html, "<span class=\"gl\">([^<]+)</span>").Select(m => m.Groups[1].Value).ToArray());
+        Assert.Equal(9, Regex.Matches(Sidebar(html), "class=\"item").Count);
+        // Top bar: search opens a laptop's history on an exact serial number and the inspection history otherwise; the quick tasks are links to existing pages.
+        Assert.Contains("<form class=\"topsearch\" method=\"get\" action=\"/dashboard/find\" role=\"search\">", html);
         Assert.Contains("aria-label=\"Find a laptop or inspection\"", html);
         foreach (string href in new[] { "/dashboard/usbs#activate", "/dashboard/employees#add", "/dashboard/returns", "/dashboard/connect/new", "/dashboard/reports" }) Assert.Contains("<a href=\"" + href + "\">", html);
         Assert.Contains("role=\"group\" aria-label=\"Colour theme\"", html);
