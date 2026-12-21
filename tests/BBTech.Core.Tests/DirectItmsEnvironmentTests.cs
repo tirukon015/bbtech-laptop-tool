@@ -205,7 +205,7 @@ namespace BBTech.Core.Tests
             Assert.Equal("This USB sends to itms-staging (STAGING).", Staging().Describe(_now));
             Assert.Equal("Not confirmed yet", ItmsAuthorization.Unknown().DestinationText);
             var none = ItmsAuthorization.FromHub(new Dictionary<string, object> { ["allowed"] = false, ["reason"] = "NOT_PERMITTED", ["permission"] = "NOT_AUTHORISED", ["status"] = "NOT_AUTHORISED" }, _now);
-            Assert.Equal("None assigned", none.DestinationText);
+            Assert.Equal("None", none.DestinationText);
             Assert.DoesNotContain(StagingKey, Staging().DestinationText + Staging().Describe(_now) + Staging());
         }
 

@@ -241,7 +241,7 @@ namespace BBTech.LaptopTool.UI.Views
             parts.Add(L.T("Version {0}", AppPaths.Version));
             parts.Add(act == null ? L.T("Checking activation…") : st.UsbProblem ? L.T("USB problem") : st.Confirming ? L.T("Activated before, being confirmed") : st.Activated ? L.T("Activated") : L.T("Not activated"));
             parts.Add(st.HubConnected ? L.T("Online") : st.Confirming ? L.T("Connecting to the Inspection Hub…") : L.T("Offline: results are saved on the USB"));
-            parts.Add(L.T("Send to ITMS: {0}", L.T(ItmsService.StatusText())));
+            parts.Add(ItmsService.Authorization.SubmissionNotEnabled ? L.T(BBTech.Core.Integration.ItmsStatus.NotEnabledSentence) : L.T("Send to ITMS: {0}", L.T(ItmsService.StatusText())));
             int waitingItms = ItmsService.PendingCount;
             if (waitingItms > 0) parts.Add(L.T("{0} waiting for ITMS", waitingItms));
             if (st.BackupPending > 0) parts.Add(L.T("{0} waiting for the Hub", st.BackupPending));

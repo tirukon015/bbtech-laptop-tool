@@ -50,6 +50,22 @@ sending, each step is ticked when it has really finished. After success: the ITM
 destination. After a failure: what happened, that the laptop is saved on the USB, and Try again now. Request id and
 attempts are under Details.
 
+## ITMS submission permission per USB
+
+Until 2.12.0 a USB could only be activated with an ITMS website. Now the same list has one more choice, **No
+permission (not approved for ITMS submission)**, at activation and on the USB's page. Nothing is preselected.
+
+* Hub: a USB with no permission is ACTIVE, has no ITMS website, and is refused the address and key of every
+  connection (`/v2/itms/credential` answers 403). Only a Super Admin can change it; the server refuses anyone else.
+  USB Management shows the activation status, "ITMS submission" Enabled or Disabled, and the website if there is one.
+  No migration: the permission is stored as before 2.12.1 (a USB with a website may send, a USB without may not).
+* Laptop Tool: the Send to ITMS button is not shown, and the screen says "ITMS submission is not enabled for this
+  USB." The change arrives at the next sync. Laptops that were already waiting on the USB stay there and are not
+  sent. Inspection, detection, reports, QR codes, history and sync are unchanged.
+* The Laptop Tool part works with the Hub 2.12.0 in production (there: USB's page, ITMS website, "None"). Activating
+  a USB without an ITMS website, and the new wording in USB Management, need this version of the Hub. **The Hub in
+  production was not changed.**
+
 ## Measurements
 
 Windows CI machine (a virtual machine in a data centre; no battery, no USB stick), same harness before and after.
@@ -77,8 +93,8 @@ times above are from a data centre to the Hub and vary from run to run.
 
 ## Tests
 
-* Laptop Tool: 1,393 on Windows CI (11 new), Release build, every screen drawn (the new window in eight states,
-  light and dark), the program started on Windows. Hub tests: 323, unchanged, including direct sending with this
+* Laptop Tool: 1,396 on Windows CI (14 new), Release build, every screen drawn (the new window in eight states,
+  light and dark), the program started on Windows. Hub tests: 325 (2 new for the permission), including direct sending with this
   client code against stand-in ITMS websites: offline and retry, no duplicate, no move to another website, a
   suspended USB.
 * Not tested: the real House Test ITMS website, a real USB, a real laptop.

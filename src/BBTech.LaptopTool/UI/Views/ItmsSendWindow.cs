@@ -295,7 +295,7 @@ namespace BBTech.LaptopTool.UI.Views
             _usb.Text = !enrolled ? "Not activated" : id + (string.IsNullOrEmpty(name) ? "" : "  ·  " + name);
 
             bool assigned = enrolled && auth.Known && auth.ProfileName.Length > 0;
-            string website = assigned ? auth.ProfileName : !enrolled ? "None" : auth.Known ? "No ITMS website assigned" : "Not confirmed yet";
+            string website = assigned ? auth.ProfileName : !enrolled ? "None" : auth.Known ? "None" : "Not confirmed yet";
             _website.Text = website;
             _destinationName.Text = assigned ? auth.ProfileName : website;
             _destinationName.Foreground = assigned ? Res("TextPrimary") : Res("TextSecondary");

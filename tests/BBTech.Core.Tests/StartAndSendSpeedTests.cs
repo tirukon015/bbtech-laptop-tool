@@ -141,6 +141,53 @@ namespace BBTech.Core.Tests
             Assert.Equal(0, calls); Assert.True(b.UsbBlocked); Assert.Single(blocked.Paths);
         }
 
+        // ------------------------------------------------------------------ 2.12.1: "Allow ITMS submission" per USB
+
+        private static ItmsAuthorization FromHub(string json) => ItmsAuthorization.FromHub((IDictionary<string, object>)CanonicalJson.Parse(json), DateTime.UtcNow);
+
+        [Fact]
+        public void A_USB_without_ITMS_submission_says_so_in_these_words_and_is_never_ready_to_send()
+        {
+            var off = FromHub("{\"allowed\":false,\"reason\":\"NOT_PERMITTED\",\"message\":\"ITMS submission is not enabled for this USB. A Super Admin can enable it on the USB's page in the Inspection Hub.\",\"permission\":\"NOT_AUTHORISED\",\"status\":\"NOT_AUTHORISED\"}");
+            Assert.True(off.SubmissionNotEnabled);
+            Assert.Equal("ITMS submission is not enabled for this USB.", off.Describe(DateTime.UtcNow));
+            Assert.Equal(ItmsGate.NotPermitted, off.Check(DateTime.UtcNow));
+            Assert.Equal("None", off.DestinationText); Assert.Equal("Disabled", off.PermissionText);
+            Assert.False(off.HasCredential);
+
+            // The answer of a 2.12.0 Hub (other words, same code) reads the same on the Laptop Tool.
+            var older = FromHub("{\"allowed\":false,\"reason\":\"NOT_PERMITTED\",\"message\":\"No ITMS website is assigned to this USB. A Super Admin can assign one on the USB's page in the Inspection Hub.\"}");
+            Assert.True(older.SubmissionNotEnabled);
+            Assert.Equal("ITMS submission is not enabled for this USB.", older.Describe(DateTime.UtcNow));
+        }
+
+        [Fact]
+        public void A_USB_that_is_allowed_but_cannot_send_now_or_has_not_been_confirmed_is_not_called_disabled()
+        {
+            Assert.False(ItmsAuthorization.Unknown().SubmissionNotEnabled);                       // nothing heard yet: not a decision
+            Assert.False(FromHub("{\"allowed\":false,\"reason\":\"INTEGRATION_DISABLED\",\"message\":\"Switched off.\"}").SubmissionNotEnabled);
+            Assert.False(FromHub("{\"allowed\":false,\"reason\":\"USB_NOT_ACTIVE\",\"message\":\"Not active.\"}").SubmissionNotEnabled);
+            Assert.False(FromHub("{\"allowed\":true,\"profile\":\"p\",\"profile_name\":\"House Test\",\"environment\":\"test\"}").SubmissionNotEnabled);
+        }
+
+        [Fact]
+        public async Task When_the_permission_is_taken_away_a_laptop_already_waiting_on_the_USB_is_kept_and_not_sent()
+        {
+            var itms = new Itms();
+            var box = new ItmsOutbox(Path.Combine(_dir, "itms-outbox"));
+            var allowed = FromHub("{\"allowed\":true,\"profile\":\"house\",\"profile_name\":\"House Test\",\"environment\":\"test\",\"sha256\":\"aa\"}")
+                .WithCredential((IDictionary<string, object>)CanonicalJson.Parse("{\"base_url\":\"https://house.example.test\",\"api_key\":\"test-only-house-key-0123456789aaaa\",\"environment\":\"test\",\"profile\":\"house\",\"profile_name\":\"House Test\"}"));
+            var entry = box.Enqueue(Guid.NewGuid().ToString("D"), "laptop-q", "TEST-SN-Q", "Test laptop", "{\"a\":1}", "2.12.1", allowed);
+            Assert.True(entry.IsPending);
+
+            var off = FromHub("{\"allowed\":false,\"reason\":\"NOT_PERMITTED\",\"message\":\"ITMS submission is not enabled for this USB.\"}");
+            var sender = new DirectItmsSender(box, itms, line => { });
+            var after = await sender.SendAsync(entry, off);
+            Assert.Empty(itms.Seen);                                  // nothing left the computer
+            Assert.True(after.IsPending);                             // and the laptop is still on the USB
+            Assert.Contains(box.All(), e => e.RequestId == entry.RequestId);
+        }
+
         // ------------------------------------------------------------------ sending to ITMS over a shared connection
 
         private sealed class Itms : HttpMessageHandler

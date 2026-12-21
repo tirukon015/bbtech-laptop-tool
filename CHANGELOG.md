@@ -17,6 +17,11 @@ Notes and measurements: [docs/RELEASE-2.12.1.md](docs/RELEASE-2.12.1.md). Laptop
   questions side by side. The progress box names what was found and what is still being read.
 - **Send to ITMS**: new window (laptop, destination with environment, result). "Received" appears when ITMS answers;
   the Hub is told in the background. A Hub answer younger than 15 seconds is not asked for again.
+- **ITMS submission permission per USB** (Hub and Laptop Tool): the list of ITMS websites, at activation and on the
+  USB's page, has one more choice, "No permission (not approved for ITMS submission)". Such a USB is activated and
+  inspects as any other, has no ITMS website, and is refused every address and key by the Hub. The Laptop Tool hides
+  Send to ITMS and says "ITMS submission is not enabled for this USB." USB Management shows Enabled or Disabled and
+  the website for each USB. This part needs the Hub of this version; the Laptop Tool part also works with Hub 2.12.0.
 - Unchanged: the ITMS contract, request ids, duplicate protection, one ITMS website per USB, waiting and retry.
 
 ## [2.12.0] - 2026-12-21 - API Connections: one ITMS website per USB

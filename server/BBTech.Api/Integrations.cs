@@ -257,7 +257,7 @@ public static class IntegrationStore
             var rows = await Sql.RowsAsync(conn, tx, "SELECT generation, status, integration_code FROM usb_devices WHERE registration_id = @r FOR UPDATE", ("r", id.ToString()));
             if (rows.Count == 0) return ApiReply.Error(404, "USB_NOT_FOUND", "No USB with that registration id.");
             string old = rows[0]["integration_code"] as string ?? "";
-            if (old == code) return ApiReply.Error(409, "NO_CHANGE", code.Length == 0 ? "This USB has no ITMS website." : "This USB already sends to that ITMS website.");
+            if (old == code) return ApiReply.Error(409, "NO_CHANGE", code.Length == 0 ? "ITMS submission is already disabled for this USB." : "This USB already sends to that ITMS website.");
             string name = "", environment = "";
             if (code.Length > 0)
             {
@@ -271,7 +271,7 @@ public static class IntegrationStore
             await Sql.ExecAsync(conn, tx, code.Length > 0
                 ? "UPDATE usb_devices SET integration_code = @c, itms_submit = true, itms_granted_by = @b, itms_granted_at = now(), itms_reason = @n WHERE registration_id = @r"
                 : "UPDATE usb_devices SET integration_code = NULL, itms_submit = false, itms_revoked_by = @b, itms_revoked_at = now(), itms_reason = @n WHERE registration_id = @r",
-                ("c", code), ("b", by.UserId), ("n", code.Length > 0 ? "Sends to " + name + " (" + environment + ")" : "ITMS website removed"), ("r", id.ToString()));
+                ("c", code), ("b", by.UserId), ("n", code.Length > 0 ? "Sends to " + name + " (" + environment + ")" : "ITMS submission disabled"), ("r", id.ToString()));
             await Sql.ExecAsync(conn, tx, "INSERT INTO usb_events (registration_id, generation, type, actor, detail) VALUES (@r, @g, 'ITMS_PROFILE_ASSIGNED', @a, @d)",
                 ("r", id.ToString()), ("g", (int)(long)rows[0]["generation"]), ("a", by.UserId), ("d", newText));
             await ServerAudit.WriteAsync(conn, tx, by.UserId, by.Name, "USB_ITMS_DESTINATION", id.ToString(), oldText, newText, "", null);
@@ -529,7 +529,7 @@ public static class ItmsReadiness
     public static string Message(string reason) => reason switch
     {
         "" => "This USB sends to its ITMS website and the connection is ready.",
-        "NOT_PERMITTED" => "No ITMS website is assigned to this USB. A Super Admin can assign one on the USB's page in the Inspection Hub.",
+        "NOT_PERMITTED" => ItmsStatus.NotEnabledSentence + " A Super Admin can enable it on the USB's page in the Inspection Hub.",
         "USB_NOT_ACTIVE" => "This USB is not active (suspended, lost or retired), so it cannot send to ITMS.",
         "USB_HELD" => "This USB is held until an administrator checks it, so it cannot send to ITMS.",
         "PATH_RELAY" => "Sending from this program is switched off in the Inspection Hub.",

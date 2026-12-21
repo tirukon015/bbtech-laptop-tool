@@ -82,6 +82,9 @@
                     </Button>
                 </WrapPanel>
 
+                <!-- 2.12.1: shown while a Super Admin has not allowed this USB to send to ITMS -->
+                <TextBlock x:Name="ItmsNote" Visibility="Collapsed" Style="{StaticResource Muted}" Text="ITMS submission is not enabled for this USB." TextWrapping="Wrap" Margin="0,-4,0,12" />
+
                 <!-- Saved-file notice -->
                 <Border x:Name="Notice" Visibility="Collapsed" Background="{StaticResource PassSoft}" CornerRadius="4" Padding="12,8" Margin="0,0,0,14">
                     <DockPanel>

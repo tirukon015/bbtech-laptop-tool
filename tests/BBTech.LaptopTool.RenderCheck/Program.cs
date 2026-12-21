@@ -253,6 +253,7 @@ namespace BBTech.LaptopTool.RenderCheck
                 ("5-software-testing", "software", "Software Testing", () => new SoftwareDashboardView(shell)),
                 ("6-qc", "qc", "QC", () => new QcDashboardView(shell)),
                 ("7-detect-details", "detect", "DETECT", () => { var v = new DetectView(); v.ShowSample(Sample(), true); return v; }),
+                ("7b-detect-no-itms-permission", "detect", "DETECT", () => { var v = new DetectView(); v.ShowSample(Sample(), false, itmsNotEnabled: true); return v; }),
                 ("9-ecommerce", "ecommerce", "E-Commerce", () => new EcommerceDashboardView(shell)),
                 ("10-general-hardware-checks", "checklist", "General Testing: hardware checks", () => new ChecklistView(shell)),
             };
@@ -323,7 +324,7 @@ namespace BBTech.LaptopTool.RenderCheck
         private static BBTech.Core.Integration.ItmsAuthorization SampleItms(string name, string environment, bool allowed)
         {
             var body = new Dictionary<string, object>(StringComparer.Ordinal) { ["allowed"] = allowed, ["valid_hours"] = 24L };
-            if (!allowed) { body["reason"] = "NO_PROFILE"; body["message"] = "No ITMS website is assigned to this USB. A Super Admin chooses it in the Inspection Hub."; }
+            if (!allowed) { body["reason"] = "NOT_PERMITTED"; body["message"] = "ITMS submission is not enabled for this USB. A Super Admin can enable it on the USB's page in the Inspection Hub."; }
             else { body["profile"] = "sample"; body["profile_name"] = name; body["environment"] = environment; }
             var a = BBTech.Core.Integration.ItmsAuthorization.FromHub(body, DateTime.UtcNow);
             return !allowed ? a : a.WithCredential(new Dictionary<string, object>(StringComparer.Ordinal)

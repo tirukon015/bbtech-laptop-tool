@@ -45,7 +45,7 @@ namespace BBTech.Core.Tests
             Assert.Equal(ItmsGate.NotConfirmed, ItmsAuthorization.Unknown().Check(_now));
             var denied = ItmsAuthorization.FromHub(new Dictionary<string, object> { ["allowed"] = false, ["reason"] = "NOT_PERMITTED", ["message"] = "This USB is not allowed to send to ITMS." }, _now);
             Assert.Equal(ItmsGate.NotPermitted, denied.Check(_now));
-            Assert.Contains("Ask your administrator", denied.Describe(_now));
+            Assert.Equal("ITMS submission is not enabled for this USB.", denied.Describe(_now));   // 2.12.1: these words
 
             var a = Allowed(24);
             Assert.Equal(ItmsGate.Ready, a.Check(_now.AddHours(23.9)));
@@ -104,7 +104,7 @@ namespace BBTech.Core.Tests
             Assert.Empty(stub.Seen);
             Assert.True(e.IsPending); Assert.Equal(0, e.Attempts);
             Assert.Equal("NOT_AUTHORIZED_" + (allowed ? "EXPIRED" : "NOTPERMITTED"), e.LastCategory);
-            Assert.Contains(expect == "EXPIRED" ? "Connect to the internet" : "Ask your administrator", e.LastMessage);
+            Assert.Contains(expect == "EXPIRED" ? "Connect to the internet" : "ITMS submission is not enabled for this USB.", e.LastMessage);
             Assert.Equal(1, box.PendingCount);   // kept, not lost
             Assert.Equal("PENDING", ItmsOutbox.HubOutcome(e));
         }

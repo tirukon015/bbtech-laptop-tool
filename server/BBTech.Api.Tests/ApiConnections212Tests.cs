@@ -269,7 +269,7 @@ public sealed class ApiConnections212Tests : IClassFixture<ApiFixture>
         string refused = CanonicalJson.Write(body);
         foreach (string secret in new[] { HouseKey, OwnKey, VercelKey, HouseUrl, OwnUrl, VercelUrl }) Assert.DoesNotContain(secret, refused);
         var (_, p) = await none.Http.Send(HttpMethod.Get, "/v2/itms/permission");
-        Assert.Equal(false, p["allowed"]); Assert.Equal("", p["profile"]); Assert.Equal("", p["sha256"]); Assert.Contains("No ITMS website is assigned", (string)p["message"]);
+        Assert.Equal(false, p["allowed"]); Assert.Equal("", p["profile"]); Assert.Equal("", p["sha256"]); Assert.Contains("ITMS submission is not enabled for this USB.", (string)p["message"]);
 
         // A group decides nothing about it either.
         await using var c = await _f.Db.OpenAsync();
@@ -357,8 +357,9 @@ public sealed class ApiConnections212Tests : IClassFixture<ApiFixture>
         var (b, csrf) = await SignedIn(_f.Factory, "touhidul", "Super Admin");
 
         string page = await b.GetStringAsync("/dashboard/usbs");
-        Assert.Contains("Which ITMS website should this USB connect to?", page);
+        Assert.Contains("ITMS submission access", page);
         string select = Regex.Match(page, "<select name=\"connection\".*?</select>", RegexOptions.Singleline).Value;
+        Assert.Contains("<option value=\"none\">No permission (not approved for ITMS submission)</option>", select); Assert.DoesNotContain("selected", select);
         Assert.Contains("House Test (TEST)", select); Assert.Contains("Own Server Production (PRODUCTION)", select); Assert.Contains("Vercel Production (PRODUCTION)", select);
         Assert.DoesNotContain("Spare Off", select);
         string activation = Regex.Match(page, "<h3 id=\"activate\">.*?</form>", RegexOptions.Singleline).Value;
@@ -376,7 +377,7 @@ public sealed class ApiConnections212Tests : IClassFixture<ApiFixture>
         var done = await Post(b, csrf, "/dashboard/usbs", ("label", "Bench 212"), ("connection", own));
         Assert.Equal(HttpStatusCode.OK, done.StatusCode); Assert.Contains("no-store", done.Headers.CacheControl!.ToString());
         string result = await done.Content.ReadAsStringAsync();
-        Assert.Contains("It sends to Own Server Production (production)", result);
+        Assert.Contains("ITMS submission is enabled: it sends to Own Server Production (production)", result);
         string id = await _f.ScalarAsync<string>("SELECT registration_id FROM usb_devices WHERE label = 'Bench 212'");
         Assert.Equal(own + "|True|touhidul", await _f.ScalarAsync<string>("SELECT integration_code || '|' || itms_submit::text || '|' || itms_granted_by FROM usb_devices WHERE registration_id = @r", ("r", id)), true);
         Assert.Equal(1L, await _f.ScalarAsync<long>("SELECT count(*) FROM usb_enrollments WHERE registration_id = @r", ("r", id)));   // the one-time code for the stick
@@ -396,14 +397,91 @@ public sealed class ApiConnections212Tests : IClassFixture<ApiFixture>
     }
 
     [Fact]
-    public async Task WithNoEnabledConnection_ActivationSaysSo_AndNothingIsActivated()
+    public async Task WithNoEnabledConnection_AUsbCanBeActivatedOnlyWithoutItmsPermission()
     {
         await using var c = await _f.Db.OpenAsync();
         // Looked at through the page's own function, so the other tests' connections do not matter here.
         string none = HubPages.ActivateUsbForm("csrf", null, new List<Dictionary<string, object>>(), true);
-        Assert.Contains("no API connection is enabled yet", none); Assert.Contains("href=\"/dashboard/connect\"", none); Assert.DoesNotContain("<form", none);
+        // 2.12.1: a USB can be activated for inspection without any ITMS connection; only the ITMS permission is not offered.
+        Assert.Contains("<form", none); Assert.Contains("<option value=\"none\">", none); Assert.Equal(2, Regex.Matches(Regex.Match(none, "<select name=\"connection\".*?</select>", RegexOptions.Singleline).Value, "<option ").Count);   // "Choose…" and "No permission"
         string notBoss = HubPages.ActivateUsbForm("csrf", null, await ItmsConnections.ListAsync(c), false);
         Assert.Contains("Only a Super Admin can activate a USB", notBoss); Assert.DoesNotContain("<form", notBoss);
+    }
+
+    // ---- 2.12.1: "Allow ITMS submission" is a permission of its own ----
+
+    [Fact]
+    public async Task AUsbActivatedWithoutItmsSubmission_IsAFullInspectionUsb_ThatTheServerNeverLetsSendToItms()
+    {
+        var (house, own, vercel) = await Three();
+        var (b, csrf) = await SignedIn(_f.Factory, "touhidul", "Super Admin");
+
+        // "No permission" chosen: activated, with a one-time code, and without any ITMS website.
+        var done = await Post(b, csrf, "/dashboard/usbs", ("label", "Inspect only 2121"), ("connection", "none"));
+        Assert.Equal(HttpStatusCode.OK, done.StatusCode);
+        Assert.Contains("ITMS submission is not enabled for it.", await done.Content.ReadAsStringAsync());
+        string id = await _f.ScalarAsync<string>("SELECT registration_id FROM usb_devices WHERE label = 'Inspect only 2121'");
+        Assert.Equal("ACTIVE|none|False", await _f.ScalarAsync<string>("SELECT status || '|' || coalesce(integration_code, 'none') || '|' || itms_submit::text FROM usb_devices WHERE registration_id = @r", ("r", id)), true);
+        Assert.Equal(1L, await _f.ScalarAsync<long>("SELECT count(*) FROM usb_enrollments WHERE registration_id = @r", ("r", id)));
+
+        // The pages say so: activation status, the permission, and no destination.
+        string page = await b.GetStringAsync("/dashboard/usbs/" + id);
+        Assert.Contains("Allow ITMS submission</th><td><b>Disabled</b>", page);
+        Assert.Contains("House Test (TEST)</option>", page);   // the Super Admin can give the permission later, by choosing a website
+        string list = await b.GetStringAsync("/dashboard/usbs?q=Inspect+only+2121");
+        Assert.Contains("ITMS submission</th>", list); Assert.Contains("<span class=\"muted\">Disabled (no permission)</span>", list);
+    }
+
+    [Fact]
+    public async Task ItmsSubmission_IsSwitchedOnAndOffPerUsb_ReachesTheLaptopToolAtItsNextContact_AndDeletesNothing()
+    {
+        var (house, own, vercel) = await Three();
+        var usb = await _f.NewUsb("Toggle 2121");
+        var (b, csrf) = await SignedIn(_f.Factory, "touhidul", "Super Admin");
+
+        // Off: the USB works with the Hub as any other, and gets neither permission nor address nor key.
+        var (st, beat) = await usb.Http.Send(HttpMethod.Post, "/v2/usb/heartbeat", "{}");
+        Assert.Equal(HttpStatusCode.OK, st); Assert.Equal("ACTIVE", beat["status"]);
+        var itms = (Dictionary<string, object>)beat["itms"];
+        Assert.Equal(false, itms["allowed"]); Assert.Equal("NOT_PERMITTED", itms["reason"]);
+        Assert.StartsWith("ITMS submission is not enabled for this USB.", (string)itms["message"]);
+        var asLaptopTool = BBTech.Core.Integration.ItmsAuthorization.FromHub(itms, DateTime.UtcNow);
+        Assert.True(asLaptopTool.SubmissionNotEnabled);
+        Assert.Equal("ITMS submission is not enabled for this USB.", asLaptopTool.Describe(DateTime.UtcNow));
+        Assert.Equal(HttpStatusCode.Forbidden, (await usb.Http.Send(HttpMethod.Get, "/v2/itms/credential")).Item1);
+
+        // On needs a website; switching on without one changes nothing.
+        Assert.Contains("ok=0", Told(await Post(b, csrf, "/dashboard/usbs/" + usb.Id + "/itms", ("connection", ""))));
+        Assert.Contains("ITMS submission is enabled", Told(await Post(b, csrf, "/dashboard/usbs/" + usb.Id + "/itms", ("connection", house))));
+        (_, beat) = await usb.Http.Send(HttpMethod.Post, "/v2/usb/heartbeat", "{}");
+        Assert.Equal(true, ((Dictionary<string, object>)beat["itms"])["allowed"]);
+        Assert.Equal(HttpStatusCode.OK, (await usb.Http.Send(HttpMethod.Get, "/v2/itms/credential")).Item1);
+        string page = await b.GetStringAsync("/dashboard/usbs/" + usb.Id);
+        Assert.Contains("Allow ITMS submission</th><td><b>Enabled</b>", page); Assert.Contains("<option value=\"none\">No permission (not approved for ITMS submission)</option>", page); Assert.Contains("House Test", page);
+
+        // The Laptop Tool reported a sending while it was allowed. That record stays when the permission is taken away.
+        string request = Guid.NewGuid().ToString("D");
+        await using var c = await _f.Db.OpenAsync();
+        await Sql.ExecAsync(c, null, "INSERT INTO itms_submissions (registration_id, request_id, outcome, serial_number, integration_code, environment) VALUES (@r, @q::uuid, 'RECEIVED', 'TOGGLE-SN-1', @c, 'test')",
+            ("r", usb.Id), ("q", request), ("c", house));
+        long records = await _f.ScalarAsync<long>("SELECT count(*) FROM itms_submissions WHERE registration_id = @r", ("r", usb.Id));
+
+        // Off again: the very next contact says no, and the address and key are refused from then on (also for laptops still waiting on the USB).
+        Assert.Contains("ITMS submission is now disabled", Told(await Post(b, csrf, "/dashboard/usbs/" + usb.Id + "/itms", ("connection", "none"))));
+        (st, beat) = await usb.Http.Send(HttpMethod.Post, "/v2/usb/heartbeat", "{}");
+        Assert.Equal(HttpStatusCode.OK, st); Assert.Equal("ACTIVE", beat["status"]);                      // still an active inspection USB
+        Assert.Equal(false, ((Dictionary<string, object>)beat["itms"])["allowed"]);
+        var (refusedStatus, refused) = await usb.Http.Send(HttpMethod.Get, "/v2/itms/credential");
+        Assert.Equal(HttpStatusCode.Forbidden, refusedStatus);
+        foreach (string secret in new[] { HouseKey, HouseUrl }) Assert.DoesNotContain(secret, CanonicalJson.Write(refused));
+        Assert.Equal("none|False", await _f.ScalarAsync<string>("SELECT coalesce(integration_code, 'none') || '|' || itms_submit::text FROM usb_devices WHERE registration_id = @r", ("r", usb.Id)), true);
+        Assert.Equal(records, await _f.ScalarAsync<long>("SELECT count(*) FROM itms_submissions WHERE registration_id = @r", ("r", usb.Id)));
+        Assert.Equal(2L, await _f.ScalarAsync<long>("SELECT count(*) FROM audit_logs WHERE action = 'USB_ITMS_DESTINATION' AND target = @r", ("r", usb.Id)));
+
+        // An Admin who is not Super Admin cannot switch it, whatever is sent.
+        var (admin, adminCsrf) = await SignedIn(_f.Factory, "toggle-admin", "Admin");
+        Assert.Equal(HttpStatusCode.Forbidden, (await Post(admin, adminCsrf, "/dashboard/usbs/" + usb.Id + "/itms", ("connection", house))).StatusCode);
+        Assert.Equal("none", await _f.ScalarAsync<string>("SELECT coalesce(integration_code, 'none') FROM usb_devices WHERE registration_id = @r", ("r", usb.Id)));
     }
 
     // ---- Super Admin only, decided by the server ----
@@ -419,7 +497,7 @@ public sealed class ApiConnections212Tests : IClassFixture<ApiFixture>
         // Reading is allowed, without any way to change, and never with a key.
         string list = await b.GetStringAsync("/dashboard/connect"), detail = await b.GetStringAsync("/dashboard/connect/" + house), usbPage = await b.GetStringAsync("/dashboard/usbs/" + usb.Id), usbs = await b.GetStringAsync("/dashboard/usbs");
         Assert.Contains("Only a Super Admin can change an API connection", list);
-        Assert.Contains("Only a Super Admin can change the ITMS website of a USB", usbPage);
+        Assert.Contains("Only a Super Admin can allow or stop ITMS submission for a USB", usbPage);
         Assert.Contains("Only a Super Admin can activate a USB", usbs);
         Assert.Contains("Only a Super Admin can add or change an API connection", await b.GetStringAsync("/dashboard/connect/new"));
         foreach (string page in new[] { list, detail, usbPage, usbs })

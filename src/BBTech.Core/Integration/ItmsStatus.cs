@@ -17,6 +17,9 @@ namespace BBTech.Core.Integration
         public const string ConnectionInactive = "CONNECTION_INACTIVE";
         public const string Ready = "READY";
 
+        /// <summary>2.12.1: what staff read when a Super Admin has not allowed this USB to send to ITMS.</summary>
+        public const string NotEnabledSentence = "ITMS submission is not enabled for this USB.";
+
         /// <summary>The permission from the Hub's reason code ("" when ready). Also reads the codes of a 2.9 Hub.</summary>
         public static string PermissionOf(string reason) => reason switch
         {
@@ -41,7 +44,7 @@ namespace BBTech.Core.Integration
         public static string StatusText(string status) => status switch
         {
             Ready => "Ready to send",
-            NotAuthorised => "No ITMS website assigned",
+            NotAuthorised => "ITMS submission not enabled",
             Suspended => "Suspended",
             SendingDisabled => "Sending disabled",
             ConnectionNotConfigured => "Connection not configured",
@@ -52,8 +55,8 @@ namespace BBTech.Core.Integration
 
         public static string PermissionText(string permission) => permission switch
         {
-            Authorised => "Assigned",
-            NotAuthorised => "Not assigned",
+            Authorised => "Enabled",
+            NotAuthorised => "Disabled",
             _ => "Suspended",
         };
     }

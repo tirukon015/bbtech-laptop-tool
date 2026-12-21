@@ -61,11 +61,16 @@ namespace BBTech.Core.Integration
         public string Status { get; private set; } = "";
         /// <summary>True when the Hub has answered whether this USB may send (as opposed to nothing known yet).</summary>
         public bool Known => ConfirmedAtUtc != null;
+        /// <summary>
+        /// 2.12.1: the Hub answered, and a Super Admin has not allowed this USB to send to ITMS ("Allow ITMS submission"
+        /// is off). The USB is still a full inspection USB. Different from a USB that is allowed but cannot send now.
+        /// </summary>
+        public bool SubmissionNotEnabled => Known && !Allowed && Permission == ItmsStatus.NotAuthorised;
         public string PermissionText => Known ? ItmsStatus.PermissionText(Permission) : "Not confirmed yet";
         /// <summary>2.12.0: the one ITMS website this USB sends to, with its environment, for the screen: "House Test (TEST)".</summary>
         public string DestinationText => !Known ? "Not confirmed yet"
             : ProfileName.Length > 0 ? ProfileName + (Environment.Length > 0 ? " (" + Environment.ToUpperInvariant() + ")" : "")
-            : Permission == ItmsStatus.NotAuthorised ? "None assigned" : ItmsStatus.PermissionText(Permission);
+            : Permission == ItmsStatus.NotAuthorised ? "None" : ItmsStatus.PermissionText(Permission);
         public string StatusText => Known ? ItmsStatus.StatusText(Status) : "Not confirmed yet";
         public string BaseUrl { get; private set; } = "";
         public string ApiKey { get; private set; } = "";
@@ -143,6 +148,7 @@ namespace BBTech.Core.Integration
             {
                 case ItmsGate.Ready: return ProfileName.Length > 0 ? "This USB sends to " + DestinationText + "." : "This USB is allowed to send to ITMS.";
                 case ItmsGate.NotPermitted:
+                    if (SubmissionNotEnabled) return ItmsStatus.NotEnabledSentence;
                     // A 2.10 Hub's sentence already says what is missing and where it is fixed; an older Hub's needs the hint.
                     if (Message.Length == 0) return "This USB cannot send to ITMS. Ask your administrator.";
                     return Message.Contains("Inspection Hub (") || Message.Contains("A Super Admin") ? Message : Message + " Ask your administrator.";

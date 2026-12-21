@@ -268,7 +268,7 @@ public sealed class RegistrationAndLayoutTests : IClassFixture<ApiFixture>, IDis
         await _f.ItmsWebsite();
         string usb = await b.GetStringAsync("/dashboard/usbs");
         Assert.Contains("USB name <span class=\"req\" aria-hidden=\"true\">*</span>", usb);
-        Assert.Contains("Which ITMS website should this USB connect to? <span class=\"req\" aria-hidden=\"true\">*</span>", usb);
+        Assert.Contains("ITMS submission access <span class=\"req\" aria-hidden=\"true\">*</span>", usb);
         Assert.Contains("Home department <span class=\"opt\">(optional)</span>", usb);
     }
 
