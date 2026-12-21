@@ -68,6 +68,8 @@
                         <TextBlock x:Name="ProgressText" Style="{StaticResource Muted}" FontSize="12" />
                     </StackPanel>
                 </DockPanel>
+                <!-- 2.14: Add More Tests, Add New Test, Add Departmental Test, View Selected Tests, View Test History, Tester -->
+                <ContentControl x:Name="ToolbarHost" Focusable="False" />
                 <ContentControl x:Name="TestsHost" Focusable="False" />
                 <ContentControl x:Name="DeliveryHost" Margin="0,16,0,0" Focusable="False" />
             </StackPanel>

@@ -194,6 +194,7 @@ namespace BBTech.LaptopTool.UI
         public void ShowActivation(ActivationDecision d)
         {
             SettingsService.Store.ResetSession();
+            TesterSession.Clear();
             _checklist = null;
             Open("activation", "Activation", new ActivationView(this, d));
         }
@@ -206,6 +207,7 @@ namespace BBTech.LaptopTool.UI
         {
             if (!EnsureActivated()) return;
             SettingsService.Store.ResetSession();
+            TesterSession.Clear();   // the tester named with Add Tester belongs to the session that ends here
             _checklist = null;
             string title = page == Views.StartPage.Home ? "Home" : page == Views.StartPage.General ? "General Testing"
                 : page == Views.StartPage.Departments ? "Departmental Testing" : "TEST";

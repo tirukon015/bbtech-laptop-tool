@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
@@ -138,6 +139,7 @@ namespace BBTech.LaptopTool.RenderCheck
 
             try { QcPassRefusal(); } catch (Exception ex) { _current = "QC PASS refusal"; Fail(ex); }
             try { TouchpadAdvancedIsOptional(); } catch (Exception ex) { _current = "touchpad test"; Fail(ex); }
+            try { AddingAndRemovingTestsKeepsResults(); } catch (Exception ex) { _current = "test selection"; Fail(ex); }
 
             Console.WriteLine(Failures.Count == 0 ? "All screens were drawn: " + output : Failures.Count + " problem(s):\n" + string.Join("\n", Failures));
             return Failures.Count == 0 ? 0 : 1;
@@ -222,6 +224,65 @@ namespace BBTech.LaptopTool.RenderCheck
             window.Close();
             Check(window.Outcome == null, "closing the advanced window recorded a result");
             Console.WriteLine("Touchpad test: checked (simple test by default, advanced testing optional).");
+        }
+
+        /// <summary>
+        /// 2.14, on the real Hardware screen: a test added with "Add More Tests" and a test created with "Add New Test"
+        /// become tiles, "All tests" shows every test, taking a test out of the selection only hides its tile, a required
+        /// test is never hidden, and no record is changed or lost on the way. The selection is read from made-up records
+        /// (nothing is saved to this computer's store).
+        /// </summary>
+        private static void AddingAndRemovingTestsKeepsResults()
+        {
+            void Check(bool ok, string what) { if (!ok) Failures.Add("Test selection: " + what); }
+            var records = SampleReview("FC", false);
+            string Stored() => string.Join("\n", records.Select(r => Encoding.UTF8.GetString(BBTech.Core.Storage.Json.ToBytes(r))));
+            int n = 0;
+            void Add(string id, string name, string status, string comment, string details) => records.Add(new BBTech.Core.Storage.TestResultRecord
+            {
+                TestResultId = "sel" + n++, DeviceId = "sample", Department = Departments.Hardware, TestId = id, TestName = name, Status = status, Comment = comment, Details = details,
+                CompletedAt = new DateTime(2026, 12, 19, 9, 0, 0).AddMinutes(n), OperatorName = "Hardware",
+            });
+            void Select(TestSelection s) => Add(LifecycleEvents.TestSelection, TestSelections.RecordName, "PASS", s.Summary(), s.ToDetails());
+            var shell = new MainWindow();
+            try
+            {
+                InspectionManager.PreviewHistory = () => records;
+                var view = new HardwareDashboardView(shell);
+                var required = HardwareDashboardView.RequiredTestIds.ToList();
+                var optional = HardwareDashboardView.OptionalTestIds.ToList();
+                Check(view.ShownTestIds.SequenceEqual(required), "without a selection the main list is not the required tests: " + string.Join(", ", view.ShownTestIds));
+                if (optional.Count == 0) { Check(false, "the catalog has no optional test to add"); return; }
+                string extra = optional[0], custom = CustomTests.IdFor("Hinge cover");
+
+                // Add More Tests + Add New Test, then a result for each.
+                var selection = TestSelections.Current(records, Departments.Hardware).With(new[] { extra, custom });
+                Select(selection); view.RefreshSelection();
+                Check(view.ShownTestIds.SequenceEqual(required.Concat(new[] { extra, custom })), "the added tests are not tiles after the required ones: " + string.Join(", ", view.ShownTestIds));
+                Add(extra, QcGate.Label(extra), "FAIL", "Recorded before the test was removed", InspectionSessions.StampTester(null, extra, "Sample Employee A", "BBE-0001", Departments.Hardware));
+                Add(custom, CustomTests.Title(custom), "PASS", "Both covers present", InspectionSessions.StampTester(null, custom, "Sample Employee B", "BBE-0002", Departments.Hardware));
+                string before = Stored(); int count = records.Count;
+
+                // Remove from selection: the tiles go, every record stays as it was, and the required tests stay.
+                selection = selection.Without(extra, required, optional).Without(custom, required, optional);
+                Check(ReferenceEquals(selection, selection.Without(required[0], required, optional)), "a required test could be removed");
+                Select(selection); view.RefreshSelection();
+                Check(view.ShownTestIds.SequenceEqual(required), "removed tests are still tiles: " + string.Join(", ", view.ShownTestIds));
+                Check(Stored().StartsWith(before, StringComparison.Ordinal), "a record changed when tests were removed from the selection");
+                Check(records.Count == count + 1, "removing tests did not add exactly one selection record");
+                Check(records.Any(r => r.TestId == extra && r.Status == "FAIL" && r.Comment == "Recorded before the test was removed"), "the result of the removed test is gone");
+                Check(TesterAttribution.For(records.Last(r => r.TestId == custom), records).Name == "Sample Employee B", "the tester of the removed custom test is no longer named");
+                Check(TestSelections.KnownCustomTests(records, Departments.Hardware).Contains(custom), "the custom test cannot be added again");
+
+                // All tests, and back.
+                Select(selection.WithMode(TestMode.AllTests)); view.RefreshSelection();
+                Check(view.ShownTestIds.SequenceEqual(required.Concat(optional)), "All tests does not show every test: " + string.Join(", ", view.ShownTestIds));
+                Select(TestSelections.Current(records, Departments.Hardware).WithMode(TestMode.Required)); view.RefreshSelection();
+                Check(view.ShownTestIds.SequenceEqual(required), "Required does not go back to the required tests");
+                Check(Stored().StartsWith(before, StringComparison.Ordinal), "a record changed when the mode was switched");
+                Console.WriteLine("Test selection: checked (add, add new, remove and All tests on the Hardware screen; results kept).");
+            }
+            finally { InspectionManager.PreviewHistory = null; shell.Close(); }
         }
 
         private static int _drawn;
@@ -352,6 +413,15 @@ namespace BBTech.LaptopTool.RenderCheck
                     Draw(folder, "review-qc-fc-narrow", () => shell, 860, 700);
                     shell.Preview("hardware", "Hardware Testing", new HardwareDashboardView(shell));
                     Draw(folder, "review-hardware", () => shell, 1366, 1500);
+                    Draw(folder, "review-hardware-narrow", () => shell, 860, 1500);   // 2.14: the tests toolbar wraps
+                    // 2.14: the same laptop with "All tests", a test added on the laptop and two testers named on their results.
+                    var withSelection = SampleSelection(records);
+                    InspectionManager.PreviewHistory = () => withSelection;
+                    shell.Preview("hardware", "Hardware Testing", new HardwareDashboardView(shell));
+                    Draw(folder, "review-hardware-all-tests", () => shell, 1366, 1900);
+                    Draw(folder, "selected-tests-window", () => SampleSelectedTests(withSelection), 0, 0);
+                    Draw(folder, "selected-tests-window-narrow", () => SampleSelectedTests(withSelection), 580, 640);
+                    InspectionManager.PreviewHistory = () => records;
                     shell.Preview("software", "Software Testing", new SoftwareDashboardView(shell));
                     Draw(folder, "review-software", () => shell, 1366, 1500);
                     shell.Preview("ecommerce", "E-Commerce", new EcommerceDashboardView(shell));
@@ -396,6 +466,36 @@ namespace BBTech.LaptopTool.RenderCheck
                 Add(Departments.Qc, LifecycleEvents.DeviceSnapshot, "PASS", null);   // the hardware recheck before delivery is already there, so the screen starts none
             }
             return h;
+        }
+
+        /// <summary>The made-up laptop with a selection: All tests, one test created on the laptop, and results named by Add Tester.</summary>
+        private static List<BBTech.Core.Storage.TestResultRecord> SampleSelection(List<BBTech.Core.Storage.TestResultRecord> basis)
+        {
+            var h = new List<BBTech.Core.Storage.TestResultRecord>(basis);
+            var t = new DateTime(2026, 12, 19, 10, 0, 0); int n = 0;
+            void Add(string id, string name, string status, string comment, string details) => h.Add(new BBTech.Core.Storage.TestResultRecord
+            {
+                TestResultId = "x" + n, DeviceId = "sample", Department = Departments.Hardware, TestId = id, TestName = name, Status = status, Comment = comment, Details = details,
+                CompletedAt = t.AddMinutes(5 * n++), OperatorName = "Hardware",
+            });
+            string custom = CustomTests.IdFor("Hinge cover");
+            var selection = new TestSelection(Departments.Hardware).With(new[] { custom }).WithMode(TestMode.AllTests);
+            Add(LifecycleEvents.TestSelection, TestSelections.RecordName, "PASS", selection.Summary(), selection.ToDetails());
+            Add("Camera", QcGate.Label("Camera"), "PASS", null, InspectionSessions.StampTester(null, "Camera", "Sample Employee D", "BBE-0004", Departments.Hardware));
+            Add("Usb", QcGate.Label("Usb"), "FAIL", "Left port is loose", InspectionSessions.StampTester(null, "Usb", "Sample Employee D", "BBE-0004", Departments.Hardware));
+            Add(custom, CustomTests.Title(custom), "WARNING", "Small crack on the left cover", InspectionSessions.StampTester(null, custom, "Sample Employee E", "BBE-0005", Departments.Hardware));
+            return h;
+        }
+
+        /// <summary>"View Selected Tests" for the made-up laptop, built from the same records the screen reads.</summary>
+        private static Window SampleSelectedTests(List<BBTech.Core.Storage.TestResultRecord> records)
+        {
+            var required = HardwareDashboardView.RequiredTestIds.ToList();
+            var optional = HardwareDashboardView.OptionalTestIds.ToList();
+            var selection = TestSelections.Current(records, Departments.Hardware);
+            var tests = SelectedTests.Build(selection.Shown(required, optional), required, Departments.Hardware, records, records, id => QcGate.Label(id));
+            var testers = InspectionTesters.Of(records, records, out int unnamed);
+            return new SelectedTestsWindow(null, Departments.Hardware, 1, "All tests", tests, testers, unnamed);
         }
 
         /// <summary>A made-up history: inspection 1 completed by three employees, inspection 2 started later with Hardware done.</summary>

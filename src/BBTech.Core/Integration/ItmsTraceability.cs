@@ -187,9 +187,9 @@ namespace BBTech.Core.Integration
             root.Add("software", new JsonObject
             {
                 { "windows_installation", Events(r => r.TestId == LifecycleEvents.WindowsInstall) },
-                { "installations", Events(r => r.Department == Departments.Software && r.TestId != null && r.TestId.Contains("Install") && r.TestId != LifecycleEvents.WindowsInstall) },
-                { "activation", Events(r => r.Department == Departments.Software && r.TestId != null && r.TestId.Contains("Activation")) },
-                { "checks", Events(r => r.Department == Departments.Software && LifecycleEvents.IsPlainTest(r.TestId) && !r.TestId.Contains("Install") && !r.TestId.Contains("Activation")) },
+                { "installations", Events(r => r.Department == Departments.Software && r.TestId != null && r.TestId.Contains("Install") && r.TestId != LifecycleEvents.WindowsInstall && !CustomTests.IsCustom(r.TestId)) },
+                { "activation", Events(r => r.Department == Departments.Software && r.TestId != null && r.TestId.Contains("Activation") && !CustomTests.IsCustom(r.TestId)) },
+                { "checks", Events(r => r.Department == Departments.Software && LifecycleEvents.IsPlainTest(r.TestId) && (CustomTests.IsCustom(r.TestId) || !r.TestId.Contains("Install") && !r.TestId.Contains("Activation"))) },
             });
 
             var qc = new JsonObject();
@@ -271,6 +271,6 @@ namespace BBTech.Core.Integration
 
         /// <summary>Checks a person performs by looking (not a machine measurement).</summary>
         private static bool IsManual(string testId) =>
-            testId == "PhysicalInspection" || testId == "OtherInspection" || (testId != null && (testId.StartsWith("Qc", StringComparison.Ordinal) || testId.StartsWith("Delivery", StringComparison.Ordinal)));
+            testId == "PhysicalInspection" || testId == "OtherInspection" || CustomTests.IsCustom(testId) || (testId != null && (testId.StartsWith("Qc", StringComparison.Ordinal) || testId.StartsWith("Delivery", StringComparison.Ordinal)));
     }
 }

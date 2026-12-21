@@ -297,6 +297,11 @@ namespace BBTech.LaptopTool.Services
 
         private TestResultRecord Save(OperatorRecord op, string testId, string testName, string status, string department, string notes, string details, bool isRetest)
         {
+            // 2.14 "Add Tester": a result names the employee who is testing now. Earlier records are never touched.
+            var tester = TesterSession.Current;
+            if (tester != null)
+                details = InspectionSessions.StampTester(details, testId, tester.Name, tester.Ref ?? tester.EmployeeId,
+                    SettingsService.Store.InGeneralTesting ? BBTech.Core.Records.WorkCategory.GeneralName : SettingsService.Store.SessionDepartmentName ?? department);
             // General Testing keeps its own results: marked here, so they never count for a department.
             if (SettingsService.Store.InGeneralTesting && testId != InspectionSessions.NewInspection) details = InspectionSessions.AsGeneral(details);
             var rec = Repo.RecordTest(Device.DeviceId, testId, testName, status, op.Name, department, notes, details, Current?.InspectionId, op.OperatorId);
@@ -664,6 +669,55 @@ namespace BBTech.LaptopTool.Services
             if (!CanSave) throw new InvalidOperationException("Results cannot be saved for this laptop. " + StoreMessage);
             if (SalesChannel() == channel) return SalesChannelRecord();
             return Save(op, LifecycleEvents.SalesChannel, "Sales channel", "PASS", Departments.Qc, channel, null, false);
+        }
+
+        // ------------------------------------------------------------------ test selection and testers (2.14)
+
+        /// <summary>
+        /// Which tests this department shows in the inspection being worked on: read from the records every time, so it
+        /// survives a restart and starts fresh with a new inspection. The default (required tests only) when none was chosen.
+        /// </summary>
+        public TestSelection Selection(string department)
+        {
+            try { return TestSelections.Current(History(), department, SettingsService.Store.InGeneralTesting); }
+            catch (Exception ex) { AppLog.Warn("Test selection not read: " + ex.Message); return new TestSelection(department); }
+        }
+
+        /// <summary>
+        /// Saves a changed selection as a record of its own. No result is changed or removed by it: a test taken out of
+        /// the selection is only no longer shown, and its results stay in the history and in the saved inspection.
+        /// </summary>
+        public TestResultRecord SaveSelection(TestSelection next)
+        {
+            if (next == null) throw new ArgumentNullException(nameof(next));
+            var op = SettingsService.Store.CurrentOperator;
+            string department = BBTech.Core.Security.ResultAuthorization.Normalize(next.Department);
+            if (department == null) throw new InvalidOperationException("Unknown department.");
+            BBTech.Core.Security.ResultAuthorization.EnsureRecord(op, department, LifecycleEvents.TestSelection);
+            if (!CanSave) throw new InvalidOperationException("Results cannot be saved for this laptop. " + StoreMessage);
+            return Save(op, LifecycleEvents.TestSelection, TestSelections.RecordName, "PASS", department, next.Summary(), next.ToDetails(), false);
+        }
+
+        /// <summary>The custom tests this laptop already has for a department (any inspection), oldest first.</summary>
+        public List<string> KnownCustomTests(string department)
+        {
+            try { return TestSelections.KnownCustomTests(History(), department); }
+            catch (Exception ex) { AppLog.Warn("Custom tests not read: " + ex.Message); return new List<string>(); }
+        }
+
+        /// <summary>The selected tests of a department with their latest result, tester and time in the inspection being worked on.</summary>
+        public SelectedTests ReviewSelection(IEnumerable<string> shown, IEnumerable<string> required, string department, Func<string, string> name) =>
+            BBTech.Core.Testing.SelectedTests.Build(shown, required, department, WorkHistory(), History(), name);
+
+        /// <summary>Everyone who contributed results to the inspection being worked on; <paramref name="unnamed"/> = results with no tester yet.</summary>
+        public List<InspectionTester> Testers(out int unnamed) => InspectionTesters.Of(WorkHistory(), History(), out unnamed);
+
+        /// <summary>The number of the inspection a record belongs to (1, 2, 3…), or null when it cannot be told.</summary>
+        public int? InspectionNumberOf(TestResultRecord record)
+        {
+            if (record == null) return null;
+            try { return Inspections().FirstOrDefault(s => s.Records.Any(r => r.TestResultId == record.TestResultId))?.Number; }
+            catch (Exception ex) { AppLog.Warn("Inspection of a record not found: " + ex.Message); return null; }
         }
 
         /// <summary>Who actually performed this test (the employee named when its work was saved), never the person looking at it now.</summary>

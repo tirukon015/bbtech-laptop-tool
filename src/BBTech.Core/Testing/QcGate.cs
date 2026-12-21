@@ -229,6 +229,6 @@ namespace BBTech.Core.Testing
         }
 
         public static string Label(string testId) =>
-            Enum.TryParse(testId, out HardwareTest t) ? TestText.Name(t) : testId;
+            Enum.TryParse(testId, out HardwareTest t) ? TestText.Name(t) : CustomTests.IsCustom(testId) ? CustomTests.Title(testId) : testId;
     }
 }

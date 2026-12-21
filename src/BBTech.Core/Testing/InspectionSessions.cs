@@ -128,6 +128,18 @@ namespace BBTech.Core.Testing
             string.IsNullOrWhiteSpace(name) ? details ?? "" :
             (string.IsNullOrEmpty(details) ? "" : details + "\n") + ById + Clean(name) + "|" + Clean(employeeRef) + "|" + Clean(department);
 
+        /// <summary>
+        /// 2.14: marks one result with the employee who is testing now ("Add Tester"), so several employees can work on
+        /// the same inspection without saving in between. Only results are marked (tests, repair notes, delivery checks);
+        /// a record that already names its employee, a lifecycle event or evidence is returned unchanged.
+        /// </summary>
+        public static string StampTester(string details, string testId, string name, string employeeRef, string department)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return details;
+            if (!(LifecycleEvents.IsPlainTest(testId) || LifecycleEvents.IsRepair(testId) || LifecycleEvents.IsDeliveryItem(testId))) return details;
+            return PerformedBy(details).Name.Length > 0 ? details : WithEmployee(details, name, employeeRef, department);
+        }
+
         private static string Clean(string s) => (s ?? "").Replace("|", "/").Replace("\r", " ").Replace("\n", " ").Trim();
 
         /// <summary>The employee written by <see cref="WithEmployee"/>; empty values when the Details carry none.</summary>

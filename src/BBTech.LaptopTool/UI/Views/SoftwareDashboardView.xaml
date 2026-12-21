@@ -33,6 +33,8 @@
                     <TextBlock x:Name="SummaryText" Style="{StaticResource Muted}" FontSize="12" />
                 </StackPanel>
             </DockPanel>
+            <!-- 2.14: Add More Tests, Add New Test, Add Departmental Test, View Selected Tests, View Test History, Tester -->
+            <ContentControl x:Name="ToolbarHost" Focusable="False" />
             <ContentControl x:Name="TestsHost" Focusable="False" />
 
             <Border Style="{StaticResource Card}" Margin="0,16,0,0">

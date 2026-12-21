@@ -167,6 +167,22 @@ namespace BBTech.LaptopTool.UI.Views
                 var handover = new HandoverPanel(_mgr, _department, () => { Refresh(); _changed?.Invoke(); });
                 handover.Refresh(session);
                 _root.Children.Add(handover);
+
+                // ---- 2.14: everyone who contributed results to this inspection (Add Tester), from the records
+                try
+                {
+                    var testers = _mgr.Testers(out int unnamed);
+                    if (testers.Count > 0 || unnamed > 0)
+                    {
+                        string line = "Testers in this inspection: " + (testers.Count == 0 ? "nobody is named yet" : string.Join("  ·  ", testers.Select(t => t.Label))) +
+                                      (unnamed > 0 ? "  ·  " + unnamed + (unnamed == 1 ? " result" : " results") + " not named yet" : "");
+                        var people = new TextBlock { Text = line, FontSize = 12, Foreground = Res("TextSecondary"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0),
+                            ToolTip = "A result belongs to the tester set with Add Tester when it was recorded, otherwise to the employee who saved the inspection." };
+                        System.Windows.Automation.AutomationProperties.SetName(people, line);
+                        _root.Children.Add(people);
+                    }
+                }
+                catch (Exception ex) { BBTech.LaptopTool.Logging.AppLog.Warn("Testers not shown: " + ex.Message); }
             }
             // Problems are never folded away: the two banners below show in both views.
             // ---- a part was swapped after QC PASS

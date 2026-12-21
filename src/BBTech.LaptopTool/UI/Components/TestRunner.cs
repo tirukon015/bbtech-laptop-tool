@@ -21,7 +21,10 @@ namespace BBTech.LaptopTool.UI.Components
             if (!DashboardGuard.CanStartTest(view, shell, blocked, test.Id, department)) return false;
             try
             {
-                var host = new TestHostWindow(new TestItem(test.Kind, test.Description ?? ""), TestPanelFactory.Create(test.Kind)) { Owner = Window.GetWindow(view) };
+                // 2.14: a test created on the laptop has no measuring panel: the employee looks, decides and writes remarks.
+                var host = test.IsCustom
+                    ? new TestHostWindow(test.Title, new CustomTestPanel(test.Title), null) { Owner = Window.GetWindow(view) }
+                    : new TestHostWindow(new TestItem(test.Kind, test.Description ?? ""), TestPanelFactory.Create(test.Kind)) { Owner = Window.GetWindow(view) };
                 host.ShowDialog();
                 var outcome = host.Outcome;
                 if (outcome == null || outcome.State == TestState.NotTested) return false;
@@ -39,7 +42,7 @@ namespace BBTech.LaptopTool.UI.Components
         {
             List<TestResultRecord> Read() => tests.SelectMany(t => mgr.GetTestHistory(t.Id, department)).ToList();
             new HistoryWindow(Window.GetWindow(view), title, Read, (owner, r) => Delete(owner, view, mgr, r, changed), mgr.TesterLookup,
-                (owner, r) => new TestDetailsWindow(owner, r, mgr.TesterOf(r), mgr.Device).ShowDialog()).ShowDialog();
+                (owner, r) => new TestDetailsWindow(owner, r, mgr.TesterOf(r), mgr.Device, mgr.InspectionNumberOf(r)).ShowDialog()).ShowDialog();
         }
 
         private static bool Delete(Window owner, FrameworkElement view, InspectionManager mgr, TestResultRecord rec, Action changed)

@@ -298,7 +298,8 @@ namespace BBTech.LaptopTool.UI.Views
     public sealed class TestDetailsWindow : Window
     {
         /// <summary>The rows shown, as label and value; rows without a value are left out (nothing is made up).</summary>
-        internal static List<KeyValuePair<string, string>> Rows(TestResultRecord r, TesterInfo tester, DeviceRecord device)
+        /// <param name="inspection">The number of the inspection the record belongs to (1, 2, 3…); null leaves the row out.</param>
+        internal static List<KeyValuePair<string, string>> Rows(TestResultRecord r, TesterInfo tester, DeviceRecord device, int? inspection = null)
         {
             var at = r.CompletedAt ?? r.StartedAt;
             string evidence = InspectionSessions.ReadableDetails(r.Details);
@@ -306,12 +307,14 @@ namespace BBTech.LaptopTool.UI.Views
             {
                 Kv("Test", r.TestName ?? QcGate.Label(r.TestId)),
                 Kv("Result", ResultDisplay.For(r.Status).Text),
-                Kv("Tested by", tester.Known ? tester.Name : "Not saved under a name yet (the name is chosen when the inspection is saved)"),
+                Kv("Tested by", tester.Known ? tester.Name : "Not named yet (use Add Tester, or choose the name when the inspection is saved)"),
                 Kv("Employee ID", tester.EmployeeRef),
                 Kv("Department", tester.Known && tester.Department.Length > 0 ? tester.Department : r.Department),
                 Kv("Tested at", at.HasValue ? DisplayFormat.DateTime(at.Value) : ""),
                 Kv("Saved under this name at", tester.SavedAt.HasValue ? DisplayFormat.DateTime(tester.SavedAt.Value) : ""),
-                Kv("Comment", r.Comment),
+                Kv("Tester named by", !tester.Known ? "" : tester.OwnRecord ? "Add Tester, when the test was done" : "The employee who saved the inspection"),
+                Kv("Remarks", r.Comment),
+                Kv("Inspection", inspection.HasValue ? "Inspection " + inspection.Value : ""),
             };
             foreach (string line in evidence.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0))
             {
@@ -328,7 +331,7 @@ namespace BBTech.LaptopTool.UI.Views
         private static string Pretty(string key) { string k = key.Replace('_', ' ').Trim(); return k.Length == 0 ? key : char.ToUpperInvariant(k[0]) + k.Substring(1); }
         private static KeyValuePair<string, string> Kv(string k, string v) => new KeyValuePair<string, string>(k, v ?? "");
 
-        public TestDetailsWindow(Window owner, TestResultRecord r, TesterInfo tester, DeviceRecord device)
+        public TestDetailsWindow(Window owner, TestResultRecord r, TesterInfo tester, DeviceRecord device, int? inspection = null)
         {
             Title = (r.TestName ?? r.TestId) + " details";
             Owner = owner;
@@ -349,7 +352,7 @@ namespace BBTech.LaptopTool.UI.Views
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(190) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             int i = 0;
-            foreach (var kv in Rows(r, tester, device))
+            foreach (var kv in Rows(r, tester, device, inspection))
             {
                 g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
                 var k = new TextBlock { Text = kv.Key, FontSize = 13, Foreground = Ui.Res("TextMuted"), Margin = new Thickness(0, 5, 12, 5) };
