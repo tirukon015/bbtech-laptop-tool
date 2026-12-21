@@ -80,6 +80,14 @@ namespace BBTech.LaptopTool.RenderCheck
                 var progress = new SyncProgress(t => { if (first < 0) first = sw.ElapsedMilliseconds; });
                 var r = BBTech.LaptopTool.Detect.HardwareDetector.DetectAsync(progress).GetAwaiter().GetResult();
                 Console.WriteLine("MEASURE detection run " + run + ": " + sw.ElapsedMilliseconds + " ms (brand " + (string.IsNullOrEmpty(r.Brand) ? "-" : "read") + ", cpu " + (string.IsNullOrEmpty(r.Cpu) ? "-" : "read") + ", ram " + r.Ram + ", drives " + r.StorageDevices.Count + ", warnings " + r.Warnings.Count + ")");
+                if (run == 1)
+                {
+                    // 2.13: what this Windows machine really reports (a build machine is virtual, so "not reported" is expected for some).
+                    Console.WriteLine("MEASURE hardware memory: " + r.Ram + ", modules [" + BBTech.Core.Parsing.HardwareFacts.ModulesLabel(r.Memory) + "], generation [" + BBTech.Core.Parsing.HardwareFacts.MemoryGenerationOf(r.Memory) + "], slots " + BBTech.Core.Parsing.HardwareFacts.SlotsLabel(r.Memory) + ", empty " + (r.Memory.EmptySlots.HasValue ? r.Memory.EmptySlots.Value.ToString() : "not reported"));
+                    foreach (var m in r.Memory.Modules) Console.WriteLine("MEASURE hardware module: " + (m.CapacityBytes >> 20) + " MB, type [" + m.Type + "], speed " + BBTech.Core.Parsing.HardwareFacts.SpeedLabel(m) + ", maker " + (m.Manufacturer.Length > 0 ? "read" : "-") + ", slot " + (m.Slot.Length > 0 ? "read" : "-"));
+                    foreach (var d in r.StorageDevices) Console.WriteLine("MEASURE hardware drive: " + d.CapacityLabel + ", media [" + d.MediaType + "], bus [" + d.BusType + "], interface [" + d.Interface + "], kind [" + d.Kind + "], maker " + (d.Manufacturer.Length > 0 ? "[" + d.Manufacturer + "]" : "-") + ", external " + d.IsExternal);
+                    Console.WriteLine("MEASURE hardware drives inside: " + BBTech.Core.Parsing.HardwareFacts.InternalDriveCount(r.StorageDevices) + ", summary [" + r.Storage + "]");
+                }
             }
             try
             {
