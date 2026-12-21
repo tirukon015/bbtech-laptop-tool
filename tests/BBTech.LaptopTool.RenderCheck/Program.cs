@@ -38,12 +38,63 @@ namespace BBTech.LaptopTool.RenderCheck
             // was not started from a program leaves it open, so the app's own images and theme can be found.
             var domain = AppDomain.CreateDomain("screens", null, AppDomain.CurrentDomain.SetupInformation);
             domain.SetData("output", Path.GetFullPath(args.Length > 0 ? args[0] : "render-check"));
+            domain.SetData("hub", args.Length > 1 ? args[1].TrimEnd('/') : "");
             domain.SetData("exit", 1);
+            if (args.Length > 0 && args[0] == "measure") { domain.DoCallBack(MeasureInDomain); return 0; }
             domain.DoCallBack(InDomain);
             return (int)domain.GetData("exit");
         }
 
         private static void InDomain() => AppDomain.CurrentDomain.SetData("exit", Run((string)AppDomain.CurrentDomain.GetData("output")));
+
+        /// <summary>
+        /// Timings on this Windows machine, printed only (never a pass or fail): reading the computer and USB identity,
+        /// a full hardware detection (first and second run), and one request to the Inspection Hub on a new connection
+        /// against the same request on a connection that is already open. "measure [hub address]".
+        /// </summary>
+        private static void MeasureInDomain()
+        {
+            AppPaths.Init();
+            AppLog.Init(AppPaths.LogsDir);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var computer = MachineIdentity.Computer;
+            long tComputer = sw.ElapsedMilliseconds;
+            var usb = MachineIdentity.Usb;
+            string volume = MachineIdentity.VolumeSerial;
+            Console.WriteLine("MEASURE identity: computer " + tComputer + " ms, usb " + (sw.ElapsedMilliseconds - tComputer) + " ms, total " + sw.ElapsedMilliseconds + " ms (usb fields: " + string.Join(",", usb.Keys.OrderBy(k => k)) + "; volume serial " + (string.IsNullOrEmpty(volume) ? "none" : "read") + ")");
+            for (int run = 1; run <= 3; run++)
+            {
+                BBTech.LaptopTool.Detect.HardwareCache.Clear();
+                sw.Restart();
+                long first = -1;
+                var progress = new SyncProgress(t => { if (first < 0) first = sw.ElapsedMilliseconds; });
+                var r = BBTech.LaptopTool.Detect.HardwareDetector.DetectAsync(progress).GetAwaiter().GetResult();
+                Console.WriteLine("MEASURE detection run " + run + ": " + sw.ElapsedMilliseconds + " ms (brand " + (string.IsNullOrEmpty(r.Brand) ? "-" : "read") + ", cpu " + (string.IsNullOrEmpty(r.Cpu) ? "-" : "read") + ", ram " + r.Ram + ", drives " + r.StorageDevices.Count + ", warnings " + r.Warnings.Count + ")");
+            }
+            try
+            {
+                foreach (var line in File.ReadAllLines(AppLog.LogFilePath).Where(l => l.Contains("[Timing]") || l.Contains("Detection finished") || l.Contains("[Start]")))
+                    Console.WriteLine("MEASURE log: " + line.Substring(Math.Min(line.Length, 24)));
+            }
+            catch (Exception ex) { Console.WriteLine("MEASURE log not read: " + ex.Message); }
+
+            string hub = (string)AppDomain.CurrentDomain.GetData("hub");
+            if (string.IsNullOrEmpty(hub)) return;
+            System.Net.ServicePointManager.SecurityProtocol |= System.Net.SecurityProtocolType.Tls12;
+            Func<System.Net.Http.HttpClient, long> one = c => { var t = System.Diagnostics.Stopwatch.StartNew(); using (var resp = c.GetAsync(hub + "/health").GetAwaiter().GetResult()) resp.Content.ReadAsStringAsync().GetAwaiter().GetResult(); return t.ElapsedMilliseconds; };
+            var fresh = new List<long>(); var reused = new List<long>();
+            for (int i = 0; i < 6; i++) using (var c = new System.Net.Http.HttpClient(new System.Net.Http.HttpClientHandler(), true)) { c.DefaultRequestHeaders.ConnectionClose = true; fresh.Add(one(c)); }
+            using (var c = new System.Net.Http.HttpClient()) { one(c); for (int i = 0; i < 6; i++) reused.Add(one(c)); }
+            Console.WriteLine("MEASURE hub request, new connection each time (ms): " + string.Join(", ", fresh) + "  median " + fresh.OrderBy(x => x).ElementAt(fresh.Count / 2));
+            Console.WriteLine("MEASURE hub request, connection kept open (ms): " + string.Join(", ", reused) + "  median " + reused.OrderBy(x => x).ElementAt(reused.Count / 2));
+        }
+
+        private sealed class SyncProgress : IProgress<string>
+        {
+            private readonly Action<string> _a;
+            public SyncProgress(Action<string> a) { _a = a; }
+            public void Report(string value) => _a(value);
+        }
 
         private static int Run(string output)
         {
