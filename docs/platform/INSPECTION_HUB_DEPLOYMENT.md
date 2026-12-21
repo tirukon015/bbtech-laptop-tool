@@ -460,3 +460,40 @@ Rollback: `sudo cp -a /root/nginx-backup-20261206T031443/sites-available/inspect
 4. Rollback: switch `current` back to the previous release and restart, as for 2.12.2. The previous release runs on
    the migrated database (it does not read the new columns). To remove the columns as well:
    `deploy/inspection-hub/rollback/031_itms_final_testing_shipment.down.sql`.
+
+### 2.15.0, second part: Hub management (prepared 2026-12-22, not deployed)
+
+5. Change: USB Management can edit a registration, act on many USBs at once and refuses a second registration of
+   the same USB; **Laptop Lifecycle** shows the counts ITMS reports for the seven stages and the laptops behind
+   each; **Submissions** has search, a page per submission with its history, and Retry; **ITMS API Connections**
+   shows last success and last error. Described in `docs/API-CONNECTIONS.md`. The sidebar keeps its design; its
+   entries are now Overview, Laptop Inspections, Laptop Lifecycle, Employees & Performance, USB Management,
+   Submissions, ITMS API Connections, Workflow & QC, Reports, Activity History, System Settings.
+6. Migrations, all additive, run by themselves when the Hub starts. Expect 34 afterwards.
+   - `032_usb_duplicate_protection.sql`: five columns on `usb_devices` (`hardware_fingerprint`, `name_exempt`,
+     `fingerprint_exempt`, `duplicate_of`, `duplicate_note`), two functions, two partial unique indexes
+     (`ux_usb_devices_name`, `ux_usb_devices_fingerprint`) and the table `usb_bulk_runs`. USBs that already share
+     a name or a hardware serial number are **not** changed, merged or deleted: the oldest keeps the name, each
+     later one is marked "Possible duplicate" (exempt from the index, with a `DUPLICATE_FLAGGED` line in its
+     history) and keeps working until a Super Admin settles it.
+   - `033_itms_lifecycle.sql`: the table `itms_lifecycle` (last answer per connection).
+   - `034_itms_submission_history.sql`: the table `itms_submission_events` with one "Earlier state" line per
+     existing submission, three nullable columns on `itms_submissions` (`retry_requested_at`,
+     `retry_requested_by`, `retry_result`) and an index on the serial number.
+7. Check after the migration: row counts of every existing table are unchanged, except `usb_events` (one line more
+   per USB marked as a possible duplicate) and `schema_migrations` (34). `SELECT registration_id, duplicate_of,
+   duplicate_note FROM usb_devices WHERE name_exempt OR fingerprint_exempt` lists the USBs to look at.
+8. No new setting. The lifecycle counts are asked by the same worker as the stages (`Itms:StatusWorker`), every 6
+   minutes. The ITMS website must have `POST /api/devices/lifecycle`; one that does not is shown as "does not
+   report lifecycle counts yet".
+9. Rollback: switch `current` back and restart. The previous release runs on the migrated database, with one
+   thing to know: it does not maintain `hardware_fingerprint`, and it can be refused by the unique name index when
+   somebody registers a name that is in use (it then shows an error instead of the existing registration). To
+   remove the additions: `deploy/inspection-hub/rollback/034_...`, `033_...`, `032_...down.sql`, in that order.
+   They leave USBs, history and the audit log as they are; the history of submissions and of bulk runs is dropped
+   with their tables.
+10. Rehearsal done on 2026-12-22 on a throwaway PostgreSQL 18 with the Hub's own migrations 001 to 031 and
+    test-only seed data (12 USBs with two duplicate pairs, 240 submissions): 032 to 034 applied, row counts
+    compared per table, the three rollbacks run, and the migrations applied again. The backup of the live Hub
+    could not be read by the account that did the work, so the rehearsal did **not** use real data: repeat the
+    row count check on a restored copy of the live backup before deploying.
