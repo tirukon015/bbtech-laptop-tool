@@ -1,8 +1,10 @@
 # Release 2.13.0 (2026-12-21)
 
 Laptop Tool: the coloured design of release 2.2.0 is back on the test screens, the touchpad test is the simple one
-again, and QC chooses the sales channel (FC or SHP) at the top of the QC screen. The Inspection Hub program is
-unchanged from 2.12.2.
+again, and QC chooses the sales channel (FC or SHP) at the top of the QC screen. Memory slots, speeds and the drive
+interface are detected, shown and sent to ITMS again. The Inspection Hub program is unchanged from 2.12.2.
+
+The Windows program is **not code-signed** (unsigned preview): Windows SmartScreen will warn when it is started.
 
 ## Which design was restored
 
@@ -62,7 +64,7 @@ The request to ITMS carries the channel as `fc_shp` (`"FC"` or `"SHP"`), in the 
 in the traceability record (`qc.sales_channel`). When QC has not chosen one the field is left out and the request
 is the same as before. Request ids, the request format, retries and the history are unchanged.
 
-No change to ITMS or to the Inspection Hub is needed. ITMS has read `fc_shp` from the request since 2026-11-27:
+The channel needs no change in ITMS or in the Inspection Hub. ITMS has read `fc_shp` from the request since 2026-11-27:
 the reviewer's registration form opens with that channel selected, and from there it follows the laptop through
 Inventory, E-commerce, Final Inspection, Final QC and Delivery. Checked on Host STG on 2026-12-21 with requests
 built by this version: with `SHP` the form opened with "SHP: Shopee" selected, without a channel it showed
@@ -143,7 +145,7 @@ After the first 2.13.0 pictures the QC screen was made calmer, keeping the colou
   glyph and a word.
 - The four department steps have no boxed icon tile any more: a tinted row with a coloured edge, the name, the
   state, and who did it and when.
-- History, Technical record and the third header action share one quiet link style.
+- History, Technical record and Save as new inspection share one quiet link style.
 - Handover: **Hand over to (next department)**, **Send back or transfer** and **Report issue** are one row of
   compact buttons; the first is the filled one. In a narrow window the row moves under the text.
 - The readiness line reads "Hardware ready, Software ready, QC checklist 5 of 12, 1 problem".
@@ -160,7 +162,17 @@ No long dashes in new or changed text. The skipped mark on the test tiles is a s
 
 ## Tests
 
-- Unit tests on Windows: 1,420 passed, 0 failed (24 new in `SalesChannelTests`).
+- Unit tests on Windows: 1,472 passed, 0 failed (24 new in `SalesChannelTests`, 52 new in `HardwareFactsTests`:
+  several modules, DDR generations, rated and configured speeds, used and empty slots, slot total not reported,
+  NVMe SSD, SATA SSD, SATA HDD, NVMe behind a RAID controller, several drives, unknown values, the request to ITMS
+  and the QR Code).
+- Hardware detection on real hardware: the new detection ran on the Windows build machine, which is a virtual
+  machine. It reported 2 of 2 slots, two modules without generation or speed (shown as Not reported) and two NVMe
+  SSDs. It was **not** run on a physical laptop for this release; the rules for physical memory and SATA drives are
+  proven with made-up values only.
+- ITMS on Host STG, with requests built by this version: the Inspection Queue, the review window, the registration
+  form and the inventory page showed modules, generation, both speeds, slots and every drive's interface; a request
+  without those values showed "Not reported".
 - Screen check on Windows, light and dark: the QC screen with no channel, FC, SHP and after QC PASS, at 1366 x 768
   (125 %) and in a narrow window; Hardware, Software and E-Commerce with sample results; the touchpad test and
   Advanced Mouse Testing. The check also proves on the real controls that the touchpad test refuses no result and
