@@ -27,13 +27,38 @@ public static class ItmsStatusSync
         ("PENDING_FINAL_QC", "Pending Final QC", "Final Inspection passed; waiting for Final QC."),
         ("FINAL_CHECK_FAILED", "Final check failed", "Final Inspection failed or Final QC rejected or returned it; correction and reinspection are needed."),
         ("APPROVED_FOR_DELIVERY", "Approved for delivery", "Final QC approved it for sale and delivery."),
-        ("DELIVERED", "Delivered", "Sold in ITMS."),
+        ("DELIVERED", "Sold", "Sold in ITMS. ITMS sends the word DELIVERED for this; whether it was shipped is reported apart."),
         ("REJECTED", "Rejected at initial QC", "The reviewer rejected the inspection in ITMS."),
         ("REMOVED", "Removed in ITMS", "The device record was deleted in ITMS."),
     };
 
-    /// <summary>Stages after which ITMS is not asked again.</summary>
+    /// <summary>
+    /// Stages after which ITMS is not asked again. One exception from 2.15.0: a sold laptop (DELIVERED) can still be
+    /// shipped, so it is asked about, less often, until ITMS reports the shipment as delivered. A sold laptop whose
+    /// ITMS reports no shipment at all (an older ITMS) is asked once a day, in case that ITMS is updated.
+    /// </summary>
     private static readonly string[] Final = { "DELIVERED", "REJECTED", "REMOVED" };
+
+    /// <summary>2.15.0: what ITMS can report about Final Testing, with what the Hub calls it. Anything else is "not reported".</summary>
+    public static readonly (string Code, string Label)[] FinalTestingStates =
+    {
+        ("none", "Not started"), ("pending_final_testing", "Pending Final Testing"), ("pending_final_qc", "Pending Final QC"),
+        ("approved", "Approved"), ("failed", "Failed"),
+    };
+
+    /// <summary>2.15.0: what ITMS can report about shipment. Anything else is "not reported".</summary>
+    public static readonly (string Code, string Label)[] ShipmentStates = { ("not_shipped", "Not shipped"), ("shipped", "Shipped"), ("delivered", "Delivered") };
+
+    public const string NotReported = "Not reported by ITMS";
+    public static string FinalTestingLabel(string code) => FinalTestingStates.FirstOrDefault(s => s.Code == code).Label ?? NotReported;
+    public static string ShipmentLabel(string code) => ShipmentStates.FirstOrDefault(s => s.Code == code).Label ?? NotReported;
+
+    /// <summary>The word as the Hub stores it when it is one of the known ones; null (not reported) for anything else.</summary>
+    internal static string Known((string Code, string Label)[] words, string value)
+    {
+        string v = (value ?? "").Trim().ToLowerInvariant();
+        return words.Any(w => w.Code == v) ? v : null;
+    }
     public const int BatchSize = 200;
     public const string Path = "/api/devices/requests/status";
 
@@ -69,8 +94,10 @@ public static class ItmsStatusSync
             if (key == null && (string)site["auth_type"] != "NONE") continue;
             var due = await Sql.RowsAsync(conn, null,
                 @"SELECT DISTINCT request_id::text AS request_id, min(itms_stage_checked_at) AS t FROM itms_submissions
-                  WHERE integration_code = @c AND outcome IN ('RECEIVED', 'ALREADY_RECEIVED') AND NOT (itms_stage = ANY (@f))
-                    AND (itms_stage_checked_at IS NULL OR itms_stage_checked_at < now() - @age)
+                  WHERE integration_code = @c AND outcome IN ('RECEIVED', 'ALREADY_RECEIVED')
+                    AND (NOT (itms_stage = ANY (@f)) AND (itms_stage_checked_at IS NULL OR itms_stage_checked_at < now() - @age)
+                         OR itms_stage = 'DELIVERED' AND itms_shipment_status IN ('not_shipped', 'shipped') AND itms_stage_checked_at < now() - @age * 12
+                         OR itms_stage = 'DELIVERED' AND itms_shipment_status IS NULL AND itms_stage_checked_at < now() - interval '1 day')
                   GROUP BY request_id ORDER BY t NULLS FIRST LIMIT @n",
                 ("c", code), ("f", Final), ("age", minAge), ("n", BatchSize));
             if (due.Count == 0) continue;
@@ -93,16 +120,29 @@ public static class ItmsStatusSync
                              itms_stage = CASE WHEN @known THEN @s ELSE itms_stage END,
                              itms_channel = CASE WHEN @known THEN @ch ELSE itms_channel END,
                              itms_stage_at = CASE WHEN @known AND itms_stage IS DISTINCT FROM @s THEN coalesce(@at, now()) ELSE itms_stage_at END,
+                             itms_final_testing_status = CASE WHEN @known THEN @ft::text ELSE itms_final_testing_status END,
+                             itms_final_tested_at = CASE WHEN @known THEN @ftat::timestamptz ELSE itms_final_tested_at END,
+                             itms_shipment_status = CASE WHEN @known THEN @sh::text ELSE itms_shipment_status END,
+                             itms_shipped_at = CASE WHEN @known THEN @shat::timestamptz ELSE itms_shipped_at END,
+                             itms_reported_at = CASE WHEN @known THEN now() ELSE itms_reported_at END,
                              itms_stage_error = @e
                       WHERE integration_code = @c AND request_id = @id::uuid",
                     ("known", known), ("s", known ? a.Stage : ""), ("ch", known && a.Channel is "FC" or "SHP" ? a.Channel : ""),
-                    ("at", (object)a.UpdatedAt ?? DBNull.Value), ("e", known ? "" : a.Received ? "UNEXPECTED" : "NOT_FOUND_IN_ITMS"), ("c", code), ("id", id));
+                    ("at", (object)a.UpdatedAt ?? DBNull.Value),
+                    // Exactly what this answer said: a field ITMS left out is "not reported", also when an earlier answer had it.
+                    ("ft", (object)a.FinalTesting ?? DBNull.Value),
+                    ("ftat", (object)a.FinalTestedAt ?? DBNull.Value),
+                    ("sh", (object)a.Shipment ?? DBNull.Value),
+                    ("shat", (object)a.ShippedAt ?? DBNull.Value),
+                    ("e", known ? "" : a.Received ? "UNEXPECTED" : "NOT_FOUND_IN_ITMS"), ("c", code), ("id", id));
             }
         }
         return updated;
     }
 
-    internal readonly record struct Answer(bool Received, string Stage, string Channel, DateTime? UpdatedAt);
+    /// <summary>One request in ITMS's answer. FinalTesting and Shipment are null when ITMS did not report them (or sent a word the Hub does not know).</summary>
+    internal readonly record struct Answer(bool Received, string Stage, string Channel, DateTime? UpdatedAt,
+        string FinalTesting = null, DateTime? FinalTestedAt = null, string Shipment = null, DateTime? ShippedAt = null);
 
     /// <summary>Asks one ITMS website. Null answers with a category when it could not be asked; the key is never logged.</summary>
     internal static async Task<(Dictionary<string, Answer> Answers, string Error)> AskAsync(HttpClient http, Dictionary<string, object> site, string key, string[] ids, CancellationToken ct)
@@ -141,8 +181,10 @@ public static class ItmsStatusSync
             {
                 if (s.ValueKind != JsonValueKind.Object || !s.TryGetProperty("request_id", out var id) || id.ValueKind != JsonValueKind.String) continue;
                 string Text(string name) => s.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : "";
-                DateTime? at = DateTime.TryParse(Text("updated_at"), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var t) ? t : null;
-                map[id.GetString()] = new Answer(s.TryGetProperty("received", out var r) && r.ValueKind == JsonValueKind.True, Text("stage"), Text("channel").ToUpperInvariant(), at);
+                DateTime? Time(string name) => DateTime.TryParse(Text(name), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var t) ? t : null;
+                // 2.15.0: four optional fields. Absent, null, not text or an unknown word all read as "not reported".
+                map[id.GetString()] = new Answer(s.TryGetProperty("received", out var r) && r.ValueKind == JsonValueKind.True, Text("stage"), Text("channel").ToUpperInvariant(), Time("updated_at"),
+                    Known(FinalTestingStates, Text("final_testing_status")), Time("final_tested_at"), Known(ShipmentStates, Text("shipment_status")), Time("shipped_at"));
             }
             return map;
         }
@@ -176,14 +218,44 @@ public static class ItmsStatusSync
         return counts;
     }
 
+    /// <summary>
+    /// 2.15.0: laptops ITMS confirmed, by the Final Testing and shipment ITMS reported for them (one per laptop and ITMS
+    /// website, as in <see cref="CountsAsync"/>). Keys "ft:" and "ship:" plus the stored word; "ft:" and "ship:" alone
+    /// count the laptops ITMS reported nothing for.
+    /// </summary>
+    public static async Task<Dictionary<string, long>> ReportedAsync(NpgsqlConnection conn)
+    {
+        var counts = new Dictionary<string, long>(StringComparer.Ordinal) { ["ft:"] = 0, ["ship:"] = 0 };
+        foreach (var s in FinalTestingStates) counts["ft:" + s.Code] = 0;
+        foreach (var s in ShipmentStates) counts["ship:" + s.Code] = 0;
+        foreach (var r in await Sql.RowsAsync(conn, null,
+            @"WITH latest AS (
+                  SELECT DISTINCT ON (integration_code, CASE WHEN serial_number <> '' THEN serial_number ELSE request_id::text END)
+                         outcome, itms_final_testing_status AS ft, itms_shipment_status AS sh
+                  FROM itms_submissions
+                  ORDER BY integration_code, CASE WHEN serial_number <> '' THEN serial_number ELSE request_id::text END,
+                           (outcome IN ('RECEIVED', 'ALREADY_RECEIVED')) DESC, last_reported_at DESC)
+              SELECT coalesce(ft, '') AS ft, coalesce(sh, '') AS sh, count(*) AS n FROM latest WHERE outcome IN ('RECEIVED', 'ALREADY_RECEIVED') GROUP BY 1, 2"))
+        {
+            long n = (long)r["n"];
+            string ft = "ft:" + (string)r["ft"], sh = "ship:" + (string)r["sh"];
+            counts[ft] = counts.GetValueOrDefault(ft) + n;
+            counts[sh] = counts.GetValueOrDefault(sh) + n;
+        }
+        return counts;
+    }
+
     /// <summary>When ITMS was last asked successfully, and the most common reason stages are not known (empty when none).</summary>
     public static async Task<(DateTime? LastOk, string Problem)> HealthAsync(NpgsqlConnection conn)
     {
         var r = (await Sql.RowsAsync(conn, null,
-            @"SELECT (SELECT max(itms_stage_checked_at) FROM itms_submissions WHERE itms_stage_error = '' AND itms_stage <> '') AS ok,
+            @"SELECT (SELECT max(itms_reported_at) FROM itms_submissions) AS ok,
                      (SELECT itms_stage_error FROM itms_submissions WHERE outcome IN ('RECEIVED', 'ALREADY_RECEIVED') AND itms_stage = '' AND itms_stage_error <> ''
                       GROUP BY 1 ORDER BY count(*) DESC LIMIT 1) AS problem"))[0];
-        return (r["ok"] as DateTime?, r["problem"] as string ?? "");
+        // Rows carry times as UTC text (Sql.Wire), so the time is read back from text. Before 2.15.0 it was cast as a
+        // DateTime, was always empty, and the Dashboard never said when ITMS last answered.
+        DateTime? ok = DateTime.TryParse(r["ok"] as string, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var t) ? t : null;
+        return (ok, r["problem"] as string ?? "");
     }
 }
 

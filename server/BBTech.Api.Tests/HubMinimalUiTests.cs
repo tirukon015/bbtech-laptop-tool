@@ -102,7 +102,7 @@ public sealed class HubMinimalUiTests : IClassFixture<ApiFixture>
         Assert.Contains("<h3>Recent inspections</h3>", html);
         // 2.12.2: the card shows the whole flow, not QC counters. Stages after "Received by ITMS" come from ITMS only.
         Assert.Contains("<h3>Workflow</h3>", html);
-        foreach (string tile in new[] { "Laptops inspected", "Waiting to reach ITMS", "Received by ITMS", "Pending initial QC", "E-commerce", "Pending Final QC", "Approved for delivery", "Delivered" }) Assert.Contains("<span>" + tile + "</span>", html);
+        foreach (string tile in new[] { "Laptops inspected", "Waiting to reach ITMS", "Received by ITMS", "Pending initial QC", "E-commerce", "Pending Final QC", "Approved for delivery", "Sold" }) Assert.Contains("<span>" + tile + "</span>", html);
         foreach (string gone in new[] { "QC pending", "QC completed", "QC failed: rework" }) Assert.DoesNotContain("<span>" + gone + "</span>", html);
         Assert.Contains("href=\"/dashboard/itms?outcome=received\"", html);
         Assert.Contains("<a href=\"/dashboard/work\">Laptop status</a>", html);   // the USB-recorded Hardware and Software/QC work is one click away

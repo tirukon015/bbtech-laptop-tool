@@ -783,6 +783,7 @@ public static class ItmsConnections
         var rows = await Sql.RowsAsync(conn, null,
             @"SELECT s.registration_id, s.request_id::text AS request_id, s.serial_number, s.outcome, s.error_category, s.http_status, s.attempts, s.last_reported_at, s.integration_code, s.environment,
                      s.itms_stage, s.itms_channel, s.itms_stage_error, s.itms_stage_checked_at,
+                     s.itms_final_testing_status, s.itms_final_tested_at, s.itms_shipment_status, s.itms_shipped_at, s.itms_reported_at,
                      coalesce(i.name, s.integration_code) AS connection_name,
                      CASE WHEN s.outcome IN ('RECEIVED', 'ALREADY_RECEIVED') AND s.serial_number <> '' THEN
                          (SELECT count(*) FROM itms_submissions o WHERE o.serial_number = s.serial_number AND o.integration_code = s.integration_code AND o.outcome IN ('RECEIVED', 'ALREADY_RECEIVED')

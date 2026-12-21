@@ -443,3 +443,20 @@ Rollback: `sudo cp -a /root/nginx-backup-20261206T031443/sites-available/inspect
 7. Rollback: `sudo ln -sfn /srv/apps/bbtech-inspection-hub/releases/v2.12.1 /srv/apps/bbtech-inspection-hub/current.new && sudo mv -T
    /srv/apps/bbtech-inspection-hub/current.new /srv/apps/bbtech-inspection-hub/current && sudo systemctl restart bbtech-inspection-hub`.
    2.12.1 runs on the migrated database (it does not read the new columns).
+
+## 2.15.0 (prepared 2026-12-22, not deployed yet: notes for the deployment)
+
+1. Change: beside **Stage in ITMS** the Hub shows **Final Testing in ITMS**, **Shipment in ITMS** and **ITMS last
+   answered**, read from four optional fields of the stage answer it already asks for (`final_testing_status`,
+   `final_tested_at`, `shipment_status`, `shipped_at`). The Hub does not receive or pass on the Final Testing and
+   shipment update: the Laptop Tool sends it straight to ITMS. ITMS stage `DELIVERED` is now shown as **Sold**
+   (the stored word is unchanged).
+2. Migration `031_itms_final_testing_shipment.sql` (additive): five nullable columns on `itms_submissions`
+   (`itms_final_testing_status`, `itms_final_tested_at`, `itms_shipment_status`, `itms_shipped_at`,
+   `itms_reported_at`) and one fill of `itms_reported_at` from the last successful stage check. It runs by itself
+   when the Hub starts. Expect 31 migrations afterwards; submissions, USBs and inspections must be unchanged.
+3. An ITMS website that does not send the new fields yet keeps working: stage as before, Final Testing and shipment
+   shown as "Not reported by ITMS".
+4. Rollback: switch `current` back to the previous release and restart, as for 2.12.2. The previous release runs on
+   the migrated database (it does not read the new columns). To remove the columns as well:
+   `deploy/inspection-hub/rollback/031_itms_final_testing_shipment.down.sql`.

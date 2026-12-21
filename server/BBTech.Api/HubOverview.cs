@@ -23,6 +23,7 @@ public sealed record OverviewData(List<Dictionary<string, object>> Attention, Li
         foreach (var kv in await LaptopWork.DepartmentCountsAsync(c)) counts["work:" + kv.Key] = kv.Value;
         counts["changes_pending"] = await Sql.ScalarAsync(c, null, "SELECT count(*) FROM material_changes WHERE status = 'PENDING'");
         foreach (var kv in await ItmsStatusSync.CountsAsync(c)) counts["flow:" + kv.Key] = kv.Value;
+        foreach (var kv in await ItmsStatusSync.ReportedAsync(c)) counts["flow:" + kv.Key] = kv.Value;
         var (stagesOk, stagesProblem) = await ItmsStatusSync.HealthAsync(c);
         counts["flow_checked_at"] = stagesOk.HasValue ? HubTime.Show(stagesOk.Value, HubText.Zone) : "";
         counts["flow_problem"] = stagesProblem;
@@ -102,7 +103,7 @@ public static partial class DashboardPages
         long F(string k) => L(x.Counts.GetValueOrDefault("flow:" + k));
         string Step(string label, long n, string href, string cls = "") =>
             "<a class=\"" + (n > 0 ? cls : "") + "\" href=\"" + href + "\"><b>" + n.ToString("#,0", CultureInfo.InvariantCulture) + "</b><span>" + E(label) + "</span></a>";
-        sb.Append("<section class=\"card w4\"><div class=\"cardhead\"><div><h3>Workflow</h3><p>From inspection to delivery. Stages after &ldquo;Received by ITMS&rdquo; are reported by ITMS.</p></div><a class=\"more\" href=\"/dashboard/itms\">ITMS submissions</a></div><div class=\"kv\">")
+        sb.Append("<section class=\"card w4\"><div class=\"cardhead\"><div><h3>Workflow</h3><p>From inspection to sale. Stages after &ldquo;Received by ITMS&rdquo; are reported by ITMS.</p></div><a class=\"more\" href=\"/dashboard/itms\">ITMS submissions</a></div><div class=\"kv\">")
           .Append(Step("Laptops inspected", L(x.Counts.GetValueOrDefault("laptops")), "/dashboard/work"))
           .Append(Step("Waiting to reach ITMS", F("waiting"), "/dashboard/itms?outcome=waiting", "w"))
           .Append(Step("Received by ITMS", F("received"), "/dashboard/itms?outcome=received", "g"));
@@ -115,6 +116,19 @@ public static partial class DashboardPages
         if (F("received") == 0) sb.Append("No laptop has been confirmed by an ITMS website yet.");
         else if (flowChecked.Length > 0) sb.Append("ITMS last answered ").Append(E(flowChecked)).Append(". ");
         if (F("unknown") > 0) sb.Append("Stage not available: ").Append(E(ItmsStatusSync.ErrorText(flowProblem))).Append(" Nothing is assumed for these laptops.");
+        // 2.15.0: Final Testing and shipment, as ITMS reported them. Shown only for the laptops ITMS confirmed; never a Hub status.
+        if (F("received") > 0)
+        {
+            string Part(long n, string words) => n.ToString("#,0", CultureInfo.InvariantCulture) + " " + words;
+            long ftKnown = ItmsStatusSync.FinalTestingStates.Sum(s => F("ft:" + s.Code)), shipKnown = ItmsStatusSync.ShipmentStates.Sum(s => F("ship:" + s.Code));
+            sb.Append("</p><p class=\"muted\">Final Testing reported by ITMS: ")
+              .Append(ftKnown == 0 ? "not reported for any laptop yet" : string.Join(", ", new[] { Part(F("ft:pending_final_testing"), "pending Final Testing"), Part(F("ft:pending_final_qc"), "pending Final QC"),
+                  Part(F("ft:approved"), "approved"), Part(F("ft:failed"), "failed"), Part(F("ft:none"), "not started"), Part(F("ft:"), "not reported") }))
+              .Append(". Shipment reported by ITMS: ")
+              .Append(shipKnown == 0 ? "not reported for any laptop yet" : string.Join(", ", new[] { Part(F("ship:shipped"), "shipped"), Part(F("ship:delivered"), "delivered"),
+                  Part(F("ship:not_shipped"), "not shipped"), Part(F("ship:"), "not reported") }))
+              .Append(". These are recorded in ITMS only. Nothing in the Hub changes them.");
+        }
         sb.Append("</p><p class=\"muted\">Inspection work recorded on the USBs (Hardware, Software/QC): <a href=\"/dashboard/work\">Laptop status</a>")
           .Append(L(x.Counts.GetValueOrDefault("changes_pending")) > 0 ? " · <a href=\"/dashboard/changes\">" + Count(L(x.Counts.GetValueOrDefault("changes_pending")), "change to approve", "changes to approve") + "</a>" : "")
           .Append("</p></section>");

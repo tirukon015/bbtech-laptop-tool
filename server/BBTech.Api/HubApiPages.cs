@@ -34,6 +34,15 @@ public static partial class HubPages
             "itms_stage" => r[k] is not string stage || (string)r["outcome"] is not ("RECEIVED" or "ALREADY_RECEIVED") ? "" :
                 stage.Length == 0 ? "<span class=\"muted\" title=\"" + E(ItmsStatusSync.ErrorText(r.GetValueOrDefault("itms_stage_error") as string ?? "")) + "\">Not known</span>" :
                 E(ItmsStatusSync.Label(stage)) + (r.GetValueOrDefault("itms_channel") is string ch && ch.Length > 0 ? " <span class=\"muted\">" + E(ch) + "</span>" : ""),
+            // 2.15.0: Final Testing and shipment are recorded in ITMS only. A value ITMS did not send is said to be not reported.
+            "itms_final_testing_status" => !ConfirmedByItms(r) ? "" : r[k] is not string ft ? NotReportedByItms :
+                E(ItmsStatusSync.FinalTestingLabel(ft)) + (r.GetValueOrDefault("itms_final_tested_at") is string tested && tested.Length > 0 ? " <span class=\"muted\">tested " + E(tested) + "</span>" : ""),
+            "itms_shipment_status" => !ConfirmedByItms(r) ? "" : r[k] is not string sh ? NotReportedByItms :
+                E(ItmsStatusSync.ShipmentLabel(sh)) + (r.GetValueOrDefault("itms_shipped_at") is string shipped && shipped.Length > 0 ? " <span class=\"muted\">" + (sh == "shipped" ? "on " : "shipped ") + E(shipped) + "</span>" : ""),
+            // When the Hub last got a usable answer from ITMS for this laptop; a later try that failed is said beside it.
+            "itms_reported_at" => !ConfirmedByItms(r) ? "" :
+                (r[k] is string got && got.Length > 0 ? E(got) : "<span class=\"muted\">No answer yet</span>") +
+                (r[k] is string && r.GetValueOrDefault("itms_stage_error") is string err && err.Length > 0 ? " <span class=\"warn\" title=\"" + E(ItmsStatusSync.ErrorText(err)) + "\">last try failed</span>" : ""),
             "connection_name" => E(r.GetValueOrDefault("connection_name") ?? r.GetValueOrDefault("integration_code")) + " " + EnvBadge(r["environment"]),
             "environment" => EnvBadge(r[k]),
             // The same laptop confirmed more than once by the same ITMS website: by another USB, or sent again as a new request.
@@ -43,7 +52,21 @@ public static partial class HubPages
             .Concat(withConnection ? new[] { ("connection_name", "Sent to") } : new[] { ("environment", "Environment") })
             .Concat(new[] { ("outcome", "Outcome") })
             .Concat(rows.Count > 0 && rows[0].ContainsKey("itms_stage") ? new[] { ("itms_stage", "Stage in ITMS") } : Array.Empty<(string, string)>())
-            .Concat(new[] { ("error_category", "Problem"), ("attempts", "Attempts") }).ToArray());
+            .Concat(rows.Count > 0 && rows[0].ContainsKey("itms_shipment_status")
+                ? new[] { ("itms_final_testing_status", "Final Testing in ITMS"), ("itms_shipment_status", "Shipment in ITMS"), ("itms_reported_at", "ITMS last answered") } : Array.Empty<(string, string)>())
+            .Concat(new[] { ("error_category", "Problem"), ("attempts", "Attempts") }).ToArray())
+        + (rows.Count > 0 && rows[0].ContainsKey("itms_shipment_status") ? ReportedByItmsNote : "");
+
+    private static bool ConfirmedByItms(Dictionary<string, object> r) => (string)r["outcome"] is "RECEIVED" or "ALREADY_RECEIVED";
+
+    private const string NotReportedByItms = "<span class=\"muted\">" + ItmsStatusSync.NotReported + "</span>";
+
+    /// <summary>Said under every table that shows what ITMS reported, so nobody takes it for something the Hub decides.</summary>
+    public const string ReportedByItmsNote =
+        "<p class=\"muted\"><b>Stage in ITMS</b>, <b>Final Testing in ITMS</b> and <b>Shipment in ITMS</b> show what the ITMS website reported when the Hub last asked it (<b>ITMS last answered</b>). " +
+        "They are recorded in ITMS only. Nothing in the Hub changes them, and the Hub does not work them out. " +
+        "<b>Sold</b> is the ITMS stage for a laptop that was sold. Whether it was shipped or delivered is shown under Shipment in ITMS. " +
+        "<b>" + ItmsStatusSync.NotReported + "</b> means this ITMS website did not send that information.</p>";
 
     private static string SubmissionPill(string outcome) => outcome switch
     {
