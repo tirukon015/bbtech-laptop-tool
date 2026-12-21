@@ -340,6 +340,13 @@ namespace BBTech.LaptopTool.RenderCheck
                     shell.Preview("qc", "QC", new QcDashboardView(shell));
                     Draw(folder, "review-qc-" + state.Item1, () => shell, 1366, 860);
                     if (state.Item1 != "fc") continue;
+                    // 2.14: the overview is minimal by default; the same screen with it opened (the choice is a setting).
+                    SettingsService.Store.Settings.InspectionCollapsed = false;
+                    shell.Preview("qc", "QC", new QcDashboardView(shell));
+                    Draw(folder, "review-qc-fc-expanded", () => shell, 1366, 860);
+                    Draw(folder, "review-qc-fc-expanded-narrow", () => shell, 860, 700);
+                    SettingsService.Store.Settings.InspectionCollapsed = null;
+                    shell.Preview("qc", "QC", new QcDashboardView(shell));
                     Draw(folder, "review-qc-fc-tall", () => shell, 1366, 2100);
                     Draw(folder, "review-qc-fc-1366x768-at-125", () => shell, 1092, 580);
                     Draw(folder, "review-qc-fc-narrow", () => shell, 860, 700);

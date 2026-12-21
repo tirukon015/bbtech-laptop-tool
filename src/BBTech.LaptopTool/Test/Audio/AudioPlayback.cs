@@ -13,6 +13,8 @@ namespace BBTech.LaptopTool.Test.Audio
         private const int SampleRate = 44100;
         private static SoundPlayer _player;
         private static MemoryStream _stream;
+        /// <summary>Counts every sound started here, so a longer sound can tell that another one replaced it.</summary>
+        public static int Started { get; private set; }
 
         /// <summary>Three short beeps on the chosen channel(s). Left uses a lower pitch than right.</summary>
         public static void PlayTone(Channel channel)
@@ -64,6 +66,7 @@ namespace BBTech.LaptopTool.Test.Audio
                 _stream = new MemoryStream(wav);
                 _player = new SoundPlayer(_stream);
                 _player.Play();
+                Started++;
             }
             catch (Exception ex)
             {

@@ -25,7 +25,8 @@ namespace BBTech.LaptopTool.UI
         {
             ["BrandColor"] = "#2563EB", ["BrandDark"] = "#1D57D8", ["BrandSoft"] = "#16243F", ["AccentText"] = "#6EA8FE",
             ["Navy"] = "#1E40AF", ["Cyan"] = "#6EA8FE", ["Teal"] = "#98A1AF", ["TealSoft"] = "#1B1F26",
-            ["AppBackground"] = "#0B0D10", ["HeaderGradient"] = "#0B0D10", ["HeaderBackground"] = "#0B0D10", ["SidebarBackground"] = "#0B0D10",
+            ["AppBackground"] = "#0B0D10", ["HeaderGradient"] = "#0B0D10", ["HeaderBackground"] = "#0B0D10",
+            ["HeaderBlueStart"] = "#041447", ["HeaderBlueMid"] = "#082E96", ["HeaderBlueEnd"] = "#0869A8", ["HeaderText"] = "#FFFFFF", ["HeaderTextSoft"] = "#C9DAFF", ["SidebarBackground"] = "#0B0D10",
             ["CardBackground"] = "#14171C", ["CardBorder"] = "#272D36", ["LineStrong"] = "#3B434F", ["BorderSubtle"] = "#1F242C",
             ["TextPrimary"] = "#E9ECF1", ["TextSecondary"] = "#C9CFD8", ["TextMuted"] = "#98A1AF", ["PassBrush"] = "#4ADE80",
             ["PassSoft"] = "#10261A", ["PassFill"] = "#15803D", ["PassFillHover"] = "#166534", ["FailBrush"] = "#F87171",

@@ -279,7 +279,9 @@ namespace BBTech.LaptopTool.UI
         private void ShowStatus(string glyph, string brush, string text, string details)
         {
             StatusMark.Text = glyph;
-            StatusMark.Foreground = (Brush)FindResource(brush);
+            // 2.14: the mark sits on the blue top bar, so it uses the light tint of its state (the word beside it is white).
+            StatusMark.Foreground = (Brush)new BrushConverter().ConvertFromString(
+                brush == "PassBrush" ? "#86EFAC" : brush == "FailBrush" ? "#FCA5A5" : brush == "WarnBrush" ? "#FCD34D" : "#FFFFFF");
             StatusText.Text = text;
             StatusButton.ToolTip = details;
             AutomationProperties.SetName(StatusButton, "Status: " + text);

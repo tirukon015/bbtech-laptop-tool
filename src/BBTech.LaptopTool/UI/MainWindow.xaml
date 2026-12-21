@@ -7,9 +7,9 @@
         UseLayoutRounding="True" SnapsToDevicePixels="True" TextOptions.TextFormattingMode="Display">
     <DockPanel LastChildFill="True">
             <!-- Top bar: Back, logo, where you are; on the right one status line and the More menu. There is no sidebar. -->
-            <Border DockPanel.Dock="Top" BorderBrush="{StaticResource CardBorder}" BorderThickness="0,0,0,1" Background="{StaticResource HeaderBackground}">
+            <Border DockPanel.Dock="Top" Background="{StaticResource HeaderBlue}" TextElement.Foreground="{StaticResource HeaderText}">
                 <DockPanel Margin="16,0,16,0" Height="56" LastChildFill="True">
-                    <Button x:Name="BackButton" DockPanel.Dock="Left" Style="{StaticResource BaseButton}" Click="Back_Click" Margin="0,0,14,0" VerticalAlignment="Center"
+                    <Button x:Name="BackButton" DockPanel.Dock="Left" Style="{StaticResource HeaderButton}" Click="Back_Click" Margin="0,0,14,0" VerticalAlignment="Center"
                             MinHeight="34" Padding="12,5,14,5" Visibility="Collapsed" ToolTip="Back to the previous screen (Alt+Left)" AutomationProperties.Name="Back">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE72B;" FontSize="12" VerticalAlignment="Center" />
@@ -19,19 +19,19 @@
                     <Image DockPanel.Dock="Left" Source="/Assets/Branding/logo-tile-256.png" Width="30" Height="30" RenderOptions.BitmapScalingMode="HighQuality"
                            AutomationProperties.Name="BBTech Laptop Tool" VerticalAlignment="Center" />
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button x:Name="RunAdminButton" Style="{StaticResource LinkButton}" Click="RunAdmin_Click" Margin="0,0,4,0" Content="Run as administrator"
+                        <Button x:Name="RunAdminButton" Style="{StaticResource HeaderButton}" BorderBrush="Transparent" FontWeight="Normal" Click="RunAdmin_Click" Margin="0,0,4,0" Content="Run as administrator"
                                 ToolTip="Restart with administrator rights. Full SSD health, TPM and some sensor values need them." />
                         <!-- 2.10.0: the permanent id and name of the USB this program runs from. -->
-                        <TextBlock x:Name="UsbBadge" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,0" Visibility="Collapsed"
+                        <TextBlock x:Name="UsbBadge" Foreground="{StaticResource HeaderText}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,0" Visibility="Collapsed"
                                    FontFamily="Consolas, Segoe UI" AutomationProperties.Name="USB id" />
                         <!-- One summary of the last real check; the tooltip has every detail and the button opens USB & Sync. -->
-                        <Button x:Name="StatusButton" Style="{StaticResource BaseButton}" BorderBrush="Transparent" Background="Transparent" Click="NavUsbSync_Click">
+                        <Button x:Name="StatusButton" Style="{StaticResource HeaderButton}" BorderBrush="Transparent" Click="NavUsbSync_Click">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock x:Name="StatusMark" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" />
                                 <TextBlock x:Name="StatusText" FontSize="12" FontWeight="Normal" Margin="6,0,0,0" VerticalAlignment="Center" TextWrapping="NoWrap" />
                             </StackPanel>
                         </Button>
-                        <Button x:Name="MoreButton" Style="{StaticResource BaseButton}" Click="More_Click" Margin="6,0,0,0" MinHeight="34" AutomationProperties.Name="More">
+                        <Button x:Name="MoreButton" Style="{StaticResource HeaderButton}" Click="More_Click" Margin="6,0,0,0" MinHeight="34" AutomationProperties.Name="More">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="More" VerticalAlignment="Center" />
                                 <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE70D;" FontSize="12" Margin="8,1,0,0" VerticalAlignment="Center" />
@@ -43,13 +43,13 @@
                                 <Border.Effect>
                                     <DropShadowEffect BlurRadius="12" ShadowDepth="2" Opacity="0.18" />
                                 </Border.Effect>
-                                <StackPanel x:Name="MoreItems" />
+                                <StackPanel x:Name="MoreItems" TextElement.Foreground="{StaticResource TextPrimary}" />
                             </Border>
                         </Popup>
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,12,0">
-                        <TextBlock x:Name="SectionTitle" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
-                        <TextBlock x:Name="UserDeptText" FontSize="13" Foreground="{StaticResource TextMuted}" Margin="12,1,0,0" VerticalAlignment="Center" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                        <TextBlock x:Name="SectionTitle" Foreground="{StaticResource HeaderText}" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                        <TextBlock x:Name="UserDeptText" FontSize="13" Foreground="{StaticResource HeaderTextSoft}" Margin="12,1,0,0" VerticalAlignment="Center" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
                     </StackPanel>
                 </DockPanel>
             </Border>

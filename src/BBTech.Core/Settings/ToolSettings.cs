@@ -191,6 +191,8 @@ namespace BBTech.Core.Settings
         [DataMember] public bool? SidebarCollapsed { get; set; }
         /// <summary>The specification panel is closed. Missing in older files = open.</summary>
         [DataMember] public bool? SpecsCollapsed { get; set; }
+        /// <summary>2.14: the inspection overview at the top of a department screen is open (false = open). Missing = minimal.</summary>
+        [DataMember] public bool? InspectionCollapsed { get; set; }
         [DataMember] public string BbtechApiKey { get; set; }
         /// <summary>The department chosen at start (code, name and workflow from the Hub's directory).</summary>
         [DataMember] public string SessionDepartmentCode { get; set; }
