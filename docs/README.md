@@ -8,6 +8,7 @@ other document differs from it, ARCHITECTURE.md is right.
 | Topic | Document |
 |---|---|
 | **Every known issue and its state** | [ISSUE-REGISTER.md](ISSUE-REGISTER.md) |
+| Final Testing before delivery, Update Existing Laptop, Mark as Shipped (2.15.0) | [RELEASE-2.15.0.md](RELEASE-2.15.0.md) |
 | Newest release: API Connections, one ITMS website per USB | [RELEASE-2.12.0.md](RELEASE-2.12.0.md), guide [API-CONNECTIONS.md](API-CONNECTIONS.md) |
 | Release before it: handover, keyboard layouts per model, who tested | [RELEASE-2.11.0.md](RELEASE-2.11.0.md) |
 | 2.10.0: ITMS readiness, USB identity, speed | [RELEASE-2.10.0.md](RELEASE-2.10.0.md), measurements [PERFORMANCE-2.10.0.md](PERFORMANCE-2.10.0.md) |
