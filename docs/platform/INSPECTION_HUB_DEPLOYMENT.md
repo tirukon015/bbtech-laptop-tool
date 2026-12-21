@@ -373,3 +373,27 @@ Rollback: `sudo cp -a /root/nginx-backup-20261206T031443/sites-available/inspect
 7. Rollback: `sudo ln -sfn /srv/apps/bbtech-inspection-hub/releases/v2.9.0 /srv/apps/bbtech-inspection-hub/current.new && sudo mv -T
    /srv/apps/bbtech-inspection-hub/current.new /srv/apps/bbtech-inspection-hub/current && sudo systemctl restart bbtech-inspection-hub`.
    The database stays (027 adds only a trigger; 2.9.0 was checked on it).
+
+## 2.12.0 (2026-12-21)
+
+1. Before: `releases/v2.10.0`, healthy, 27 migrations (2.11.0 was never deployed, so this update applies `028` and
+   `029`). 11 USBs, 5 of them allowed to send to ITMS; one connection `itms` (test, switched off, no address, no key).
+2. Rehearsal on a fresh copy of production: per-table checksums differ only in the three `migration_029_*` tables
+   (new), `schema_migrations` (27 → 29), `usb_devices` (the 5 sending USBs now name `itms` as their own connection) and
+   `usb_events` (+5, actor `migration 029`). The undo script
+   `deploy/inspection-hub/rollback/029_usb_itms_destination.down.sql` returned `usb_devices` to its checksum from before.
+   The 2.10.0 release files start on the migrated copy and its main pages answer.
+3. Backup `hub-20261221T055216Z.dump`, checksums verified, 68 tables. Package
+   `bbtech-inspection-hub-v2.12.0-linux-x64.tar.gz` (SHA-256 `bff3fd319d4bcbd024efdd6a5d856fc7648546b7166cf1d465dbf8bcadfb8e7d`),
+   built from tag `v2.12.0`.
+4. Extracted to `releases/v2.12.0` (root-owned, `chmod 755 BBTech.Api`), switched with the health guard: healthy after 1 s.
+   29 migrations. USBs 0007 to 0011 assigned to `itms`, 0001 to 0006 to none; `itms.path` DIRECT, relay off; the `itms`
+   connection unchanged (switched off, no key). No warning or error in the service log. A USB synced after the switch.
+5. Outside: `deploy/healthcheck.sh https://inspection.neksdev.tech` all OK; `/dashboard/connect` and `/dashboard/usbs`
+   redirect to sign-in; `/v2/itms/credential` 401 without or with a wrong USB key.
+6. Not done on production: signing in. The pages were walked through in a browser on the migrated copy only, against
+   stand-in ITMS servers. No real ITMS address or key has been entered; that is the owner's step
+   (docs/API-CONNECTIONS.md).
+7. Rollback: `sudo ln -sfn /srv/apps/bbtech-inspection-hub/releases/v2.10.0 /srv/apps/bbtech-inspection-hub/current.new && sudo mv -T
+   /srv/apps/bbtech-inspection-hub/current.new /srv/apps/bbtech-inspection-hub/current && sudo systemctl restart bbtech-inspection-hub`.
+   2.10.0 runs on the migrated database. To also restore the previous USB settings, run the undo script from step 2.
