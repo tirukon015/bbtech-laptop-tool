@@ -1,0 +1,5 @@
+{
+  "success": false,
+  "code": "NOT_PERMITTED",
+  "error": "Sample Person 2 does not have the Shipment role in ITMS."
+}

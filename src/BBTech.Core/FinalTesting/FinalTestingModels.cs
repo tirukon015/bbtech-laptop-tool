@@ -199,6 +199,8 @@ namespace BBTech.Core.FinalTesting
         public string CannotTestReason { get; set; } = "";
         public bool CanShip { get; set; }
         public string CannotShipReason { get; set; } = "";
+        /// <summary>ITMS's own word for the shipment of this laptop ("not_shipped", "shipped"). Shown only; what the tool acts on is <see cref="Shipment"/>.</summary>
+        public string ShipmentStatus { get; set; } = "";
 
         public bool HasLaptopId => Guid.TryParse(DeviceId, out _);
         /// <summary>The name to show: ITMS's device name, or brand and model.</summary>
@@ -219,7 +221,7 @@ namespace BBTech.Core.FinalTesting
                 Sold = J.B(sale, "sold"), DeliveryStatus = J.S(sale, "delivery_status"), SoldAt = J.S(sale, "sold_at"),
                 WorkflowStatus = J.S(final, "workflow_status"), WorkflowLabel = J.S(final, "workflow_label"), Approved = J.B(final, "approved"),
                 Round = FinalRound.From(J.O(final, "round")), Shipment = ItmsShipment.From(J.O(m, "shipment")),
-                CanTest = J.B(m, "can_test"), CannotTestReason = J.S(m, "cannot_test_reason"), CanShip = J.B(m, "can_ship"), CannotShipReason = J.S(m, "cannot_ship_reason"),
+                CanTest = J.B(m, "can_test"), CannotTestReason = J.S(m, "cannot_test_reason"), CanShip = J.B(m, "can_ship"), CannotShipReason = J.S(m, "cannot_ship_reason"), ShipmentStatus = J.S(m, "shipment_status"),
             };
             r.Rounds = J.Objects(m, "rounds").Select(FinalRound.From).Where(x => x != null).ToList();
             r.Inspections = J.Objects(m, "inspections").Select(i => new ItmsInspectionSummary

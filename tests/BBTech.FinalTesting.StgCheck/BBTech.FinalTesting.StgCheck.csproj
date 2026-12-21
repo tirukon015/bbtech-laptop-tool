@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Not part of the shipped app and not part of the solution. Drives the real FinalTestingClient and FinalTestingWorkflow
+    against an ITMS test website. The address and key come from environment variables only. See README.md.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net472</TargetFramework>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System.Net.Http" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\BBTech.Core\BBTech.Core.csproj" />
+  </ItemGroup>
+</Project>

@@ -991,5 +991,109 @@ namespace BBTech.Core.Tests
             Assert.Equal("pass", w.Store.Find(r.RecordId).Answers["identity"]);
             Assert.Single(Directory.GetFiles(w.Store.Dir, "*.json"));
         }
+
+        // ------------------------------------------------------------------ the answers of a real ITMS (Host STG, 2026-12-22)
+
+        /// <summary>
+        /// tests/fixtures/final-testing holds what the ITMS test website really answered to this client (ids and names
+        /// replaced). The stand-in answers above were written from the contract; these were not.
+        /// </summary>
+        private static string RealAnswer(string name)
+        {
+            var d = new DirectoryInfo(AppContext.BaseDirectory);
+            while (d != null && !Directory.Exists(Path.Combine(d.FullName, "tests", "fixtures", "final-testing"))) d = d.Parent;
+            Assert.NotNull(d);
+            return File.ReadAllText(Path.Combine(d.FullName, "tests", "fixtures", "final-testing", name), Encoding.UTF8);
+        }
+
+        private static FinalTestingRecord RealRecord() => new FinalTestingRecord
+        {
+            RecordId = "00000000-0000-4000-8000-000000000003", DeviceId = "00000000-0000-4000-8000-000000000001", StockId = "ZZ-E2E-1", HwSerial = "ZZE2EHW0001", MadeHere = true,
+            Result = FinalResult.Pass, TestedAt = "2026-12-21T19:44:43.000Z", CheckId = "00000000-0000-4000-8000-000000000002",
+            Shipment = new FinalShipmentEvent { EventId = "00000000-0000-4000-8000-000000000009", ShippedAt = "2026-12-21T19:44:44.000Z" },
+        };
+
+        private static readonly PersonCredential RealPerson = new PersonCredential("sample.login", "123456", new ItmsPerson { Id = "p1", Name = "Sample Person 1", CanTest = true, CanShip = true });
+
+        [Fact]
+        public async Task RealItms_LookupOfAShippedLaptop_IsReadCompletely()
+        {
+            var itms = new FakeItms().Answer(HttpStatusCode.OK, RealAnswer("lookup-shipped.json"));
+            var reply = await new FinalTestingClient(() => "https://itms.example.test", () => "k", itms).LookupAsync("00000000-0000-4000-8000-000000000001", null, null);
+            Assert.True(reply.Ok, reply.Message);
+            var lookup = reply.Value;
+            Assert.True(lookup.FinalQcRequired); Assert.Equal(23, lookup.Checklist.Count); Assert.NotEmpty(lookup.ReturnStages); Assert.NotEqual("", lookup.ChecklistVersion);
+            Assert.NotNull(FinalTime.Parse(lookup.ServerTime));                                          // "2026-12-21T19:44:44.531Z"
+            var laptop = Assert.Single(lookup.Matches);
+            Assert.Equal("ZZ-E2E-1", laptop.StockId); Assert.Equal("ZZE2EHW0001", laptop.HwSerial); Assert.Equal("Posted", laptop.Stage); Assert.False(laptop.Sold);
+            Assert.Equal("ZZ E2E laptop 1", laptop.DisplayName);                                         // brand and model are null in ITMS: the name is used
+            Assert.Equal("approved", laptop.WorkflowStatus); Assert.True(laptop.Approved); Assert.Equal("shipped", laptop.ShipmentStatus);
+            Assert.False(laptop.CanTest); Assert.False(laptop.CanShip);
+            Assert.Equal("This laptop has already been shipped.", laptop.CannotTestReason);
+            var round = Assert.Single(laptop.Rounds);
+            Assert.Equal(1, round.RoundNo); Assert.Equal("laptop_tool", round.Source); Assert.Equal("pass", round.InspectionResult); Assert.Equal("approved", round.Status);
+            Assert.Equal("approved", round.QcDecision); Assert.NotEqual("", round.QcByName); Assert.NotEqual(round.QcByName, round.InspectedByName);   // approved by a different person
+            // Times as the database writes them: an offset instead of "Z", and five or six digits after the second.
+            Assert.NotNull(FinalTime.Parse(round.InspectedAt)); Assert.NotNull(FinalTime.Parse(round.QcAt));
+            Assert.Equal(DateTimeKind.Utc, FinalTime.Parse(round.InspectedAt).Value.Kind);
+            Assert.Equal(new DateTime(2026, 12, 21, 19, 44, 43, DateTimeKind.Utc), FinalTime.Parse(round.InspectedAt).Value.AddTicks(-(FinalTime.Parse(round.InspectedAt).Value.Ticks % TimeSpan.TicksPerSecond)));
+            Assert.NotNull(laptop.Shipment); Assert.Equal(round.CheckId, laptop.Shipment.CheckId); Assert.NotNull(FinalTime.Parse(laptop.Shipment.ShippedAt));
+            Assert.NotEqual("", laptop.Shipment.ShippedByName); Assert.NotEqual("", laptop.Shipment.TesterName);
+            Assert.Equal(new[] { "Marked as shipped", "Final QC approved for Sale/Delivery", "Final Testing passed", "Sent to Final Testing" }, laptop.Timeline.Select(t => t.Title));
+            Assert.All(laptop.Timeline, t => { Assert.NotNull(FinalTime.Parse(t.At)); Assert.NotEqual("", t.Actor); });
+            Assert.Empty(laptop.Inspections);
+            // The record the tool keeps follows it: the shipment ITMS lists for this round confirms a waiting one.
+            var record = RealRecord(); record.SubmitState = FinalSendState.Confirmed; record.Shipment.State = FinalSendState.Unconfirmed; record.Shipment.OperatorName = "x";
+            FinalTestingWorkflow.ApplyLaptop(record, laptop);
+            Assert.True(record.Shipment.Confirmed); Assert.Equal(FinalStage.Shipped, record.CurrentStage);
+        }
+
+        [Fact]
+        public async Task RealItms_WaitingForApproval_SubmitAndShipAnswers_AreRead()
+        {
+            var client = new FinalTestingClient(() => "https://itms.example.test", () => "k", new FakeItms()
+                .Answer(HttpStatusCode.OK, RealAnswer("lookup-waiting-for-approval.json"))
+                .Answer(HttpStatusCode.OK, RealAnswer("submit-confirmed.json"))
+                .Answer(HttpStatusCode.OK, RealAnswer("submit-already-recorded.json"))
+                .Answer(HttpStatusCode.OK, RealAnswer("ship-confirmed.json"))
+                .Answer(HttpStatusCode.OK, RealAnswer("ship-already-recorded.json"))
+                .Answer(HttpStatusCode.OK, RealAnswer("person-tester.json")));
+            var waiting = (await client.LookupAsync("00000000-0000-4000-8000-000000000001", null, null)).Value.Matches.Single();
+            Assert.Equal("pending_final_qc", waiting.WorkflowStatus); Assert.False(waiting.Approved); Assert.False(waiting.CanShip); Assert.Null(waiting.Shipment); Assert.Equal("not_shipped", waiting.ShipmentStatus);
+            Assert.Equal("Final QC has not approved this laptop yet.", waiting.CannotShipReason);
+            Assert.Equal("", waiting.Round.QcDecision); Assert.Equal("", waiting.Round.QcByName);        // null in ITMS until someone decides
+
+            var submit = await client.SubmitAsync(RealRecord(), RealPerson);
+            Assert.True(submit.Ok, submit.Message); Assert.False(submit.Value.AlreadyRecorded); Assert.Equal("final_qc", submit.Value.Next);
+            Assert.Equal("pending_final_qc", submit.Value.Round.Status); Assert.Equal("00000000-0000-4000-8000-000000000003", submit.Value.Round.RecordId);
+            Assert.Equal("92 percent", submit.Value.Round.ChecklistRemarks["battery"]); Assert.Equal(23, submit.Value.Round.Checklist.Count);
+            Assert.Single(submit.Value.Laptop.Rounds);
+            var again = await client.SubmitAsync(RealRecord(), RealPerson);
+            Assert.True(again.Ok); Assert.True(again.Value.AlreadyRecorded); Assert.Equal(submit.Value.Round.CheckId, again.Value.Round.CheckId);
+
+            var ship = await client.ShipAsync(RealRecord(), RealPerson);
+            Assert.True(ship.Ok, ship.Message); Assert.False(ship.Value.AlreadyRecorded); Assert.False(ship.Value.Shipment.SaleUpdated); Assert.Equal("", ship.Value.Shipment.DeliveryStatus);
+            Assert.NotEqual("", ship.Value.Shipment.ShipmentId); Assert.NotNull(FinalTime.Parse(ship.Value.Shipment.ShippedAt)); Assert.Equal("shipped", ship.Value.Laptop.ShipmentStatus);
+            var shipAgain = await client.ShipAsync(RealRecord(), RealPerson);
+            Assert.True(shipAgain.Value.AlreadyRecorded); Assert.Equal(ship.Value.Shipment.ShipmentId, shipAgain.Value.Shipment.ShipmentId);
+
+            var person = await client.PersonAsync("sample.login", "123456");
+            Assert.True(person.Ok); Assert.True(person.Value.CanTest); Assert.False(person.Value.CanShip); Assert.NotEqual("", person.Value.Id);
+        }
+
+        [Theory]
+        [InlineData("unauthorized.json", 401, FinalCode.Unauthorized, "authorization")]
+        [InlineData("person-not-recognised.json", 401, FinalCode.PersonNotRecognised, "personal code")]
+        [InlineData("ship-not-approved.json", 409, FinalCode.NotApproved, "Final QC has not approved")]
+        [InlineData("ship-not-permitted.json", 403, FinalCode.NotPermitted, "does not have the Shipment role")]
+        [InlineData("submit-validation-error.json", 422, FinalCode.ValidationError, "Failed: Speakers")]
+        public async Task RealItms_Refusals_AreNeverASuccess_AndSayWhy(string file, int status, string code, string words)
+        {
+            var client = new FinalTestingClient(() => "https://itms.example.test", () => "k", new FakeItms().Answer((HttpStatusCode)status, RealAnswer(file)));
+            var reply = await client.ShipAsync(RealRecord(), RealPerson);
+            Assert.False(reply.Ok); Assert.Null(reply.Value); Assert.False(reply.Unconfirmed);
+            Assert.Equal(code, reply.Code); Assert.Equal(status, reply.HttpStatus);
+            Assert.Contains(words, reply.Message);
+        }
     }
 }

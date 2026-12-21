@@ -1,0 +1,170 @@
+{
+  "success": true,
+  "already_recorded": true,
+  "shipment": {
+    "shipment_id": "00000000-0000-4000-8000-000000000004",
+    "shipped_at": "2026-12-21T19:44:44.38306+00:00",
+    "shipped_by_name": "Sample Person 3",
+    "tester_name": "Sample Person 2",
+    "remarks": "ZZ E2E courier (Laptop Tool client check)",
+    "check_id": "00000000-0000-4000-8000-000000000002",
+    "sale_updated": false,
+    "delivery_status": null
+  },
+  "laptop": {
+    "device_id": "00000000-0000-4000-8000-000000000001",
+    "stock_id": "ZZ-E2E-1",
+    "hw_serial": "ZZE2EHW0001",
+    "device_name": "ZZ E2E laptop 1",
+    "brand": null,
+    "model": null,
+    "stage": "Posted",
+    "channel": "FC",
+    "sale": {
+      "sold": false,
+      "delivery_status": null,
+      "sold_at": null
+    },
+    "final": {
+      "workflow_status": "approved",
+      "workflow_label": "Approved by Final QC",
+      "approved": true,
+      "round": {
+        "check_id": "00000000-0000-4000-8000-000000000002",
+        "round_no": 1,
+        "status": "approved",
+        "status_label": "Approved for Sale/Delivery",
+        "source": "laptop_tool",
+        "record_id": "00000000-0000-4000-8000-000000000003",
+        "inspection_result": "pass",
+        "inspected_by_name": "Sample Person 2",
+        "inspected_at": "2026-12-21T19:44:43.499231+00:00",
+        "notes": "ZZ E2E all good (Laptop Tool client check)",
+        "issues": null,
+        "checklist": {
+          "wifi": "pass",
+          "camera": "pass",
+          "screen": "pass",
+          "battery": "pass",
+          "charger": "pass",
+          "charging": "pass",
+          "cosmetic": "pass",
+          "identity": "pass",
+          "keyboard": "pass",
+          "physical": "pass",
+          "speakers": "pass",
+          "touchpad": "pass",
+          "bluetooth": "pass",
+          "packaging": "pass",
+          "usb_ports": "pass",
+          "microphone": "pass",
+          "power_boot": "pass",
+          "ssd_health": "na",
+          "brand_model": "pass",
+          "storage_ram": "pass",
+          "touchscreen": "na",
+          "keyboard_keys": "pass",
+          "windows_activation": "pass"
+        },
+        "checklist_remarks": {
+          "battery": "92 percent"
+        },
+        "qc_decision": "approved",
+        "qc_by_name": "Sample Person 3",
+        "qc_at": "2026-12-21T19:44:43.805391+00:00",
+        "qc_notes": "ZZ E2E approved",
+        "return_stage": null,
+        "closed_reason": null
+      }
+    },
+    "shipment": {
+      "shipment_id": "00000000-0000-4000-8000-000000000004",
+      "shipped_at": "2026-12-21T19:44:44.38306+00:00",
+      "shipped_by_name": "Sample Person 3",
+      "tester_name": "Sample Person 2",
+      "remarks": "ZZ E2E courier (Laptop Tool client check)",
+      "check_id": "00000000-0000-4000-8000-000000000002"
+    },
+    "shipment_status": "shipped",
+    "rounds": [
+      {
+        "check_id": "00000000-0000-4000-8000-000000000002",
+        "round_no": 1,
+        "status": "approved",
+        "status_label": "Approved for Sale/Delivery",
+        "source": "laptop_tool",
+        "record_id": "00000000-0000-4000-8000-000000000003",
+        "inspection_result": "pass",
+        "inspected_by_name": "Sample Person 2",
+        "inspected_at": "2026-12-21T19:44:43.499231+00:00",
+        "notes": "ZZ E2E all good (Laptop Tool client check)",
+        "issues": null,
+        "checklist": {
+          "wifi": "pass",
+          "camera": "pass",
+          "screen": "pass",
+          "battery": "pass",
+          "charger": "pass",
+          "charging": "pass",
+          "cosmetic": "pass",
+          "identity": "pass",
+          "keyboard": "pass",
+          "physical": "pass",
+          "speakers": "pass",
+          "touchpad": "pass",
+          "bluetooth": "pass",
+          "packaging": "pass",
+          "usb_ports": "pass",
+          "microphone": "pass",
+          "power_boot": "pass",
+          "ssd_health": "na",
+          "brand_model": "pass",
+          "storage_ram": "pass",
+          "touchscreen": "na",
+          "keyboard_keys": "pass",
+          "windows_activation": "pass"
+        },
+        "checklist_remarks": {
+          "battery": "92 percent"
+        },
+        "qc_decision": "approved",
+        "qc_by_name": "Sample Person 3",
+        "qc_at": "2026-12-21T19:44:43.805391+00:00",
+        "qc_notes": "ZZ E2E approved",
+        "return_stage": null,
+        "closed_reason": null
+      }
+    ],
+    "inspections": [],
+    "timeline": [
+      {
+        "at": "2026-12-21T19:44:44.38306+00:00",
+        "title": "Marked as shipped",
+        "detail": "Shipped: ZZ E2E courier (Laptop Tool client check)",
+        "actor": "Sample Person 3"
+      },
+      {
+        "at": "2026-12-21T19:44:43.805391+00:00",
+        "title": "Final QC approved for Sale/Delivery",
+        "detail": "pending_final_qc to approved: ZZ E2E approved",
+        "actor": "Sample Person 3"
+      },
+      {
+        "at": "2026-12-21T19:44:43.499231+00:00",
+        "title": "Final Testing passed",
+        "detail": "pending_inspection to pending_final_qc: ZZ E2E all good (Laptop Tool client check)",
+        "actor": "Sample Person 2"
+      },
+      {
+        "at": "2026-12-21T19:44:43.499231+00:00",
+        "title": "Sent to Final Testing",
+        "detail": "Round 1: Started from the Laptop Tool",
+        "actor": "Sample Person 2"
+      }
+    ],
+    "can_test": false,
+    "cannot_test_reason": "This laptop has already been shipped.",
+    "can_ship": false,
+    "cannot_ship_reason": "This laptop has already been marked as shipped."
+  }
+}
