@@ -30,6 +30,10 @@ public static partial class HubPages
             "outcome" => SubmissionPill((string)r[k]),
             "registration_id" => "<a href=\"/dashboard/usbs/" + U((string)r[k]) + "\">" + E(r[k]) + "</a>",
             "error_category" => E(HubText.Plain((string)r[k])),
+            // What the ITMS website reported; "not known" with the reason when it has not answered. Never worked out here.
+            "itms_stage" => r[k] is not string stage || (string)r["outcome"] is not ("RECEIVED" or "ALREADY_RECEIVED") ? "" :
+                stage.Length == 0 ? "<span class=\"muted\" title=\"" + E(ItmsStatusSync.ErrorText(r.GetValueOrDefault("itms_stage_error") as string ?? "")) + "\">Not known</span>" :
+                E(ItmsStatusSync.Label(stage)) + (r.GetValueOrDefault("itms_channel") is string ch && ch.Length > 0 ? " <span class=\"muted\">" + E(ch) + "</span>" : ""),
             "connection_name" => E(r.GetValueOrDefault("connection_name") ?? r.GetValueOrDefault("integration_code")) + " " + EnvBadge(r["environment"]),
             "environment" => EnvBadge(r[k]),
             // The same laptop confirmed more than once by the same ITMS website: by another USB, or sent again as a new request.
@@ -37,7 +41,9 @@ public static partial class HubPages
             _ => null,
         }, (withUsb ? new[] { ("registration_id", "USB") } : Array.Empty<(string, string)>()).Concat(new[] { ("last_reported_at", "When"), ("serial_number", "Serial number") })
             .Concat(withConnection ? new[] { ("connection_name", "Sent to") } : new[] { ("environment", "Environment") })
-            .Concat(new[] { ("outcome", "Outcome"), ("error_category", "Problem"), ("attempts", "Attempts") }).ToArray());
+            .Concat(new[] { ("outcome", "Outcome") })
+            .Concat(rows.Count > 0 && rows[0].ContainsKey("itms_stage") ? new[] { ("itms_stage", "Stage in ITMS") } : Array.Empty<(string, string)>())
+            .Concat(new[] { ("error_category", "Problem"), ("attempts", "Attempts") }).ToArray());
 
     private static string SubmissionPill(string outcome) => outcome switch
     {

@@ -150,6 +150,9 @@ builder.Services.AddHostedService<EmailWorker>();
 if (!string.Equals(builder.Configuration["Integrations:Worker"], "false", StringComparison.OrdinalIgnoreCase))
     builder.Services.AddHostedService<PerformanceWorker>();
 builder.Services.AddSingleton(new IntegrationHttp(Outbound.Client(TimeSpan.FromSeconds(130))));
+// 2.12.2: asks each ITMS website where the laptops it received are in the business process. Off in tests, which drive it.
+if (!string.Equals(builder.Configuration["Itms:StatusWorker"], "false", StringComparison.OrdinalIgnoreCase))
+    builder.Services.AddHostedService<ItmsStatusWorker>();
 HardwareApi.AddRateLimit(builder.Services);
 
 var app = builder.Build();

@@ -53,6 +53,7 @@ public sealed class ApiFixture : IAsyncLifetime
             b.UseSetting("ConnectionStrings:Postgres", ConnectionString);
             b.UseSetting("Itms:RelayWorker", "false"); // tests drive the relay explicitly
             b.UseSetting("Integrations:Worker", "false"); // and the performance queue
+            b.UseSetting("Itms:StatusWorker", "false"); // and the ITMS stage check
             b.UseEnvironment("Development");
         });
         _ = Factory.Server; // starts the app: migrations run here

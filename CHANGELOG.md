@@ -2,6 +2,25 @@
 
 All notable changes to BBTech Laptop Tool. Dates are in YYYY-MM-DD format.
 
+## [2.12.2] - 2026-12-21 - Inspection Hub: the whole workflow, as ITMS reports it
+
+Notes: [docs/RELEASE-2.12.2.md](docs/RELEASE-2.12.2.md). Inspection Hub only; the Laptop Tool is the 2.12.1 program
+with the new version number.
+
+- **Dashboard**: the card "Workflow & QC" (QC counters from the USBs only) is replaced by **Workflow**: laptops
+  inspected, waiting to reach ITMS, received by ITMS, then the stages ITMS reports: Pending initial QC, Hardware,
+  Software, QC, E-commerce, Pending Final Inspection, Pending Final QC, Final check failed, Approved for delivery,
+  Delivered, Rejected at initial QC. A laptop sent several times is counted once.
+- **Nothing is assumed**: every stage after "Received by ITMS" is what the laptop's own ITMS website answered. When
+  ITMS has not answered (not asked yet, unreachable, key refused, an ITMS without the status address) the laptop is
+  counted under **Stage not available** with the reason, and the last stage ITMS did report is kept.
+- **ITMS submissions**: new column **Stage in ITMS** with the QC channel (FC = Facebook & Carousell, SHP = Shopee).
+- **How**: every 2 minutes the Hub asks each enabled ITMS website (`POST /api/devices/requests/status`) for up to
+  200 confirmed requests, with that connection's own key. The question carries request ids only; the answer a stage
+  word, the channel and a time. No inspection, price or customer passes through the Hub, the Hub does not forward
+  inspections, and a connection is never asked about another connection's laptops.
+- Migration 030 (additive: five columns on `itms_submissions`, one index). Undo script included.
+
 ## [2.12.1] - 2026-12-21 - Laptop Tool: faster start and sending, new Send to ITMS window
 
 Notes and measurements: [docs/RELEASE-2.12.1.md](docs/RELEASE-2.12.1.md). Laptop Tool only; the Hub is unchanged.

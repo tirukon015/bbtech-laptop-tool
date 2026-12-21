@@ -89,6 +89,32 @@ A USB that is suspended, lost, revoked or held for an identity check is refused 
 drops the copy in memory at its next contact with the Hub (at the latest when the confirmation hours run out,
 default 24).
 
+## Where a laptop is after ITMS received it (2.12.2)
+
+ITMS decides and records every step after receiving a laptop: initial QC, inventory, E-commerce, Final Inspection,
+Final QC, delivery. The Hub does not copy that work and does not decide any of it. It asks:
+
+- every 2 minutes, each **enabled** ITMS connection is sent `POST <address>/api/devices/requests/status` with up to
+  200 request ids that this same connection confirmed, authenticated with this connection's own key;
+- ITMS answers per request: received or not, a stage word, the QC channel (FC / SHP) and a time;
+- the Hub stores exactly that on the submission and shows it on the Dashboard (card **Workflow**) and under
+  **ITMS submissions** (column **Stage in ITMS**).
+
+| ITMS answers | The Hub shows |
+|---|---|
+| `PENDING_INITIAL_QC` | Pending initial QC |
+| `HARDWARE`, `SOFTWARE`, `QC` | Hardware, Software, QC (the ITMS inventory stage) |
+| `ECOMMERCE` | E-commerce |
+| `PENDING_FINAL_INSPECTION`, `PENDING_FINAL_QC` | Pending Final Inspection, Pending Final QC |
+| `FINAL_CHECK_FAILED` | Final check failed |
+| `APPROVED_FOR_DELIVERY`, `DELIVERED` | Approved for delivery, Delivered |
+| `REJECTED`, `REMOVED` | Rejected at initial QC, Removed in ITMS |
+| nothing, an error, an unknown word | **Stage not available**, with the reason; the last reported stage is kept |
+
+An ITMS website that does not have the status address yet (answers 404) is shown as "does not report stages yet":
+its laptops stay "received", nothing more is claimed. A disabled connection is not asked. Laptops that are
+Delivered, Rejected or Removed are not asked about again. The key is never written to a log or a page.
+
 ## Upgrade from 2.11 (migration 029)
 
 - Every USB that was allowed to send gets, as its own, the connection it used until now (its own choice, else its
