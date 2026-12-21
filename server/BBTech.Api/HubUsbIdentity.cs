@@ -35,7 +35,16 @@ public static class UsbIdentity
         if (rows.Count == 0) return ApiReply.Error(404, "USB_NOT_FOUND", "No USB with that id.");
         string old = rows[0]["label"] as string ?? "";
         if (old == name) return ApiReply.Error(409, "NO_CHANGE", "The USB already has this name.");
-        await Sql.ExecAsync(conn, tx, "UPDATE usb_devices SET label = @l WHERE registration_id = @r", ("l", name), ("r", registrationId));
+        try
+        {
+            // 2.15.0: a name belongs to one USB in use. A renamed USB is judged by its new name like any other.
+            await Sql.ExecAsync(conn, tx, "UPDATE usb_devices SET label = @l, name_exempt = false WHERE registration_id = @r", ("l", name), ("r", registrationId));
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation && ex.ConstraintName == UsbRegistry.NameIndex)
+        {
+            await tx.RollbackAsync();
+            return UsbRegistry.AlreadyRegistered(await UsbRegistry.ExistingByNameAsync(conn, null, name, registrationId) ?? "", name);
+        }
         await ServerAudit.WriteAsync(conn, tx, by.UserId, by.Name, "USB_RENAMED", registrationId, old, name, "", null);
         await tx.CommitAsync();
         return ApiReply.Ok(new Dictionary<string, object> { ["registration_id"] = registrationId, ["label"] = name });

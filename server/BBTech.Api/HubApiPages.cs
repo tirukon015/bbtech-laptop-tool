@@ -23,32 +23,35 @@ public static partial class HubPages
         return e.Length == 0 ? "" : "<span class=\"env env-" + E(e) + "\">" + E(e.ToUpperInvariant()) + "</span>";
     }
 
+    /// <summary>One cell of a submission row, shared by every table that lists submissions.</summary>
+    private static string SubmissionCell(string k, Dictionary<string, object> r) => k switch
+    {
+        "outcome" => SubmissionPill((string)r[k]),
+        "registration_id" => "<a href=\"/dashboard/usbs/" + U((string)r[k]) + "\">" + E(r[k]) + "</a>",
+        "error_category" => E(HubText.Plain((string)r[k])),
+        // What the ITMS website reported; "not known" with the reason when it has not answered. Never worked out here.
+        "itms_stage" => r[k] is not string stage || (string)r["outcome"] is not ("RECEIVED" or "ALREADY_RECEIVED") ? "" :
+            stage.Length == 0 ? "<span class=\"muted\" title=\"" + E(ItmsStatusSync.ErrorText(r.GetValueOrDefault("itms_stage_error") as string ?? "")) + "\">Not known</span>" :
+            E(ItmsStatusSync.Label(stage)) + (r.GetValueOrDefault("itms_channel") is string ch && ch.Length > 0 ? " <span class=\"muted\">" + E(ch) + "</span>" : ""),
+        // 2.15.0: Final Testing and shipment are recorded in ITMS only. A value ITMS did not send is said to be not reported.
+        "itms_final_testing_status" => !ConfirmedByItms(r) ? "" : r[k] is not string ft ? NotReportedByItms :
+            E(ItmsStatusSync.FinalTestingLabel(ft)) + (r.GetValueOrDefault("itms_final_tested_at") is string tested && tested.Length > 0 ? " <span class=\"muted\">tested " + E(tested) + "</span>" : ""),
+        "itms_shipment_status" => !ConfirmedByItms(r) ? "" : r[k] is not string sh ? NotReportedByItms :
+            E(ItmsStatusSync.ShipmentLabel(sh)) + (r.GetValueOrDefault("itms_shipped_at") is string shipped && shipped.Length > 0 ? " <span class=\"muted\">" + (sh == "shipped" ? "on " : "shipped ") + E(shipped) + "</span>" : ""),
+        // When the Hub last got a usable answer from ITMS for this laptop; a later try that failed is said beside it.
+        "itms_reported_at" => !ConfirmedByItms(r) ? "" :
+            (r[k] is string got && got.Length > 0 ? E(got) : "<span class=\"muted\">No answer yet</span>") +
+            (r[k] is string && r.GetValueOrDefault("itms_stage_error") is string err && err.Length > 0 ? " <span class=\"warn\" title=\"" + E(ItmsStatusSync.ErrorText(err)) + "\">last try failed</span>" : ""),
+        "connection_name" => E(r.GetValueOrDefault("connection_name") ?? r.GetValueOrDefault("integration_code")) + " " + EnvBadge(r["environment"]),
+        "environment" => EnvBadge(r[k]),
+        // The same laptop confirmed more than once by the same ITMS website: by another USB, or sent again as a new request.
+        "serial_number" => E(r[k]) + (r.GetValueOrDefault("also_received") is long n && n > 0 ? " <span class=\"warn\">received " + (n + 1) + " times by this ITMS website</span>" : ""),
+        _ => null,
+    };
+
     /// <summary>Laptops reported as sent: one row each, always with the ITMS website and environment it went to.</summary>
     private static string SubmissionTable(List<Dictionary<string, object>> rows, bool withUsb, bool withConnection = true) =>
-        Table(rows, (k, r) => k switch
-        {
-            "outcome" => SubmissionPill((string)r[k]),
-            "registration_id" => "<a href=\"/dashboard/usbs/" + U((string)r[k]) + "\">" + E(r[k]) + "</a>",
-            "error_category" => E(HubText.Plain((string)r[k])),
-            // What the ITMS website reported; "not known" with the reason when it has not answered. Never worked out here.
-            "itms_stage" => r[k] is not string stage || (string)r["outcome"] is not ("RECEIVED" or "ALREADY_RECEIVED") ? "" :
-                stage.Length == 0 ? "<span class=\"muted\" title=\"" + E(ItmsStatusSync.ErrorText(r.GetValueOrDefault("itms_stage_error") as string ?? "")) + "\">Not known</span>" :
-                E(ItmsStatusSync.Label(stage)) + (r.GetValueOrDefault("itms_channel") is string ch && ch.Length > 0 ? " <span class=\"muted\">" + E(ch) + "</span>" : ""),
-            // 2.15.0: Final Testing and shipment are recorded in ITMS only. A value ITMS did not send is said to be not reported.
-            "itms_final_testing_status" => !ConfirmedByItms(r) ? "" : r[k] is not string ft ? NotReportedByItms :
-                E(ItmsStatusSync.FinalTestingLabel(ft)) + (r.GetValueOrDefault("itms_final_tested_at") is string tested && tested.Length > 0 ? " <span class=\"muted\">tested " + E(tested) + "</span>" : ""),
-            "itms_shipment_status" => !ConfirmedByItms(r) ? "" : r[k] is not string sh ? NotReportedByItms :
-                E(ItmsStatusSync.ShipmentLabel(sh)) + (r.GetValueOrDefault("itms_shipped_at") is string shipped && shipped.Length > 0 ? " <span class=\"muted\">" + (sh == "shipped" ? "on " : "shipped ") + E(shipped) + "</span>" : ""),
-            // When the Hub last got a usable answer from ITMS for this laptop; a later try that failed is said beside it.
-            "itms_reported_at" => !ConfirmedByItms(r) ? "" :
-                (r[k] is string got && got.Length > 0 ? E(got) : "<span class=\"muted\">No answer yet</span>") +
-                (r[k] is string && r.GetValueOrDefault("itms_stage_error") is string err && err.Length > 0 ? " <span class=\"warn\" title=\"" + E(ItmsStatusSync.ErrorText(err)) + "\">last try failed</span>" : ""),
-            "connection_name" => E(r.GetValueOrDefault("connection_name") ?? r.GetValueOrDefault("integration_code")) + " " + EnvBadge(r["environment"]),
-            "environment" => EnvBadge(r[k]),
-            // The same laptop confirmed more than once by the same ITMS website: by another USB, or sent again as a new request.
-            "serial_number" => E(r[k]) + (r.GetValueOrDefault("also_received") is long n && n > 0 ? " <span class=\"warn\">received " + (n + 1) + " times by this ITMS website</span>" : ""),
-            _ => null,
-        }, (withUsb ? new[] { ("registration_id", "USB") } : Array.Empty<(string, string)>()).Concat(new[] { ("last_reported_at", "When"), ("serial_number", "Serial number") })
+        Table(rows, SubmissionCell, (withUsb ? new[] { ("registration_id", "USB") } : Array.Empty<(string, string)>()).Concat(new[] { ("last_reported_at", "When"), ("serial_number", "Serial number") })
             .Concat(withConnection ? new[] { ("connection_name", "Sent to") } : new[] { ("environment", "Environment") })
             .Concat(new[] { ("outcome", "Outcome") })
             .Concat(rows.Count > 0 && rows[0].ContainsKey("itms_stage") ? new[] { ("itms_stage", "Stage in ITMS") } : Array.Empty<(string, string)>())
@@ -73,9 +76,9 @@ public static partial class HubPages
         "RECEIVED" => StatePill(("Received", "ok")),
         "ALREADY_RECEIVED" => StatePill(("Received (already there)", "ok")),
         "REJECTED" => StatePill(("Rejected by ITMS", "bad")),
-        "UNAUTHORIZED" => StatePill(("Waiting: API key refused", "warn")),
-        "FAILED" => StatePill(("Waiting: will retry", "warn")),
-        _ => StatePill(("Waiting", "warn")),
+        "UNAUTHORIZED" => StatePill(("Failed: API key refused", "warn")),
+        "FAILED" => StatePill(("Failed: will retry", "warn")),
+        _ => StatePill(("Pending", "warn")),
     };
 
     /// <summary>The ITMS website of a USB in one pill and name: where it sends, and whether it can send now.</summary>
@@ -126,8 +129,10 @@ public static partial class HubPages
                 sb.Append(Form("/dashboard/usbs/" + U(id) + "/itms", csrf, Choice("connection", "ITMS submission access", choices, mine), mine.Length == 0 ? "Allow" : "Change", "",
                     "Change the ITMS submission access of " + id + "? It applies at the USB's next sync. With no permission the USB stays active for inspection, laptops waiting on it are kept but not sent, and no record is deleted. Laptops waiting for an earlier ITMS website are not moved to a new one."));
         }
+        sb.Append("<h3 id=\"submissions\">Submission history</h3>");
         if (recent.Count > 0)
-            sb.Append("<h3>Latest laptops sent to ITMS</h3>").Append(SubmissionTable(recent, false)).Append("<p><a href=\"/dashboard/itms?usb=").Append(U(id)).Append("\">All submissions of this USB</a></p>");
+            sb.Append("<p class=\"muted\">The latest laptops this USB sent to ITMS.</p>").Append(SubmissionTable(recent, false)).Append("<p><a href=\"/dashboard/itms?usb=").Append(U(id)).Append("\">All submissions of this USB</a></p>");
+        else sb.Append("<p class=\"empty\">This USB has not reported sending a laptop to ITMS.</p>");
         return sb.ToString();
     }
 }

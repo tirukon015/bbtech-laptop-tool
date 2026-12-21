@@ -60,7 +60,7 @@ public static class ItmsStatusSync
         return words.Any(w => w.Code == v) ? v : null;
     }
     public const int BatchSize = 200;
-    public const string Path = "/api/devices/requests/status";
+    public const string Path = ItmsRequestsApi.StatusPath;
 
     public static string Label(string code) => string.IsNullOrEmpty(code) ? "Not known" : Stages.FirstOrDefault(s => s.Code == code).Label ?? "Not known";
 
@@ -147,26 +147,11 @@ public static class ItmsStatusSync
     /// <summary>Asks one ITMS website. Null answers with a category when it could not be asked; the key is never logged.</summary>
     internal static async Task<(Dictionary<string, Answer> Answers, string Error)> AskAsync(HttpClient http, Dictionary<string, object> site, string key, string[] ids, CancellationToken ct)
     {
-        try
-        {
-            using var req = new HttpRequestMessage(HttpMethod.Post, ((string)site["base_url"]).TrimEnd('/') + Path)
-            {
-                Content = new StringContent(JsonSerializer.Serialize(new Dictionary<string, object> { ["request_ids"] = ids }), Encoding.UTF8, "application/json"),
-            };
-            req.Options.Set(Outbound.AllowInternal, (bool)site["allow_internal"]);
-            IntegrationStore.Authorize(req, (string)site["auth_type"], (string)site["auth_header"], (string)site["auth_user"], key);
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            cts.CancelAfter(TimeSpan.FromSeconds(Math.Clamp((int)(long)site["timeout_seconds"], 5, 60)));
-            using var resp = await http.SendAsync(req, HttpCompletionOption.ResponseContentRead, cts.Token);
-            int status = (int)resp.StatusCode;
-            if (status is 401 or 403) return (null, "UNAUTHORIZED");
-            if (status is 404 or 405) return (null, "NOT_SUPPORTED");
-            if (status != 200) return (null, "UNEXPECTED");
-            return (Parse(await resp.Content.ReadAsStringAsync(cts.Token)), "") is (Dictionary<string, Answer> ok, _) ? (ok, "") : (null, "UNEXPECTED");
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return (null, "TIMEOUT"); }
-        catch (HttpRequestException ex) when (Outbound.Classify(ex).Category == "BLOCKED_ADDRESS") { return (null, "BLOCKED_ADDRESS"); }
-        catch (HttpRequestException) { return (null, "UNREACHABLE"); }
+        // 2.15.0: the request itself (address, key, timeout, error categories) is made by the shared ITMS client.
+        _ = key;
+        var a = await ItmsRequestsApi.StatusAsync(http, site, ids, ct);
+        if (!a.Ok) return (null, a.Error is "INVALID_REQUEST" or "SERVER_ERROR" or "NO_KEY" ? "UNEXPECTED" : a.Error);
+        return Parse(a.Json) is { } ok ? (ok, "") : (null, "UNEXPECTED");
     }
 
     /// <summary>Reads ITMS's answer. Null when it is not the expected shape (an HTML page, another API).</summary>
@@ -268,6 +253,7 @@ public sealed class ItmsStatusWorker : BackgroundService
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         try { await Task.Delay(TimeSpan.FromSeconds(20), stoppingToken); } catch (OperationCanceledException) { return; }
+        int round = 0;
         while (!stoppingToken.IsCancellationRequested)
         {
             try
@@ -276,6 +262,14 @@ public sealed class ItmsStatusWorker : BackgroundService
                 await ItmsStatusSync.RunAsync(conn, _http.Client, _log, TimeSpan.FromMinutes(5), stoppingToken);
             }
             catch (Exception ex) when (ex is not OperationCanceledException) { _log.LogError(ex, "ITMS stage check failed; the last known stages stay shown."); }
+            // 2.15.0: the laptop counts per lifecycle stage, from the same ITMS websites, every third round (about 6 minutes).
+            if (round++ % 3 == 0)
+                try
+                {
+                    await using var conn = await _db.OpenAsync(stoppingToken);
+                    await ItmsLifecycle.RunAsync(conn, _http.Client, _log, "", stoppingToken);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException) { _log.LogError(ex, "ITMS lifecycle counts failed; the last successful counts stay shown."); }
             try { await Task.Delay(TimeSpan.FromMinutes(2), stoppingToken); } catch (OperationCanceledException) { break; }
         }
     }

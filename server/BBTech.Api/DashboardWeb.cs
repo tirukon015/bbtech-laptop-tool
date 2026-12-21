@@ -110,7 +110,11 @@ public static class DashboardAuth
         p = p.Substring("/dashboard".Length);
         // 2.12.0: activating a USB, its ITMS website, its status and its credential decide what may reach ITMS: Super Admin only.
         if (p == "/usbs" || p.StartsWith("/usbs/", StringComparison.Ordinal) && (p.EndsWith("/itms", StringComparison.Ordinal) || p.EndsWith("/status", StringComparison.Ordinal)
-            || p.EndsWith("/revoke", StringComparison.Ordinal) || p.EndsWith("/enrollment", StringComparison.Ordinal) || p.EndsWith("/accept-identity", StringComparison.Ordinal))) return true;
+            || p.EndsWith("/revoke", StringComparison.Ordinal) || p.EndsWith("/enrollment", StringComparison.Ordinal) || p.EndsWith("/accept-identity", StringComparison.Ordinal)
+            // 2.15.0: bulk actions, editing a registration and settling a duplicate change the same things.
+            || p == "/usbs/bulk" || p.EndsWith("/edit", StringComparison.Ordinal) || p.EndsWith("/not-duplicate", StringComparison.Ordinal))) return true;
+        // 2.15.0: asking ITMS on demand (lifecycle counts, one submission) uses a stored API key: Super Admin only.
+        if (p == "/lifecycle/refresh" || p.StartsWith("/itms/", StringComparison.Ordinal) && p.EndsWith("/retry", StringComparison.Ordinal)) return true;
         return p is "/wifi" or "/settings" or "/connections" || p.StartsWith("/connections/", StringComparison.Ordinal) || p.StartsWith("/connect/", StringComparison.Ordinal)
             || p.StartsWith("/api/", StringComparison.Ordinal) || p.StartsWith("/signin-settings/", StringComparison.Ordinal)
             || p.StartsWith("/accounts/", StringComparison.Ordinal) || p.StartsWith("/updates/", StringComparison.Ordinal);
@@ -188,15 +192,13 @@ public static partial class DashboardPages
     public sealed record NavTab(string Href, string Label, string Lead = "", string Group = "");
     public sealed record NavSection(string Href, string Label, string Icon, NavTab[] Tabs, string[] Owns);
 
+    // 2.15.0: the owner's order of the sidebar. The pages keep their addresses; only where they are listed changed.
+    //   Overview (was Dashboard), Laptop Inspections, Laptop Lifecycle (new), Employees & Performance, USB Management,
+    //   Submissions (was System Settings > ITMS submissions), ITMS API Connections (was System Settings > API Connections),
+    //   Workflow & QC, Reports, Activity History (was System Settings > Audit), System Settings.
     public static readonly NavSection[] Sections =
     {
-        new("/dashboard", "Dashboard", "overview", new[] { new NavTab("/dashboard", "Dashboard") }, Array.Empty<string>()),
-        new("/dashboard/performance", "Employees & Performance", "employees", new[]
-        {
-            new NavTab("/dashboard/performance", "Performance", "Inspections per employee in the chosen period: latest revision of each inspection, attributed by employee reference."),
-            new NavTab("/dashboard/employees", "Employees"),
-            new NavTab("/dashboard/departments", "Departments"),
-        }, Array.Empty<string>()),
+        new("/dashboard", "Overview", "overview", new[] { new NavTab("/dashboard", "Overview") }, Array.Empty<string>()),
         new("/dashboard/inspections", "Laptop Inspections", "laptops", new[]
         {
             new NavTab("/dashboard/inspections", "Inspection history", "Every inspection the Hub has received, with who performed it and the result. Corrections are kept as revisions."),
@@ -205,6 +207,13 @@ public static partial class DashboardPages
             new NavTab("/dashboard/hardware", "Hardware history", "What is inside each laptop, and what changed since it was first scanned."),
             new NavTab("/dashboard/returns", "Returns", "Laptops that came back: original hardware, hardware now, and what staff found."),
         }, new[] { "/dashboard/laptops" }),
+        new("/dashboard/lifecycle", "Laptop Lifecycle", "sync", new[] { new NavTab("/dashboard/lifecycle", "Laptop Lifecycle") }, Array.Empty<string>()),
+        new("/dashboard/performance", "Employees & Performance", "employees", new[]
+        {
+            new NavTab("/dashboard/performance", "Performance", "Inspections per employee in the chosen period: latest revision of each inspection, attributed by employee reference."),
+            new NavTab("/dashboard/employees", "Employees"),
+            new NavTab("/dashboard/departments", "Departments"),
+        }, Array.Empty<string>()),
         new("/dashboard/usbs", "USB Management", "usbs", new[]
         {
             new NavTab("/dashboard/usbs", "USB devices", "USBs are shared: any active employee may use any active USB. Each inspection records who performed it."),
@@ -213,6 +222,8 @@ public static partial class DashboardPages
             new NavTab("/dashboard/sync", "Sync & backup", "When each USB last synchronised and whether its inspections are backed up."),
             new NavTab("/dashboard/recovery", "Storage & recovery", "Free space on each USB, records kept on the stick, and recoveries."),
         }, Array.Empty<string>()),
+        new("/dashboard/itms", "Submissions", "itms", new[] { new NavTab("/dashboard/itms", "Submissions") }, Array.Empty<string>()),
+        new("/dashboard/connect", "ITMS API Connections", "keys", new[] { new NavTab("/dashboard/connect", "ITMS API Connections") }, Array.Empty<string>()),
         new("/dashboard/qc-approvals", "Workflow & QC", "inspections", new[]
         {
             new NavTab("/dashboard/qc-approvals", "QC approvals"),
@@ -225,17 +236,15 @@ public static partial class DashboardPages
             new NavTab("/dashboard/reports", "Reports", "Every figure for a period, the analytics tables and the exports."),
             new NavTab("/dashboard/analytics", "Testing analytics", "Test results by period, department and laptop model."),
         }, new[] { "/dashboard/list" }),
+        new("/dashboard/audit", "Activity History", "audit", new[] { new NavTab("/dashboard/audit", "Activity History", "Every administrative change and refused request.") }, Array.Empty<string>()),
         new("/dashboard/settings", "System Settings", "settings", new[]
         {
             new NavTab("/dashboard/settings", "Settings", "Hub-wide policies: offline allowance, computer approval, retention, reporting time zone.", "Configuration"),
             new NavTab("/dashboard/config", "Remote configuration", "Settings sent to USBs at their next sync.", "Configuration"),
             new NavTab("/dashboard/wifi", "Wi-Fi", "BBTECH Wi-Fi networks sent to registered USBs (passwords stored encrypted).", "Configuration"),
             new NavTab("/dashboard/updates", "Updates", "Desktop versions USBs may update to, each checked by SHA-256.", "Configuration"),
-            new NavTab("/dashboard/connect", "API Connections", "", "ITMS"),
-            new NavTab("/dashboard/itms", "ITMS submissions", "", "ITMS"),
             new NavTab("/dashboard/backups", "Server backups", "Nightly backups of the Hub database on the server.", "Operations"),
             new NavTab("/dashboard/health", "System health", "", "Operations"),
-            new NavTab("/dashboard/audit", "Audit", "Every administrative change and refused request.", "Operations"),
             new NavTab("/dashboard/connections", "Read access keys", "Keys that let ITMS and other BBTech systems read hardware history from this Hub.", "Access"),
             new NavTab("/dashboard/accounts", "Sign-in accounts", "Administrators who may sign in to the Hub. Roles are not changed here.", "Access"),
             new NavTab("/dashboard/signin-settings", "Sign-in & email", "Whether Google sign-in and email are set up on this server, and what was sent.", "Access"),
@@ -269,7 +278,7 @@ public static partial class DashboardPages
 
     private static string GroupOf(NavSection s) => s.Href switch
     {
-        "/dashboard" => "Overview", "/dashboard/reports" => "Insight", "/dashboard/settings" => "System", _ => "Operations",
+        "/dashboard" => "Overview", "/dashboard/reports" => "Insight", "/dashboard/settings" or "/dashboard/audit" => "System", _ => "Operations",
     };
 
     /// <summary>A count beside a section, only when something there is waiting for someone.</summary>

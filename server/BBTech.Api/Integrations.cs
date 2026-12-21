@@ -661,6 +661,10 @@ public static class ItmsPermission
                   integration_code = CASE WHEN itms_submissions.integration_code = '' THEN EXCLUDED.integration_code ELSE itms_submissions.integration_code END,
                   environment = CASE WHEN itms_submissions.environment = '' THEN EXCLUDED.environment ELSE itms_submissions.environment END",
             ("r", usb.RegistrationId), ("q", requestId), ("o", outcome), ("c", category), ("h", (object)http), ("s", S("serial_number", 80)), ("p", profile), ("e", environment));
+        // 2.15.0: each report is one line of the submission's history; a retry a Super Admin asked for is answered by it.
+        await SubmissionStore.EventAsync(conn, usb.RegistrationId, requestId, "USB", outcome, category, http, usb.RegistrationId, "");
+        await Sql.ExecAsync(conn, null, "UPDATE itms_submissions SET retry_result = 'The USB reported again after the request' WHERE registration_id = @r AND request_id = @q AND retry_requested_at IS NOT NULL AND retry_requested_at < now()",
+            ("r", usb.RegistrationId), ("q", requestId));
         bool ok = outcome is "RECEIVED" or "ALREADY_RECEIVED";
         if (outcome != "PENDING" && profile.Length > 0)
             await Sql.ExecAsync(conn, null,

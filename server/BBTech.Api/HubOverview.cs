@@ -8,6 +8,9 @@ namespace BBTech.Api;
 public sealed record OverviewData(List<Dictionary<string, object>> Attention, List<Dictionary<string, object>> Recent, Dictionary<string, object> Counts, ReportPeriod ChartPeriod,
     List<Dictionary<string, object>> Chart, HubHistory.BackupFile LastBackup, string BackupProblem, bool ItmsConfigured, bool ItmsOn)
 {
+    /// <summary>2.15.0: laptops per lifecycle stage as each ITMS website last reported them (see <see cref="ItmsLifecycle"/>).</summary>
+    public List<ItmsLifecycle.SiteCounts> Lifecycle { get; init; } = new();
+
     public static async Task<OverviewData> LoadAsync(NpgsqlConnection c, ReportPeriod p, string tz, IConfiguration cfg, ItmsRelayOptions itms)
     {
         // One day alone is not a trend: show the two weeks that end with it.
@@ -30,7 +33,7 @@ public sealed record OverviewData(List<Dictionary<string, object>> Attention, Li
         counts["laptops"] = await Sql.ScalarAsync(c, null, "SELECT count(*) FROM laptop_work_status");
         return new OverviewData(await Dashboard.AttentionAsync(c), recent, counts, chart, await Dashboard.DailyAsync(c, chart, tz),
             files.OrderByDescending(f => f.ModifiedUtc).FirstOrDefault(f => f.Name.EndsWith(".dump", StringComparison.Ordinal)), problem,
-            !string.IsNullOrWhiteSpace(itms.BaseUrl), PlatformSettings.IsTrue(await PlatformSettings.AllAsync(c), PlatformSettings.RelayEnabled));
+            !string.IsNullOrWhiteSpace(itms.BaseUrl), PlatformSettings.IsTrue(await PlatformSettings.AllAsync(c), PlatformSettings.RelayEnabled)) { Lifecycle = await ItmsLifecycle.LoadAsync(c) };
     }
 }
 
@@ -70,7 +73,7 @@ public static partial class DashboardPages
     {
         var f = (Dictionary<string, object>)summary["figures"];
         string q = E(PeriodQuery(p));
-        var sb = new StringBuilder("<h2>Dashboard</h2><p class=\"lead\">").Append(E(p.Label)).Append(" · last USB sync ").Append(E(summary["as_of"] ?? "never")).Append("</p>")
+        var sb = new StringBuilder("<h2>Overview</h2><p class=\"lead\">").Append(E(p.Label)).Append(" · last USB sync ").Append(E(summary["as_of"] ?? "never")).Append("</p>")
             .Append(PeriodBar(p, "/dashboard")).Append("<div class=\"board\">");
 
         // Inspections: the five figures and the trend, in one card.
@@ -83,6 +86,10 @@ public static partial class DashboardPages
         sb.Append("<h4>Inspections ").Append(monthly ? "per month" : "per day").Append(" <span class=\"muted\">").Append(E(x.ChartPeriod.Label)).Append("</span></h4>").Append(Chart(x.ChartPeriod, x.Chart)).Append("</section>");
 
         sb.Append("<section class=\"card w4\"><div class=\"cardhead\"><div><h3>Needs attention</h3><p>What nobody has handled yet.</p></div></div>").Append(Attention(p, f, summary, x)).Append("</section>");
+
+        // 2.15.0: where the laptops are now, in the seven stages of the workflow, exactly as each ITMS website counted them.
+        sb.Append("<section class=\"card\" id=\"lifecycle\"><div class=\"cardhead\"><div><h3>Laptop lifecycle</h3><p>Laptops in each stage right now, counted by ITMS. Open a stage to see its laptops.</p></div><a class=\"more\" href=\"/dashboard/lifecycle\">Laptop Lifecycle</a></div>")
+          .Append(LifecycleBoard(x.Lifecycle, "", false, false)).Append("</section>");
 
         // The latest inspections the Hub received, whatever the period above.
         sb.Append("<section class=\"card w5\"><div class=\"cardhead\"><div><h3>Recent inspections</h3><p>The latest the Hub has received.</p></div><a class=\"more\" href=\"/dashboard/inspections\">Inspection history</a></div>");

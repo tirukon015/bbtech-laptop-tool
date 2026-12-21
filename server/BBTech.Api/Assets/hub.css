@@ -265,3 +265,25 @@ table.usbtable tr{border-bottom:1px solid var(--line);padding:10px 12px}table.us
 table.usbtable td.act{padding-top:6px}details.rowmenu[open]>.rowacts{left:0;right:auto}}
 table.usbtable td[data-l="Last sync"]{min-width:150px}table.usbtable td[data-l="Inspections"]{min-width:110px}
 @media (min-width:701px) and (max-width:1360px){table.usbtable tr>:nth-child(6){display:none}}
+
+/* 2.15.0: bulk selection in USB Management, lifecycle stages, submission details */
+.bulkbar{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin:10px 0 0;padding:10px 14px;border:1px solid var(--line);border-radius:var(--r-tile);background:var(--surface-2)}
+.bulkbar.on{border-color:var(--line-strong);background:var(--surface);box-shadow:var(--shadow)}
+.bulkbar .bulkcount{font-size:13px;color:var(--muted);white-space:nowrap}.bulkbar .bulkcount b{color:var(--text);font-size:15px}
+.bulkbar .bulkacts{display:flex;flex-wrap:wrap;gap:6px;margin-left:auto}
+.bulkbar button:disabled{opacity:.5;cursor:not-allowed}
+.bulkbar .bulkacts button{background:var(--surface);border-color:var(--line-strong);color:var(--text)}.bulkbar .bulkacts button:hover:not(:disabled){border-color:var(--text)}
+.bulkbar .bulkacts button.danger{border-color:var(--bad);color:var(--bad)}
+.bulkform{margin:0}
+th.sel,td.sel{width:34px;text-align:center;padding-right:0}
+td.sel input,th.sel input{width:16px;height:16px;margin:0;cursor:pointer}
+tr.picked>td{background:var(--well)}
+.stages{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:10px 0}
+.stage{display:flex;flex-direction:column;gap:4px;padding:12px 14px;border-radius:var(--r-tile);background:var(--surface-2);border:1px solid var(--line);color:var(--text);text-decoration:none;min-width:0}
+a.stage:hover{border-color:var(--line-strong);text-decoration:none;background:var(--well)}
+.stage .o{font-size:11px;font-weight:700;color:var(--muted);letter-spacing:.04em}
+.stage .l{font-size:13px;font-weight:700}
+.stage .n{font-size:26px;font-weight:700;line-height:1.15;letter-spacing:-.02em}
+.stage .x{font-size:12px;color:var(--muted)}.stage .x.w{color:var(--warn)}.stage .x.b{color:var(--bad)}
+.stage .d{font-size:11.5px;color:var(--muted);margin-top:2px}
+.lifesite{margin:0 0 18px}.lifesite>h4{margin:0 0 2px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
