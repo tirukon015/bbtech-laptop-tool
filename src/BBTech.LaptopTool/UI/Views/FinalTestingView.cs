@@ -9,17 +9,22 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using BBTech.Core.FinalTesting;
 using BBTech.Core.Storage;
+using BBTech.Core.Testing;
 using BBTech.LaptopTool.Logging;
 using BBTech.LaptopTool.Services;
+using BBTech.LaptopTool.UI.Components;
 
 namespace BBTech.LaptopTool.UI.Views
 {
     /// <summary>
     /// "Final Testing before delivery": a workflow of its own, separate from Hardware Testing and the first inspection.
     /// It works on a laptop that already exists in ITMS: find it (ITMS laptop ID, Stock ID or this computer's hardware
-    /// serial, never the model name), confirm it is the laptop on the bench, answer ITMS's checklist, update the
-    /// existing laptop, wait for Final QC approval, and mark it as shipped. The four steps are always shown at the
-    /// top, the laptop's identity under them, and the actions stay at the bottom while the middle scrolls.
+    /// serial, never the model name), confirm it is the laptop on the bench, run the tests and answer ITMS's
+    /// checklist, update the existing laptop, wait for Final QC approval, and mark it as shipped. The four steps are
+    /// always shown at the top, the laptop's identity under them, and the actions stay at the bottom while the middle
+    /// scrolls. 2.16: nobody signs in. The tester, the person who ships and the person who asks for Mark as Sold are
+    /// chosen from the employee list of the Inspection Hub; someone outside the E-Commerce team types their full name
+    /// to confirm. The tool's normal tests are run from this screen and fill in the matching checklist items.
     /// </summary>
     public sealed class FinalTestingView : UserControl
     {
@@ -59,9 +64,18 @@ namespace BBTech.LaptopTool.UI.Views
         /// For the screen check only: the screen in a given state, from sample values. Nothing is asked of the Hub or
         /// ITMS and nothing is saved.
         /// </summary>
-        public static FinalTestingView ForPreview(MainWindow shell, string detectedSerial, FinalLookup lookup, FinalTestingRecord record, string typedStockId = null, bool bench = false, bool testerSignedIn = false, string chosenDeviceId = null, List<TestResultRecord> history = null)
+        /// <param name="testerChosen">A sample employee is named as tester and as the person who ships.</param>
+        /// <param name="outsideTeam">That sample employee is not in the E-Commerce team (name confirmed by typing).</param>
+        public static FinalTestingView ForPreview(MainWindow shell, string detectedSerial, FinalLookup lookup, FinalTestingRecord record, string typedStockId = null, bool bench = false, bool testerChosen = false, string chosenDeviceId = null, List<TestResultRecord> history = null, bool outsideTeam = false)
         {
-            var v = new FinalTestingView(shell, true) { _detectedSerial = detectedSerial ?? "", _serialRead = true, _lookup = lookup, _record = record, _bench = bench, _chosenDeviceId = chosenDeviceId, _previewTester = testerSignedIn };
+            var v = new FinalTestingView(shell, true) { _detectedSerial = detectedSerial ?? "", _serialRead = true, _lookup = lookup, _record = record, _bench = bench, _chosenDeviceId = chosenDeviceId };
+            if (testerChosen)
+            {
+                v._previewPerson = outsideTeam
+                    ? new FinalPerson { EmployeeId = "BBE-0002", Name = "Sample Employee B", Departments = new List<string> { "Hardware" }, ConfirmedName = "Sample Employee B" }
+                    : new FinalPerson { EmployeeId = "BBE-0001", Name = "Sample Tester", Departments = new List<string> { "Hardware", "E-Commerce" } };
+                if (record != null && record.MadeHere && record.Tester == null) { record.Tester = v._previewPerson; if (record.TesterName.Length == 0) record.TesterName = v._previewPerson.Name; }
+            }
             v._history = history ?? new List<TestResultRecord>();
             v._stockConfirm.Text = typedStockId ?? "";
             if (lookup != null) v._identity = FinalIdentity.Evaluate(lookup.Matches, v._detectedSerial, chosenDeviceId, typedStockId);
@@ -69,9 +83,20 @@ namespace BBTech.LaptopTool.UI.Views
             return v;
         }
 
-        private bool _previewTester;
-        private string TesterName => _preview ? (_previewTester ? "Sample Tester" : null) : FinalTestingService.Tester?.Person.Name;
-        private string ShipperName => _preview ? (_previewTester ? "Sample Tester" : null) : FinalTestingService.Shipper?.Person.Name;
+        private FinalPerson _previewPerson;
+        /// <summary>The person who ships, chosen on this screen (the sample person in the screen check).</summary>
+        private FinalPerson Shipper => _preview ? _previewPerson : FinalTestingService.Shipper;
+
+        // 2.16: the tool's normal tests, run from this screen.
+        private static readonly List<TestEntry> TestEntries = FinalChecklistMap.RunnableTests
+            .Select(id => HardwareDashboardView.AllTests.FirstOrDefault(t => t.Id == id)).Where(t => t != null).ToList();
+        private TestList _tests;
+        private InspectionManager _mgr;
+        private bool _mgrLoading, _mgrTried;
+        /// <summary>Why a test cannot be run and saved for this laptop from here (null when it can, or when this is not known yet).</summary>
+        private string _testsBlocked;
+        /// <summary>The moment this Final Testing began: tests recorded from then on belong to it.</summary>
+        private DateTime? Since => _record == null ? null : FinalTime.Parse(_record.CreatedAt);
 
         private FinalTestingView(MainWindow shell, bool preview)
         {
@@ -152,6 +177,7 @@ namespace BBTech.LaptopTool.UI.Views
                 _footerButtons.Children.Clear();
                 _footerText.Text = "";
                 if (_record == null) RenderFind();
+                else if (_record.MadeHere && !_record.AnswersLocked && _record.SoldRequest.Waiting) RenderSoldRequest();
                 else if (_record.MadeHere && !_record.AnswersLocked) RenderTest();
                 else RenderStatus();
             }
@@ -252,15 +278,37 @@ namespace BBTech.LaptopTool.UI.Views
 
             var laptop = _identity?.Laptop;
             bool accepted = _identity != null && _identity.Accepted && _bench;
+            // An ITMS that was not updated cannot record the employee by name: nothing is started and no other way is offered.
+            bool updated = _lookup == null || _lookup.NamedTester;
             var draft = accepted && !_preview ? LocalRecords(laptop.DeviceId).FirstOrDefault(r => r.MadeHere && !r.SubmitConfirmed) : null;
+            bool waitingDraft = draft != null && draft.SoldRequest.Waiting;
+            bool canAsk = accepted && updated && !laptop.CanTest && !waitingDraft && CanAskSold(laptop);
             _footerText.Text = _lookup == null ? "Nothing is sent to ITMS until you choose Update Existing Laptop."
+                : !updated ? FinalCode.NamedTesterMissingSentence
                 : _identity != null && _identity.Stops ? "This laptop cannot be updated. " + _identity.Message
                 : !accepted ? "Confirm the laptop before you start."
+                : canAsk ? "ITMS does not let this laptop be tested at its stage. You can ask ITMS to mark it as Sold; Final Testing starts as soon as the request is sent."
+                : waitingDraft ? "A Mark as Sold request for this laptop is saved on this USB and not confirmed by ITMS yet."
                 : !laptop.CanTest && !laptop.CanShip ? (laptop.CannotTestReason.Length > 0 ? laptop.CannotTestReason : "ITMS does not allow Final Testing for this laptop now.")
                 : "The laptop is confirmed.";
-            if (accepted && laptop.CanShip && laptop.Round != null)
+            if (accepted && updated && laptop.CanShip && laptop.Round != null)
                 _footerButtons.Children.Add(Btn("Go to shipment", "BaseButton", () => OpenShipment(laptop), !_busy));
-            _footerButtons.Children.Add(Btn(draft != null ? "Continue Final Testing" : "Start Final Testing", "PrimaryButton", () => StartTesting(laptop, draft), !_busy && accepted && (laptop.CanTest || draft != null)));
+            if (canAsk)
+                _footerButtons.Children.Add(Btn("Request Mark as Sold in ITMS", "PrimaryButton", async () => await RequestSoldAsync(laptop, draft), !_busy));
+            else
+                _footerButtons.Children.Add(Btn(draft != null ? "Continue Final Testing" : "Start Final Testing", "PrimaryButton", () => StartTesting(laptop, draft), !_busy && accepted && updated && (laptop.CanTest || draft != null)));
+        }
+
+        /// <summary>ITMS takes a Mark as Sold request for this laptop from the Laptop Tool.</summary>
+        private bool CanAskSold(ItmsLaptopRecord laptop) => _lookup != null && _lookup.SoldRequests && laptop != null && laptop.CanRequestSold;
+
+        /// <summary>"Mark as Sold was requested by NAME on DATE." from what ITMS says; empty when ITMS names no request.</summary>
+        private static string SoldLine(FinalSoldRequest q)
+        {
+            if (q == null) return "";
+            var e = new FinalSoldRequestEvent();
+            e.Take(q);
+            return e.Line;
         }
 
         private void RenderMatches()
@@ -299,6 +347,7 @@ namespace BBTech.LaptopTool.UI.Views
                 if (laptop.Round != null) FinalUpdateWindow.Row(rows, "Latest round", RoundLine(laptop.Round));
                 if (laptop.Shipment != null) FinalUpdateWindow.Row(rows, "Shipment", "Shipped on " + FinalTime.Local(laptop.Shipment.ShippedAt) + " by " + laptop.Shipment.ShippedByName);
                 if (!laptop.CanTest) FinalUpdateWindow.Row(rows, "Final Testing now", laptop.CannotTestReason.Length > 0 ? laptop.CannotTestReason : "Not allowed by ITMS");
+                FinalUpdateWindow.Row(rows, "Mark as Sold request", SoldLine(laptop.SoldRequest));
                 card.Children.Add(rows);
 
                 card.Children.Add(Section("Previous Final Testing rounds", laptop.Rounds.Select(RoundLine).ToList(), "No earlier round in ITMS."));
@@ -341,6 +390,29 @@ namespace BBTech.LaptopTool.UI.Views
             box.Background = Ui.Res(tone == "Pass" ? "PassSoft" : tone == "Fail" ? "FailSoft" : "WarnSoft");
             box.BorderBrush = Ui.Res(tone == "Pass" ? "PassBrush" : tone == "Fail" ? "FailBrush" : "WarnBrush");
             _body.Children.Add(box);
+
+            if (!_lookup.NamedTester)
+            {
+                var old = new StackPanel();
+                old.Children.Add(Ui.State(Ui.StateGlyph("Fail"), "This ITMS website must be updated first", Ui.Res("FailBrush"), 15));
+                var why = Muted(FinalCode.NamedTesterMissingSentence + " Nothing can be tested or shipped from here until then, and nothing was changed."); why.Foreground = Ui.Res("TextPrimary"); why.Margin = new Thickness(0, 6, 0, 0);
+                old.Children.Add(why);
+                var oldCard = Card(old); oldCard.Background = Ui.Res("FailSoft"); oldCard.BorderBrush = Ui.Res("FailBrush");
+                _body.Children.Add(oldCard);
+            }
+            else if (laptop != null && d.Accepted && !laptop.CanTest && CanAskSold(laptop))
+            {
+                // The laptop is not Sold in ITMS yet: the employee can ask for it from here, and test at once.
+                var ask = new StackPanel();
+                ask.Children.Add(Ui.State(Ui.StateGlyph("Warn"), "This laptop cannot be tested at its stage in ITMS", Ui.Res("WarnBrush"), 15));
+                var why = Muted((laptop.CannotTestReason.Length > 0 ? laptop.CannotTestReason + " " : "") +
+                    "You can ask for it from here: Request Mark as Sold in ITMS sends the request with your name, and Final Testing of this laptop starts at once. " +
+                    "ITMS staff see the request and press Mark as Sold there. This program never marks a laptop as Sold by itself.");
+                why.Foreground = Ui.Res("TextPrimary"); why.Margin = new Thickness(0, 6, 0, 0);
+                ask.Children.Add(why);
+                var askCard = Card(ask); askCard.Background = Ui.Res("WarnSoft"); askCard.BorderBrush = Ui.Res("WarnBrush");
+                _body.Children.Add(askCard);
+            }
         }
 
         private static string RoundLine(FinalRound r) =>
@@ -356,6 +428,7 @@ namespace BBTech.LaptopTool.UI.Views
         private static string StateWords(FinalTestingRecord r) =>
             r.Shipment.Confirmed ? "Shipped, confirmed by ITMS"
             : r.Shipment.Marked ? "Marked as shipped, not confirmed by ITMS yet"
+            : r.MadeHere && r.SoldRequest.Waiting ? (r.SoldRequest.State == FinalSendState.Refused ? "Mark as Sold request not taken by ITMS" : "Mark as Sold request not confirmed by ITMS yet")
             : r.MadeHere && r.SubmitState == FinalSendState.Unconfirmed ? "Sent, not confirmed by ITMS yet"
             : r.MadeHere && !r.SubmitConfirmed ? (r.SubmitState == FinalSendState.Refused ? "Not accepted by ITMS" : "Not sent yet")
             : r.Rework ? "Sent back for work"
@@ -405,7 +478,7 @@ namespace BBTech.LaptopTool.UI.Views
                 if (!reply.Ok) { Say(reply.Message, reply.Unconfirmed ? "Warn" : "Fail"); return; }
                 _lookup = reply.Value;
                 Evaluate();
-                Say(_lookup.Matches.Count == 0 ? _identity.Message : "", "Fail");
+                Say(_lookup.Matches.Count == 0 ? _identity.Message : !_lookup.NamedTester ? FinalCode.NamedTesterMissingSentence : "", "Fail");
             }
             catch (Exception ex)
             {
@@ -421,7 +494,9 @@ namespace BBTech.LaptopTool.UI.Views
             try
             {
                 var workflow = FinalTestingService.Workflow;
-                if (draft != null)
+                if (draft != null && draft.SoldRequest.Waiting)
+                    _record = draft;   // the request is sent again from its own screen, with the same id
+                else if (draft != null)
                 {
                     // The same record goes on, with the checklist ITMS has now.
                     string stop = workflow.RefreshBeforeSubmit(draft, _lookup);
@@ -441,6 +516,110 @@ namespace BBTech.LaptopTool.UI.Views
             }
             Render();
             _scroll.ScrollToTop();
+            // Like a normal inspection: the first thing is who is testing. Going back leaves the name open; it is asked for again before a test is run or anything is sent.
+            if (_record != null && _record.MadeHere && !_record.AnswersLocked && !_record.SoldRequest.Waiting && FinalPerson.Problem(_record.Tester, FinalTestingWorkflow.TesterWords) != null)
+                ChooseTester();
+        }
+
+        // ================================================================== "Request Mark as Sold in ITMS"
+
+        /// <summary>
+        /// The laptop is not Sold in ITMS yet, so ITMS does not let it be tested. The employee asks for Mark as Sold
+        /// from here: who asks is chosen like the tester, the request is saved on the USB with an id of its own, sent,
+        /// and after ITMS confirmed it the Final Testing of this laptop starts at once. ITMS staff press Mark as Sold
+        /// there; this program never does.
+        /// </summary>
+        private async Task RequestSoldAsync(ItmsLaptopRecord laptop, FinalTestingRecord draft)
+        {
+            if (_busy || _preview || _identity == null || !_identity.Accepted || !_bench || !CanAskSold(laptop)) return;
+            var who = FinalPersonDialog.Ask(Window.GetWindow(this), "Who asks for Mark as Sold?", "Send the request", FinalTestingService.Tester);
+            if (who == null) return;
+            try
+            {
+                var workflow = FinalTestingService.Workflow;
+                var r = draft ?? workflow.Start(_lookup, _identity, _detectedSerial, ItmsService.Authorization, AppPaths.Version, FinalTestingService.ComputerReference, FinalTestingService.UsbId, _history, forSoldRequest: true);
+                var made = workflow.MarkSoldRequest(r, who);
+                if (made == null) { Say(FinalTestingWorkflow.SoldRequestBlocker(r, who) ?? "The request could not be made.", "Warn"); Render(); return; }
+                AppLog.Info("Final Testing: Mark as Sold request made for ITMS laptop " + r.DeviceId + " (event " + made.EventId + ").");
+                FinalTestingService.SetTester(who);
+                _record = r;
+            }
+            catch (Exception ex)
+            {
+                AppLog.Warn("The Mark as Sold request could not be saved: " + ex.Message);
+                Say(ex is InvalidOperationException ? ex.Message : "The request could not be saved on the USB, so nothing was sent. Check that the USB is connected and not full.", "Fail");
+                Render();
+                return;
+            }
+            await SendSoldRequestAsync();
+        }
+
+        /// <summary>Sends the request of the open record (again, with the same id). On success the Final Testing goes on in the same record.</summary>
+        private async Task SendSoldRequestAsync()
+        {
+            if (_busy || _preview || _record == null || !_record.SoldRequest.Waiting) return;
+            var r = _record;
+            _busy = true; Say("Sending the Mark as Sold request to ITMS..."); Render();
+            try
+            {
+                var workflow = FinalTestingService.Workflow;
+                var connection = await FinalTestingService.ConnectAsync(r);
+                if (!connection.Ready) { Say(connection.Problem + " The request stays saved on this USB.", "Fail"); return; }
+                var reply = await workflow.RequestSoldAsync(connection.Client, r);
+                FinalTestingService.Note(reply);
+                if (!reply.Ok)
+                {
+                    Say(reply.Message + (reply.Unconfirmed ? " The request is saved on this USB and is sent again with the same id, so ITMS cannot open it twice." : " ITMS opened no request."), reply.Unconfirmed ? "Warn" : "Fail");
+                    return;
+                }
+                // The test starts at once: with the checklist ITMS has now.
+                string stop = null;
+                var fresh = await connection.Client.LookupAsync(r.DeviceId, null, null);
+                FinalTestingService.Note(fresh);
+                if (fresh.Ok) stop = workflow.RefreshBeforeSubmit(r, fresh.Value);
+                else if (r.Checklist.Count == 0) stop = "The checklist could not be fetched yet. " + fresh.Message;
+                if (FinalPerson.Problem(r.Tester, FinalTestingWorkflow.TesterWords) != null) workflow.ChooseTester(r, r.SoldRequest.RequestedBy);
+                _savedAt = DateTime.Now.ToString("HH:mm", CultureInfo.InvariantCulture);
+                Say("ITMS has the request" + (reply.Value.AlreadyRequested ? " (it was already open)" : "") + ". " + r.SoldRequest.Line + " ITMS staff mark the laptop as Sold there." +
+                    (stop == null ? " Final Testing can start now." : " " + stop), stop == null ? "Pass" : "Warn");
+            }
+            catch (Exception ex)
+            {
+                AppLog.Warn("Mark as Sold request failed: " + ex.GetType().Name + ": " + ex.Message);
+                Say("The request stopped because of an unexpected problem. It is saved on this USB; send it again.", "Warn");
+            }
+            finally { _busy = false; Render(); _scroll.ScrollToTop(); }
+        }
+
+        /// <summary>A Mark as Sold request that ITMS has not confirmed: the test waits for it. Sending again is safe.</summary>
+        private void RenderSoldRequest()
+        {
+            var r = _record;
+            var q = r.SoldRequest;
+            bool refused = q.State == FinalSendState.Refused;
+            string tone = refused ? "Fail" : "Warn";
+            var box = new StackPanel();
+            box.Children.Add(Ui.State(Ui.StateGlyph(tone, true), refused ? "ITMS did not take the Mark as Sold request" : q.Attempts == 0 ? "The Mark as Sold request has not been sent yet" : "Mark as Sold request: not confirmed by ITMS yet. Retry is safe.",
+                Ui.Res(refused ? "FailBrush" : "WarnBrush"), 17));
+            var text = Muted((q.LastMessage.Length > 0 && q.Attempts > 0 ? q.LastMessage + " " : "") + "Asked by " + (q.RequestedBy?.Display ?? "an employee") + " on " + FinalTime.Local(q.RequestedAt) +
+                ". Final Testing of this laptop starts when ITMS has the request. Sending it again uses the same request id, so ITMS cannot open it twice.");
+            text.Foreground = Ui.Res("TextPrimary"); text.Margin = new Thickness(0, 6, 0, 0);
+            box.Children.Add(text);
+            var card = Card(box);
+            card.Background = Ui.Res(refused ? "FailSoft" : "WarnSoft"); card.BorderBrush = Ui.Res(refused ? "FailBrush" : "WarnBrush");
+            _body.Children.Add(card);
+            _footerText.Text = "Saved on this USB. Nothing is lost.";
+            _footerButtons.Children.Add(Btn("Find another laptop", "LinkButton", LeaveRecord, !_busy));
+            if (refused)
+                _footerButtons.Children.Add(Btn("Choose another name", "BaseButton", () =>
+                {
+                    if (_busy || _preview) return;
+                    var who = FinalPersonDialog.Ask(Window.GetWindow(this), "Who asks for Mark as Sold?", "Use this name", q.RequestedBy);
+                    if (who == null) return;
+                    try { FinalTestingService.Workflow.MarkSoldRequest(r, who); } catch (Exception ex) { AppLog.Warn("The Mark as Sold request could not be saved: " + ex.Message); }
+                    Render();
+                }, !_busy));
+            _footerButtons.Children.Add(Btn("Send the request again", "PrimaryButton", async () => await SendSoldRequestAsync(), !_busy));
         }
 
         private void OpenShipment(ItmsLaptopRecord laptop)
@@ -450,7 +629,7 @@ namespace BBTech.LaptopTool.UI.Views
             {
                 var existing = LocalRecords(laptop.DeviceId).FirstOrDefault(r => r.CheckId.Length > 0 && r.CheckId == laptop.Round.CheckId && !r.Shipment.Confirmed);
                 if (existing != null) { FinalTestingWorkflow.ApplyLaptop(existing, laptop); FinalTestingService.Store.Save(existing); _record = existing; }
-                else _record = FinalTestingService.Workflow.StartShipmentOnly(_identity, _detectedSerial, ItmsService.Authorization, AppPaths.Version, FinalTestingService.ComputerReference, FinalTestingService.UsbId);
+                else _record = FinalTestingService.Workflow.StartShipmentOnly(_lookup, _identity, _detectedSerial, ItmsService.Authorization, AppPaths.Version, FinalTestingService.ComputerReference, FinalTestingService.UsbId);
                 _record.ItmsCheckedAt = FinalTime.Iso(DateTime.UtcNow);
                 Say("");
             }
@@ -482,15 +661,28 @@ namespace BBTech.LaptopTool.UI.Views
         private void RenderTest()
         {
             var r = _record;
-            // Tester, date and time.
+            if (!_preview && !_mgrTried) { var opening = EnsureTestsAsync(); }
+
+            // Who tests, when, and the laptop: like the top of a normal inspection.
+            var tester = r.Tester;
+            bool named = FinalPerson.Problem(tester, FinalTestingWorkflow.TesterWords) == null;
             var who = new WrapPanel();
-            who.Children.Add(Fact("TESTER", TesterName ?? "Not signed in", TesterName != null, false));
+            who.Children.Add(Fact("TESTER", tester != null ? tester.Display : r.TesterName.Length > 0 ? r.TesterName : "Not chosen yet", tester != null || r.TesterName.Length > 0, false));
             who.Children.Add(Fact("DATE AND TIME", DateTime.Now.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture), true, false));
             who.Children.Add(Fact("LAPTOP IN ITMS", (r.Stage.Length > 0 ? "Stage " + r.Stage : "") + (r.Sold ? (r.Stage.Length > 0 ? ", " : "") + "Sold" : ""), true, false));
-            var sign = Btn(TesterName == null ? "Tester sign-in" : "Change tester", TesterName == null ? "PrimaryButton" : "BaseButton", SignInTester, !_busy);
-            sign.VerticalAlignment = VerticalAlignment.Center;
-            who.Children.Add(sign);
-            _body.Children.Add(Card(who));
+            var choose = Btn(named ? "Change tester" : "Choose tester", named ? "BaseButton" : "PrimaryButton", ChooseTester, !_busy);
+            choose.VerticalAlignment = VerticalAlignment.Center;
+            who.Children.Add(choose);
+            var whoCard = new StackPanel();
+            whoCard.Children.Add(who);
+            if (tester != null && !tester.Ecommerce)
+                whoCard.Children.Add(Ui.State(Ui.StateGlyph(named ? "Warn" : "Fail"), named ? "Not in the E-Commerce team. Confirmed by typing the full name; ITMS records that."
+                    : "Not in the E-Commerce team, and the full name was not typed. Choose the tester again and confirm the name.", Ui.Res(named ? "WarnBrush" : "FailBrush"), 13, false));
+            else if (tester == null)
+                whoCard.Children.Add(Muted("Choose your name from the employee list. No sign-in and no code. The name is recorded in ITMS with this Final Testing."));
+            if (r.SoldRequest.Line.Length > 0)
+                whoCard.Children.Add(Ui.State("\uE946", r.SoldRequest.Line + (r.SoldRequest.OpenInItms ? " ITMS staff mark the laptop as Sold there; testing does not wait for it." : ""), Ui.Res("AccentText"), 13, false));
+            _body.Children.Add(Card(whoCard));
 
             if (r.SubmitState == FinalSendState.Refused && r.SubmitLastMessage.Length > 0)
             {
@@ -504,12 +696,44 @@ namespace BBTech.LaptopTool.UI.Views
             if (earlier.Count + itmsRounds.Count > 0)
                 _body.Children.Add(Card(Section("Previous rounds (" + (earlier.Count + itmsRounds.Count).ToString(CultureInfo.InvariantCulture) + ")", itmsRounds.Select(RoundLine).Concat(earlier.Select(x => "This tool: " + LocalLine(x))).ToList(), "")));
 
+            // The tests, as in a normal inspection: the same tiles and the same test windows.
+            var inside = InsideResults();
+            if (_tests == null) _tests = new TestList(TestEntries, RunTest, TestHistory);
+            _tests.Manager = _mgr != null && _mgr.CanSave ? _mgr : null;
+            var counts = _tests.Refresh(id => inside.Where(x => x.TestId == id).OrderBy(x => x.CompletedAt ?? x.StartedAt ?? DateTime.MinValue).LastOrDefault(), id => inside.Count(x => x.TestId == id));
+            var tests = new StackPanel();
+            var testsHead = new DockPanel { LastChildFill = true };
+            var summary = new TextBlock { Text = TestList.Summary(counts, _tests.Ids.Count), FontSize = 13, Foreground = Ui.Res("TextSecondary"), VerticalAlignment = VerticalAlignment.Center };
+            DockPanel.SetDock(summary, Dock.Right);
+            testsHead.Children.Add(summary);
+            testsHead.Children.Add(Heading("Tests"));
+            tests.Children.Add(testsHead);
+            tests.Children.Add(Muted("Run the tests as in a normal inspection. Each result is saved in this laptop's history, goes into this Final Testing, and fills in the checklist item it belongs to. You can still change every answer."));
+            if (_testsBlocked != null)
+                tests.Children.Add(Ui.State(Ui.StateGlyph("Warn"), "Tests cannot be run from here: " + _testsBlocked + " Answer the checklist by hand.", Ui.Res("WarnBrush"), 13, false));
+            else if (_mgrLoading)
+                tests.Children.Add(Muted("Reading this laptop's records..."));
+            Detach(_tests);
+            _tests.Margin = new Thickness(0, 6, 0, 0);
+            tests.Children.Add(_tests);
+            _body.Children.Add(Card(tests));
+
             // The checklist, exactly as ITMS gave it.
+            if (r.Checklist.Count == 0)
+            {
+                var none = new StackPanel();
+                none.Children.Add(Ui.State(Ui.StateGlyph("Warn"), "The checklist from ITMS is not here yet", Ui.Res("WarnBrush"), 15));
+                none.Children.Add(Muted("The checklist always comes from ITMS. Ask ITMS for it again; the tests above can be run in the meantime."));
+                var get = Btn("Get the checklist from ITMS", "BaseButton", async () => await RefreshChecklistAsync(), !_busy);
+                get.HorizontalAlignment = HorizontalAlignment.Left; get.Margin = new Thickness(0, 6, 0, 0);
+                none.Children.Add(get);
+                _body.Children.Add(Card(none));
+            }
             foreach (var group in FinalChecklist.Groups(r.Checklist))
             {
                 var g = new StackPanel();
                 g.Children.Add(Heading(group.Key));
-                foreach (var item in group.Value) g.Children.Add(ItemRow(item));
+                foreach (var item in group.Value) g.Children.Add(ItemRow(item, inside));
                 _body.Children.Add(Card(g));
             }
 
@@ -559,6 +783,9 @@ namespace BBTech.LaptopTool.UI.Views
             var r = _record;
             _footerButtons.Children.Clear();
             var problems = FinalTestingWorkflow.SubmitProblems(r);
+            // Without the tester's name (and the typed name of someone outside the E-Commerce team) nothing can be sent.
+            string who = FinalPerson.Problem(r.Tester, FinalTestingWorkflow.TesterWords);
+            if (who != null) problems.Insert(0, who);
             _footerText.Text = FinalChecklist.Summary(r.Checklist, r.Answers) + (_savedAt.Length > 0 ? "   ·   saved on this USB at " + _savedAt : "") +
                                (problems.Count > 0 ? "\n" + problems[0] : "\nResult: " + FinalResult.Label(r.Result) + ". Ready for Update Existing Laptop.");
             _footerButtons.Children.Add(Btn("Find another laptop", "LinkButton", LeaveRecord, !_busy));
@@ -566,7 +793,7 @@ namespace BBTech.LaptopTool.UI.Views
             _footerButtons.Children.Add(Btn("Update Existing Laptop", "PrimaryButton", OpenUpdate, !_busy && problems.Count == 0));
         }
 
-        private UIElement ItemRow(FinalChecklistItem item)
+        private UIElement ItemRow(FinalChecklistItem item, List<TestResultRecord> inside)
         {
             var r = _record;
             var row = new StackPanel { Margin = new Thickness(0, 8, 0, 4) };
@@ -591,26 +818,50 @@ namespace BBTech.LaptopTool.UI.Views
                     b.BorderThickness = new Thickness(2);
                 }
                 AutomationProperties.SetName(b, item.Label + ": " + FinalAnswer.Label(a) + (on ? " (chosen)" : ""));
-                // A second press on the chosen answer takes it back: an item may stay unanswered.
-                b.Click += (s, e) => { if (FinalChecklist.Answer(r.Answers, item.Key) == answer) r.Answers.Remove(item.Key); else r.Answers[item.Key] = answer; Save(); RenderKeepingScroll(); };
+                // A second press on the chosen answer takes it back: an item may stay unanswered. An answer pressed here is the tester's own.
+                b.Click += (s, e) =>
+                {
+                    if (FinalChecklist.Answer(r.Answers, item.Key) == answer) r.Answers.Remove(item.Key); else r.Answers[item.Key] = answer;
+                    FinalChecklistMap.AnsweredByHand(r, item.Key);
+                    Save(); RenderKeepingScroll();
+                };
                 answers.Children.Add(b);
             }
             top.Children.Add(answers);
             top.Children.Add(new TextBlock { Text = item.Label, FontSize = 14, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
             row.Children.Add(top);
 
-            // What this tool already measured for the same thing: shown, and offered, never filled in.
-            var suggestion = FinalChecklistMap.Suggest(item.Key, _history);
-            if (suggestion.HasEvidence)
+            // The tests of this item: run from here, and what they found. A result of this Final Testing fills the answer in;
+            // an earlier result of this tool is only shown and offered.
+            var testIds = FinalChecklistMap.TestsFor(item.Key);
+            var now = FinalChecklistMap.Suggest(item.Key, inside);
+            var before = now.HasEvidence ? new FinalSuggestion() : FinalChecklistMap.Suggest(item.Key, _history);
+            if (testIds.Count > 0 || now.HasEvidence || before.HasEvidence)
             {
                 var hint = new WrapPanel { Margin = new Thickness(0, 3, 0, 0) };
-                hint.Children.Add(new TextBlock { Text = "This tool recorded: " + suggestion.Text, FontSize = 12, Foreground = Ui.Res("TextSecondary"), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
-                if (suggestion.Answer.Length > 0 && current != suggestion.Answer)
+                if (now.HasEvidence)
+                    hint.Children.Add(new TextBlock { Text = "Tested now: " + string.Join("; ", now.Evidence.Select(e => e.Label + " " + e.Status)) +
+                        (r.AnswerSources.ContainsKey(item.Key) ? ". The answer was filled in from the test; you can change it." : now.Answer.Length == 0 ? ". No answer is filled in for this result: you decide." : "."),
+                        FontSize = 12, Foreground = Ui.Res("TextSecondary"), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
+                else if (before.HasEvidence)
                 {
-                    string offered = suggestion.Answer;
-                    var use = Btn("Use this: " + FinalAnswer.Label(offered), "LinkButton", () => { r.Answers[item.Key] = offered; Save(); RenderKeepingScroll(); }, !_busy);
-                    use.Margin = new Thickness(10, 0, 0, 0);
-                    hint.Children.Add(use);
+                    hint.Children.Add(new TextBlock { Text = "Recorded earlier by this tool: " + before.Text, FontSize = 12, Foreground = Ui.Res("TextSecondary"), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
+                    if (before.Answer.Length > 0 && current != before.Answer)
+                    {
+                        string offered = before.Answer;
+                        var use = Btn("Use this: " + FinalAnswer.Label(offered), "LinkButton", () => { r.Answers[item.Key] = offered; FinalChecklistMap.AnsweredByHand(r, item.Key); Save(); RenderKeepingScroll(); }, !_busy);
+                        use.Margin = new Thickness(10, 0, 0, 0);
+                        hint.Children.Add(use);
+                    }
+                }
+                foreach (string id in testIds)
+                {
+                    var entry = TestEntries.FirstOrDefault(t => t.Id == id);
+                    if (entry == null) continue;
+                    bool ran = inside.Any(x => x.TestId == id);
+                    var run = Btn((ran ? "Test again: " : "Run test: ") + entry.Title, "LinkButton", () => RunTest(entry), !_busy && _testsBlocked == null);
+                    run.Margin = new Thickness(hint.Children.Count == 0 ? 0 : 12, 0, 0, 0);
+                    hint.Children.Add(run);
                 }
                 row.Children.Add(hint);
             }
@@ -622,6 +873,127 @@ namespace BBTech.LaptopTool.UI.Views
             row.Children.Add(remark);
             row.Children.Add(new Border { Height = 1, Background = Ui.Res("BorderSubtle"), Margin = new Thickness(0, 8, 0, 0) });
             return row;
+        }
+
+        // ------------------------------------------------------------------ the tool's normal tests, inside Final Testing
+
+        /// <summary>The results recorded since this Final Testing began: ordinary tests only, deleted ones left out.</summary>
+        private List<TestResultRecord> InsideResults() =>
+            FinalChecklistMap.Since(_history, Since).Where(x => !x.Deleted && !string.IsNullOrEmpty(x.TestId) && LifecycleEvents.IsPlainTest(x.TestId) && ResultDisplay.For(x.Status).Done).ToList();
+
+        /// <summary>Opens this laptop's records so that a test run from here is saved like any other test. Nothing is sent by it.</summary>
+        private async Task EnsureTestsAsync()
+        {
+            if (_preview || _mgrTried) return;
+            _mgrTried = true; _mgrLoading = true;
+            try
+            {
+                var m = new InspectionManager();
+                var readiness = await m.InitializeAsync();
+                _testsBlocked = m.SaveBlockedReason(readiness);
+                _mgr = m;
+                if (_testsBlocked == null) _history = await Task.Run(() => m.History());
+            }
+            catch (Exception ex)
+            {
+                AppLog.Warn("Final Testing: this laptop's records could not be opened for tests: " + ex.Message);
+                _testsBlocked = "this laptop's records could not be opened.";
+            }
+            finally { _mgrLoading = false; }
+            if (_record != null && _record.MadeHere && !_record.AnswersLocked && !_record.SoldRequest.Waiting) { TakeOverResults(null); RenderKeepingScroll(); }
+        }
+
+        /// <summary>
+        /// After a test: its result goes into the record ("results" for ITMS) and fills in the checklist items the
+        /// test belongs to. Returns the labels of the items whose answer changed.
+        /// </summary>
+        private List<string> TakeOverResults(string testId)
+        {
+            var r = _record;
+            var changed = new List<string>();
+            if (r == null || !r.MadeHere || r.AnswersLocked) return changed;
+            if (testId != null) changed = FinalChecklistMap.Prefill(r, _history, Since, testId).Select(k => r.Checklist.FirstOrDefault(i => i.Key == k)?.Label ?? k).ToList();
+            r.ToolResults = FinalChecklistMap.Results(r.Checklist, _history, Since);
+            Save();
+            return changed;
+        }
+
+        private void RunTest(TestEntry t)
+        {
+            if (_busy || _preview || _record == null || !_record.MadeHere || _record.AnswersLocked) return;
+            var r = _record;
+            // Every result names its tester: the tester of this Final Testing is asked for first.
+            if (FinalPerson.Problem(r.Tester, FinalTestingWorkflow.TesterWords) != null) { ChooseTester(); if (FinalPerson.Problem(r.Tester, FinalTestingWorkflow.TesterWords) != null) return; }
+            if (_mgr == null) { Dialogs.Info(Window.GetWindow(this), t.Title, "This laptop's records are still being read. Try again in a moment."); return; }
+            bool recorded;
+            _busy = true;   // one test window at a time
+            try { recorded = FinalTestingService.AsFinalTester(r.Tester, () => TestRunner.Run(this, _shell, _mgr, _testsBlocked, t, Departments.Hardware)); }
+            catch (Exception ex) { AppLog.Warn("Final Testing: the test could not be run: " + ex.Message); recorded = false; }
+            finally { _busy = false; }
+            if (!recorded) { Render(); return; }
+            try { _history = _mgr.History(); } catch (Exception ex) { AppLog.Warn("Final Testing: the laptop's history could not be read after the test: " + ex.Message); }
+            var latest = InsideResults().Where(x => x.TestId == t.Id).OrderBy(x => x.CompletedAt ?? x.StartedAt ?? DateTime.MinValue).LastOrDefault();
+            var changed = TakeOverResults(t.Id);
+            string word = latest == null ? "recorded" : ResultDisplay.For(latest.Status).Word;
+            Say(t.Title + ": " + word + ". Saved in this laptop's history and in this Final Testing." +
+                (changed.Count > 0 ? " Filled in on the checklist: " + string.Join(", ", changed) + ". You can still change it." : ""),
+                latest != null && latest.Status == "PASS" ? "Pass" : latest != null && latest.Status == "FAIL" ? "Fail" : "Neutral");
+            RenderKeepingScroll();
+        }
+
+        private void TestHistory(TestEntry t)
+        {
+            if (_preview || _mgr == null || !_mgr.CanSave) return;
+            TestRunner.History(this, _mgr, t.Title + " results", new[] { t }, Departments.Hardware, () =>
+            {
+                try { _history = _mgr.History(); } catch (Exception ex) { AppLog.Warn("Final Testing: the laptop's history could not be read: " + ex.Message); }
+                TakeOverResults(null);
+                RenderKeepingScroll();
+            });
+        }
+
+        /// <summary>Asks ITMS for the laptop again and takes over the checklist it has now (for a record that has none yet).</summary>
+        private async Task RefreshChecklistAsync()
+        {
+            if (_busy || _preview || _record == null) return;
+            _busy = true; Say("Asking ITMS..."); Render();
+            try
+            {
+                var connection = await FinalTestingService.ConnectAsync(_record);
+                if (!connection.Ready) { Say(connection.Problem, "Fail"); return; }
+                var fresh = await connection.Client.LookupAsync(_record.DeviceId, null, null);
+                FinalTestingService.Note(fresh);
+                if (!fresh.Ok) { Say(fresh.Message, fresh.Unconfirmed ? "Warn" : "Fail"); return; }
+                string stop = FinalTestingService.Workflow.RefreshBeforeSubmit(_record, fresh.Value);
+                Say(stop ?? "", "Warn");
+            }
+            catch (Exception ex)
+            {
+                AppLog.Warn("The checklist could not be fetched: " + ex.GetType().Name + ": " + ex.Message);
+                Say("ITMS could not be asked. Try again.", "Warn");
+            }
+            finally { _busy = false; Render(); }
+        }
+
+        /// <summary>Who does this Final Testing: from the employee list, like at Finish Inspection. Saved in the record at once.</summary>
+        private void ChooseTester()
+        {
+            if (_busy || _preview || _record == null) return;
+            var who = FinalPersonDialog.Ask(Window.GetWindow(this), "Who does the Final Testing?", "Set as tester", _record.Tester ?? FinalTestingService.Tester);
+            if (who == null) return;
+            try
+            {
+                string refused = FinalTestingService.Workflow.ChooseTester(_record, who);
+                if (refused != null) { Say(refused, "Warn"); Render(); return; }
+                FinalTestingService.SetTester(who);
+                _savedAt = DateTime.Now.ToString("HH:mm", CultureInfo.InvariantCulture);
+            }
+            catch (Exception ex)
+            {
+                AppLog.Warn("The tester could not be saved: " + ex.Message);
+                Say("The tester could not be saved on the USB. Check that it is connected and not full.", "Fail");
+            }
+            RenderKeepingScroll();
         }
 
         private UIElement ResultChoice(string result, string label, string tone, bool allowed)
@@ -670,15 +1042,6 @@ namespace BBTech.LaptopTool.UI.Views
                 _savedAt = "";
                 _footerText.Text = "Not saved: the USB could not be written. Check that it is connected and not full.";
             }
-        }
-
-        private void SignInTester()
-        {
-            if (_busy || _preview) return;
-            var who = FinalSignInWindow.Ask(Window.GetWindow(this), false, TesterSession.Current?.Name);
-            if (who == null) return;
-            FinalTestingService.SignInTester(who);
-            RenderKeepingScroll();
         }
 
         private void LeaveRecord()
@@ -776,17 +1139,21 @@ namespace BBTech.LaptopTool.UI.Views
             {
                 var ship = new StackPanel();
                 ship.Children.Add(Heading("Shipment"));
+                var shipper = Shipper;
+                bool shipperOk = FinalPerson.Problem(shipper, FinalTestingWorkflow.ShipperWords) == null;
                 var who = new WrapPanel();
-                who.Children.Add(Fact("SHIPMENT OPERATOR", ShipperName ?? "Not signed in", ShipperName != null, false));
-                var sign = Btn(ShipperName == null ? "Shipment sign-in" : "Change operator", "BaseButton", SignInShipper, !_busy);
-                sign.VerticalAlignment = VerticalAlignment.Center;
-                who.Children.Add(sign);
-                if (!_preview && FinalTestingService.Tester != null && FinalTestingService.Tester.Person.CanShip && FinalTestingService.Shipper == null)
+                who.Children.Add(Fact("SHIPPED BY", shipper != null ? shipper.Display : "Not chosen yet", shipper != null, false));
+                var pick = Btn(shipperOk ? "Change" : "Choose who ships", shipperOk ? "BaseButton" : "PrimaryButton", ChooseShipper, !_busy);
+                pick.VerticalAlignment = VerticalAlignment.Center;
+                who.Children.Add(pick);
+                var testedBy = r.MadeHere ? r.Tester : null;
+                if (!_preview && shipper == null && FinalPerson.Problem(testedBy, FinalTestingWorkflow.ShipperWords) == null)
                 {
-                    var same = Btn("Same person as the tester (" + FinalTestingService.Tester.Person.Name + ")", "LinkButton", () => { FinalTestingService.SignInShipper(FinalTestingService.Tester); Render(); }, !_busy);
+                    var same = Btn("Same person as the tester (" + testedBy.Name.Trim() + ")", "LinkButton", () => { FinalTestingService.SetShipper(testedBy); Render(); }, !_busy);
                     same.VerticalAlignment = VerticalAlignment.Center; same.Margin = new Thickness(10, 0, 0, 0);
                     who.Children.Add(same);
                 }
+                ship.Children.Add(Muted("Choose your name from the employee list. No sign-in and no code. Someone who is not in the E-Commerce team types their full name to confirm."));
                 ship.Children.Add(who);
                 ship.Children.Add(Muted("Shipment remarks (optional)"));
                 Detach(_shipRemarks); ship.Children.Add(_shipRemarks);
@@ -799,7 +1166,9 @@ namespace BBTech.LaptopTool.UI.Views
             summary.Children.Add(Heading("Final Testing"));
             var rows = new StackPanel();
             FinalUpdateWindow.Row(rows, "Result", r.Result.Length > 0 ? FinalResult.Label(r.Result) + (r.Checklist.Count > 0 ? "  (" + FinalChecklist.Summary(r.Checklist, r.Answers) + ")" : "") : "");
-            FinalUpdateWindow.Row(rows, "Tester", r.TesterName + (r.MadeHere ? "" : " (tested elsewhere)"));
+            FinalUpdateWindow.Row(rows, "Tester", (r.Tester != null ? r.Tester.Display + (r.Tester.Ecommerce ? "" : "   ·   outside the E-Commerce team, name confirmed") : r.TesterName) + (r.MadeHere ? "" : " (tested elsewhere)"));
+            FinalUpdateWindow.Row(rows, "Mark as Sold request", r.SoldRequest.Line);
+            if (r.ToolResults.Count > 0) FinalUpdateWindow.Row(rows, "Tests of this tool", string.Join(", ", r.ToolResults.Select(e => e.Label + " " + e.Status)));
             FinalUpdateWindow.Row(rows, "Tested", FinalTime.Local(r.TestedAt));
             FinalUpdateWindow.Row(rows, "Round in ITMS", r.RoundNo > 0 ? r.RoundNo.ToString(CultureInfo.InvariantCulture) + (r.AlreadyRecorded ? " (ITMS already had this record)" : "") : "");
             FinalUpdateWindow.Row(rows, "Overall remarks", r.Notes);
@@ -812,7 +1181,7 @@ namespace BBTech.LaptopTool.UI.Views
             _body.Children.Add(Card(summary));
 
             // Footer: the action of this step.
-            string blocker = r.Shipment.Marked ? null : FinalTestingWorkflow.ShipBlocker(r, _preview ? (_previewTester ? new ItmsPerson { Id = "sample", Name = "Sample Tester", CanShip = true } : null) : FinalTestingService.Shipper?.Person);
+            string blocker = r.Shipment.Marked ? null : FinalTestingWorkflow.ShipBlocker(r, Shipper);
             _footerText.Text = r.Shipment.Confirmed ? "Done. ITMS has the shipment."
                 : r.Shipment.Marked || (r.MadeHere && !r.SubmitConfirmed) ? "Waiting on this USB with the same ids. Nothing is lost."
                 : canMark ? (blocker ?? "Mark as Shipped records the shipment in ITMS.")
@@ -830,12 +1199,13 @@ namespace BBTech.LaptopTool.UI.Views
             }
         }
 
-        private void SignInShipper()
+        /// <summary>Who ships: from the employee list, with the same E-Commerce rule as for the tester.</summary>
+        private void ChooseShipper()
         {
             if (_busy || _preview) return;
-            var who = FinalSignInWindow.Ask(Window.GetWindow(this), true);
+            var who = FinalPersonDialog.Ask(Window.GetWindow(this), "Who ships this laptop?", "Set as shipper", FinalTestingService.Shipper ?? FinalTestingService.Tester);
             if (who == null) return;
-            FinalTestingService.SignInShipper(who);
+            FinalTestingService.SetShipper(who);
             Render();
         }
 
@@ -863,7 +1233,7 @@ namespace BBTech.LaptopTool.UI.Views
         {
             if (_busy || _preview || _record == null) return;
             var r = _record;
-            var op = FinalTestingService.Shipper?.Person;
+            var op = FinalTestingService.Shipper;
             string blocker = FinalTestingWorkflow.ShipBlocker(r, op);
             if (blocker != null) { Say(blocker, "Warn"); Render(); return; }
             _busy = true;   // a second click while the question is open does nothing
@@ -871,7 +1241,7 @@ namespace BBTech.LaptopTool.UI.Views
             {
                 string identity = "ITMS laptop ID: " + r.DeviceId + "\nStock ID: " + r.StockId + "\nHardware serial: " + (r.HwSerial.Length > 0 ? r.HwSerial : "not read") + "\nLaptop: " + r.DeviceName +
                                   "\n\nCurrent status in ITMS: " + (r.WorkflowLabel.Length > 0 ? r.WorkflowLabel : "Ready for shipment") + (r.Stage.Length > 0 ? ", stage " + r.Stage : "") + (r.Sold ? ", Sold" : ", not sold") +
-                                  "\nShipment operator: " + op.Name +
+                                  "\nShipped by: " + op.Display + (op.Ecommerce ? "" : " (outside the E-Commerce team, name confirmed)") +
                                   "\n\nITMS records the shipment. It does not create a sale. If the laptop has a sale, its delivery status becomes shipped.";
                 if (Dialogs.Choice(Window.GetWindow(this), "Mark as Shipped", "Mark this laptop as shipped?", identity, "Cancel", "Mark as Shipped") != 1) return;
                 var e = FinalTestingService.Workflow.MarkShipped(r, op, _shipRemarks.Text);

@@ -18,8 +18,12 @@ namespace BBTech.Core.FinalTesting
     public static class FinalCode
     {
         public const string Unauthorized = "UNAUTHORIZED";
-        public const string PersonNotRecognised = "PERSON_NOT_RECOGNISED";
-        public const string PersonLocked = "PERSON_LOCKED";
+        /// <summary>No employee was named (2.16: the person is chosen from the employee list; there is no sign-in).</summary>
+        public const string TesterRequired = "TESTER_REQUIRED";
+        /// <summary>The employee is not in the E-Commerce team and their typed name is missing or not their name.</summary>
+        public const string TesterConfirmationRequired = "TESTER_CONFIRMATION_REQUIRED";
+        /// <summary>ITMS does not take a "Mark as Sold" request for this laptop now.</summary>
+        public const string SoldRequestNotAllowed = "SOLD_REQUEST_NOT_ALLOWED";
         public const string NotPermitted = "NOT_PERMITTED";
         public const string LaptopNotFound = "LAPTOP_NOT_FOUND";
         public const string SerialMismatch = "SERIAL_MISMATCH";
@@ -45,8 +49,10 @@ namespace BBTech.Core.FinalTesting
         public const string NotAllowedHere = "NOT_ALLOWED_HERE";
 
         public const string NotSupportedSentence = "This ITMS does not support Final Testing updates yet. Nothing was changed in ITMS. Ask your administrator to update ITMS.";
+        /// <summary>The ITMS website answers, but not with the 2.16 way of naming the employee. Nothing is sent to it and no other way of naming someone is offered.</summary>
+        public const string NamedTesterMissingSentence = "This ITMS website does not have the Final Testing update for employee names yet. Ask the administrator to update ITMS.";
 
-        /// <summary>The sentence staff read for an answer that is not a success. Never an address, a key or a personal code.</summary>
+        /// <summary>The sentence staff read for an answer that is not a success. Never an address or a key.</summary>
         public static string Sentence(string code, int? httpStatus, string itmsSentence)
         {
             string said = Clean(itmsSentence);
@@ -54,8 +60,9 @@ namespace BBTech.Core.FinalTesting
             switch (code)
             {
                 case Unauthorized: return "ITMS did not accept this USB's authorization. Nothing was changed in ITMS. Ask your administrator to check the ITMS connection in the Inspection Hub.";
-                case PersonNotRecognised: return "ITMS did not recognise this login and personal code. Check both and try again.";
-                case PersonLocked: return "Too many wrong tries: ITMS has locked this personal code for now. Ask your administrator.";
+                case TesterRequired: return "ITMS needs the name of the employee. Choose your name from the employee list and try again.";
+                case TesterConfirmationRequired: return "ITMS needs the typed name of an employee who is not in the E-Commerce team. Choose your name again, type your full name to confirm, and try again.";
+                case SoldRequestNotAllowed: return "ITMS does not take a Mark as Sold request for this laptop now." + says;
                 case NotPermitted: return "ITMS does not allow this person to do this step." + says;
                 case LaptopNotFound: return "ITMS no longer finds this laptop. Nothing was changed. Find the laptop in ITMS again.";
                 case SerialMismatch: return "ITMS has a different hardware serial on record for this laptop. Nothing was updated. Check that this is the right laptop." + says;
@@ -126,11 +133,10 @@ namespace BBTech.Core.FinalTesting
             return b;
         }
 
-        public static Dictionary<string, object> Person(string login, string code) => new Dictionary<string, object>(StringComparer.Ordinal) { ["login"] = (login ?? "").Trim(), ["code"] = code ?? "" };
+        /// <summary>The employee as the contract's "person" object. There is no login and no code in any request.</summary>
+        private static Dictionary<string, object> Named(FinalPerson who) => who.ToRequest();
 
-        private static Dictionary<string, object> Signed(PersonCredential who) => Person(who.Login, who.Code);
-
-        public static Dictionary<string, object> Submit(FinalTestingRecord r, PersonCredential tester)
+        public static Dictionary<string, object> Submit(FinalTestingRecord r, FinalPerson tester)
         {
             if (r == null) throw new ArgumentNullException(nameof(r));
             if (tester == null) throw new ArgumentNullException(nameof(tester));
@@ -139,7 +145,7 @@ namespace BBTech.Core.FinalTesting
             b["device_id"] = r.DeviceId;
             b["stock_id"] = r.StockId;
             b["hw_serial"] = r.HwSerial ?? "";
-            b["tester"] = Signed(tester);
+            b["tester"] = Named(tester);
             b["result"] = r.Result;
             b["checklist"] = TextMap(FinalChecklist.CleanAnswers(r.Checklist, r.Answers));
             b["remarks"] = TextMap(FinalChecklist.CleanRemarks(r.Checklist, r.Remarks));
@@ -153,7 +159,7 @@ namespace BBTech.Core.FinalTesting
             return b;
         }
 
-        public static Dictionary<string, object> Ship(FinalTestingRecord r, PersonCredential op)
+        public static Dictionary<string, object> Ship(FinalTestingRecord r, FinalPerson op)
         {
             if (r == null) throw new ArgumentNullException(nameof(r));
             if (op == null) throw new ArgumentNullException(nameof(op));
@@ -164,9 +170,28 @@ namespace BBTech.Core.FinalTesting
             b["hw_serial"] = r.HwSerial ?? "";
             b["check_id"] = r.CheckId;
             b["record_id"] = NullIfEmpty(r.ShipRecordId);
-            b["operator"] = Signed(op);
+            b["operator"] = Named(op);
             b["remarks"] = NullIfEmpty(r.Shipment.Remarks);
             b["shipped_at"] = r.Shipment.ShippedAt;
+            return b;
+        }
+
+        /// <summary>
+        /// "Mark as Sold" asked for from the Laptop Tool. The event id was made once and is sent again unchanged, so
+        /// ITMS never opens two requests for one asking. ITMS staff still press Mark as Sold themselves.
+        /// </summary>
+        public static Dictionary<string, object> SoldRequest(FinalTestingRecord r)
+        {
+            if (r == null) throw new ArgumentNullException(nameof(r));
+            var e = r.SoldRequest;
+            if (e == null || !e.Marked || e.RequestedBy == null) throw new ArgumentException("There is no Mark as Sold request in this record.");
+            var b = New();
+            b["event_id"] = e.EventId;
+            b["device_id"] = r.DeviceId;
+            b["stock_id"] = r.StockId;
+            b["hw_serial"] = r.HwSerial ?? "";
+            b["requested_by"] = Named(e.RequestedBy);
+            b["note"] = (e.Note ?? "").Trim();
             return b;
         }
     }
@@ -175,7 +200,7 @@ namespace BBTech.Core.FinalTesting
     /// Talks to <c>&lt;ITMS address&gt;/api/devices/final-testing/&lt;operation&gt;</c>, directly from this program, with
     /// the same address and key as Send to ITMS. The Inspection Hub never receives these bodies. Nothing is treated as
     /// done unless ITMS answered HTTP 2xx with "success": true. Log lines carry the operation, the status and the
-    /// code only: never a body, a login or a personal code.
+    /// code only: never a body or a name.
     /// </summary>
     public sealed class FinalTestingClient
     {
@@ -218,16 +243,7 @@ namespace BBTech.Core.FinalTesting
             return new FinalReply<FinalLookup> { Ok = true, HttpStatus = raw.HttpStatus, Value = FinalLookup.From(raw.Value) };
         }
 
-        public async Task<FinalReply<ItmsPerson>> PersonAsync(string login, string code)
-        {
-            var raw = await PostAsync("person", FinalRequests.Person(login, code)).ConfigureAwait(false);
-            if (!raw.Ok) return raw.As<ItmsPerson>();
-            var person = ItmsPerson.From(J.O(raw.Value, "person"));
-            if (person == null || person.Id.Length == 0) return FinalReply<ItmsPerson>.Fail(FinalCode.BadAnswer, FinalCode.Sentence(FinalCode.BadAnswer, raw.HttpStatus, null), raw.HttpStatus);
-            return new FinalReply<ItmsPerson> { Ok = true, HttpStatus = raw.HttpStatus, Value = person };
-        }
-
-        public async Task<FinalReply<FinalSubmitAnswer>> SubmitAsync(FinalTestingRecord record, PersonCredential tester)
+        public async Task<FinalReply<FinalSubmitAnswer>> SubmitAsync(FinalTestingRecord record, FinalPerson tester)
         {
             var raw = await PostAsync("submit", FinalRequests.Submit(record, tester)).ConfigureAwait(false);
             if (!raw.Ok) return raw.As<FinalSubmitAnswer>();
@@ -238,7 +254,7 @@ namespace BBTech.Core.FinalTesting
             return new FinalReply<FinalSubmitAnswer> { Ok = true, HttpStatus = raw.HttpStatus, Value = answer };
         }
 
-        public async Task<FinalReply<FinalShipAnswer>> ShipAsync(FinalTestingRecord record, PersonCredential op)
+        public async Task<FinalReply<FinalShipAnswer>> ShipAsync(FinalTestingRecord record, FinalPerson op)
         {
             var raw = await PostAsync("ship", FinalRequests.Ship(record, op)).ConfigureAwait(false);
             if (!raw.Ok) return raw.As<FinalShipAnswer>();
@@ -246,6 +262,17 @@ namespace BBTech.Core.FinalTesting
             if (answer.Shipment == null || answer.Shipment.ShipmentId.Length == 0)
                 return FinalReply<FinalShipAnswer>.Fail(FinalCode.BadAnswer, FinalCode.Sentence(FinalCode.BadAnswer, raw.HttpStatus, null), raw.HttpStatus, unconfirmed: true);
             return new FinalReply<FinalShipAnswer> { Ok = true, HttpStatus = raw.HttpStatus, Value = answer };
+        }
+
+        /// <summary>Sends the record's "Mark as Sold" request. Confirmed only when ITMS names the request it has.</summary>
+        public async Task<FinalReply<FinalSoldAnswer>> SoldRequestAsync(FinalTestingRecord record)
+        {
+            var raw = await PostAsync("sold-request", FinalRequests.SoldRequest(record)).ConfigureAwait(false);
+            if (!raw.Ok) return raw.As<FinalSoldAnswer>();
+            var answer = FinalSoldAnswer.From(raw.Value);
+            if (answer.Request == null || answer.Request.Id.Length == 0)
+                return FinalReply<FinalSoldAnswer>.Fail(FinalCode.BadAnswer, FinalCode.Sentence(FinalCode.BadAnswer, raw.HttpStatus, null), raw.HttpStatus, unconfirmed: true);
+            return new FinalReply<FinalSoldAnswer> { Ok = true, HttpStatus = raw.HttpStatus, Value = answer };
         }
 
         private static FinalReply<Dictionary<string, object>> Failed(string code, int? http, string itmsSentence, bool unconfirmed) =>
@@ -303,7 +330,7 @@ namespace BBTech.Core.FinalTesting
                         if (status == 408 || status == 429) return Failed(FinalCode.Timeout, status, said, unconfirmed: true);
 
                         if (code.Length == 0)
-                            code = status == 401 ? FinalCode.Unauthorized : status == 403 ? FinalCode.NotPermitted : status == 423 ? FinalCode.PersonLocked
+                            code = status == 401 ? FinalCode.Unauthorized : status == 403 ? FinalCode.NotPermitted
                                  : status == 422 ? FinalCode.ValidationError : status == 400 ? FinalCode.InvalidJson : "";
                         return Failed(code, status, said, unconfirmed: false);
                     }

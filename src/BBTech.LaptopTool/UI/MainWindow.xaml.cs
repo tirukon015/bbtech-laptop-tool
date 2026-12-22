@@ -151,7 +151,7 @@ namespace BBTech.LaptopTool.UI
             if (home || view is ActivationView) _back.Clear();
             else if (!_goingBack && _reopenCurrent != null && key + "|" + title != _current + "|" + SectionTitle.Text) _back.Add(_reopenCurrent);
             _reopenCurrent = view is ActivationView ? null : reopen;
-            // 2.15: the personal codes of Final Testing are forgotten as soon as another screen is opened.
+            // The names chosen in Final Testing are not carried to another screen.
             if (key != "final") FinalTestingService.EndSession();
             _current = key;
             Host.Content = view;
@@ -498,7 +498,8 @@ namespace BBTech.LaptopTool.UI
 
         /// <summary>
         /// 2.15 "Final Testing before delivery": a workflow of its own for a laptop that already exists in ITMS. It is
-        /// not a department session and not an inspection: it reads and changes nothing of Hardware Testing or QC.
+        /// not a department session and not an inspection. 2.16: tests run from it are recorded as General Testing
+        /// results of the laptop, so they never count for, or change, a department's Hardware, Software or QC work.
         /// </summary>
         public void ShowFinalTesting()
         {

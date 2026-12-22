@@ -480,6 +480,13 @@ namespace BBTech.LaptopTool.UI.Views
                 ? "No employees have been received from the bbtech Inspection Hub yet. An administrator registers employees on the Hub's Employees page; they appear here after the next automatic sync."
                 : "Nobody matches \"" + search + "\". Check the spelling, or clear the search to see all " + employeesInDirectory + " employee(s). Employees are registered in the bbtech Inspection Hub, not here.";
 
+        /// <summary>
+        /// 2.16: the same list and the same window for Final Testing (the tester, the person who ships, the person who
+        /// asks for Mark as Sold). The department is the E-Commerce team; nothing is saved by choosing.
+        /// </summary>
+        internal static DirectoryEmployee PickEmployee(Window owner, StaffDirectory dir, DirectoryDepartment dept, string heading, string action, DirectoryEmployee preselect = null) =>
+            Pick(owner, dir, dept, heading, action, preselect);
+
         private static DirectoryEmployee Pick(Window owner, StaffDirectory dir, DirectoryDepartment dept, string heading = null, string action = null, DirectoryEmployee preselect = null)
         {
             var w = new Window

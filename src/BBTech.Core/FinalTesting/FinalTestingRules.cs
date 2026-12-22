@@ -362,7 +362,7 @@ namespace BBTech.Core.FinalTesting
 
     public sealed class FinalSuggestion
     {
-        /// <summary>"pass", "fail" or empty. Only ever offered; the tester decides.</summary>
+        /// <summary>"pass", "fail" or empty. From a test run inside this Final Testing it is filled in; from an earlier result it is only offered. The tester can always change it.</summary>
         public string Answer { get; set; } = "";
         public List<FinalEvidence> Evidence { get; } = new List<FinalEvidence>();
         public bool HasEvidence => Evidence.Count > 0;
@@ -374,7 +374,7 @@ namespace BBTech.Core.FinalTesting
     /// The one table from ITMS checklist keys to this program's own tests. Each key lists the parts it consists of;
     /// each part lists the tests that can stand for it (the Hardware test and its Software counterpart). A key that is
     /// not in the table (a new item in ITMS, or one only a person can judge) is shown and answered like any other, just
-    /// without a suggestion.
+    /// without a suggestion. Checklist keys are ITMS's: this table only reads them and never changes one.
     /// </summary>
     public static class FinalChecklistMap
     {
@@ -398,6 +398,115 @@ namespace BBTech.Core.FinalTesting
             ["ssd_health"] = new[] { Any("Storage") },
             ["physical"] = new[] { Any("PhysicalInspection", "DeliveryPhysical") },
         };
+
+        /// <summary>
+        /// The tests that can be run from the Final Testing screen, in the order they are shown: the normal test
+        /// screens of a Hardware inspection. The ones a checklist item uses come first.
+        /// </summary>
+        public static readonly IReadOnlyList<string> RunnableTests = new[]
+        {
+            "Display", "Keyboard", "Touchpad", "Speaker", "Microphone", "Camera", "WiFi", "Bluetooth", "Usb", "Battery", "Storage", "PhysicalInspection",
+            "ScreenColour", "Ram", "Headphone",
+        };
+
+        /// <summary>
+        /// The tests to run for a checklist item, from the Final Testing screen: of each part of the item, the first
+        /// test that has a test screen. Empty for an item no test stands for (it is answered by hand).
+        /// </summary>
+        public static List<string> TestsFor(string key)
+        {
+            var tests = new List<string>();
+            if (!IsMapped(key)) return tests;
+            foreach (var part in Table[key])
+            {
+                string id = part.FirstOrDefault(t => RunnableTests.Contains(t));
+                if (id != null && !tests.Contains(id)) tests.Add(id);
+            }
+            return tests;
+        }
+
+        /// <summary>The checklist keys a test fills in.</summary>
+        public static List<string> KeysFor(string testId) =>
+            Table.Where(kv => kv.Value.Any(part => part.Contains(testId))).Select(kv => kv.Key).ToList();
+
+        private static DateTime Utc(DateTime d) => d.Kind == DateTimeKind.Utc ? d : d.ToUniversalTime();
+        private static DateTime When(TestResultRecord r) => Utc(r.CompletedAt ?? r.StartedAt ?? DateTime.MinValue);
+
+        /// <summary>The records made at or after a moment: the tests run inside one Final Testing.</summary>
+        public static List<TestResultRecord> Since(IEnumerable<TestResultRecord> history, DateTime? sinceUtc) =>
+            (history ?? Enumerable.Empty<TestResultRecord>()).Where(r => r != null && (sinceUtc == null || When(r) >= Utc(sinceUtc.Value))).ToList();
+
+        /// <summary>
+        /// Fills in the answers of the items whose tests were run inside this Final Testing (records at or after
+        /// <paramref name="sinceUtc"/>): Pass when every part of the item has a newest result of PASS, Fail when any
+        /// part's newest result is FAIL. A warning, a skipped test or one that could not be checked fills in nothing,
+        /// and takes back an answer that an earlier run had filled in. An answer the tester chose by hand is changed
+        /// only by a newer test run of that item. The tester can change every answer afterwards.
+        /// </summary>
+        /// <param name="onlyTestId">When given: only the items this test belongs to (the test that was just run).</param>
+        /// <returns>The keys whose answer changed.</returns>
+        public static List<string> Prefill(FinalTestingRecord r, IEnumerable<TestResultRecord> history, DateTime? sinceUtc, string onlyTestId = null)
+        {
+            var changed = new List<string>();
+            if (r == null || r.AnswersLocked) return changed;
+            var inside = Since(history, sinceUtc);
+            foreach (var item in r.Checklist)
+            {
+                if (!IsMapped(item.Key)) continue;
+                if (onlyTestId != null && !Table[item.Key].Any(part => part.Contains(onlyTestId))) continue;
+                var s = Suggest(item.Key, inside);
+                if (!s.HasEvidence) continue;   // no test of this item was run inside this Final Testing
+                string before = FinalChecklist.Answer(r.Answers, item.Key);
+                bool filled = r.AnswerSources.ContainsKey(item.Key);
+                if (s.Answer.Length > 0)
+                {
+                    // Not on a mere redraw over a choice made by hand: only when this item's test was just run, or the answer was a filled-in one.
+                    if (onlyTestId == null && before.Length > 0 && !filled) continue;
+                    r.Answers[item.Key] = s.Answer;
+                    r.AnswerSources[item.Key] = "test";
+                    if (before != s.Answer) changed.Add(item.Key);
+                }
+                else if (filled)
+                {
+                    r.Answers.Remove(item.Key);
+                    r.AnswerSources.Remove(item.Key);
+                    changed.Add(item.Key);
+                }
+            }
+            return changed;
+        }
+
+        /// <summary>The employee named on the result itself (the tester of the Final Testing); otherwise the session it was recorded in.</summary>
+        private static string TesterName(TestResultRecord r)
+        {
+            string own = InspectionSessions.PerformedBy(r.Details).Name;
+            return own.Length > 0 ? own : (r.OperatorName ?? "").Trim();
+        }
+
+        /// <summary>The tester chose this answer by hand (or took it back): it is no longer a filled-in one.</summary>
+        public static void AnsweredByHand(FinalTestingRecord r, string key) { if (r != null && key != null) r.AnswerSources.Remove(key); }
+
+        /// <summary>
+        /// What is sent as "results" and kept in the record: the newest result of every test run inside this Final
+        /// Testing, and for the tests a checklist item uses also the newest earlier result. Evidence only: the answers
+        /// are the tester's.
+        /// </summary>
+        public static List<FinalEvidence> Results(IEnumerable<FinalChecklistItem> items, IEnumerable<TestResultRecord> history, DateTime? sinceUtc)
+        {
+            var list = history?.Where(r => r != null && !r.Deleted).ToList() ?? new List<TestResultRecord>();
+            var all = new List<FinalEvidence>();
+            foreach (var g in Since(list, sinceUtc).Where(r => !string.IsNullOrEmpty(r.TestId) && LifecycleEvents.IsPlainTest(r.TestId) && IsResult(r.Status)).GroupBy(r => r.TestId, StringComparer.Ordinal))
+            {
+                var newest = g.OrderBy(When).Last();
+                all.Add(new FinalEvidence
+                {
+                    TestId = newest.TestId, Label = QcGate.Label(newest.TestId), Status = newest.Status.Trim().ToUpperInvariant(),
+                    Detail = (newest.Comment ?? "").Trim(), At = newest.CompletedAt ?? newest.StartedAt, By = TesterName(newest),
+                });
+            }
+            foreach (var e in Evidence(items, list)) if (!all.Any(x => x.TestId == e.TestId)) all.Add(e);
+            return all;
+        }
 
         /// <summary>Every test id the table names.</summary>
         public static IEnumerable<string> MappedTestIds => Table.Values.SelectMany(parts => parts).SelectMany(ids => ids).Distinct(StringComparer.Ordinal);

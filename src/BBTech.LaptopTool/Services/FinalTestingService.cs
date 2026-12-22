@@ -14,8 +14,10 @@ namespace BBTech.LaptopTool.Services
     /// <summary>
     /// "Final Testing before delivery": the existing ITMS laptop is updated directly from this program, through the
     /// same permission as Send to ITMS (the Inspection Hub says whether this USB may send, and where; the address and
-    /// key stay in memory). Nothing of a Final Testing goes to the Inspection Hub. The employees' personal codes live
-    /// in this class only, in memory, until the workflow is left or the program closes.
+    /// key stay in memory). Nothing of a Final Testing record goes to the Inspection Hub. Since 2.16 nobody signs in:
+    /// the tester and the person who ships are employees of the Inspection Hub's list, chosen like at Finish Inspection.
+    /// Tests run from the Final Testing screen are ordinary test results of this laptop (General Testing) and go to
+    /// the Hub like every other test attempt.
     /// </summary>
     public static class FinalTestingService
     {
@@ -35,16 +37,46 @@ namespace BBTech.LaptopTool.Services
             }
         }
 
-        /// <summary>The tester who signed in for this session (ITMS login and personal code, memory only). Null until then.</summary>
-        public static PersonCredential Tester { get; private set; }
-        /// <summary>The person who records shipments in this session. May be the tester, when ITMS allows it.</summary>
-        public static PersonCredential Shipper { get; private set; }
+        /// <summary>The employee chosen as tester in this visit of the screen; offered first for the next laptop. Null until someone is chosen.</summary>
+        public static FinalPerson Tester { get; private set; }
+        /// <summary>The employee who records shipments in this visit of the screen. May be the tester.</summary>
+        public static FinalPerson Shipper { get; private set; }
 
-        public static void SignInTester(PersonCredential who) { Tester = who; if (who != null) AppLog.Info("Final Testing: tester signed in (ITMS person " + who.Person.Id + ")."); }
-        public static void SignInShipper(PersonCredential who) { Shipper = who; if (who != null) AppLog.Info("Final Testing: shipment operator signed in (ITMS person " + who.Person.Id + ")."); }
+        public static void SetTester(FinalPerson who) { Tester = who; if (who != null) AppLog.Info("Final Testing: tester chosen (employee " + who.EmployeeId + (who.Ecommerce ? ")." : ", outside the E-Commerce team, name confirmed).")); }
+        public static void SetShipper(FinalPerson who) { Shipper = who; if (who != null) AppLog.Info("Final Testing: shipment employee chosen (employee " + who.EmployeeId + (who.Ecommerce ? ")." : ", outside the E-Commerce team, name confirmed).")); }
 
-        /// <summary>Forgets every personal code. Called when the workflow is left.</summary>
+        /// <summary>The names chosen on the screen are not carried to another screen. Called when the workflow is left.</summary>
         public static void EndSession() { Tester = null; Shipper = null; }
+
+        /// <summary>
+        /// Runs one of the tool's normal tests for a Final Testing. The result is recorded as General Testing (so it
+        /// never counts for, or disturbs, a department's inspection) and names the tester of the Final Testing. The
+        /// session that was open before (a department's, or none) is put back afterwards.
+        /// </summary>
+        public static T AsFinalTester<T>(FinalPerson tester, Func<T> work)
+        {
+            var store = SettingsService.Store;
+            bool had = store.InDepartmentSession, general = had && store.InGeneralTesting;
+            string code = store.SessionDepartmentCode, name = store.SessionDepartmentName, workflow = store.SessionWorkflow;
+            var testerBefore = TesterSession.Current;
+            try
+            {
+                if (!general) store.StartGeneralSession();
+                if (tester != null && tester.HasName)
+                    TesterSession.Set(new BBTech.Core.Records.DirectoryEmployee { EmployeeId = tester.EmployeeId, Ref = tester.EmployeeRef.Length > 0 ? tester.EmployeeRef : tester.EmployeeId, Name = tester.Name.Trim() });
+                return work();
+            }
+            finally
+            {
+                try
+                {
+                    TesterSession.Set(testerBefore);
+                    if (had && !general) store.StartDepartmentSession(code, name, workflow);
+                    else if (!had) store.ResetSession();
+                }
+                catch (Exception ex) { AppLog.Warn("The session before the Final Testing test could not be put back: " + ex.Message); }
+            }
+        }
 
         public static string ComputerReference { get { try { return MachineIdentity.Computer.Reference ?? ""; } catch (Exception) { return ""; } } }
         public static string UsbId { get { try { return PlatformRecordService.Registration?.RegistrationId.ToString() ?? ""; } catch (Exception) { return ""; } } }
@@ -90,7 +122,7 @@ namespace BBTech.LaptopTool.Services
         }
 
         /// <summary>
-        /// The results this program already has for this laptop, for the suggestions beside the checklist. Read only:
+        /// The results this program already has for this laptop, for what is shown beside the checklist. Read only:
         /// no device record is created and nothing is changed. Empty when the laptop has no records here.
         /// </summary>
         public static List<TestResultRecord> ToolHistory(DetectionResult d)

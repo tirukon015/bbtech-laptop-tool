@@ -436,7 +436,9 @@ namespace BBTech.LaptopTool.RenderCheck
         /// <summary>
         /// 2.15 "Final Testing before delivery" in each state, from made-up ITMS answers (no Hub, no ITMS, nothing saved):
         /// finding the laptop, a serial that does not match, several matches, the checklist, waiting for approval,
-        /// ready for shipment, a shipment ITMS has not confirmed, shipped, the sign-in and the Update Existing Laptop window.
+        /// ready for shipment, a shipment ITMS has not confirmed, shipped, and the Update Existing Laptop window. 2.16: an ITMS
+        /// that was not updated, the Mark as Sold request (offered, waiting, open), a tester outside the E-Commerce team and
+        /// the window where that employee types their name.
         /// </summary>
         private static void FinalTestingScreens(string folder, MainWindow shell, BBTech.Core.Integration.ItmsAuthorization itms)
         {
@@ -457,9 +459,15 @@ namespace BBTech.LaptopTool.RenderCheck
                 ("battery", "Battery condition", "Battery and charging", false), ("ssd_health", "SSD health (where supported)", "Software and storage", true), ("packaging", "Cleanliness and packaging", "Condition and packing", false),
             }.Select(i => "{\"key\":\"" + i.Item1 + "\",\"label\":\"" + i.Item2 + "\",\"group\":\"" + i.Item3 + "\",\"allow_na\":" + (i.Item4 ? "true" : "false") + "}"));
             BBTech.Core.FinalTesting.FinalLookup Lookup(params string[] laptops) => BBTech.Core.FinalTesting.FinalLookup.FromJson(
-                "{\"success\":true,\"server_time\":\"2026-12-22T08:00:00Z\",\"final_qc_required\":true,\"checklist_version\":\"2\",\"checklist\":[" + items + "],\"return_stages\":[\"Hardware Check\",\"Software Check\",\"QC Check\"],\"matches\":[" + string.Join(",", laptops) + "]}");
+                "{\"success\":true,\"features\":[\"named_tester\",\"sold_request\"],\"server_time\":\"2026-12-22T08:00:00Z\",\"final_qc_required\":true,\"checklist_version\":\"2\",\"checklist\":[" + items + "],\"return_stages\":[\"Hardware Check\",\"Software Check\",\"QC Check\"],\"matches\":[" + string.Join(",", laptops) + "]}");
 
             var one = Lookup(Laptop(device, "LNV014", "SAMPLE0001", false));
+            // 2.16: an ITMS that does not name its features (not updated), and a laptop that is not Sold yet.
+            var notUpdated = BBTech.Core.FinalTesting.FinalLookup.FromJson("{\"success\":true,\"server_time\":\"2026-12-22T08:00:00Z\",\"final_qc_required\":true,\"checklist_version\":\"2\",\"checklist\":[" + items + "],\"return_stages\":[],\"matches\":[" + Laptop(device, "LNV014", "SAMPLE0001", false) + "]}");
+            string NotSold(string soldRequest) => Laptop(device, "LNV014", "SAMPLE0001", false).Replace("\"can_test\":true,\"cannot_test_reason\":null",
+                (soldRequest == null ? "\"can_test\":false,\"cannot_test_reason\":\"Final Testing starts when the laptop is marked as Sold in ITMS.\",\"can_request_sold\":true,\"sold_request\":null"
+                                     : "\"can_test\":true,\"cannot_test_reason\":null,\"can_request_sold\":false,\"sold_request\":" + soldRequest));
+            const string openRequest = "{\"id\":\"5d5d5d5d-33cc-4c6b-8e21-000000000003\",\"status\":\"open\",\"requested_by_name\":\"Sample Tester\",\"requested_at\":\"2026-12-22T07:50:00Z\"}";
             BBTech.Core.FinalTesting.FinalTestingRecord Record(Action<BBTech.Core.FinalTesting.FinalTestingRecord> change = null)
             {
                 var r = new BBTech.Core.FinalTesting.FinalTestingRecord
@@ -494,30 +502,47 @@ namespace BBTech.LaptopTool.RenderCheck
                 {
                     r.Answers["identity"] = "pass"; r.Answers["brand_model"] = "pass"; r.Answers["screen"] = "pass"; r.Answers["keyboard_keys"] = "fail"; r.Answers["camera"] = "na"; r.Answers["wifi"] = "not_tested";
                     r.Remarks["keyboard_keys"] = "F5 does not register"; r.Issues = "Key F5 does not register."; r.Result = "fail"; r.ReturnStage = "Hardware Check";
-                }), testerSignedIn: true, history: history)),
-                ("9-waiting-for-approval", () => FinalTestingView.ForPreview(shell, "SAMPLE0001", null, Record(r => Confirmed(r, "final_qc")), testerSignedIn: true)),
-                ("10-ready-for-shipment", () => FinalTestingView.ForPreview(shell, "SAMPLE0001", null, Record(r => Confirmed(r, "ready_for_shipment")), testerSignedIn: true)),
+                }), testerChosen: true, history: history)),
+                ("13-itms-not-updated", () => FinalTestingView.ForPreview(shell, "SAMPLE0001", notUpdated, null, bench: true)),
+                ("14-sold-request-offered", () => FinalTestingView.ForPreview(shell, "SAMPLE0001", Lookup(NotSold(null)), null, bench: true)),
+                ("15-sold-request-open-in-itms", () => FinalTestingView.ForPreview(shell, "SAMPLE0001", Lookup(NotSold(openRequest)), null, bench: true)),
+                ("16-sold-request-not-confirmed", () => FinalTestingView.ForPreview(shell, "SAMPLE0001", null, Record(r =>
+                {
+                    r.SoldRequest = new BBTech.Core.FinalTesting.FinalSoldRequestEvent { EventId = "22222222-3333-4444-8555-666666666666", RequestedAt = "2026-12-22T08:06:00.000Z", State = BBTech.Core.FinalTesting.FinalSendState.Unconfirmed, Attempts = 1,
+                        RequestedBy = new BBTech.Core.FinalTesting.FinalPerson { EmployeeId = "BBE-0001", Name = "Sample Tester", Departments = new List<string> { "E-Commerce" } },
+                        LastMessage = "ITMS could not be reached. Check the internet connection and try again: sending the same again is safe." };
+                }))),
+                ("17-test-outside-team-sold-requested", () => FinalTestingView.ForPreview(shell, "SAMPLE0001", null, Record(r =>
+                {
+                    r.Answers["screen"] = "pass"; r.AnswerSources["screen"] = "test"; r.Answers["identity"] = "pass";
+                    r.SoldRequest = new BBTech.Core.FinalTesting.FinalSoldRequestEvent { EventId = "22222222-3333-4444-8555-666666666666", RequestedAt = "2026-12-22T08:06:00.000Z", State = BBTech.Core.FinalTesting.FinalSendState.Confirmed,
+                        ItmsRequestId = "5d5d5d5d-33cc-4c6b-8e21-000000000003", ItmsStatus = "open", ItmsRequestedByName = "Sample Employee B", ItmsRequestedAt = "2026-12-22T08:06:01Z" };
+                }), testerChosen: true, outsideTeam: true, history: history)),
+                ("18-test-no-tester", () => FinalTestingView.ForPreview(shell, "SAMPLE0001", null, Record())),
+                ("9-waiting-for-approval", () => FinalTestingView.ForPreview(shell, "SAMPLE0001", null, Record(r => Confirmed(r, "final_qc")), testerChosen: true)),
+                ("10-ready-for-shipment", () => FinalTestingView.ForPreview(shell, "SAMPLE0001", null, Record(r => Confirmed(r, "ready_for_shipment")), testerChosen: true)),
                 ("11-shipment-not-confirmed", () => FinalTestingView.ForPreview(shell, "SAMPLE0001", null, Record(r =>
                 {
                     Confirmed(r, "ready_for_shipment");
                     r.Shipment = new BBTech.Core.FinalTesting.FinalShipmentEvent { EventId = "11111111-2222-4333-8444-555555555555", OperatorName = "Sample Tester", OperatorPersonId = "sample", ShippedAt = "2026-12-22T09:00:00.000Z",
                         State = BBTech.Core.FinalTesting.FinalSendState.Unconfirmed, Attempts = 1, LastMessage = "ITMS could not be reached. Check the internet connection and try again: sending the same again is safe." };
-                }), testerSignedIn: true)),
+                }), testerChosen: true)),
                 ("12-shipped", () => FinalTestingView.ForPreview(shell, "SAMPLE0001", null, Record(r =>
                 {
                     Confirmed(r, "ready_for_shipment");
                     r.Shipment = new BBTech.Core.FinalTesting.FinalShipmentEvent { EventId = "11111111-2222-4333-8444-555555555555", OperatorName = "Sample Tester", ShippedAt = "2026-12-22T09:00:00.000Z", State = BBTech.Core.FinalTesting.FinalSendState.Confirmed,
                         ItmsShipmentId = "9c9c9c9c-22bb-4c6b-8e21-000000000002", ItmsShippedAt = "2026-12-22T09:00:02Z", ItmsShippedByName = "Sample Tester", SaleUpdated = true, DeliveryStatus = "shipped", ConfirmedAt = "2026-12-22T09:00:03.000Z" };
-                }), testerSignedIn: true)),
+                }), testerChosen: true)),
             };
             foreach (var v in screens)
             {
                 try { shell.Preview("final", "Final Testing before delivery", v.View()); } catch (Exception ex) { _current = Path.GetFileName(folder) + "/final-" + v.Name; Fail(ex); continue; }
-                Draw(folder, "final-" + v.Name, () => shell, 1366, v.Name.StartsWith("7") || v.Name.StartsWith("8") ? 1500 : 860);
+                Draw(folder, "final-" + v.Name, () => shell, 1366, v.Name.StartsWith("7") || v.Name.StartsWith("8") || v.Name.StartsWith("17") || v.Name.StartsWith("18") ? 1900 : 860);
                 if (v.Name.StartsWith("8") || v.Name.StartsWith("2")) Draw(folder, "final-" + v.Name + "-1366x768-at-125", () => shell, 1092, 580);
             }
-            Draw(folder, "final-sign-in", () => FinalSignInWindow.ForPreview(false), 0, 0);
-            Draw(folder, "final-sign-in-refused", () => FinalSignInWindow.ForPreview(true, "ITMS did not recognise this login and personal code. Check both and try again."), 0, 0);
+            Draw(folder, "final-confirm-name-empty", () => FinalNameConfirmWindow.ForPreview(""), 0, 0);
+            Draw(folder, "final-confirm-name-wrong", () => FinalNameConfirmWindow.ForPreview("Someone Else"), 0, 0);
+            Draw(folder, "final-confirm-name-right", () => FinalNameConfirmWindow.ForPreview("sample employee b"), 0, 0);
             Draw(folder, "final-update-1-ready", () => FinalUpdateWindow.ForPreview(Record(r => { Confirmed(r, "final_qc"); r.SubmitState = ""; r.CheckId = ""; r.RoundNo = 0; }), itms), 0, 0);
             Draw(folder, "final-update-2-not-confirmed", () => FinalUpdateWindow.ForPreview(Record(r => { Confirmed(r, "final_qc"); r.SubmitState = BBTech.Core.FinalTesting.FinalSendState.Unconfirmed; r.CheckId = ""; r.SubmitLastMessage = "ITMS did not answer in time. Try again: sending the same again is safe."; }), itms), 0, 0);
             Draw(folder, "final-update-3-older-itms", () => FinalUpdateWindow.ForPreview(Record(r => { Confirmed(r, "final_qc"); r.SubmitState = ""; r.CheckId = ""; }), itms, "Fail", "ITMS did not accept the Final Testing", BBTech.Core.FinalTesting.FinalCode.NotSupportedSentence), 0, 0);
