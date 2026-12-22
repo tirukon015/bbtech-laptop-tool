@@ -453,8 +453,23 @@ public static partial class DashboardPages
               .Append("</div></aside><label class=\"shade\" for=\"menu\" aria-hidden=\"true\"></label>")
               .Append("<div class=\"page\">").Append(TopBar()).Append("<main id=\"main\">").Append(Decorate(body)).Append("</main><footer>").Append(E(name)).Append(" ").Append(E(Version)).Append(" · times in ").Append(E(HubText.Zone)).Append("</footer></div>")
               .Append("<script src=\"").Append(HubAssets.Url("hub.js")).Append("\" defer></script>");
-        return Results.Content(sb.Append("</body></html>").ToString(), "text/html; charset=utf-8", Encoding.UTF8, status);
+        string html = sb.Append("</body></html>").ToString();
+        return Results.Content(IntegrationStore.MayManage(user) ? html : WithoutApiConnections(html), "text/html; charset=utf-8", Encoding.UTF8, status);
     }
+
+    private static readonly System.Text.RegularExpressions.Regex ApiConnectionMenu = new(
+        "<a class=\"(?:item|btn)[^\"]*\"[^>]*href=\"/dashboard/connect(?:[/?#][^\"]*)?\"[^>]*>.*?</a>|<a href=\"/dashboard/connect/new\">.*?</a>",
+        System.Text.RegularExpressions.RegexOptions.Singleline | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+    private static readonly System.Text.RegularExpressions.Regex ApiConnectionLink = new(
+        "<a href=\"/dashboard/connect(?:[/?#][^\"]*)?\">(.*?)</a>",
+        System.Text.RegularExpressions.RegexOptions.Singleline | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// 2.15.2: ITMS API Connections belong to the Super Admin alone. For everyone else the page is taken out of the menu, the
+    /// buttons that lead to it are removed and a link to it becomes plain text; the pages themselves answer "not found"
+    /// (<see cref="ConnectionRoutes"/>). Done in the one place every dashboard page passes through, so no page can forget it.
+    /// </summary>
+    public static string WithoutApiConnections(string html) => ApiConnectionLink.Replace(ApiConnectionMenu.Replace(html, ""), "$1");
 
     /// <summary>Branded error page: a plain explanation, never exception details.</summary>
     public static IResult Error(int status, string heading, string message) => Page(heading,

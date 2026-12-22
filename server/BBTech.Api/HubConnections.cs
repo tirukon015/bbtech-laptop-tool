@@ -78,11 +78,14 @@ public static class ConnectionRoutes
         static IResult OnlyBoss(ServerUser u) => DashboardPages.Page("API Connections", HubPages.Notice("Only a Super Admin can add or change an API connection.", false) + "<p><a href=\"/dashboard/connect\">Back to API Connections</a></p>", u);
         static IResult Told(string path, bool good, string text) => Results.Redirect(path + "?ok=" + (good ? "1" : "0") + "&msg=" + Uri.EscapeDataString(text));
 
-        web.MapGet("/connect", (HttpContext ctx, Database db) => signed(ctx, db, async (u, c, p, tz) =>
+        // 2.15.2: only a Super Admin sees these pages at all. Anyone else is told the page does not exist.
+        static IResult Hidden(ServerUser u) => DashboardPages.Page("Page not found", "<h2>Page not found</h2><p>This page does not exist.</p><p><a class=\"btn\" href=\"/dashboard\">Back to the overview</a></p>", u, 404);
+
+        web.MapGet("/connect", (HttpContext ctx, Database db) => signed(ctx, db, async (u, c, p, tz) => !IntegrationStore.MayManage(u) ? Hidden(u) :
             DashboardPages.Page("ITMS API Connections", HubPages.ConnectionList(await ItmsConnections.ListAsync(c), DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), IntegrationStore.MayManage(u)), u)));
 
         web.MapGet("/connect/new", (HttpContext ctx, Database db) => signed(ctx, db, (u, c, p, tz) =>
-            Task.FromResult(!IntegrationStore.MayManage(u) ? OnlyBoss(u) : DashboardPages.Page("Add an API connection",
+            Task.FromResult(!IntegrationStore.MayManage(u) ? Hidden(u) : DashboardPages.Page("Add an API connection",
                 HubPages.ConnectionForm(null, DashboardAuth.Csrf(ctx), Msg(ctx), ctx.Request.Query["name"].ToString(), ctx.Request.Query["env"].ToString(), ctx.Request.Query["url"].ToString(), ctx.Request.Query["same"] == "1"), u))));
 
         // One form, one step: the connection is saved and tested against the real ITMS website. The key is never put in an address.
@@ -99,6 +102,7 @@ public static class ConnectionRoutes
 
         web.MapGet("/connect/{code}", (HttpContext ctx, string code, Database db) => signed(ctx, db, async (u, c, p, tz) =>
         {
+            if (!IntegrationStore.MayManage(u)) return Hidden(u);
             var r = await ItmsConnections.FindAsync(c, code);
             if (r == null) return Gone(u);
             var sent = await ItmsConnections.SubmissionsAsync(c, code, "", "", 10, 0);

@@ -495,11 +495,12 @@ public sealed class ApiConnections212Tests : IClassFixture<ApiFixture>
         Assert.Matches("^[0-9a-f]+$", csrf);
 
         // Reading is allowed, without any way to change, and never with a key.
-        string list = await b.GetStringAsync("/dashboard/connect"), detail = await b.GetStringAsync("/dashboard/connect/" + house), usbPage = await b.GetStringAsync("/dashboard/usbs/" + usb.Id), usbs = await b.GetStringAsync("/dashboard/usbs");
-        Assert.Contains("Only a Super Admin can change an API connection", list);
+        // 2.15.2: API Connections are not shown to them at all.
+        string list = await (await b.GetAsync("/dashboard/connect")).Content.ReadAsStringAsync(), detail = await (await b.GetAsync("/dashboard/connect/" + house)).Content.ReadAsStringAsync(), usbPage = await b.GetStringAsync("/dashboard/usbs/" + usb.Id), usbs = await b.GetStringAsync("/dashboard/usbs");
+        Assert.Contains("Page not found", list); Assert.Contains("Page not found", detail);
         Assert.Contains("Only a Super Admin can allow or stop ITMS submission for a USB", usbPage);
         Assert.Contains("Only a Super Admin can activate a USB", usbs);
-        Assert.Contains("Only a Super Admin can add or change an API connection", await b.GetStringAsync("/dashboard/connect/new"));
+        Assert.Equal(System.Net.HttpStatusCode.NotFound, (await b.GetAsync("/dashboard/connect/new")).StatusCode);
         foreach (string page in new[] { list, detail, usbPage, usbs })
         {
             Assert.DoesNotContain("name=\"secret\"", page); Assert.DoesNotContain("name=\"connection\"", page); Assert.DoesNotContain("method=\"post\" action=\"/dashboard/usbs\"", page);

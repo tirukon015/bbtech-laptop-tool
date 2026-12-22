@@ -594,9 +594,11 @@ public sealed class IntegrationPlatformTests : IClassFixture<ApiFixture>
 
         // An Admin who is not a Super Admin can read the pages, and every change is refused on the server.
         var viewer = await SignIn("plat-viewer");
-        string seen = await viewer.GetStringAsync("/dashboard/connect");
-        Assert.Contains("ITMS pages J", seen); Assert.DoesNotContain("Add connection</a>", seen); Assert.DoesNotContain(FakeSystems.Key, seen);
-        Assert.DoesNotContain("name=\"secret\"", await viewer.GetStringAsync("/dashboard/connect/" + itms));
+        // 2.15.2: they do not see API Connections at all; every change stays refused on the server.
+        Assert.Equal(HttpStatusCode.NotFound, (await viewer.GetAsync("/dashboard/connect")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await viewer.GetAsync("/dashboard/connect/" + itms)).StatusCode);
+        string seen = await viewer.GetStringAsync("/dashboard/account");
+        Assert.DoesNotContain("ITMS pages J", await (await viewer.GetAsync("/dashboard/connect")).Content.ReadAsStringAsync()); Assert.DoesNotContain("href=\"/dashboard/connect\"", seen);
         string vcsrf = Regex.Match(seen, "name=\"csrf\" value=\"([0-9a-f]+)\"").Groups[1].Value;
         if (vcsrf.Length == 0) vcsrf = Regex.Match(await viewer.GetStringAsync("/dashboard/account"), "name=\"csrf\" value=\"([0-9a-f]+)\"").Groups[1].Value;
         Assert.NotEqual("", vcsrf);

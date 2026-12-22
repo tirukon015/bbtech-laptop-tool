@@ -1155,9 +1155,10 @@ public sealed class Traceability215Tests : IClassFixture<ApiFixture>, IDisposabl
         Assert.Equal(asked, itms.Seen.Count);
         Assert.Equal(0L, await _f.ScalarAsync<long>("SELECT count(*) FROM hub_references_sent WHERE laptop_id = @l", ("l", id)));
         Assert.False(await _f.ScalarAsync<bool>("SELECT trace_refresh_enabled FROM integrations WHERE code = @c", ("c", code)));
-        // The plain administrator can read everything.
+        // The plain administrator can read everything, except API Connections (2.15.2: Super Admin only, "not found" for others).
         foreach (string p in pages.Where(p => !p.Contains("/send?")))
-            Assert.True((await plain.GetAsync(p)).StatusCode is HttpStatusCode.OK or HttpStatusCode.Redirect, p);
+            if (p.StartsWith("/dashboard/connect/", StringComparison.Ordinal) || p == "/dashboard/connect") Assert.Equal(HttpStatusCode.NotFound, (await plain.GetAsync(p)).StatusCode);
+            else Assert.True((await plain.GetAsync(p)).StatusCode is HttpStatusCode.OK or HttpStatusCode.Redirect, p);
         // The USB address: a dashboard session is not a USB key, and a USB key opens no dashboard page.
         Assert.Equal(HttpStatusCode.Unauthorized, (await boss.PostAsync("/v2/laptops/test-events", new StringContent(Request(), System.Text.Encoding.UTF8, "application/json"))).StatusCode);
     }

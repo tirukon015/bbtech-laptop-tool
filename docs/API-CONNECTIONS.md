@@ -1,5 +1,8 @@
 # API Connections: ITMS websites and USBs (2.12.0, updated for 2.15.0)
 
+> Since 2.15.2 only a Super Admin sees ITMS API Connections. For every other administrator it is not in the menu and the
+> pages answer "Page not found".
+
 This is the current description. It replaces `API-ENVIRONMENTS.md` (2.5.0) and the connection chapters of
 `INTEGRATIONS.md` (2.9.0), whose screens no longer exist.
 
