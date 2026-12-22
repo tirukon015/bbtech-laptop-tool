@@ -136,7 +136,7 @@ public static class ConnectionRoutes
         web.MapPost("/connect/{code}/remove", (HttpContext ctx, string code, Database db) => posted(ctx, db, async (u, c, f) =>
         {
             var r = await ItmsConnections.FindAsync(c, code) == null ? ApiReply.Error(404, "NOT_FOUND", "No such connection.") : await IntegrationStore.ArchiveAsync(c, code, u);
-            return back(r.Status == 200 ? "/dashboard/connect" : At(code), r, "Removed. Its API key was erased; its history is kept.");
+            return back(r.Status == 200 ? "/dashboard/connect" : From(f, code), r, "Deleted. Its API key was erased; the record of what was sent to it is kept.");
         }));
     }
 }
@@ -151,6 +151,8 @@ public static partial class HubPages
     private static string Act(string action, string csrf, string label, string cls = "", string confirm = null, string busy = "Working…", string extra = "") =>
         "<form method=\"post\" action=\"" + E(action) + "\" class=\"inline\"" + (confirm == null ? "" : " data-confirm=\"" + HubText.Raw(confirm) + "\"") + "><input type=\"hidden\" name=\"csrf\" value=\"" + E(csrf) + "\">" + extra +
         "<button type=\"submit\"" + (cls.Length == 0 ? "" : " class=\"" + cls + "\"") + " data-busy=\"" + E(busy) + "\">" + E(label) + "</button></form>";
+
+    private static string DeleteConfirm(string name) => "Delete \"" + name + "\"? Its API key is erased and it leaves this list. This cannot be undone. The record of laptops already sent to it is kept.";
 
     private static string EnableConfirm(Dictionary<string, object> r) => (string)r["environment"] == "production"
         ? "Enable \"" + r["name"] + "\"? This is a PRODUCTION connection: USBs assigned to it will send real laptops to " + r["base_url"] + "."
@@ -194,7 +196,7 @@ public static partial class HubPages
         var h = Connections.HealthOf(r);
         bool on = (bool)r["enabled"], tested = r["last_test_ok"] is true;
         const string FromList = "<input type=\"hidden\" name=\"from\" value=\"list\">";
-        var sb = new StringBuilder("<div class=\"conn").Append((string)r["environment"] == "production" ? " prod" : "").Append("\"><span class=\"top\"><span class=\"mono-badge\" aria-hidden=\"true\">").Append(E(DashboardPages.Initials(name))).Append("</span><span><b>")
+        var sb = new StringBuilder("<div class=\"conn").Append((string)r["environment"] == "production" ? " prod" : "").Append("\"><span class=\"top\"><span class=\"mono-badge\" aria-hidden=\"true\">").Append(E(DashboardPages.Initials(name))).Append("</span><span><b title=\"").Append(E(name)).Append("\">")
           .Append(E(name)).Append("</b><span>").Append(UsbCount(r["usbs"])).Append(" assigned</span></span></span>")
           .Append("<span>").Append(EnvBadge(r["environment"])).Append("</span>")
           .Append("<span class=\"addr\">").Append(((string)r["base_url"]).Length == 0 ? "Address not entered" : E(r["base_url"])).Append("</span>")
@@ -209,7 +211,9 @@ public static partial class HubPages
             if (on) sb.Append(Act(at + "/disable", csrf, "Disable", "", "Switch off \"" + name + "\"? " + UsbCount(r["usbs"]) + " will not be able to send to ITMS until it is enabled again.", "Working…", FromList));
             else if (tested) sb.Append(Act(at + "/enable", csrf, "Enable", "primary", EnableConfirm(r), "Working…", FromList));
         }
-        sb.Append("<a class=\"btn\" href=\"").Append(at).Append("\">").Append(mayManage ? "Edit" : "View").Append("</a></span></div>");
+        sb.Append("<a class=\"btn\" href=\"").Append(at).Append("\">").Append(mayManage ? "Edit" : "View").Append("</a>");
+        if (mayManage) sb.Append(Act(at + "/remove", csrf, "Delete", "danger", DeleteConfirm(name), "Deleting…", FromList));
+        sb.Append("</span></div>");
         return sb.ToString();
     }
 
@@ -254,7 +258,7 @@ public static partial class HubPages
             if (h.Code != "NOT_CONFIGURED") sb.Append(Act(at + "/test", csrf, "Test connection", on || !tested ? "primary" : "", null, "Testing…"));
             if (on) sb.Append(Act(at + "/disable", csrf, "Disable", "", "Switch off \"" + name + "\"? " + UsbCount(usbs.Count) + " will not be able to send to ITMS until it is enabled again."));
             else if (tested) sb.Append(Act(at + "/enable", csrf, "Enable", "primary", EnableConfirm(r)));
-            if (usbs.Count == 0) sb.Append(Act(at + "/remove", csrf, "Remove", "danger", "Remove \"" + name + "\"? Its API key is erased. Its history is kept."));
+            sb.Append(Act(at + "/remove", csrf, "Delete", "danger", DeleteConfirm(name), "Deleting…"));
             sb.Append("</div>");
         }
         sb.Append("<div class=\"tablewrap\"><table>")
@@ -285,7 +289,7 @@ public static partial class HubPages
         if (usbs.Count == 0) sb.Append("<p class=\"empty\">No USB is assigned to this connection. Choose it when you activate a USB, or on a USB's page.</p>");
         else sb.Append(Table(usbs, (k, u) => k == "registration_id" ? "<a href=\"/dashboard/usbs/" + U((string)u[k]) + "\">" + E(u[k]) + "</a>" : k == "status" ? Status(u[k]) : null,
             ("registration_id", "USB"), ("label", "Name"), ("status", "Status"), ("last_seen_at", "Last connected")));
-        if (usbs.Count > 0 && mayManage) sb.Append("<p class=\"muted\">A connection that USBs send to cannot be removed. Give those USBs another ITMS website on their own page first.</p>");
+        if (usbs.Any(u => (string)u["status"] != "RETIRED") && mayManage) sb.Append("<p class=\"muted\">A connection cannot be deleted while a USB that is in use sends to it. Give those USBs another ITMS website (or no permission) on their own page first. Retired USBs do not prevent it.</p>");
 
         if (sent.Count > 0) sb.Append("<h3>Latest laptops sent here</h3>").Append(SubmissionTable(sent, true, false));
         if (history.Count > 0)

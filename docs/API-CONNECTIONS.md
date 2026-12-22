@@ -38,8 +38,10 @@ API key, website not reachable, not an ITMS website, and what to do.
 
 A connection is **switched off when it is created**. Press **Enable** after a test that succeeded; only then is it
 offered for USBs. Changing the address or the key tests again and leaves the connection switched off if that test
-fails. **Disable** stops every USB assigned to it at its next sync. **Remove** needs the connection to have no USBs;
-it erases the key and keeps the history.
+fails. **Disable** stops every USB assigned to it at its next sync. **Delete** (on every card of the list and on the
+connection's page, since 2.15.1) erases the key, takes the connection out of the list and keeps the record of what was
+sent to it. It is refused while a USB that is in use sends to the connection; retired USBs do not prevent it and are
+released from it.
 
 The environment of a connection cannot be changed once USBs use it or laptops were sent to it. Add a new connection
 for the other environment instead.
@@ -224,7 +226,7 @@ a different website since. Every retry is written to the submission's history an
 Each connection shows: name, environment, API base URL, authentication method (API key in the `x-itms-api-key`
 header), whether a key is stored (never the key), state, **Last successful synchronization** (the last time this
 ITMS accepted this connection's key: a test, a laptop a USB reported as received, or a lifecycle answer), **Last
-error**, Enable or Disable, **Test connection**, Edit and Remove. Several connections stand side by side, each with
+error**, Enable or Disable, **Test connection**, Edit and Delete. Several connections stand side by side, each with
 its own key, stored encrypted as before.
 
 ## Laptop history from ITMS and references to ITMS (2.15.0)

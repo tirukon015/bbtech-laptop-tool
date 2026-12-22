@@ -281,15 +281,17 @@ public sealed class ConnectionsTests : IClassFixture<ApiFixture>
         var usb = await _f.NewUsb("Page connection in use");
         await using (var c = await _f.Db.OpenAsync()) Assert.Equal(200, (await IntegrationStore.AssignAsync(c, usb.Id, "page-itms", Boss)).Status);
         detail = await b.GetStringAsync("/dashboard/connect/page-itms");
-        Assert.Contains(usb.Id, detail); Assert.DoesNotContain("page-itms/remove\"", detail);
+        Assert.Contains(usb.Id, detail); Assert.Contains("page-itms/remove\"", detail); Assert.Contains("page-itms/remove\"", await b.GetStringAsync("/dashboard/connect"));
         at = await Post("/dashboard/connect/page-itms/remove");
         Assert.StartsWith("/dashboard/connect/page-itms?", at); Assert.Contains("ok=0", at);
         Assert.Equal(Key, (await usb.Http.Send(HttpMethod.Get, "/v2/itms/credential")).Body["api_key"]);
         Assert.Contains("ok=1", await Post("/dashboard/connect/page-itms/disable"));
         Assert.Equal(HttpStatusCode.Forbidden, (await usb.Http.Send(HttpMethod.Get, "/v2/itms/credential")).Status);               // switched off: its USBs stop at once
-        await using (var c = await _f.Db.OpenAsync()) Assert.Equal(200, (await IntegrationStore.AssignAsync(c, usb.Id, "", Boss)).Status);
-        at = await Post("/dashboard/connect/page-itms/remove");
+        // A retired USB does not keep the connection: deleting releases it, from the list as well as from the connection's page.
+        await _f.ExecAsync("UPDATE usb_devices SET status = 'RETIRED' WHERE registration_id = @r", ("r", usb.Id));
+        at = await Post("/dashboard/connect/page-itms/remove", ("from", "list"));
         Assert.StartsWith("/dashboard/connect?", at); Assert.Contains("ok=1", at);
+        Assert.Equal(1L, await _f.ScalarAsync<long>("SELECT count(*) FROM usb_devices WHERE registration_id = '" + usb.Id + "' AND integration_code IS NULL AND NOT itms_submit"));
         Assert.Equal("", await _f.ScalarAsync<string>("SELECT secret || secret_hint FROM integrations WHERE code = 'page-itms' AND archived_at IS NOT NULL AND NOT enabled"));
         Assert.DoesNotContain("Page ITMS", await b.GetStringAsync("/dashboard/connect"));
         Assert.Contains("does not exist or was removed", await b.GetStringAsync("/dashboard/connect/page-itms"));

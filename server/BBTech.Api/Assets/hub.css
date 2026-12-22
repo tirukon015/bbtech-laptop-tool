@@ -296,3 +296,13 @@ table.facts th[scope=row]{width:240px;white-space:normal;font-weight:600}table.f
 div.notice:not(.good):not(.bad):not(.warn){background:var(--well);border-color:var(--line);color:var(--text)}
 pre.plain{max-width:none;margin:0;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-tile);background:var(--surface-2);box-shadow:none;font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
 @media (max-width:700px){table.facts th[scope=row]{width:auto}.tracenav a{height:34px}}
+
+/* ---- 2.15.1: connection cards line up. The same rows sit at the same height in every card, the buttons on one line at the bottom,
+   and a production card is marked without being 2px taller than its neighbours. */
+div.conn.prod{border-top:1px solid var(--line);box-shadow:inset 0 3px 0 var(--bad),var(--shadow)}
+.conn .foot{margin-top:0}
+.conn .acts{align-items:center;padding-top:8px}.conn .acts form.inline{margin:0;gap:0}
+.conn .acts button,.conn .acts a.btn{height:34px;min-height:34px;display:inline-flex;align-items:center;justify-content:center;line-height:1;margin:0}
+.conn .foot+.addr.wrap{min-height:3em}
+.conn .acts button.danger,.actions button.danger{background:var(--surface);border-color:var(--bad);color:var(--bad)}.conn .acts button.danger:hover,.actions button.danger:hover{background:var(--bad);color:#fff}
+.actions{align-items:center}.actions form.inline{margin:0}
