@@ -852,6 +852,7 @@ async Task<IResult> Signed(HttpContext ctx, Database db, Func<ServerUser, Npgsql
 {
     var user = await DashboardAuth.CurrentAsync(ctx, db);
     if (user == null) return ToSignIn(ctx);
+    if (HubAccess.Refuse(ctx, user, false) is { } refused) return refused;
     await using var c = await db.OpenAsync();
     string tz = await Dashboard.TimeZoneAsync(c);
     HubText.Zone = tz;
@@ -974,6 +975,11 @@ async Task<IResult> Posted(HttpContext ctx, Database db, Func<ServerUser, Npgsql
     var form = await ctx.Request.ReadFormAsync();
     if (!DashboardAuth.CsrfOk(ctx, form["csrf"])) return DashboardPages.Error(403, "Form expired", "The form was not sent from this signed-in page. Reload the page and try again.");
     await using var c = await db.OpenAsync();
+    if (HubAccess.Refuse(ctx, user, true) is { } refused)
+    {
+        await ServerAudit.WriteAsync(c, null, user.UserId, user.Name, "FORBIDDEN_CHANGE", ctx.Request.Path.Value ?? "", "", "", "Role may not make changes", null);
+        return refused;
+    }
     if (DashboardAuth.SuperAdminOnly(ctx.Request.Path) && !IntegrationStore.MayManage(user))
     {
         await ServerAudit.WriteAsync(c, null, user.UserId, user.Name, "FORBIDDEN_CHANGE", ctx.Request.Path.Value ?? "", "", "", "Super Admin only", null);
@@ -995,6 +1001,7 @@ static IResult Back(string path, ApiReply r, string okMessage)
 }
 
 AccountRoutes.Map(web, Signed, Posted);
+AccessRoutes.Map(web, Signed, Posted);
 HardwarePages.Map(web, Signed, Posted);
 PerformancePages.Map(web, Signed);
 UsbGroupRoutes.Map(web, Signed, Posted, Back);

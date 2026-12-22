@@ -2,6 +2,20 @@
 
 All notable changes to BBTech Laptop Tool. Dates are in YYYY-MM-DD format.
 
+## [2.17.0] - 2026-12-23 - Role-based access to the Hub, downloads behind sign-in
+
+Inspection Hub:
+- Role-based access. A Super Admin decides per role, under System Settings > Roles & access: Open the Hub, Make changes
+  (administrator roles only), Download the Laptop Tool. A role with nothing ticked cannot sign in. Checked on the server
+  for every page and form; changes are written to Activity History.
+- Sign-in accounts lists everyone whose role has access. A Super Admin can let a person in by entering their Google
+  address ("Allow Google sign-in"); no email server is needed.
+- Downloads: the Laptop Tool EXE of every version, inside the Hub, for signed-in people whose role has it. Each download
+  is recorded. The public /downloads/ address no longer serves files.
+- Migration 037 (`hub_role_access`), additive.
+
+BBTech Laptop Tool: no change (the 2.16.0 program with the new version number).
+
 ## [2.16.0] - 2026-12-23 - Final Testing by employee name, Request Mark as Sold, tests inside Final Testing
 
 Notes: [docs/RELEASE-2.16.0.md](docs/RELEASE-2.16.0.md). Needs an ITMS whose lookup names the feature

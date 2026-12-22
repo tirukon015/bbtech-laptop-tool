@@ -49,12 +49,12 @@ public sealed class HubMinimalUiTests : IClassFixture<ApiFixture>
     };
 
     [Fact]
-    public async Task TheSidebar_HasExactlyTheNineSections_InOrder()
+    public async Task TheSidebar_HasExactlyTheTenSections_InOrder()
     {
         var b = await SignedIn();
         var labels = Regex.Matches(Sidebar(await b.GetStringAsync("/dashboard")), "<span class=\"label\">(.*?)</span>").Select(m => WebUtility.HtmlDecode(m.Groups[1].Value)).ToArray();
         Assert.Equal(new[] { "Overview", "Laptop Traceability", "Laptop Lifecycle", "Employee Activity", "USB Management", "Submissions", "ITMS API Connections",
-            "Activity History", "System Settings" }, labels);
+            "Downloads", "Activity History", "System Settings" }, labels);   // 2.17.0: Downloads
     }
 
     [Fact]
@@ -316,9 +316,9 @@ public sealed class HubMinimalUiTests : IClassFixture<ApiFixture>
     {
         var b = await SignedIn();
         string html = await b.GetStringAsync("/dashboard/usbs");
-        // Nine sections in three groups, in the agreed order (2.15.0: the owner's list).
+        // Ten sections in three groups, in the agreed order (2.15.0: the owner's list; 2.17.0: Downloads).
         Assert.Equal(new[] { "Overview", "Operations", "System" }, Regex.Matches(html, "<span class=\"gl\">([^<]+)</span>").Select(m => m.Groups[1].Value).ToArray());
-        Assert.Equal(9, Regex.Matches(Sidebar(html), "class=\"item").Count);
+        Assert.Equal(10, Regex.Matches(Sidebar(html), "class=\"item").Count);
         // Top bar: search opens a laptop's history on an exact serial number and the inspection history otherwise; the quick tasks are links to existing pages.
         Assert.Contains("<form class=\"topsearch\" method=\"get\" action=\"/dashboard/find\" role=\"search\">", html);
         Assert.Contains("aria-label=\"Find a laptop or inspection\"", html);

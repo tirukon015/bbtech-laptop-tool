@@ -13,7 +13,15 @@ public sealed class ServerUser
     public HashSet<string> Departments { get; init; } = new(StringComparer.OrdinalIgnoreCase);
     public HashSet<string> Permissions { get; init; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>What this person's role may do on the Hub website (VIEW, MANAGE, DOWNLOADS): see HubAccess. Not sent to USBs.</summary>
+    public HashSet<string> HubAccess { get; init; } = new(StringComparer.Ordinal);
+
     public bool IsAdmin => RoleIsAdmin || Permissions.Contains("ALL");
+    public bool IsSuperAdmin => string.Equals(Role, "Super Admin", StringComparison.Ordinal);
+    /// <summary>Whether this person may use that part of the Hub website. The Super Admin always may; MANAGE also needs an administrator role.</summary>
+    public bool MayHub(string access) => Active && (IsSuperAdmin || Permissions.Contains("ALL") || (HubAccess.Contains(access) && (access != BBTech.Api.HubAccess.Manage || RoleIsAdmin)));
+    /// <summary>A person may sign in to the Hub when their role was given at least one kind of access.</summary>
+    public bool MaySignIn => MayHub(BBTech.Api.HubAccess.View) || MayHub(BBTech.Api.HubAccess.Manage) || MayHub(BBTech.Api.HubAccess.Downloads);
     public bool Can(string permission) => Active && (IsAdmin || Permissions.Contains(permission));
 
     public bool CanAccess(string department) => Active && (IsAdmin || Departments.Contains(department) || department switch
@@ -50,6 +58,12 @@ public sealed class ServerUser
             cmd.Parameters.AddWithValue("role", u.Role);
             await using var r = await cmd.ExecuteReaderAsync();
             while (await r.ReadAsync()) u.Permissions.Add(r.GetString(0));
+        }
+        await using (var cmd = new NpgsqlCommand("SELECT access_code FROM hub_role_access WHERE role_code = @role", conn, tx))
+        {
+            cmd.Parameters.AddWithValue("role", u.Role);
+            await using var r = await cmd.ExecuteReaderAsync();
+            while (await r.ReadAsync()) u.HubAccess.Add(r.GetString(0));
         }
         return u;
     }
