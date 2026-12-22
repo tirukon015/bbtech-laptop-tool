@@ -259,6 +259,12 @@ public static partial class DashboardPages
             new NavTab("/dashboard/signin-settings", "Sign-in & email", "Whether Google sign-in and email are set up on this server, and what was sent.", "Access"),
             new NavTab("/dashboard/account", "My account", "Your email address, password, Google sign-in and signed-in devices.", "Access"),
         }, Array.Empty<string>()),
+        new("/dashboard/support", "Help & Support", "help", new[]
+        {
+            new NavTab("/dashboard/support", "My reports"),
+            new NavTab("/dashboard/support/new", "New report"),
+            new NavTab("/dashboard/support/all", "All reports"),
+        }, Array.Empty<string>()),
     };
 
     /// <summary>A tab is current for its own address and for the detail pages under it (for example a USB's own page).</summary>
@@ -273,9 +279,12 @@ public static partial class DashboardPages
         foreach (var s in Sections)
             foreach (var t in s.Tabs)
                 if (t.Href.Contains('?') && IsCurrent(t.Href)) return (s, t);
+        // The longest address that fits: /dashboard/support/new is the "New report" tab, not a page under "My reports".
+        (NavSection Section, NavTab Tab) best = (null, null);
         foreach (var s in Sections)
             foreach (var t in s.Tabs)
-                if (!t.Href.Contains('?') && IsCurrent(t.Href)) return (s, t);
+                if (!t.Href.Contains('?') && IsCurrent(t.Href) && (best.Tab == null || t.Href.Length > best.Tab.Href.Length)) best = (s, t);
+        if (best.Tab != null) return best;
         string path = CurrentPath.Split('?')[0];
         var owner = Sections.FirstOrDefault(s => s.Owns.Any(o => path == o || path.StartsWith(o + "/", StringComparison.Ordinal)));
         return (owner, null);
@@ -287,7 +296,7 @@ public static partial class DashboardPages
 
     private static string GroupOf(NavSection s) => s.Href switch
     {
-        "/dashboard" => "Overview", "/dashboard/settings" or "/dashboard/audit" => "System", _ => "Operations",
+        "/dashboard" => "Overview", "/dashboard/settings" or "/dashboard/audit" or "/dashboard/support" => "System", _ => "Operations",
     };
 
     /// <summary>A count beside a section, only when something there is waiting for someone.</summary>
@@ -305,6 +314,14 @@ public static partial class DashboardPages
         return n <= 0 ? "" : "<span class=\"count" + (bad ? " b" : "") + "\" title=\"" + n + " " + what + "\">" + (n > 99 ? "99+" : n.ToString(CultureInfo.InvariantCulture)) + "<span class=\"vh\"> " + what + "</span></span>";
     }
 
+    /// <summary>2.18.0: the Help &amp; Support link says which page the person was on, so a report can name it. No request, no read.</summary>
+    private static string SupportFrom(NavSection s)
+    {
+        if (s.Href != "/dashboard/support") return "";
+        string path = CurrentPath.Split('?')[0];
+        return path.StartsWith("/dashboard/support", StringComparison.Ordinal) || Support.CleanPath(path) == null ? "" : "?at=" + U(path);
+    }
+
     private static string NavHtml()
     {
         var (current, tab) = Where();
@@ -315,7 +332,7 @@ public static partial class DashboardPages
             string g = GroupOf(s);
             if (g != group) { if (group != null) sb.Append("</div>"); sb.Append("<div class=\"group\"><span class=\"gl\">").Append(g).Append("</span>"); group = g; }
             bool on = s == current, exact = on && s.Tabs.Length == 1 && tab != null;
-            sb.Append("<a class=\"item").Append(on ? " on\" aria-current=\"" + (exact ? "page" : "true") : "").Append("\" href=\"").Append(E(s.Href)).Append("\" title=\"").Append(E(s.Label)).Append("\">")
+            sb.Append("<a class=\"item").Append(on ? " on\" aria-current=\"" + (exact ? "page" : "true") : "").Append("\" href=\"").Append(E(s.Href + SupportFrom(s))).Append("\" title=\"").Append(E(s.Label)).Append("\">")
               .Append(HubIcons.Svg(s.Icon)).Append("<span class=\"label\">").Append(E(s.Label)).Append("</span>").Append(CountOf(s)).Append("</a>");
         }
         return sb.Append("</div></nav>").ToString();
@@ -366,7 +383,8 @@ public static partial class DashboardPages
             {
                 if (t.Group != group && t.Group.Length > 0) sb.Append("<span class=\"tgl\">").Append(E(t.Group)).Append("</span>");
                 group = t.Group;
-                sb.Append("<a href=\"").Append(E(t.Href)).Append("\"").Append(t == page ? " class=\"on\" aria-current=\"page\"" : "").Append(">").Append(E(t.Label)).Append("</a>");
+                string href = t.Href == "/dashboard/support/new" && SupportPages.AtOf(CurrentPath) is { } at ? t.Href + "?at=" + U(at) : t.Href;
+                sb.Append("<a href=\"").Append(E(href)).Append("\"").Append(t == page ? " class=\"on\" aria-current=\"page\"" : "").Append(">").Append(E(t.Label)).Append("</a>");
             }
             tabs = sb.Append("</nav>").ToString();
         }
@@ -475,6 +493,9 @@ public static partial class DashboardPages
     private static readonly System.Text.RegularExpressions.Regex NewMenu = new(
         "<details class=\"menu\">.*?</details>",
         System.Text.RegularExpressions.RegexOptions.Singleline | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+    private static readonly System.Text.RegularExpressions.Regex AllReportsLink = new(
+        "<a href=\"/dashboard/support/all\"[^>]*>.*?</a>",
+        System.Text.RegularExpressions.RegexOptions.Singleline | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
     private static readonly System.Text.RegularExpressions.Regex DownloadsItem = new(
         "<a class=\"item[^\"]*\"[^>]*href=\"/dashboard/downloads\"[^>]*>.*?</a>",
         System.Text.RegularExpressions.RegexOptions.Singleline | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
@@ -488,11 +509,13 @@ public static partial class DashboardPages
     {
         bool view = user.MayHub(HubAccess.View), downloads = user.MayHub(HubAccess.Downloads);
         if (!downloads) html = DownloadsItem.Replace(html, "");
+        html = AllReportsLink.Replace(html, "");   // 2.18.0: everyone's reports are for the people who may change the Hub
         if (!view)
         {
             string nav = "<nav class=\"main\" aria-label=\"Hub sections\"><div class=\"group\"><span class=\"gl\">Hub</span>" +
                 (downloads ? "<a class=\"item\" href=\"/dashboard/downloads\" title=\"Downloads\">" + HubIcons.Svg("updates") + "<span class=\"label\">Downloads</span></a>" : "") +
-                "<a class=\"item\" href=\"/dashboard/account\" title=\"My account\">" + HubIcons.Svg("account") + "<span class=\"label\">My account</span></a></div></nav>";
+                "<a class=\"item\" href=\"/dashboard/account\" title=\"My account\">" + HubIcons.Svg("account") + "<span class=\"label\">My account</span></a>" +
+                "<a class=\"item" + (CurrentPath.StartsWith("/dashboard/support", StringComparison.Ordinal) ? " on\" aria-current=\"true" : "") + "\" href=\"/dashboard/support" + E(SupportFrom(Sections.First(x => x.Href == "/dashboard/support"))) + "\" title=\"Help &amp; Support\">" + HubIcons.Svg("help") + "<span class=\"label\">Help &amp; Support</span></a></div></nav>";
             html = TopBarTools.Replace(MainNav.Replace(html, nav, 1), "");
         }
         else if (!user.MayHub(HubAccess.Manage)) html = NewMenu.Replace(html, "", 1);   // nothing to add for a role that may not change the Hub

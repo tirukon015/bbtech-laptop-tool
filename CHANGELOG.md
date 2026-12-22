@@ -2,6 +2,22 @@
 
 All notable changes to BBTech Laptop Tool. Dates are in YYYY-MM-DD format.
 
+## [2.18.0] - 2026-12-23 - Help & Support in the Inspection Hub
+
+Notes: [docs/RELEASE-2.18.0.md](docs/RELEASE-2.18.0.md).
+
+Inspection Hub:
+- **Help & Support** for everyone who can sign in: report a bug, a USB or Laptop Tool problem, a sign-in or data
+  problem, a feature request, feedback or a suggestion, with up to five images. Each report gets a number
+  (`HUB-REP-000001`); the person follows their own reports, comments and can reopen a resolved one.
+- **All reports** for the people who may change the Hub: answer the reporter, internal notes, status, priority,
+  assignment, search and filters.
+- A report or image that is not the caller's answers "Page not found"; internal notes never reach the reporter;
+  the timeline is append-only; images are checked by content and served only after the access check.
+- Migration 038 (`support_reports`, `support_report_events`, `support_report_attachments`), additive.
+
+BBTech Laptop Tool: no change (the 2.16.0 program with the new version number).
+
 ## [2.17.0] - 2026-12-23 - Role-based access to the Hub, downloads behind sign-in
 
 Inspection Hub:
