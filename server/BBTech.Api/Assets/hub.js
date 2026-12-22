@@ -218,3 +218,17 @@
   window.addEventListener('pageshow', draw);
   draw();
 })();
+// Help & Support: say at once when a chosen image is too large or there are too many (the server checks again).
+(function () {
+  'use strict';
+  document.querySelectorAll('input[type=file][data-max-bytes]').forEach(function (input) {
+    input.addEventListener('change', function () {
+      var maxBytes = Number(input.getAttribute('data-max-bytes')), maxFiles = Number(input.getAttribute('data-max-files') || 1), files = Array.prototype.slice.call(input.files || []), message = '';
+      if (files.length > maxFiles) message = 'Choose at most ' + maxFiles + (maxFiles === 1 ? ' image.' : ' images.');
+      else if (files.some(function (f) { return f.size > maxBytes; })) message = 'An image may be at most 4 MB.';
+      else if (files.reduce(function (n, f) { return n + f.size; }, 0) > 18 * 1024 * 1024) message = 'These images are too large together. Send some of them later, from the report.';
+      input.setCustomValidity(message);
+      if (message) input.reportValidity();
+    });
+  });
+})();

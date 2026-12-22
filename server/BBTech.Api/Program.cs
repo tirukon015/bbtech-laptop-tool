@@ -1002,6 +1002,7 @@ static IResult Back(string path, ApiReply r, string okMessage)
 
 AccountRoutes.Map(web, Signed, Posted);
 AccessRoutes.Map(web, Signed, Posted);
+SupportRoutes.Map(web, Signed, Posted);
 HardwarePages.Map(web, Signed, Posted);
 PerformancePages.Map(web, Signed);
 UsbGroupRoutes.Map(web, Signed, Posted, Back);

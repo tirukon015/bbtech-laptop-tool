@@ -337,3 +337,41 @@ table:has(form[action$="/google-email"]) td:last-child{white-space:normal;min-wi
 table:has(form[action$="/google-email"]) td:last-child form.inline{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 6px;align-items:center;max-width:240px}
 table:has(form[action$="/google-email"]) td:last-child form.inline:last-child{margin-bottom:0}
 table:has(form[action$="/google-email"]) td:last-child input[type=email]{min-width:0;width:100%;flex:1 1 100%;box-sizing:border-box}
+/* 2.18.0 Help & Support */
+.suphead{display:flex;flex-wrap:wrap;gap:12px 16px;align-items:center;justify-content:space-between;margin:14px 0}
+.suphead .kv{flex:1 1 420px;max-width:720px;grid-template-columns:repeat(4,minmax(0,1fr))}
+.suphead a.btn{flex:none}
+table.support td{vertical-align:middle}table.support td.subject{white-space:normal;min-width:220px;max-width:460px;overflow-wrap:anywhere}
+td.nowrap{white-space:nowrap}
+form.supform{max-width:760px;align-items:flex-start}form.supform label{flex:1 1 240px;min-width:0}form.supform label.wide{flex:1 1 100%}
+form.supform label select,form.supform label input:not([type=file]),form.supform label textarea{width:100%;max-width:none;box-sizing:border-box}
+form.supform input[type=file]{width:100%;height:auto;padding:8px 12px;box-sizing:border-box;font-size:13px}
+form.supform .hint{font-weight:500;font-size:12.5px;color:var(--muted)}
+form.supform p.wide{flex:1 1 100%;margin:0}
+.supacts{display:flex;flex-wrap:wrap;gap:8px;align-items:center;flex:1 1 100%}
+form.supform .supacts button:not(.primary){background:var(--surface);border-color:var(--line-strong);color:var(--text)}
+form.supform .supacts button:not(.primary):hover{background:var(--surface-2);border-color:var(--muted)}
+.card form.supform{max-width:none}
+.supfilters label{flex:0 1 170px;min-width:0}.supfilters label:first-child{flex:1 1 220px}.supfilters label input,.supfilters label select{width:100%;box-sizing:border-box}
+p.supback{margin:4px 0 0;font-size:13px}p.supback a{text-decoration:none}
+.supgrid{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:16px;align-items:start;margin:12px 0}
+.supmain,.supside{display:grid;gap:16px;min-width:0}.supgrid .card{margin:0}.supgrid .card>h3{margin:0 0 12px}
+.suptext,.evbody{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}
+.supimgs{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
+.supimgs a{display:block;border:1px solid var(--line);border-radius:var(--r-tile);overflow:hidden;background:var(--surface-2);line-height:0}
+.supimgs img{display:block;width:160px;height:120px;object-fit:cover}
+ol.timeline{list-style:none;margin:0;padding:0;display:grid;gap:14px}
+ol.timeline li.ev{display:flex;gap:12px;align-items:flex-start;min-width:0}
+.evmain{flex:1 1 auto;min-width:0}.evhead{display:flex;flex-wrap:wrap;gap:2px 6px;align-items:baseline;font-size:13.5px}
+.evhead time{margin-left:auto;font-size:12px;color:var(--muted);white-space:nowrap}
+.evbody{margin-top:6px;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-tile);background:var(--surface-2);font-size:14px}
+li.ev.internal .evbody{border-style:dashed}
+dl.supfacts{display:grid;grid-template-columns:110px minmax(0,1fr);gap:10px 12px;margin:0;font-size:13.5px;align-items:baseline}
+dl.supfacts dt{color:var(--muted);font-weight:600;font-size:12.5px}dl.supfacts dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.supside .card>p.muted{margin:12px 0 0;font-size:12.5px}
+main[data-access=view] form[method=post][action^="/dashboard/support"] button{display:inline-flex}
+@media (max-width:959px){.supgrid{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:639px){.suphead .kv{grid-template-columns:repeat(2,minmax(0,1fr));flex-basis:100%}.suphead a.btn{width:100%}.supimgs img{width:132px;height:100px}.evhead time{margin-left:0;flex-basis:100%}}
+form.supform label textarea.text{font-size:14px;font-weight:500;line-height:1.5;padding:10px 12px}
+form.supfilters{flex-wrap:nowrap}form.supfilters label{flex:1 1 130px}form.supfilters label:first-child{flex:1.6 1 180px}form.supfilters button{flex:none}
+@media (max-width:1099px){form.supfilters{flex-wrap:wrap}form.supfilters label{flex:1 1 150px}}

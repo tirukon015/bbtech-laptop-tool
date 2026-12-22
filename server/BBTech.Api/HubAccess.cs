@@ -20,11 +20,13 @@ public static class HubAccess
         (Downloads, "Downloads", "Sign in and download the BBTech Laptop Tool program."),
     };
 
-    /// <summary>The access a request needs, or null when every signed-in person may make it (their own account, signing out).</summary>
+    /// <summary>The access a request needs, or null when every signed-in person may make it (their own account, signing out, Help &amp; Support).</summary>
     public static string Needed(PathString path, bool change)
     {
         string p = (path.Value ?? "").TrimEnd('/');
         if (p == "/dashboard/account" || p.StartsWith("/dashboard/account/", StringComparison.Ordinal) || p == "/dashboard/logout") return null;
+        // 2.18.0: Help & Support is for every signed-in person; who may read and handle whose report is decided there (Support).
+        if (p == "/dashboard/support" || p.StartsWith("/dashboard/support/", StringComparison.Ordinal)) return null;
         if (p == "/dashboard/downloads" || p.StartsWith("/dashboard/downloads/", StringComparison.Ordinal)) return Downloads;
         return change ? Manage : View;
     }
