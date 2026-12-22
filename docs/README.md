@@ -8,6 +8,7 @@ other document differs from it, ARCHITECTURE.md is right.
 | Topic | Document |
 |---|---|
 | **Every known issue and its state** | [ISSUE-REGISTER.md](ISSUE-REGISTER.md) |
+| **Newest release (2.16.0)**: Final Testing by employee name (no sign-in), Request Mark as Sold, tests inside Final Testing | [RELEASE-2.16.0.md](RELEASE-2.16.0.md) |
 | Final Testing before delivery, Update Existing Laptop, Mark as Shipped (2.15.0) | [RELEASE-2.15.0.md](RELEASE-2.15.0.md) |
 | Newest release: API Connections, one ITMS website per USB | [RELEASE-2.12.0.md](RELEASE-2.12.0.md), guide [API-CONNECTIONS.md](API-CONNECTIONS.md) |
 | Release before it: handover, keyboard layouts per model, who tested | [RELEASE-2.11.0.md](RELEASE-2.11.0.md) |

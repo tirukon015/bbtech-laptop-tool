@@ -49,6 +49,8 @@ namespace BBTech.LaptopTool.UI.Views
             T(HardwareTest.PhysicalInspection, "Physical Inspection", "Body, hinges, ports and screws"),
             T(HardwareTest.OtherInspection, "Other Inspection", "Anything else worth recording"),
         };
+        /// <summary>2.16: the same tests, for the Final Testing screen (same titles, icons and test windows).</summary>
+        internal static IReadOnlyList<TestEntry> AllTests => Tests;
         private static readonly List<TestEntry> Defaults = Tests.Where(t => TestCatalog.IsRequired(t.Kind)).ToList();
         private static readonly List<TestEntry> Advanced = Tests.Where(t => !TestCatalog.IsRequired(t.Kind)).ToList();
 

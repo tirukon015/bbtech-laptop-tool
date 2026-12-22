@@ -13,10 +13,13 @@ namespace BBTech.FinalTesting.StgCheck
     /// <summary>
     /// Drives the Laptop Tool's own Final Testing classes (client, identity rules, workflow, record store) against a
     /// real ITMS test website. Two phases, because Final QC approval is given by another person in ITMS between them:
-    ///   before-approval : find, sign in, identity rules, refusals, submit, retry, ship before approval
+    ///   before-approval : find, the named employees, identity rules, refusals, submit, retry, ship before approval
     ///   after-approval  : check approval, ship, second ship
     /// Environment: ITMS_BASE (address), ITMS_KEY (intake key), STG_STATE (folder kept between the phases),
-    /// TESTER_LOGIN/TESTER_CODE, OPER_LOGIN/OPER_CODE. Nothing of these is printed.
+    /// TESTER_ID/TESTER_NAME (an employee of the E-Commerce team), OPER_ID/OPER_NAME (an employee of another team, who
+    /// confirms by typing the name). The address and the key are never printed.
+    /// 2.16: nobody signs in; the checks of the 2.15 sign-in are gone. This program was changed to compile against the
+    /// 2.16 classes and has NOT been run against an ITMS since (the ITMS side of 2.16 was being built at the same time).
     /// </summary>
     internal static class Program
     {
@@ -66,7 +69,7 @@ namespace BBTech.FinalTesting.StgCheck
         }
 
         private static FinalTestingClient Client(string key = null, string baseUrl = null) =>
-            new FinalTestingClient(() => baseUrl ?? Env("ITMS_BASE"), () => key ?? Env("ITMS_KEY"), baseUrl == null ? new Recorder() : null) { ToolVersion = "2.15.0", TimeoutSeconds = baseUrl == null ? 20 : 4 };
+            new FinalTestingClient(() => baseUrl ?? Env("ITMS_BASE"), () => key ?? Env("ITMS_KEY"), baseUrl == null ? new Recorder() : null) { ToolVersion = "2.16.0", TimeoutSeconds = baseUrl == null ? 20 : 4 };
 
         private const string Stock1 = "ZZ-E2E-1", Serial1 = "ZZE2EHW0001", Stock2 = "ZZ-E2E-2";
 
@@ -111,16 +114,11 @@ namespace BBTech.FinalTesting.StgCheck
             Check("an unreachable address is 'not confirmed', never a success", !unreachable.Ok && unreachable.Unconfirmed && unreachable.Value == null, unreachable.Code + " " + unreachable.Message);
             Console.WriteLine("      staff sentence: " + unreachable.Message);
 
-            // ---- people
-            var testerReply = await client.PersonAsync(Env("TESTER_LOGIN"), Env("TESTER_CODE"));
-            Check("the tester signs in: may test, may not ship", testerReply.Ok && testerReply.Value.Id.Length > 0 && testerReply.Value.Name.Length > 0 && testerReply.Value.CanTest && !testerReply.Value.CanShip, testerReply.Code + " " + testerReply.Message);
-            var operReply = await client.PersonAsync(Env("OPER_LOGIN"), Env("OPER_CODE"));
-            Check("the shipment operator signs in: may ship and approve", operReply.Ok && operReply.Value.CanShip && operReply.Value.CanApprove, operReply.Code + " " + operReply.Message);
-            var wrongCode = await client.PersonAsync(Env("TESTER_LOGIN"), "000000");
-            Check("a wrong personal code is not recognised, with the staff sentence", !wrongCode.Ok && wrongCode.Code == FinalCode.PersonNotRecognised && !wrongCode.Unconfirmed, wrongCode.Code + " " + wrongCode.Message);
-            Console.WriteLine("      staff sentence: " + wrongCode.Message);
-            var tester = new PersonCredential(Env("TESTER_LOGIN"), Env("TESTER_CODE"), testerReply.Value);
-            var oper = new PersonCredential(Env("OPER_LOGIN"), Env("OPER_CODE"), operReply.Value);
+            // ---- people: employees of the Inspection Hub's list, named; nobody signs in
+            Check("this ITMS names employees the 2.16 way (features: named_tester)", byStock.Value.NamedTester, string.Join(",", byStock.Value.Features));
+            var tester = new FinalPerson { EmployeeId = Env("TESTER_ID"), Name = Env("TESTER_NAME"), Departments = new List<string> { "E-Commerce" } };
+            var oper = new FinalPerson { EmployeeId = Env("OPER_ID"), Name = Env("OPER_NAME"), Departments = new List<string> { "Hardware" }, ConfirmedName = Env("OPER_NAME") };
+            Check("the tester is in the E-Commerce team; the other employee is confirmed by the typed name", tester.Confirmed && tester.Ecommerce && oper.Confirmed && !oper.Ecommerce);
 
             // ---- identity rules with the real record
             var same = FinalIdentity.Evaluate(byStock.Value.Matches, Serial1);
@@ -137,7 +135,7 @@ namespace BBTech.FinalTesting.StgCheck
             Check("identity: a wrong Stock ID is not accepted, the right one is", !noSerialWrong.Accepted && noSerialRight.Accepted && noSerialRight.StockIdRequired, noSerialWrong.Status + " / " + noSerialRight.Status);
 
             // ---- the test: a failed mandatory item blocks Passed, here and in ITMS
-            var record = workflow.Start(byStock.Value, same, Serial1, null, "2.15.0", "STG-CHECK", "stg-check");
+            var record = workflow.Start(byStock.Value, same, Serial1, null, "2.16.0", "STG-CHECK", "stg-check");
             AnswerAll(record, "speakers");
             var blockers = FinalChecklist.PassBlockers(record.Checklist, record.Answers);
             record.Result = FinalResult.Pass;
@@ -168,18 +166,18 @@ namespace BBTech.FinalTesting.StgCheck
             Check("retry of the same record: already recorded, the same round, one round only", again.Ok && again.Value.AlreadyRecorded && again.Value.Round.CheckId == record.CheckId && again.Value.Laptop != null && again.Value.Laptop.Rounds.Count == 1,
                   again.Code + " " + again.Message + " rounds=" + again.Value?.Laptop?.Rounds.Count);
             var stored = workflow.Store.Find(record.RecordId);
-            Check("the record on the 'USB' holds no code and no key", stored != null && !File.ReadAllText(Directory.GetFiles(Path.Combine(_state, FinalTestingStore.Folder), record.RecordId + "*.json").First()).Contains(Env("TESTER_CODE"))
+            Check("the record on the 'USB' holds no key", stored != null
                   && !Directory.GetFiles(Path.Combine(_state, FinalTestingStore.Folder)).Any(f => File.ReadAllText(f).Contains(Env("ITMS_KEY"))));
 
             // ---- ship before approval
             if (qcRequired)
             {
-                string blocker = FinalTestingWorkflow.ShipBlocker(record, oper.Person);
-                Check("ship before approval: the tool does not offer it and says why", blocker != null && workflow.MarkShipped(record, oper.Person, "x") == null, blocker);
+                string blocker = FinalTestingWorkflow.ShipBlocker(record, oper);
+                Check("ship before approval: the tool does not offer it and says why", blocker != null && workflow.MarkShipped(record, oper, "x") == null, blocker);
                 Console.WriteLine("      staff sentence: " + blocker);
                 var early = Copy(record);
                 early.CanShip = true;   // past the tool's own rule, straight to ITMS
-                early.Shipment = new FinalShipmentEvent { EventId = Guid.NewGuid().ToString("D"), OperatorName = oper.Person.Name, OperatorPersonId = oper.Person.Id, ShippedAt = FinalTime.Iso(DateTime.UtcNow) };
+                early.Shipment = new FinalShipmentEvent { EventId = Guid.NewGuid().ToString("D"), Operator = oper, OperatorName = oper.Name, OperatorPersonId = oper.EmployeeId, ShippedAt = FinalTime.Iso(DateTime.UtcNow) };
                 var refused = await client.ShipAsync(early, oper);
                 Check("ship before approval: ITMS answers NOT_APPROVED and the staff sentence says so", !refused.Ok && refused.Code == FinalCode.NotApproved && !refused.Unconfirmed && refused.Message.IndexOf("approv", StringComparison.OrdinalIgnoreCase) >= 0, refused.Code + " " + refused.Message);
                 Console.WriteLine("      staff sentence: " + refused.Message);
@@ -196,27 +194,27 @@ namespace BBTech.FinalTesting.StgCheck
             var workflow = new FinalTestingWorkflow(new FinalTestingStore(_state));
             var record = workflow.Store.Find(File.ReadAllText(Path.Combine(_state, "record-id.txt")).Trim());
             Check("the record is read back from the 'USB' after a restart", record != null && record.SubmitConfirmed && record.CheckId.Length > 0);
-            var tester = new PersonCredential(Env("TESTER_LOGIN"), Env("TESTER_CODE"), (await client.PersonAsync(Env("TESTER_LOGIN"), Env("TESTER_CODE"))).Value);
-            var oper = new PersonCredential(Env("OPER_LOGIN"), Env("OPER_CODE"), (await client.PersonAsync(Env("OPER_LOGIN"), Env("OPER_CODE"))).Value);
+            var oper = new FinalPerson { EmployeeId = Env("OPER_ID"), Name = Env("OPER_NAME"), Departments = new List<string> { "Hardware" }, ConfirmedName = Env("OPER_NAME") };
 
             var check = await workflow.CheckApprovalAsync(client, record);
             Check("after approval: Check approval says the laptop can be shipped", check.Ok && record.CanShip && record.Approved && record.CurrentStage == FinalStage.ReadyForShipment && record.ItmsCheckedAt.Length > 0,
                   check.Code + " " + check.Message + " stage=" + record.CurrentStage + " workflow=" + record.WorkflowStatus + " approved=" + record.Approved + " reason=" + record.CannotShipReason);
             Check("the Final QC decision is read (who approved)", record.QcDecision.Length > 0 && record.QcByName.Length > 0, record.QcDecision + "|" + record.QcByName);
 
-            // ---- a person without the Shipment permission
-            string blocker = FinalTestingWorkflow.ShipBlocker(record, tester.Person);
-            Check("a person without the Shipment permission: the tool refuses", blocker != null && workflow.MarkShipped(record, tester.Person, "x") == null && !record.Shipment.Marked, blocker);
+            // ---- an employee outside the E-Commerce team without the typed name
+            var unconfirmed = new FinalPerson { EmployeeId = oper.EmployeeId, Name = oper.Name, Departments = oper.Departments.ToList() };
+            string blocker = FinalTestingWorkflow.ShipBlocker(record, unconfirmed);
+            Check("outside the E-Commerce team without the typed name: the tool refuses", blocker != null && workflow.MarkShipped(record, unconfirmed, "x") == null && !record.Shipment.Marked, blocker);
             Console.WriteLine("      staff sentence: " + blocker);
-            var asTester = Copy(record);
-            asTester.Shipment = new FinalShipmentEvent { EventId = Guid.NewGuid().ToString("D"), OperatorName = tester.Person.Name, OperatorPersonId = tester.Person.Id, ShippedAt = FinalTime.Iso(DateTime.UtcNow) };
-            var refused = await client.ShipAsync(asTester, tester);   // past the tool's own rule, straight to ITMS
-            Check("... and ITMS refuses too (NOT_PERMITTED) with the staff sentence", !refused.Ok && refused.Code == FinalCode.NotPermitted && !refused.Unconfirmed, refused.Code + " " + refused.Message);
+            var asUnconfirmed = Copy(record);
+            asUnconfirmed.Shipment = new FinalShipmentEvent { EventId = Guid.NewGuid().ToString("D"), Operator = unconfirmed, OperatorName = unconfirmed.Name, OperatorPersonId = unconfirmed.EmployeeId, ShippedAt = FinalTime.Iso(DateTime.UtcNow) };
+            var refused = await client.ShipAsync(asUnconfirmed, unconfirmed);   // past the tool's own rule, straight to ITMS
+            Check("... and ITMS refuses too (TESTER_CONFIRMATION_REQUIRED) with the staff sentence", !refused.Ok && refused.Code == FinalCode.TesterConfirmationRequired && !refused.Unconfirmed, refused.Code + " " + refused.Message);
             Console.WriteLine("      staff sentence: " + refused.Message);
 
             // ---- Mark as Shipped
-            var marked = workflow.MarkShipped(record, oper.Person, "ZZ E2E courier (Laptop Tool client check)");
-            var markedAgain = workflow.MarkShipped(record, oper.Person, "second click");
+            var marked = workflow.MarkShipped(record, oper, "ZZ E2E courier (Laptop Tool client check)");
+            var markedAgain = workflow.MarkShipped(record, oper, "second click");
             Check("Mark as Shipped makes one event; a second click returns the same", marked != null && markedAgain != null && marked.EventId == markedAgain.EventId && markedAgain.Remarks.StartsWith("ZZ E2E"));
             Check("not shown as Shipped before ITMS confirms", record.CurrentStage != FinalStage.Shipped && !record.Shipment.Confirmed);
             var shipped = await workflow.ShipAsync(client, record, oper);
@@ -226,13 +224,13 @@ namespace BBTech.FinalTesting.StgCheck
             string shipmentId = record.Shipment.ItmsShipmentId;
 
             // ---- second Mark as Shipped
-            Check("second Mark as Shipped in the tool: nothing new is made or sent", workflow.MarkShipped(record, oper.Person, "again") == null && FinalTestingWorkflow.PendingOperations(record).Count == 0
+            Check("second Mark as Shipped in the tool: nothing new is made or sent", workflow.MarkShipped(record, oper, "again") == null && FinalTestingWorkflow.PendingOperations(record).Count == 0
                   && !(await workflow.ShipAsync(client, record, oper)).Ok);
             var retry = Copy(record); retry.Shipment.State = FinalSendState.Unconfirmed;
             var same = await client.ShipAsync(retry, oper);   // the same event again, as after a lost answer
             Check("retry of the same shipment event: already recorded, the same shipment", same.Ok && same.Value.AlreadyRecorded && same.Value.Shipment.ShipmentId == shipmentId, same.Code + " " + same.Message);
             var second = Copy(record);
-            second.Shipment = new FinalShipmentEvent { EventId = Guid.NewGuid().ToString("D"), OperatorName = oper.Person.Name, OperatorPersonId = oper.Person.Id, ShippedAt = FinalTime.Iso(DateTime.UtcNow) };
+            second.Shipment = new FinalShipmentEvent { EventId = Guid.NewGuid().ToString("D"), Operator = oper, OperatorName = oper.Name, OperatorPersonId = oper.EmployeeId, ShippedAt = FinalTime.Iso(DateTime.UtcNow) };
             var other = await client.ShipAsync(second, oper);   // a new event id, as from a second USB
             Check("a second shipment event for the same round answers the first shipment", other.Ok && other.Value.AlreadyRecorded && other.Value.Shipment.ShipmentId == shipmentId, other.Code + " " + other.Message + " id=" + other.Value?.Shipment.ShipmentId);
 
@@ -244,7 +242,7 @@ namespace BBTech.FinalTesting.StgCheck
                   after.Code + " rounds=" + laptop?.Rounds.Count + " timeline=" + laptop?.Timeline.Count + " canTest=" + laptop?.CanTest + " canShip=" + laptop?.CanShip + " shipment=" + (laptop?.Shipment != null));
             Check("the stage is unchanged and the laptop is not Sold", laptop != null && laptop.Stage == "Posted" && !laptop.Sold, laptop?.Stage + "|" + laptop?.Sold);
             var decision = FinalIdentity.Evaluate(after.Value.Matches, Serial1);
-            Check("a new Final Testing of the shipped laptop cannot be started in the tool", decision.Accepted && Throws(() => workflow.Start(after.Value, decision, Serial1, null, "2.15.0", "STG-CHECK", "stg-check")), laptop?.CannotTestReason);
+            Check("a new Final Testing of the shipped laptop cannot be started in the tool", decision.Accepted && Throws(() => workflow.Start(after.Value, decision, Serial1, null, "2.16.0", "STG-CHECK", "stg-check")), laptop?.CannotTestReason);
             Console.WriteLine("      staff sentence: " + laptop?.CannotTestReason);
         }
 

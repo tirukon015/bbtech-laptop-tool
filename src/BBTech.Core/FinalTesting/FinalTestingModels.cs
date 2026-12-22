@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using BBTech.Core.Records;
 
 namespace BBTech.Core.FinalTesting
 {
@@ -96,6 +97,8 @@ namespace BBTech.Core.FinalTesting
         public string InspectionResult { get; set; } = "";
         public string InspectedByName { get; set; } = "";
         public string InspectedAt { get; set; } = "";
+        /// <summary>The tester is not in the E-Commerce team and confirmed the work by typing their name.</summary>
+        public bool TesterOutsideTeam { get; set; }
         public string Notes { get; set; } = "";
         public string Issues { get; set; } = "";
         public Dictionary<string, string> Checklist { get; set; } = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -116,7 +119,7 @@ namespace BBTech.Core.FinalTesting
             {
                 CheckId = J.S(m, "check_id"), RoundNo = J.I(m, "round_no"), Status = J.S(m, "status"), StatusLabel = J.S(m, "status_label"),
                 Source = J.S(m, "source"), RecordId = J.S(m, "record_id"), InspectionResult = J.S(m, "inspection_result"),
-                InspectedByName = J.S(m, "inspected_by_name"), InspectedAt = J.S(m, "inspected_at"), Notes = J.S(m, "notes"), Issues = J.S(m, "issues"),
+                InspectedByName = J.S(m, "inspected_by_name"), InspectedAt = J.S(m, "inspected_at"), TesterOutsideTeam = J.B(m, "tester_outside_team"), Notes = J.S(m, "notes"), Issues = J.S(m, "issues"),
                 Checklist = J.Texts(m, "checklist"), ChecklistRemarks = J.Texts(m, "checklist_remarks"),
                 QcDecision = J.S(m, "qc_decision"), QcByName = J.S(m, "qc_by_name"), QcAt = J.S(m, "qc_at"), QcNotes = J.S(m, "qc_notes"),
                 ReturnStage = J.S(m, "return_stage"), ClosedReason = J.S(m, "closed_reason"),
@@ -201,6 +204,10 @@ namespace BBTech.Core.FinalTesting
         public string CannotShipReason { get; set; } = "";
         /// <summary>ITMS's own word for the shipment of this laptop ("not_shipped", "shipped"). Shown only; what the tool acts on is <see cref="Shipment"/>.</summary>
         public string ShipmentStatus { get; set; } = "";
+        /// <summary>ITMS accepts a "Mark as Sold" request for this laptop from the Laptop Tool now.</summary>
+        public bool CanRequestSold { get; set; }
+        /// <summary>The latest "Mark as Sold" request ITMS has for this laptop; null when there is none.</summary>
+        public FinalSoldRequest SoldRequest { get; set; }
 
         public bool HasLaptopId => Guid.TryParse(DeviceId, out _);
         /// <summary>The name to show: ITMS's device name, or brand and model.</summary>
@@ -222,6 +229,7 @@ namespace BBTech.Core.FinalTesting
                 WorkflowStatus = J.S(final, "workflow_status"), WorkflowLabel = J.S(final, "workflow_label"), Approved = J.B(final, "approved"),
                 Round = FinalRound.From(J.O(final, "round")), Shipment = ItmsShipment.From(J.O(m, "shipment")),
                 CanTest = J.B(m, "can_test"), CannotTestReason = J.S(m, "cannot_test_reason"), CanShip = J.B(m, "can_ship"), CannotShipReason = J.S(m, "cannot_ship_reason"), ShipmentStatus = J.S(m, "shipment_status"),
+                CanRequestSold = J.B(m, "can_request_sold"), SoldRequest = FinalSoldRequest.From(J.O(m, "sold_request")),
             };
             r.Rounds = J.Objects(m, "rounds").Select(FinalRound.From).Where(x => x != null).ToList();
             r.Inspections = J.Objects(m, "inspections").Select(i => new ItmsInspectionSummary
@@ -243,6 +251,15 @@ namespace BBTech.Core.FinalTesting
         public List<FinalChecklistItem> Checklist { get; set; } = new List<FinalChecklistItem>();
         public List<string> ReturnStages { get; set; } = new List<string>();
         public List<ItmsLaptopRecord> Matches { get; set; } = new List<ItmsLaptopRecord>();
+        /// <summary>What this ITMS website can do, as it says itself ("named_tester", "sold_request"). Empty for an ITMS that was not updated.</summary>
+        public List<string> Features { get; set; } = new List<string>();
+
+        public const string NamedTesterFeature = "named_tester";
+        public const string SoldRequestFeature = "sold_request";
+        /// <summary>This ITMS records the tester by employee name. Without it nothing of a Final Testing is sent.</summary>
+        public bool NamedTester => Features.Contains(NamedTesterFeature);
+        /// <summary>This ITMS takes a "Mark as Sold" request from the Laptop Tool.</summary>
+        public bool SoldRequests => NamedTester && Features.Contains(SoldRequestFeature);
 
         /// <summary>Reads the JSON text of a "lookup" answer. Null when the text is not a JSON object.</summary>
         public static FinalLookup FromJson(string json)
@@ -257,42 +274,129 @@ namespace BBTech.Core.FinalTesting
             Checklist = J.Objects(m, "checklist").Select(FinalChecklistItem.From).Where(x => x != null).GroupBy(x => x.Key, StringComparer.Ordinal).Select(g => g.First()).ToList(),
             ReturnStages = J.A(m, "return_stages").OfType<string>().Where(s => s.Trim().Length > 0).ToList(),
             Matches = J.Objects(m, "matches").Select(ItmsLaptopRecord.From).Where(x => x != null).ToList(),
+            Features = J.A(m, "features").OfType<string>().Select(f => f.Trim()).Where(f => f.Length > 0).Distinct(StringComparer.Ordinal).ToList(),
         };
     }
 
-    /// <summary>An employee as ITMS knows them, after their login and personal code were accepted.</summary>
-    public sealed class ItmsPerson
+    /// <summary>A "Mark as Sold" request as ITMS has it. ITMS staff press Mark as Sold there; the request never sells the laptop by itself.</summary>
+    public sealed class FinalSoldRequest
     {
         public string Id { get; set; } = "";
-        public string Name { get; set; } = "";
-        public bool CanTest { get; set; }
-        public bool CanApprove { get; set; }
-        public bool CanShip { get; set; }
+        /// <summary>"open", "done" or "cancelled".</summary>
+        public string Status { get; set; } = "";
+        public string RequestedByName { get; set; } = "";
+        public string RequestedAt { get; set; } = "";
 
-        internal static ItmsPerson From(Dictionary<string, object> m) =>
-            m == null ? null : new ItmsPerson { Id = J.S(m, "id"), Name = J.S(m, "name"), CanTest = J.B(m, "can_test"), CanApprove = J.B(m, "can_approve"), CanShip = J.B(m, "can_ship") };
+        public bool Open => Status == "open";
+
+        internal static FinalSoldRequest From(Dictionary<string, object> m) =>
+            m == null ? null : new FinalSoldRequest { Id = J.S(m, "id"), Status = J.S(m, "status"), RequestedByName = J.S(m, "requested_by_name"), RequestedAt = J.S(m, "requested_at") };
     }
 
     /// <summary>
-    /// An employee's ITMS login and personal Laptop Tool code, with the person ITMS answered. It exists in memory only,
-    /// for the current Final Testing session: it is never part of a record, a setting, a log line or an export, and
-    /// its text form never shows the code.
+    /// The employee named for a Final Testing, a shipment or a "Mark as Sold" request: chosen from the employee list of
+    /// the Inspection Hub, the same list a normal inspection uses. There is no sign-in and no code. Final Testing is
+    /// the work of the E-Commerce team: an employee of that team only chooses their name, anyone else must also type
+    /// their own full name to confirm.
     /// </summary>
-    public sealed class PersonCredential
+    public sealed class FinalPerson
     {
-        public PersonCredential(string login, string code, ItmsPerson person)
+        /// <summary>The employee ID of the Inspection Hub, as this program knows it.</summary>
+        public string EmployeeId { get; set; } = "";
+        /// <summary>The Hub's permanent reference of the employee. Kept in the record only; ITMS is not sent it.</summary>
+        public string EmployeeRef { get; set; } = "";
+        public string Name { get; set; } = "";
+        /// <summary>The Hub's role text; empty when the Hub gives none.</summary>
+        public string Role { get; set; } = "";
+        /// <summary>Department names, exactly as the Hub gives them.</summary>
+        public List<string> Departments { get; set; } = new List<string>();
+        /// <summary>What the employee typed to confirm; empty for an employee of the E-Commerce team.</summary>
+        public string ConfirmedName { get; set; } = "";
+
+        /// <summary>A department name without case, hyphens and spaces: "E-Commerce", "e commerce" and "ECOMMERCE" are the same.</summary>
+        public static string NormalDepartment(string name) =>
+            new string((name ?? "").Where(c => c != '-' && !char.IsWhiteSpace(c)).ToArray()).ToLowerInvariant();
+
+        public static bool IsEcommerce(IEnumerable<string> departments) =>
+            departments != null && departments.Any(d => NormalDepartment(d) == "ecommerce");
+
+        /// <summary>True when the typed text is this name: case and spaces around it do not matter, everything else does.</summary>
+        public static bool NameMatches(string name, string typed)
         {
-            Login = (login ?? "").Trim();
-            Code = code ?? "";
-            Person = person ?? throw new ArgumentNullException(nameof(person));
+            string n = (name ?? "").Trim(), t = (typed ?? "").Trim();
+            return n.Length > 0 && t.Length > 0 && string.Equals(n, t, StringComparison.OrdinalIgnoreCase);
         }
 
-        public string Login { get; }
-        /// <summary>Sent to ITMS with a request. Never written anywhere.</summary>
-        public string Code { get; }
-        public ItmsPerson Person { get; }
+        public bool Ecommerce => IsEcommerce(Departments);
+        public bool HasName => !string.IsNullOrWhiteSpace(Name);
+        /// <summary>True when this person may be named as they are: in the E-Commerce team, or confirmed by their typed name.</summary>
+        public bool Confirmed => HasName && (Ecommerce || NameMatches(Name, ConfirmedName));
+        public string DepartmentsText => Departments.Count == 0 ? "no department" : string.Join(", ", Departments);
+        /// <summary>"Shadin (Hardware, E-Commerce)" for the screen.</summary>
+        public string Display => Name.Trim() + " (" + DepartmentsText + ")";
 
-        public override string ToString() => "PersonCredential(" + Person.Name + ")";   // never the login's code
+        /// <summary>The same employee: by employee ID when both have one, otherwise by name.</summary>
+        public bool SameAs(FinalPerson other)
+        {
+            if (other == null) return false;
+            if (EmployeeId.Trim().Length > 0 && other.EmployeeId.Trim().Length > 0) return string.Equals(EmployeeId.Trim(), other.EmployeeId.Trim(), StringComparison.OrdinalIgnoreCase);
+            return string.Equals(Name.Trim(), other.Name.Trim(), StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// Why this person cannot be named for the step; null when they can. The same rule ITMS enforces.
+        /// </summary>
+        /// <param name="who">For the sentence: "the tester", "the person who ships the laptop", "the person who asks for Mark as Sold".</param>
+        public static string Problem(FinalPerson p, string who)
+        {
+            if (p == null || !p.HasName) return "Choose " + who + " from the employee list first. The name is required.";
+            if (!p.Confirmed)
+                return p.Name.Trim() + " is not in the E-Commerce team. Final Testing belongs to the E-Commerce team, so " + p.Name.Trim() + " must type their own full name to confirm. Choose the name again and confirm it.";
+            return null;
+        }
+
+        /// <summary>The employee of the Hub's list as a person, with the department names of that list.</summary>
+        public static FinalPerson From(DirectoryEmployee employee, StaffDirectory directory, string confirmedName = null)
+        {
+            if (employee == null) return null;
+            var p = new FinalPerson
+            {
+                EmployeeId = (employee.EmployeeId ?? "").Trim(), EmployeeRef = (employee.Ref ?? employee.EmployeeId ?? "").Trim(), Name = (employee.Name ?? "").Trim(),
+                Departments = (employee.Departments ?? new List<string>()).Select(code => (directory?.Department(code)?.Name ?? code ?? "").Trim()).Where(n => n.Length > 0).ToList(),
+            };
+            p.ConfirmedName = p.Ecommerce ? "" : (confirmedName ?? "").Trim();
+            return p;
+        }
+
+        /// <summary>The "person" object of the ITMS contract. Nothing else about the employee is sent.</summary>
+        public Dictionary<string, object> ToRequest() => new Dictionary<string, object>(StringComparer.Ordinal)
+        {
+            ["employee_id"] = EmployeeId.Trim(), ["name"] = Name.Trim(), ["role"] = (Role ?? "").Trim(),
+            ["departments"] = Departments.Select(d => (object)d).ToList(),
+            ["ecommerce"] = Ecommerce,
+            ["confirmed_name"] = Ecommerce ? "" : (ConfirmedName ?? "").Trim(),
+        };
+
+        /// <summary>As it is kept in a record on the USB.</summary>
+        public Dictionary<string, object> ToMap()
+        {
+            var m = ToRequest();
+            m["employee_ref"] = EmployeeRef ?? "";
+            m["confirmed_name"] = (ConfirmedName ?? "").Trim();
+            return m;
+        }
+
+        public static FinalPerson FromMap(Dictionary<string, object> m)
+        {
+            if (m == null || J.S(m, "name").Trim().Length == 0) return null;
+            return new FinalPerson
+            {
+                EmployeeId = J.S(m, "employee_id"), EmployeeRef = J.S(m, "employee_ref"), Name = J.S(m, "name"), Role = J.S(m, "role"),
+                Departments = J.A(m, "departments").OfType<string>().ToList(), ConfirmedName = J.S(m, "confirmed_name"),
+            };
+        }
+
+        public override string ToString() => "FinalPerson(" + Name + ")";
     }
 
     /// <summary>What ITMS answered to "submit".</summary>
@@ -320,6 +424,20 @@ namespace BBTech.Core.FinalTesting
         internal static FinalShipAnswer From(Dictionary<string, object> m) => new FinalShipAnswer
         {
             AlreadyRecorded = J.B(m, "already_recorded"), Shipment = ItmsShipment.From(J.O(m, "shipment")), Laptop = ItmsLaptopRecord.From(J.O(m, "laptop")),
+        };
+    }
+
+    /// <summary>What ITMS answered to "sold-request".</summary>
+    public sealed class FinalSoldAnswer
+    {
+        /// <summary>True when ITMS already had an open request for this laptop (this one, sent before, or someone else's).</summary>
+        public bool AlreadyRequested { get; set; }
+        public FinalSoldRequest Request { get; set; }
+        public ItmsLaptopRecord Laptop { get; set; }
+
+        internal static FinalSoldAnswer From(Dictionary<string, object> m) => new FinalSoldAnswer
+        {
+            AlreadyRequested = J.B(m, "already_requested"), Request = FinalSoldRequest.From(J.O(m, "request")), Laptop = ItmsLaptopRecord.From(J.O(m, "laptop")),
         };
     }
 }

@@ -9,52 +9,85 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using BBTech.Core.FinalTesting;
 using BBTech.Core.Integration;
+using BBTech.Core.Records;
 using BBTech.LaptopTool.Logging;
 using BBTech.LaptopTool.Services;
 
 namespace BBTech.LaptopTool.UI.Views
 {
     /// <summary>
-    /// Sign-in for Final Testing: the employee's ITMS login and personal Laptop Tool code, checked by ITMS ("person").
-    /// The code is held in memory for this session only. It is never written to the USB, a setting, a log or an export,
-    /// and the box is emptied as soon as ITMS has answered.
+    /// Who does a step of Final Testing: the tester, the person who ships, the person who asks for Mark as Sold. The
+    /// employee is chosen from the employee list of the Inspection Hub, in the same window as at Finish Inspection.
+    /// There is no sign-in and no code. Final Testing is the work of the E-Commerce team: an employee of that team
+    /// only chooses their name; anyone else must also type their own full name to confirm (<see cref="FinalNameConfirmWindow"/>).
     /// </summary>
-    public sealed class FinalSignInWindow : Window
+    public static class FinalPersonDialog
     {
-        private readonly bool _forShipment;
-        private readonly bool _preview;
-        private readonly TextBox _login = new TextBox { FontSize = 15, Padding = new Thickness(8, 6, 8, 6), MaxLength = 120 };
-        private readonly PasswordBox _code = new PasswordBox { FontSize = 15, Padding = new Thickness(8, 6, 8, 6), MaxLength = 12 };
-        private readonly TextBlock _status = new TextBlock { FontSize = 13, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0) };
-        private readonly Button _ok;
-        private readonly Button _cancel;
-        private bool _busy;
+        /// <summary>The E-Commerce team of the Hub's list (by its name), or a stand-in with that name when the list has none.</summary>
+        internal static DirectoryDepartment EcommerceTeam(StaffDirectory dir) =>
+            dir?.Departments.FirstOrDefault(d => FinalPerson.IsEcommerce(new[] { d.Name }))
+            ?? new DirectoryDepartment { Code = "E-Commerce", Name = "E-Commerce", Workflow = DepartmentWorkflow.Ecommerce };
 
-        /// <summary>The person ITMS accepted; null when the window was closed without a sign-in.</summary>
-        public PersonCredential Result { get; private set; }
-
-        /// <summary>Asks for the sign-in. Null when the employee went back or ITMS did not accept them.</summary>
-        public static PersonCredential Ask(Window owner, bool forShipment, string nameHint = null)
+        /// <summary>The employee, ready to be named; null when the employee went back or did not confirm their name.</summary>
+        /// <param name="heading">The question: "Who does the Final Testing?"</param>
+        /// <param name="action">The confirm button's text.</param>
+        /// <param name="preselect">Offered first: the person chosen a moment ago, or the employee who is testing now.</param>
+        public static FinalPerson Ask(Window owner, string heading, string action, FinalPerson preselect = null)
         {
-            var w = new FinalSignInWindow(forShipment, nameHint, false) { Owner = owner };
+            var dir = PlatformRecordService.Staff;
+            if (dir.Employees.Count == 0)
+            {
+                Dialogs.Info(owner, "Final Testing", "No employees have been received from the bbtech Inspection Hub yet, so nobody can be named. " +
+                    "Connect to the internet and wait for the sync, or ask an administrator to register employees in the Hub.");
+                return null;
+            }
+            var first = preselect != null ? dir.Employees.FirstOrDefault(e => string.Equals(e.EmployeeId, preselect.EmployeeId, StringComparison.OrdinalIgnoreCase)) : TesterSession.Current;
+            var employee = FinishInspection.PickEmployee(owner, dir, EcommerceTeam(dir), heading, action, first);
+            if (employee == null) return null;
+            var person = FinalPerson.From(employee, dir);
+            if (person.Ecommerce) return person;
+            // Outside the E-Commerce team: the typed full name is required. Without it nobody is named.
+            string typed = FinalNameConfirmWindow.Ask(owner, person);
+            if (typed == null) return null;
+            person.ConfirmedName = typed;
+            return person.Confirmed ? person : null;
+        }
+    }
+
+    /// <summary>
+    /// The confirmation of an employee who is not in the E-Commerce team: they type their own full name. It must be
+    /// the name of the employee that was chosen (capital letters and spaces around it do not matter). No PIN, no code.
+    /// </summary>
+    public sealed class FinalNameConfirmWindow : Window
+    {
+        private readonly FinalPerson _person;
+        private readonly TextBox _name = new TextBox { FontSize = 15, Padding = new Thickness(8, 6, 8, 6), MaxLength = 120 };
+        private readonly TextBlock _status = new TextBlock { FontSize = 13, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
+        private readonly Button _ok;
+
+        /// <summary>The typed name when it is the employee's name; null when the employee went back.</summary>
+        public string Result { get; private set; }
+
+        public static string Ask(Window owner, FinalPerson person)
+        {
+            var w = new FinalNameConfirmWindow(person) { Owner = owner };
             w.ShowDialog();
             return w.Result;
         }
 
-        /// <summary>For the screen check only: the window with sample text. Nothing is asked of ITMS.</summary>
-        public static FinalSignInWindow ForPreview(bool forShipment, string error = null)
+        /// <summary>For the screen check only: the window with sample text.</summary>
+        public static FinalNameConfirmWindow ForPreview(string typed)
         {
-            var w = new FinalSignInWindow(forShipment, "Sample Employee A", true);
-            w._login.Text = "sample.employee";
-            if (error != null) { w._status.Text = error; w._status.Foreground = Ui.Res("FailBrush"); }
+            var w = new FinalNameConfirmWindow(new FinalPerson { EmployeeId = "BBE-0002", Name = "Sample Employee B", Departments = new List<string> { "Hardware" } });
+            w._name.Text = typed ?? "";
             return w;
         }
 
-        private FinalSignInWindow(bool forShipment, string nameHint, bool preview)
+        private FinalNameConfirmWindow(FinalPerson person)
         {
-            _forShipment = forShipment; _preview = preview;
-            Title = forShipment ? "Shipment sign-in" : "Tester sign-in";
-            Width = Math.Min(460, SystemParameters.WorkArea.Width * 0.95);
+            _person = person ?? throw new ArgumentNullException(nameof(person));
+            Title = "Confirm your name";
+            Width = Math.Min(500, SystemParameters.WorkArea.Width * 0.95);
             SizeToContent = SizeToContent.Height;
             ResizeMode = ResizeMode.NoResize;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -63,67 +96,40 @@ namespace BBTech.LaptopTool.UI.Views
             Background = Ui.Res("AppBackground");
             Foreground = Ui.Res("TextPrimary");
 
+            string name = person.Name.Trim();
             var sp = new StackPanel { Margin = new Thickness(22) };
-            sp.Children.Add(Ui.Text(forShipment ? "Who ships this laptop?" : "Who does the Final Testing?", 20, true));
-            sp.Children.Add(Ui.Text("Sign in with your ITMS login and your personal Laptop Tool code. ITMS records the work under your name.", 13, false, "TextMuted"));
-            if (!string.IsNullOrWhiteSpace(nameHint))
-                sp.Children.Add(Ui.Text("Tester chosen in this tool: " + nameHint.Trim() + ". The person ITMS recognises is the one recorded.", 12, false, "TextMuted"));
-            sp.Children.Add(Label("ITMS login (user name or email)"));
-            sp.Children.Add(_login);
-            sp.Children.Add(Label("Personal Laptop Tool code (6 to 12 digits)"));
-            sp.Children.Add(_code);
-            AutomationProperties.SetName(_login, "ITMS login");
-            AutomationProperties.SetName(_code, "Personal Laptop Tool code");
-            sp.Children.Add(Ui.Text("The code is kept in memory for this session only. It is never saved on the USB.", 12, false, "TextMuted"));
-            ((TextBlock)sp.Children[sp.Children.Count - 1]).Margin = new Thickness(0, 6, 0, 0);
-            AutomationProperties.SetLiveSetting(_status, AutomationLiveSetting.Assertive);
+            var title = Ui.Text(name + " is not in the E-Commerce team", 20, true);
+            title.TextWrapping = TextWrapping.Wrap;
+            sp.Children.Add(title);
+            var why = Ui.Text("Final Testing is the work of the E-Commerce team. " + name + " is registered in: " + person.DepartmentsText +
+                ". To go on, type your own full name. ITMS records that this was done by an employee outside the E-Commerce team.", 13, false, "TextMuted");
+            why.TextWrapping = TextWrapping.Wrap; why.Margin = new Thickness(0, 6, 0, 0);
+            sp.Children.Add(why);
+            sp.Children.Add(new TextBlock { Text = "Your full name", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Ui.Res("TextMuted"), Margin = new Thickness(0, 14, 0, 4) });
+            sp.Children.Add(_name);
+            AutomationProperties.SetName(_name, "Your full name");
+            AutomationProperties.SetLiveSetting(_status, AutomationLiveSetting.Polite);
             sp.Children.Add(_status);
 
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0) };
-            _cancel = new Button { Content = "Go back", Style = Ui.St("BaseButton"), MinWidth = 96, MinHeight = 36, IsCancel = true };
-            _ok = new Button { Content = "Sign in", Style = Ui.St("PrimaryButton"), MinWidth = 130, MinHeight = 36, Margin = new Thickness(10, 0, 0, 0), IsDefault = true };
-            _cancel.Click += (s, e) => Close();
-            _ok.Click += async (s, e) => await SignInAsync();
-            buttons.Children.Add(_cancel); buttons.Children.Add(_ok);
+            var cancel = new Button { Content = "Go back", Style = Ui.St("BaseButton"), MinWidth = 96, MinHeight = 36, IsCancel = true };
+            _ok = new Button { Content = "Confirm", Style = Ui.St("PrimaryButton"), MinWidth = 130, MinHeight = 36, Margin = new Thickness(10, 0, 0, 0), IsDefault = true, IsEnabled = false };
+            cancel.Click += (s, e) => Close();
+            _ok.Click += (s, e) => { if (!FinalPerson.NameMatches(_person.Name, _name.Text)) return; Result = _name.Text.Trim(); Close(); };
+            buttons.Children.Add(cancel); buttons.Children.Add(_ok);
             sp.Children.Add(buttons);
             Content = sp;
-            Loaded += (s, e) => _login.Focus();
-            Closing += (s, e) => { if (_busy) e.Cancel = true; };
-            Closed += (s, e) => _code.Clear();
+            _name.TextChanged += (s, e) => Check();
+            Loaded += (s, e) => { _name.Focus(); _name.CaretIndex = _name.Text.Length; };
+            Check();
         }
 
-        private static TextBlock Label(string text) => new TextBlock { Text = text, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Ui.Res("TextMuted"), Margin = new Thickness(0, 10, 0, 4) };
-
-        private void Say(string text, string brush) { _status.Text = text ?? ""; _status.Foreground = Ui.Res(brush); }
-
-        private async Task SignInAsync()
+        private void Check()
         {
-            if (_busy || _preview) return;
-            string login = _login.Text.Trim(), code = _code.Password;
-            if (login.Length == 0) { Say("Enter your ITMS login.", "FailBrush"); _login.Focus(); return; }
-            if (code.Length < 6 || code.Length > 12 || !code.All(c => c >= '0' && c <= '9')) { Say("The personal code is 6 to 12 digits.", "FailBrush"); _code.Focus(); return; }
-            _busy = true; _ok.IsEnabled = false; _cancel.IsEnabled = false;
-            Say("Asking ITMS...", "TextMuted");
-            try
-            {
-                var connection = await FinalTestingService.ConnectAsync();
-                if (!connection.Ready) { Say(connection.Problem, "FailBrush"); return; }
-                var reply = await connection.Client.PersonAsync(login, code);
-                FinalTestingService.Note(reply);
-                if (!reply.Ok) { Say(reply.Message, "FailBrush"); _code.Clear(); _code.Focus(); return; }
-                var person = reply.Value;
-                if (_forShipment && !person.CanShip) { Say(person.Name + " is not allowed to record shipments in ITMS. Someone with that permission must sign in.", "FailBrush"); _code.Clear(); return; }
-                if (!_forShipment && !person.CanTest) { Say(person.Name + " is not allowed to do Final Testing in ITMS. Someone with that permission must sign in.", "FailBrush"); _code.Clear(); return; }
-                Result = new PersonCredential(login, code, person);
-                _busy = false;
-                Close();
-            }
-            catch (Exception ex)
-            {
-                AppLog.Warn("Final Testing sign-in failed: " + ex.GetType().Name + ": " + ex.Message);
-                Say("The sign-in could not be checked. Try again.", "FailBrush");
-            }
-            finally { _busy = false; _ok.IsEnabled = true; _cancel.IsEnabled = true; }
+            bool ok = FinalPerson.NameMatches(_person.Name, _name.Text);
+            _ok.IsEnabled = ok;
+            _status.Text = ok ? "The name matches." : _name.Text.Trim().Length == 0 ? "Required. Without your typed name this step cannot be done." : "This is not the name of the employee that was chosen (" + _person.Name.Trim() + ").";
+            _status.Foreground = Ui.Res(ok ? "PassBrush" : _name.Text.Trim().Length == 0 ? "TextMuted" : "FailBrush");
         }
     }
 
@@ -296,7 +302,8 @@ namespace BBTech.LaptopTool.UI.Views
                     : _record.SubmitState == FinalSendState.Unconfirmed ? "Sent before, not confirmed by ITMS yet. It is sent again as it was."
                     : "Will be sent now";
                 Row(_sendRows, "Final Testing", FinalResult.Label(_record.Result) + "  (" + FinalChecklist.Summary(_record.Checklist, _record.Answers) + ")", strong: true);
-                Row(_sendRows, "Tester", (FinalTestingService.Tester?.Person.Name ?? (_record.TesterName.Length > 0 ? _record.TesterName : "Not signed in yet")));
+                Row(_sendRows, "Tester", _record.Tester != null ? _record.Tester.Display + (_record.Tester.Ecommerce ? "" : "   ·   outside the E-Commerce team, name confirmed")
+                    : _record.TesterName.Length > 0 ? _record.TesterName : "Not chosen yet. You are asked for the name before anything is sent.");
                 if (_record.Result == FinalResult.Fail && !_record.Sold && _record.ReturnStage.Length > 0) Row(_sendRows, "Sent back to", _record.ReturnStage);
                 Row(_sendRows, "State", state);
             }
@@ -362,18 +369,27 @@ namespace BBTech.LaptopTool.UI.Views
             var ops = FinalTestingWorkflow.PendingOperations(_record);
             if (ops.Count == 0) { Render(); return; }
 
-            // Who signs: the tester for the test, the shipment operator for the shipment. Asked before anything is sent.
-            if (ops.Contains("submit") && FinalTestingService.Tester == null)
+            // Who is named: the tester for the test, the person who ships for the shipment. Asked before anything is sent,
+            // from the employee list; nobody signs in. What ITMS may already have is sent again under the name it was sent with.
+            var workflow = FinalTestingService.Workflow;
+            FinalPerson tester = _record.Tester, shipper = _record.Shipment.Operator ?? FinalTestingService.Shipper;
+            if (ops.Contains("submit") && FinalPerson.Problem(tester, FinalTestingWorkflow.TesterWords) != null)
             {
-                var who = FinalSignInWindow.Ask(this, false, TesterSession.Current?.Name);
-                if (who == null) return;
-                FinalTestingService.SignInTester(who);
+                tester = FinalPersonDialog.Ask(this, "Who does the Final Testing?", "Set as tester", FinalTestingService.Tester);
+                if (tester == null) { Show("Warn", "Nothing was sent", "The tester's name is required. Choose the tester, then use Update Existing Laptop again."); return; }
+                FinalTestingService.SetTester(tester);
+                if (!_record.AnswersLocked)
+                {
+                    string refused = workflow.ChooseTester(_record, tester);
+                    if (refused != null) { Show("Fail", "Nothing was sent", refused); return; }
+                    Render();
+                }
             }
-            if (ops.Contains("ship") && FinalTestingService.Shipper == null)
+            if (ops.Contains("ship") && FinalPerson.Problem(shipper, FinalTestingWorkflow.ShipperWords) != null)
             {
-                var who = FinalSignInWindow.Ask(this, true);
-                if (who == null) return;
-                FinalTestingService.SignInShipper(who);
+                shipper = FinalPersonDialog.Ask(this, "Who ships this laptop?", "Set as shipper", FinalTestingService.Tester);
+                if (shipper == null) { Show("Warn", "Nothing was sent", "The name of the person who ships is required."); return; }
+                FinalTestingService.SetShipper(shipper);
             }
 
             SetBusy(true);
@@ -386,29 +402,29 @@ namespace BBTech.LaptopTool.UI.Views
                 var connection = await FinalTestingService.ConnectAsync(_record);
                 if (!connection.Ready) { Finish("Fail", "Nothing was sent", connection.Problem); return; }
                 Mark(asking, true);
-                var workflow = FinalTestingService.Workflow;
+
+                // ITMS is asked for the laptop first: it must name employees the 2.16 way, and the checklist that is sent is the one ITMS has now.
+                var checking = Step("Checking the laptop in ITMS"); Mark(checking, false);
+                var fresh = await connection.Client.LookupAsync(_record.DeviceId, null, null);
+                FinalTestingService.Note(fresh);
+                if (!fresh.Ok) { Finish(fresh.Unconfirmed ? "Warn" : "Fail", "Nothing was sent", fresh.Message + " Everything stays saved on this USB."); return; }
+                if (!fresh.Value.NamedTester) { Finish("Fail", "Nothing was sent", FinalCode.NamedTesterMissingSentence + " Everything stays saved on this USB."); return; }
 
                 if (ops.Contains("submit"))
                 {
                     if (!_record.AnswersLocked)
                     {
-                        // The checklist that is sent is the one ITMS has now.
-                        var checking = Step("Checking the laptop in ITMS"); Mark(checking, false);
-                        var fresh = await connection.Client.LookupAsync(_record.DeviceId, null, null);
-                        FinalTestingService.Note(fresh);
-                        if (!fresh.Ok) { Finish(fresh.Unconfirmed ? "Warn" : "Fail", "Nothing was sent", fresh.Message + " The Final Testing stays saved on this USB."); return; }
                         string stop = workflow.RefreshBeforeSubmit(_record, fresh.Value);
                         if (stop != null) { Finish("Fail", "Nothing was sent", stop); return; }
                         var problems = FinalTestingWorkflow.SubmitProblems(_record);
                         if (problems.Count > 0) { Finish("Fail", "Nothing was sent", "ITMS has changed the checklist. " + string.Join(" ", problems)); return; }
-                        Mark(checking, true);
                     }
+                    Mark(checking, true);
                     var sending = Step("Sending the Final Testing"); Mark(sending, false);
-                    var reply = await workflow.SubmitAsync(connection.Client, _record, FinalTestingService.Tester);
+                    var reply = await workflow.SubmitAsync(connection.Client, _record, tester);
                     FinalTestingService.Note(reply);
                     if (!reply.Ok)
                     {
-                        if (reply.Code == FinalCode.PersonNotRecognised || reply.Code == FinalCode.PersonLocked) FinalTestingService.SignInTester(null);
                         Finish(reply.Unconfirmed ? "Warn" : "Fail", reply.Unconfirmed ? "Not confirmed by ITMS yet. Retry is safe." : "ITMS did not accept the Final Testing",
                             reply.Message + (reply.Unconfirmed ? " The Final Testing is saved on this USB and is sent again with the same record id." : " Nothing was recorded in ITMS. No new request was made."));
                         return;
@@ -416,14 +432,14 @@ namespace BBTech.LaptopTool.UI.Views
                     Mark(sending, true);
                 }
 
+                Mark(checking, true);
                 if (_record.Shipment.Marked && !_record.Shipment.Confirmed)
                 {
                     var shipping = Step("Sending the shipment"); Mark(shipping, false);
-                    var reply = await workflow.ShipAsync(connection.Client, _record, FinalTestingService.Shipper);
+                    var reply = await workflow.ShipAsync(connection.Client, _record, shipper);
                     FinalTestingService.Note(reply);
                     if (!reply.Ok)
                     {
-                        if (reply.Code == FinalCode.PersonNotRecognised || reply.Code == FinalCode.PersonLocked) FinalTestingService.SignInShipper(null);
                         Finish(reply.Unconfirmed ? "Warn" : "Fail", reply.Unconfirmed ? "Not confirmed by ITMS yet. Retry is safe." : "ITMS did not record the shipment",
                             reply.Message + (reply.Unconfirmed ? " The shipment stays marked on this USB and is sent again with the same ids." : " The laptop is not shown as shipped."));
                         return;

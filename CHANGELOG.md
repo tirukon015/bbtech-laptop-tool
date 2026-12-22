@@ -2,6 +2,23 @@
 
 All notable changes to BBTech Laptop Tool. Dates are in YYYY-MM-DD format.
 
+## [2.16.0] - 2026-12-23 - Final Testing by employee name, Request Mark as Sold, tests inside Final Testing
+
+Notes: [docs/RELEASE-2.16.0.md](docs/RELEASE-2.16.0.md). Needs an ITMS whose lookup names the feature
+`named_tester`; with another ITMS the tool says so and starts and sends nothing.
+
+- **No sign-in.** The ITMS login and the personal Laptop Tool code are removed from Final Testing and Mark as
+  Shipped. The tester and the person who ships are chosen from the Inspection Hub's employee list.
+- **E-Commerce team rule.** An employee of the E-Commerce team only chooses their name. Anyone else types their
+  own full name to confirm; without it nothing is sent. No PIN, no code.
+- **Request Mark as Sold in ITMS** from the tool when ITMS does not let the laptop be tested yet. After ITMS
+  confirms the request, Final Testing starts. Sending again is the same request, never a second one.
+- **The normal tests inside Final Testing**: a Tests card and "Run test" beside checklist items. A result fills in
+  its checklist item (still changeable) and goes to ITMS with the Final Testing.
+- The screen shows the tester by name and departments. ITMS records the name.
+- A record saved by 2.15 still opens.
+- Not checked on a physical laptop or against a live ITMS from this build; see the release notes.
+
 ## [2.15.0] - 2026-12-22 - Final Testing before delivery, Update Existing Laptop, Mark as Shipped
 
 Notes: [docs/RELEASE-2.15.0.md](docs/RELEASE-2.15.0.md). The Laptop Tool part needs an ITMS with the Final Testing
