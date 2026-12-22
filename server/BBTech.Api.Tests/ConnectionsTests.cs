@@ -257,13 +257,21 @@ public sealed class ConnectionsTests : IClassFixture<ApiFixture>
         }
         var v = app.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = true });
         await v.PostAsync("/dashboard/login", new FormUrlEncodedContent(new Dictionary<string, string> { ["user"] = "conn-viewer", ["password"] = Password }));
-        string seen = await v.GetStringAsync("/dashboard/connect");
-        Assert.Contains("<h2>ITMS API Connections</h2>", seen); Assert.Contains("Page ITMS", seen); Assert.Contains("Only a Super Admin can change an API connection.", seen);
-        Assert.DoesNotContain("Add connection</a>", seen); Assert.DoesNotContain("/test\"", seen); Assert.DoesNotContain("/disable\"", seen); Assert.DoesNotContain(Key, seen);
-        string one = await v.GetStringAsync("/dashboard/connect/page-itms");
-        Assert.DoesNotContain("name=\"secret\"", one); Assert.DoesNotContain("/remove\"", one); Assert.DoesNotContain("/disable\"", one); Assert.DoesNotContain(Key, one);
-        string add = await v.GetStringAsync("/dashboard/connect/new");
-        Assert.Contains("Only a Super Admin can add or change an API connection.", add); Assert.DoesNotContain("name=\"secret\"", add);
+        // 2.15.2: anyone but a Super Admin does not see API Connections at all: not in the menu, not as a button, not as a page.
+        foreach (string hidden in new[] { "/dashboard/connect", "/dashboard/connect/page-itms", "/dashboard/connect/new" })
+        {
+            var gone = await v.GetAsync(hidden);
+            Assert.Equal(HttpStatusCode.NotFound, gone.StatusCode);
+            string text = await gone.Content.ReadAsStringAsync();
+            Assert.DoesNotContain("Page ITMS", text); Assert.DoesNotContain("name=\"secret\"", text); Assert.DoesNotContain(Key, text);
+        }
+        foreach (string page in new[] { "/dashboard", "/dashboard/usbs", "/dashboard/itms", "/dashboard/lifecycle", "/dashboard/settings", "/dashboard/usbs/" + (await _f.NewUsb("Hidden link")).Id })
+        {
+            string text = await v.GetStringAsync(page);
+            Assert.DoesNotContain("href=\"/dashboard/connect\"", text); Assert.DoesNotContain("href=\"/dashboard/connect/", text); Assert.DoesNotContain("ITMS API Connections</span>", text);
+            Assert.Contains("href=\"/dashboard/connections\"", await v.GetStringAsync("/dashboard/settings"));   // another page with a similar address stays
+        }
+        Assert.Contains("href=\"/dashboard/connect\"", await b.GetStringAsync("/dashboard"));   // the Super Admin keeps it
         string vcsrf = Regex.Match(await v.GetStringAsync("/dashboard/account"), "name=\"csrf\" value=\"([0-9a-f]+)\"").Groups[1].Value;
         Assert.NotEqual("", vcsrf);
         int calls = other.Calls; before = await _f.ScalarAsync<long>("SELECT count(*) FROM integrations");
@@ -281,15 +289,17 @@ public sealed class ConnectionsTests : IClassFixture<ApiFixture>
         var usb = await _f.NewUsb("Page connection in use");
         await using (var c = await _f.Db.OpenAsync()) Assert.Equal(200, (await IntegrationStore.AssignAsync(c, usb.Id, "page-itms", Boss)).Status);
         detail = await b.GetStringAsync("/dashboard/connect/page-itms");
-        Assert.Contains(usb.Id, detail); Assert.DoesNotContain("page-itms/remove\"", detail);
+        Assert.Contains(usb.Id, detail); Assert.Contains("page-itms/remove\"", detail); Assert.Contains("page-itms/remove\"", await b.GetStringAsync("/dashboard/connect"));
         at = await Post("/dashboard/connect/page-itms/remove");
         Assert.StartsWith("/dashboard/connect/page-itms?", at); Assert.Contains("ok=0", at);
         Assert.Equal(Key, (await usb.Http.Send(HttpMethod.Get, "/v2/itms/credential")).Body["api_key"]);
         Assert.Contains("ok=1", await Post("/dashboard/connect/page-itms/disable"));
         Assert.Equal(HttpStatusCode.Forbidden, (await usb.Http.Send(HttpMethod.Get, "/v2/itms/credential")).Status);               // switched off: its USBs stop at once
-        await using (var c = await _f.Db.OpenAsync()) Assert.Equal(200, (await IntegrationStore.AssignAsync(c, usb.Id, "", Boss)).Status);
-        at = await Post("/dashboard/connect/page-itms/remove");
+        // A retired USB does not keep the connection: deleting releases it, from the list as well as from the connection's page.
+        await _f.ExecAsync("UPDATE usb_devices SET status = 'RETIRED' WHERE registration_id = @r", ("r", usb.Id));
+        at = await Post("/dashboard/connect/page-itms/remove", ("from", "list"));
         Assert.StartsWith("/dashboard/connect?", at); Assert.Contains("ok=1", at);
+        Assert.Equal(1L, await _f.ScalarAsync<long>("SELECT count(*) FROM usb_devices WHERE registration_id = '" + usb.Id + "' AND integration_code IS NULL AND NOT itms_submit"));
         Assert.Equal("", await _f.ScalarAsync<string>("SELECT secret || secret_hint FROM integrations WHERE code = 'page-itms' AND archived_at IS NOT NULL AND NOT enabled"));
         Assert.DoesNotContain("Page ITMS", await b.GetStringAsync("/dashboard/connect"));
         Assert.Contains("does not exist or was removed", await b.GetStringAsync("/dashboard/connect/page-itms"));

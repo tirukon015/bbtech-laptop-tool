@@ -220,8 +220,9 @@ public static class IntegrationStore
         var rows = await Sql.RowsAsync(conn, null, "SELECT name, is_default, archived_at FROM integrations WHERE code = @c", ("c", code));
         if (rows.Count == 0) return ApiReply.Error(404, "NOT_FOUND", "No such profile.");
         if (rows[0]["archived_at"] != null) return ApiReply.Error(409, "NO_CHANGE", "This profile is already archived.");
-        long usbs = (long)await Sql.ScalarAsync(conn, null, "SELECT count(*) FROM usb_devices WHERE integration_code = @c", ("c", code));
-        if (usbs > 0) return ApiReply.Error(409, "IN_USE", usbs + " USB(s) send to this ITMS website. Give them another one on their USB page first.");
+        // A retired USB sends nothing and can never be given a website again: it does not keep a connection alive. It is released below.
+        long usbs = (long)await Sql.ScalarAsync(conn, null, "SELECT count(*) FROM usb_devices WHERE integration_code = @c AND status <> 'RETIRED'", ("c", code));
+        if (usbs > 0) return ApiReply.Error(409, "IN_USE", (usbs == 1 ? "1 USB that is in use sends" : usbs + " USBs that are in use send") + " to this ITMS website. Give " + (usbs == 1 ? "it" : "them") + " another ITMS website (or no permission) on the USB's page first, then delete the connection.");
         // Work bound to this connection would otherwise wait forever, or (worse) reach another system under the same id.
         long queued = (long)await Sql.ScalarAsync(conn, null,
             @"SELECT (SELECT count(*) FROM itms_outbox WHERE connection_code = @c AND state IN ('PENDING', 'PROCESSING', 'FAILED', 'UNCONFIRMED'))
@@ -234,6 +235,13 @@ public static class IntegrationStore
             "UPDATE integrations SET archived_at = now(), enabled = false, is_default = false, secret = '', secret_hint = '', secret_set_at = NULL, secret_set_by = NULL, report_period = 'OFF', updated_at = now(), updated_by = @b WHERE code = @c",
             ("b", by.UserId), ("c", code));
         await Sql.ExecAsync(conn, tx, "UPDATE usb_groups SET integration_code = NULL WHERE integration_code = @c", ("c", code));   // left from before 2.12; no longer read
+        foreach (var r in await Sql.RowsAsync(conn, tx,
+            "UPDATE usb_devices SET integration_code = NULL, itms_submit = false, itms_revoked_by = @b, itms_revoked_at = now(), itms_reason = 'ITMS connection deleted' WHERE integration_code = @c AND status = 'RETIRED' RETURNING registration_id, generation",
+            ("b", by.UserId), ("c", code)))
+        {
+            await Sql.ExecAsync(conn, tx, "INSERT INTO usb_events (registration_id, generation, type, actor, detail) VALUES (@r, @g, 'ITMS_PROFILE_ASSIGNED', @a, 'none')", ("r", (string)r["registration_id"]), ("g", Convert.ToInt32(r["generation"])), ("a", by.UserId));
+            await ServerAudit.WriteAsync(conn, tx, by.UserId, by.Name, "USB_ITMS_DESTINATION", (string)r["registration_id"], code, "none", "retired USB released: its ITMS connection was deleted", null);
+        }
         await ServerAudit.WriteAsync(conn, tx, by.UserId, by.Name, "API_PROFILE_ARCHIVED", code, (string)rows[0]["name"], "removed, credential erased", "", null);
         await tx.CommitAsync();
         return ApiReply.Ok(new Dictionary<string, object> { ["code"] = code });

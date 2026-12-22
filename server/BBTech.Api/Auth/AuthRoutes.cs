@@ -9,7 +9,7 @@ public static class AuthRoutes
     public const string RememberCookie = "bbtech_login_id";
     private static readonly TimeSpan Window = TimeSpan.FromMinutes(15);
     private const string Busy = "Too many attempts. Please wait 15 minutes and try again.";
-    private const string NoAccess = "This Google account has no access to the Hub. If you have an administrator account, sign in with your password and connect Google on the My account page.";
+    private const string NoAccess = "This Google account has no access to the Hub. Ask a Super Admin to add this email address to your Hub account, or sign in with your password.";
 
     /// <summary>A form sent by another website. Browsers say so themselves; old ones that do not are covered by SameSite cookies.</summary>
     public static bool ForeignForm(HttpContext ctx) => ctx.Request.Headers["Sec-Fetch-Site"].ToString() is "cross-site" or "same-site";
@@ -298,8 +298,13 @@ public static class AuthRoutes
 
             if (purpose == "SIGN_IN")
             {
+                bool known = owner != null;
+                // First sign-in with Google: the address Google has verified is the confirmed address of exactly one Hub account.
+                // That account is connected here; nothing else is created, and an account that may not sign in stays refused.
+                owner ??= await HubAccounts.ConnectGoogleByEmailAsync(conn, who.Subject, who.Email);
                 var user = await HubAccounts.AllowedAsync(conn, owner);
-                if (user == null) throw new GoogleSignInException(owner == null ? "not_linked" : "not_allowed", NoAccess);
+                if (user == null) throw new GoogleSignInException(known ? "not_allowed" : "not_linked", NoAccess);
+                if (!known) await Notice(conn, mail, user, "GOOGLE_NOTICE", "Google sign-in was connected", "The Google account " + who.Email + " can now sign in to your Inspection Hub account.");
                 await Sql.ExecAsync(conn, null, "UPDATE auth_identities SET last_used_at = now(), email = @e WHERE provider = 'google' AND subject = @s", ("e", who.Email), ("s", who.Subject));
                 await OpenSession(ctx, conn, user, "google", o, mail);
                 return AuthPages.MoveOn((string)st["return_to"], "Signed in");

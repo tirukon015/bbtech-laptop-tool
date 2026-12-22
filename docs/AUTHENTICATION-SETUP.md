@@ -7,6 +7,12 @@ settings are complete; no code change or new release is needed. Settings live on
 Who may sign in does not change: only people who already have an administrator role in the Hub. Signing in with Google
 never creates an account or gives a role.
 
+Since 2.15.1 a Google account is connected by itself the first time it is used, when the address Google has verified is
+the confirmed email address of an active administrator account in the Hub. No password is needed for that. An address that
+is only waiting to be confirmed, an account that is switched off, and an account that already has another Google account
+are not connected. A Super Admin gives an account its email address under **Accounts**; the person confirms it from the
+email the Hub sends.
+
 ## 1. Google sign-in
 
 In the [Google Cloud console](https://console.cloud.google.com/), in the project that BBTech uses:
@@ -31,8 +37,10 @@ In the [Google Cloud console](https://console.cloud.google.com/), in the project
    `GOOGLE_ALLOWED_DOMAIN` is optional: a Google Workspace domain, other accounts are then refused. Write no comment behind a
    value in this file; it would become part of the value.
 
-Each administrator then connects their own account once: sign in with the password, **My account → Connect Google**. A
-person who was invited by email can also connect Google from the invitation.
+An administrator whose Hub account has the same confirmed email address just presses **Continue with Google**. With another
+address, connect it once: sign in with the password, **My account → Connect Google**. A person who was invited by email can
+also connect Google from the invitation. Disconnecting Google on **My account** does not stop a later sign-in with the same
+address from connecting it again; change or remove the account's email address as well when that is wanted.
 
 ## 2. Email (SMTP)
 
@@ -74,7 +82,7 @@ Then in the Hub, **Sign-in & email**:
 - [ ] **My account**: add and confirm your email address.
 - [ ] **My account → Connect Google**, sign out, sign in with *Continue with Google*.
 - [ ] *Forgot password?* sends a link that works once.
-- [ ] A Google account that is not connected is refused.
+- [ ] A Google account whose address belongs to no Hub account is refused.
 
 Keep one administrator's password sign-in until all of this works. If `EMAIL_PASSWORD_AUTH_ENABLED=false` is set while
 Google is not usable, the Hub keeps password sign-in on so nobody is locked out.
@@ -100,7 +108,7 @@ sessions are random values, stored only as hashes.
 |---|---|
 | Google button is grey | Settings incomplete. **Sign-in & email** names the missing one. |
 | `redirect_uri_mismatch` at Google | The address in the Google client differs, even by one character. |
-| "This Google account is not connected" | Connect it in **My account** first. |
+| "This Google account has no access to the Hub" | No administrator account has this address as its confirmed email. A Super Admin adds it under **Accounts**, or connect Google in **My account**. |
 | Test email fails with an authentication error | Wrong user name, or the provider wants an app password. |
 | Email stays *Queued* | The Hub tries again after 1, 5, 15 and 60 minutes, then shows *Failed* with the reason. |
 | Nobody can sign in | On the server: `BBTech.Api set-dashboard-password <user id>` with the Hub's environment. |

@@ -160,15 +160,39 @@ public sealed class AuthTests : IClassFixture<ApiFixture>, IDisposable
     }
 
     [Fact]
-    public async Task Google_UnknownAccount_IsRefused_AndNothingIsCreated_EvenWhenTheEmailMatches()
+    public async Task Google_UnknownAccount_IsRefused_AndNothingIsCreated()
     {
-        await Do("INSERT INTO hub_accounts (user_id, email, email_verified_at) VALUES ('touhidul', 'touhidul@example.com', now())");
+        // The address is only waiting to be confirmed, or belongs to nobody: no access, no connection, no new account.
+        await Do("INSERT INTO hub_accounts (user_id, pending_email) VALUES ('touhidul', 'touhidul@example.com')");
         long users = (long)await One("SELECT count(*) FROM users");
         var (r, _) = await Google(Browser());
         Assert.Equal(HttpStatusCode.Unauthorized, r.StatusCode);
         Assert.Contains("has no access", await r.Content.ReadAsStringAsync());
         Assert.Equal(0L, await One("SELECT count(*) FROM auth_identities"));
         Assert.Equal(users, await One("SELECT count(*) FROM users"));
+    }
+
+    [Fact]
+    public async Task Google_FirstSignIn_ConnectsTheAdministratorWithTheSameConfirmedEmail()
+    {
+        await Do("INSERT INTO hub_accounts (user_id, email, email_verified_at) VALUES ('touhidul', 'Touhidul@Example.com', now())");
+        long users = (long)await One("SELECT count(*) FROM users");
+        var b = Browser();
+        var (r, _) = await Google(b);
+        Assert.Equal(HttpStatusCode.OK, r.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await b.GetAsync("/dashboard")).StatusCode);
+        Assert.Equal("touhidul", await One("SELECT user_id FROM auth_identities WHERE provider = 'google' AND subject = 'g-100'"));
+        Assert.Equal(1L, await One("SELECT count(*) FROM audit_logs WHERE action = 'GOOGLE_LINKED' AND details = 'EMAIL_MATCH'"));
+        Assert.Equal(users, await One("SELECT count(*) FROM users"));
+        Assert.Equal(HttpStatusCode.OK, (await Google(Browser())).Reply.StatusCode);   // and from then on it is an ordinary connected account
+    }
+
+    [Fact]
+    public async Task Google_SameEmail_DoesNotConnectAnAccountThatMayNotSignIn()
+    {
+        await Do("INSERT INTO hub_accounts (user_id, email, email_verified_at, sign_in_enabled) VALUES ('touhidul', 'touhidul@example.com', now(), false)");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Google(Browser())).Reply.StatusCode);
+        Assert.Equal(0L, await One("SELECT count(*) FROM auth_identities"));
     }
 
     [Fact]

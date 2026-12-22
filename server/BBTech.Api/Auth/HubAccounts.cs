@@ -115,6 +115,22 @@ public static class HubAccounts
         return await Sql.ScalarAsync(conn, null, "SELECT sign_in_enabled FROM hub_accounts WHERE user_id = @u", ("u", user.UserId)) is false ? null : user;
     }
 
+    /// <summary>
+    /// Connects a Google account that is not connected yet to the one active administrator whose confirmed email address is
+    /// the address Google has verified. Returns that account's id, or null when there is none, when it may not sign in, or
+    /// when it already has another Google account. Never creates an account and never gives a role.
+    /// </summary>
+    public static async Task<string> ConnectGoogleByEmailAsync(NpgsqlConnection conn, string subject, string email)
+    {
+        if (await Sql.ScalarAsync(conn, null, "SELECT user_id FROM hub_accounts WHERE lower(email) = lower(@e) AND email_verified_at IS NOT NULL", ("e", email)) is not string id) return null;
+        if (await AllowedAsync(conn, id) is not { } user) return null;
+        await using var tx = await conn.BeginTransactionAsync();
+        if (await Sql.ScalarAsync(conn, tx, "INSERT INTO auth_identities (provider, subject, user_id, email, last_used_at) VALUES ('google', @s, @u, @e, now()) ON CONFLICT DO NOTHING RETURNING user_id", ("s", subject), ("u", id), ("e", email)) == null) return null;
+        await ServerAudit.WriteAsync(conn, tx, user.UserId, user.Name, "GOOGLE_LINKED", user.UserId, "", email, "EMAIL_MATCH", null);
+        await tx.CommitAsync();
+        return id;
+    }
+
     /// <summary>Whether the person already has a password or a connected Google account. Invitations are only for people who have neither.</summary>
     public static async Task<bool> HasSignInAsync(NpgsqlConnection conn, NpgsqlTransaction tx, string userId) =>
         await Sql.ScalarAsync(conn, tx, "SELECT 1 FROM dashboard_credentials WHERE user_id = @u UNION ALL SELECT 1 FROM auth_identities WHERE user_id = @u LIMIT 1", ("u", userId)) != null;

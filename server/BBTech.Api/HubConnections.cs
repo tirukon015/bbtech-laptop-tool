@@ -78,11 +78,14 @@ public static class ConnectionRoutes
         static IResult OnlyBoss(ServerUser u) => DashboardPages.Page("API Connections", HubPages.Notice("Only a Super Admin can add or change an API connection.", false) + "<p><a href=\"/dashboard/connect\">Back to API Connections</a></p>", u);
         static IResult Told(string path, bool good, string text) => Results.Redirect(path + "?ok=" + (good ? "1" : "0") + "&msg=" + Uri.EscapeDataString(text));
 
-        web.MapGet("/connect", (HttpContext ctx, Database db) => signed(ctx, db, async (u, c, p, tz) =>
+        // 2.15.2: only a Super Admin sees these pages at all. Anyone else is told the page does not exist.
+        static IResult Hidden(ServerUser u) => DashboardPages.Page("Page not found", "<h2>Page not found</h2><p>This page does not exist.</p><p><a class=\"btn\" href=\"/dashboard\">Back to the overview</a></p>", u, 404);
+
+        web.MapGet("/connect", (HttpContext ctx, Database db) => signed(ctx, db, async (u, c, p, tz) => !IntegrationStore.MayManage(u) ? Hidden(u) :
             DashboardPages.Page("ITMS API Connections", HubPages.ConnectionList(await ItmsConnections.ListAsync(c), DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), IntegrationStore.MayManage(u)), u)));
 
         web.MapGet("/connect/new", (HttpContext ctx, Database db) => signed(ctx, db, (u, c, p, tz) =>
-            Task.FromResult(!IntegrationStore.MayManage(u) ? OnlyBoss(u) : DashboardPages.Page("Add an API connection",
+            Task.FromResult(!IntegrationStore.MayManage(u) ? Hidden(u) : DashboardPages.Page("Add an API connection",
                 HubPages.ConnectionForm(null, DashboardAuth.Csrf(ctx), Msg(ctx), ctx.Request.Query["name"].ToString(), ctx.Request.Query["env"].ToString(), ctx.Request.Query["url"].ToString(), ctx.Request.Query["same"] == "1"), u))));
 
         // One form, one step: the connection is saved and tested against the real ITMS website. The key is never put in an address.
@@ -99,6 +102,7 @@ public static class ConnectionRoutes
 
         web.MapGet("/connect/{code}", (HttpContext ctx, string code, Database db) => signed(ctx, db, async (u, c, p, tz) =>
         {
+            if (!IntegrationStore.MayManage(u)) return Hidden(u);
             var r = await ItmsConnections.FindAsync(c, code);
             if (r == null) return Gone(u);
             var sent = await ItmsConnections.SubmissionsAsync(c, code, "", "", 10, 0);
@@ -136,7 +140,7 @@ public static class ConnectionRoutes
         web.MapPost("/connect/{code}/remove", (HttpContext ctx, string code, Database db) => posted(ctx, db, async (u, c, f) =>
         {
             var r = await ItmsConnections.FindAsync(c, code) == null ? ApiReply.Error(404, "NOT_FOUND", "No such connection.") : await IntegrationStore.ArchiveAsync(c, code, u);
-            return back(r.Status == 200 ? "/dashboard/connect" : At(code), r, "Removed. Its API key was erased; its history is kept.");
+            return back(r.Status == 200 ? "/dashboard/connect" : From(f, code), r, "Deleted. Its API key was erased; the record of what was sent to it is kept.");
         }));
     }
 }
@@ -151,6 +155,8 @@ public static partial class HubPages
     private static string Act(string action, string csrf, string label, string cls = "", string confirm = null, string busy = "Working…", string extra = "") =>
         "<form method=\"post\" action=\"" + E(action) + "\" class=\"inline\"" + (confirm == null ? "" : " data-confirm=\"" + HubText.Raw(confirm) + "\"") + "><input type=\"hidden\" name=\"csrf\" value=\"" + E(csrf) + "\">" + extra +
         "<button type=\"submit\"" + (cls.Length == 0 ? "" : " class=\"" + cls + "\"") + " data-busy=\"" + E(busy) + "\">" + E(label) + "</button></form>";
+
+    private static string DeleteConfirm(string name) => "Delete \"" + name + "\"? Its API key is erased and it leaves this list. This cannot be undone. The record of laptops already sent to it is kept.";
 
     private static string EnableConfirm(Dictionary<string, object> r) => (string)r["environment"] == "production"
         ? "Enable \"" + r["name"] + "\"? This is a PRODUCTION connection: USBs assigned to it will send real laptops to " + r["base_url"] + "."
@@ -194,7 +200,7 @@ public static partial class HubPages
         var h = Connections.HealthOf(r);
         bool on = (bool)r["enabled"], tested = r["last_test_ok"] is true;
         const string FromList = "<input type=\"hidden\" name=\"from\" value=\"list\">";
-        var sb = new StringBuilder("<div class=\"conn").Append((string)r["environment"] == "production" ? " prod" : "").Append("\"><span class=\"top\"><span class=\"mono-badge\" aria-hidden=\"true\">").Append(E(DashboardPages.Initials(name))).Append("</span><span><b>")
+        var sb = new StringBuilder("<div class=\"conn").Append((string)r["environment"] == "production" ? " prod" : "").Append("\"><span class=\"top\"><span class=\"mono-badge\" aria-hidden=\"true\">").Append(E(DashboardPages.Initials(name))).Append("</span><span><b title=\"").Append(E(name)).Append("\">")
           .Append(E(name)).Append("</b><span>").Append(UsbCount(r["usbs"])).Append(" assigned</span></span></span>")
           .Append("<span>").Append(EnvBadge(r["environment"])).Append("</span>")
           .Append("<span class=\"addr\">").Append(((string)r["base_url"]).Length == 0 ? "Address not entered" : E(r["base_url"])).Append("</span>")
@@ -209,7 +215,9 @@ public static partial class HubPages
             if (on) sb.Append(Act(at + "/disable", csrf, "Disable", "", "Switch off \"" + name + "\"? " + UsbCount(r["usbs"]) + " will not be able to send to ITMS until it is enabled again.", "Working…", FromList));
             else if (tested) sb.Append(Act(at + "/enable", csrf, "Enable", "primary", EnableConfirm(r), "Working…", FromList));
         }
-        sb.Append("<a class=\"btn\" href=\"").Append(at).Append("\">").Append(mayManage ? "Edit" : "View").Append("</a></span></div>");
+        sb.Append("<a class=\"btn\" href=\"").Append(at).Append("\">").Append(mayManage ? "Edit" : "View").Append("</a>");
+        if (mayManage) sb.Append(Act(at + "/remove", csrf, "Delete", "danger", DeleteConfirm(name), "Deleting…", FromList));
+        sb.Append("</span></div>");
         return sb.ToString();
     }
 
@@ -254,7 +262,7 @@ public static partial class HubPages
             if (h.Code != "NOT_CONFIGURED") sb.Append(Act(at + "/test", csrf, "Test connection", on || !tested ? "primary" : "", null, "Testing…"));
             if (on) sb.Append(Act(at + "/disable", csrf, "Disable", "", "Switch off \"" + name + "\"? " + UsbCount(usbs.Count) + " will not be able to send to ITMS until it is enabled again."));
             else if (tested) sb.Append(Act(at + "/enable", csrf, "Enable", "primary", EnableConfirm(r)));
-            if (usbs.Count == 0) sb.Append(Act(at + "/remove", csrf, "Remove", "danger", "Remove \"" + name + "\"? Its API key is erased. Its history is kept."));
+            sb.Append(Act(at + "/remove", csrf, "Delete", "danger", DeleteConfirm(name), "Deleting…"));
             sb.Append("</div>");
         }
         sb.Append("<div class=\"tablewrap\"><table>")
@@ -285,7 +293,7 @@ public static partial class HubPages
         if (usbs.Count == 0) sb.Append("<p class=\"empty\">No USB is assigned to this connection. Choose it when you activate a USB, or on a USB's page.</p>");
         else sb.Append(Table(usbs, (k, u) => k == "registration_id" ? "<a href=\"/dashboard/usbs/" + U((string)u[k]) + "\">" + E(u[k]) + "</a>" : k == "status" ? Status(u[k]) : null,
             ("registration_id", "USB"), ("label", "Name"), ("status", "Status"), ("last_seen_at", "Last connected")));
-        if (usbs.Count > 0 && mayManage) sb.Append("<p class=\"muted\">A connection that USBs send to cannot be removed. Give those USBs another ITMS website on their own page first.</p>");
+        if (usbs.Any(u => (string)u["status"] != "RETIRED") && mayManage) sb.Append("<p class=\"muted\">A connection cannot be deleted while a USB that is in use sends to it. Give those USBs another ITMS website (or no permission) on their own page first. Retired USBs do not prevent it.</p>");
 
         if (sent.Count > 0) sb.Append("<h3>Latest laptops sent here</h3>").Append(SubmissionTable(sent, true, false));
         if (history.Count > 0)
