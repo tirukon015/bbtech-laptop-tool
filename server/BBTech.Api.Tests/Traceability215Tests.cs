@@ -1047,7 +1047,7 @@ public sealed class Traceability215Tests : IClassFixture<ApiFixture>, IDisposabl
         var (b, _) = await SignedIn(AppWith(new StandInItms()));
         string home = await b.GetStringAsync("/dashboard");
         string side = Regex.Match(home, "<nav class=\"main\"[^>]*>(.*?)</nav>", RegexOptions.Singleline).Groups[1].Value;
-        Assert.Equal(new[] { "Overview", "Laptop Traceability", "Laptop Lifecycle", "Employee Activity", "USB Management", "Submissions", "ITMS API Connections", "Activity History", "System Settings" },
+        Assert.Equal(new[] { "Overview", "Laptop Traceability", "Laptop Lifecycle", "Employee Activity", "USB Management", "Submissions", "ITMS API Connections", "Downloads", "Activity History", "System Settings" },
             Regex.Matches(side, "<span class=\"label\">(.*?)</span>").Select(m => WebUtility.HtmlDecode(m.Groups[1].Value)).ToArray());
 
         // Where each earlier page went: it opens, and its section in the sidebar is the one named here.

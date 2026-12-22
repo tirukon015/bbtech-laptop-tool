@@ -40,7 +40,7 @@ public static class DashboardAuth
         string problem = PasswordProblem(password);
         if (problem != null) throw new ArgumentException(problem);
         var user = await ServerUser.LoadAsync(conn, userId);
-        if (user == null || !user.Active || !user.IsAdmin) throw new InvalidOperationException("Only an active administrator can sign in to the dashboard.");
+        if (user == null || !user.Active || !user.MaySignIn) throw new InvalidOperationException("Only an active person whose role has Hub access can sign in to the dashboard.");
         byte[] salt = RandomNumberGenerator.GetBytes(16);
         await Sql.ExecAsync(conn, null,
             @"INSERT INTO dashboard_credentials (user_id, password_hash, salt, iterations) VALUES (@u, @h, @s, @n)
@@ -119,7 +119,8 @@ public static class DashboardAuth
         if (p == "/lifecycle/refresh" || p.StartsWith("/itms/", StringComparison.Ordinal) && p.EndsWith("/retry", StringComparison.Ordinal)) return true;
         return p is "/wifi" or "/settings" or "/connections" || p.StartsWith("/connections/", StringComparison.Ordinal) || p.StartsWith("/connect/", StringComparison.Ordinal)
             || p.StartsWith("/api/", StringComparison.Ordinal) || p.StartsWith("/signin-settings/", StringComparison.Ordinal)
-            || p.StartsWith("/accounts/", StringComparison.Ordinal) || p.StartsWith("/updates/", StringComparison.Ordinal);
+            || p.StartsWith("/accounts/", StringComparison.Ordinal) || p.StartsWith("/updates/", StringComparison.Ordinal)
+            || p.StartsWith("/access/", StringComparison.Ordinal); // 2.17.0: what each role may do
     }
 
     /// <summary>A session nobody has used for this long is over, whatever its remaining lifetime: an unattended, forgotten browser signs itself out.</summary>
@@ -241,6 +242,7 @@ public static partial class DashboardPages
         }, Array.Empty<string>()),
         new("/dashboard/itms", "Submissions", "itms", new[] { new NavTab("/dashboard/itms", "Submissions") }, Array.Empty<string>()),
         new("/dashboard/connect", "ITMS API Connections", "keys", new[] { new NavTab("/dashboard/connect", "ITMS API Connections") }, Array.Empty<string>()),
+        new("/dashboard/downloads", "Downloads", "updates", new[] { new NavTab("/dashboard/downloads", "Downloads") }, Array.Empty<string>()),
         new("/dashboard/audit", "Activity History", "audit", new[] { new NavTab("/dashboard/audit", "Activity History", "Every administrative change and refused request.") }, Array.Empty<string>()),
         new("/dashboard/settings", "System Settings", "settings", new[]
         {
@@ -252,7 +254,8 @@ public static partial class DashboardPages
             new NavTab("/dashboard/backups", "Server backups", "Nightly backups of the Hub database on the server.", "Operations"),
             new NavTab("/dashboard/health", "System health", "", "Operations"),
             new NavTab("/dashboard/connections", "Read access keys", "Keys that let ITMS and other BBTech systems read hardware history from this Hub.", "Access"),
-            new NavTab("/dashboard/accounts", "Sign-in accounts", "Administrators who may sign in to the Hub. Roles are not changed here.", "Access"),
+            new NavTab("/dashboard/access", "Roles & access", "What each role may do after signing in. A role with nothing ticked cannot sign in.", "Access"),
+            new NavTab("/dashboard/accounts", "Sign-in accounts", "People whose role may sign in to the Hub. Roles are not changed here.", "Access"),
             new NavTab("/dashboard/signin-settings", "Sign-in & email", "Whether Google sign-in and email are set up on this server, and what was sent.", "Access"),
             new NavTab("/dashboard/account", "My account", "Your email address, password, Google sign-in and signed-in devices.", "Access"),
         }, Array.Empty<string>()),
@@ -454,7 +457,43 @@ public static partial class DashboardPages
               .Append("<div class=\"page\">").Append(TopBar()).Append("<main id=\"main\">").Append(Decorate(body)).Append("</main><footer>").Append(E(name)).Append(" ").Append(E(Version)).Append(" · times in ").Append(E(HubText.Zone)).Append("</footer></div>")
               .Append("<script src=\"").Append(HubAssets.Url("hub.js")).Append("\" defer></script>");
         string html = sb.Append("</body></html>").ToString();
-        return Results.Content(IntegrationStore.MayManage(user) ? html : WithoutApiConnections(html), "text/html; charset=utf-8", Encoding.UTF8, status);
+        if (user != null && !IntegrationStore.MayManage(user)) html = SuperAdminLinks.Replace(WithoutApiConnections(html), "");
+        if (user != null && !user.MayHub(HubAccess.Manage)) html = ForRole(html, user);
+        return Results.Content(html, "text/html; charset=utf-8", Encoding.UTF8, status);
+    }
+
+    // 2.17.0: Roles & access is the Super Admin's page: nobody else is shown a link to it.
+    private static readonly System.Text.RegularExpressions.Regex SuperAdminLinks = new(
+        "<a [^>]*href=\"/dashboard/access\"[^>]*>.*?</a>",
+        System.Text.RegularExpressions.RegexOptions.Singleline | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+    private static readonly System.Text.RegularExpressions.Regex MainNav = new(
+        "<nav class=\"main\".*?</nav>(?:<a class=\"sidestat\".*?</a>)?",
+        System.Text.RegularExpressions.RegexOptions.Singleline | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+    private static readonly System.Text.RegularExpressions.Regex TopBarTools = new(
+        "<form class=\"topsearch\".*?</form>|<a class=\"chip\" href=\"/dashboard/sync\".*?</a>",
+        System.Text.RegularExpressions.RegexOptions.Singleline | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+    private static readonly System.Text.RegularExpressions.Regex DownloadsItem = new(
+        "<a class=\"item[^\"]*\"[^>]*href=\"/dashboard/downloads\"[^>]*>.*?</a>",
+        System.Text.RegularExpressions.RegexOptions.Singleline | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// The page as a person sees it whose role may not change the Hub. The server refuses what they may not do whatever
+    /// the page shows; this only keeps the page honest. A view-only role is told so and gets no save buttons; a role
+    /// without VIEW gets a menu of what it has (Downloads, My account) instead of the Hub's sections.
+    /// </summary>
+    private static string ForRole(string html, ServerUser user)
+    {
+        bool view = user.MayHub(HubAccess.View), downloads = user.MayHub(HubAccess.Downloads);
+        if (!downloads) html = DownloadsItem.Replace(html, "");
+        if (!view)
+        {
+            string nav = "<nav class=\"main\" aria-label=\"Hub sections\"><div class=\"group\"><span class=\"gl\">Hub</span>" +
+                (downloads ? "<a class=\"item\" href=\"/dashboard/downloads\" title=\"Downloads\">" + HubIcons.Svg("updates") + "<span class=\"label\">Downloads</span></a>" : "") +
+                "<a class=\"item\" href=\"/dashboard/account\" title=\"My account\">" + HubIcons.Svg("account") + "<span class=\"label\">My account</span></a></div></nav>";
+            html = TopBarTools.Replace(MainNav.Replace(html, nav, 1), "");
+        }
+        string note = view ? "<p class=\"viewonly\" role=\"note\">View only: your role can look at the Hub but cannot change it.</p>" : "";
+        return html.Replace("<main id=\"main\">", "<main id=\"main\" data-access=\"" + (view ? "view" : "limited") + "\">" + note);
     }
 
     private static readonly System.Text.RegularExpressions.Regex ApiConnectionMenu = new(

@@ -111,7 +111,7 @@ public static class HubAccounts
     public static async Task<ServerUser> AllowedAsync(NpgsqlConnection conn, string userId)
     {
         var user = userId == null ? null : await ServerUser.LoadAsync(conn, userId);
-        if (user == null || !user.Active || !user.IsAdmin) return null;
+        if (user == null || !user.Active || !user.MaySignIn) return null;
         return await Sql.ScalarAsync(conn, null, "SELECT sign_in_enabled FROM hub_accounts WHERE user_id = @u", ("u", user.UserId)) is false ? null : user;
     }
 

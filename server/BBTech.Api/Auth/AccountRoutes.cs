@@ -98,7 +98,7 @@ public static class AccountRoutes
             if (!mail.Available) return Go(Accounts, false, "Email is not set up on this server, so an invitation cannot be sent.");
             if (!SmtpOptions.IsEmail(email)) return Go(Accounts, false, "Enter a full email address, such as name@example.com.");
             var who = await HubAccounts.AllowedAsync(c, id);
-            if (who == null) return Go(Accounts, false, "Only an active administrator can be invited. Change the role or suspension first.");
+            if (who == null) return Go(Accounts, false, "Only an active person whose role has Hub access can be invited. Change the role's access or the suspension first.");
             // An account that can already sign in manages its own email address; otherwise an invitation would be a way to take it over.
             if (await HubAccounts.HasSignInAsync(c, null, id)) return Go(Accounts, false, who.Name + " can already sign in and sets the email address on their own My account page.");
             if (who.Role == "Super Admin" && u.Role != "Super Admin") return Go(Accounts, false, "Only a Super Admin can invite a Super Admin.");
@@ -108,6 +108,22 @@ public static class AccountRoutes
             await mail.QueueAsync(c, null, "INVITE", id, email, EmailTemplates.Build("Your Inspection Hub account", "Hello " + who.Name + ",", new[] { u.Name + " invited you to sign in to the bbtech Inspection Hub.", "The link works once and expires after " + (int)o.Invitation.TotalHours + " hours." }, "Set up your account", mail.Link("/dashboard/invite", token)));
             await ServerAudit.WriteAsync(c, null, u.UserId, u.Name, "INVITATION_SENT", id, "", email, "", null);
             return Go(Accounts, true, "Invitation to " + email + " queued. See Sign-in & email for whether the mail server accepted it.");
+        }));
+        // 2.17.0: letting a person in without email on the server. The Super Admin names the Google address; Google proves at
+        // sign-in that the person owns it, and the first sign-in connects it (HubAccounts.ConnectGoogleByEmailAsync).
+        web.MapPost("/accounts/{id}/google-email", (HttpContext ctx, string id, Database db) => posted(ctx, db, async (u, c, f) =>
+        {
+            string email = f["email"].ToString().Trim();
+            if (!SmtpOptions.IsEmail(email)) return Go(Accounts, false, "Enter a full email address, such as name@gmail.com.");
+            var who = await HubAccounts.AllowedAsync(c, id);
+            if (who == null) return Go(Accounts, false, "Only an active person whose role has Hub access can be let in. Change the role's access or the suspension first.");
+            // An account that can already sign in manages its own email address; otherwise this would be a way to take it over.
+            if (await HubAccounts.HasSignInAsync(c, null, id)) return Go(Accounts, false, who.Name + " can already sign in and sets the email address on their own My account page.");
+            await using var tx = await c.BeginTransactionAsync();
+            if (!await HubAccounts.ConfirmEmailAsync(c, tx, id, email)) return Go(Accounts, false, "Another account already uses this email address.");
+            await ServerAudit.WriteAsync(c, tx, u.UserId, u.Name, "GOOGLE_EMAIL_ALLOWED", id, "", email, "", null);
+            await tx.CommitAsync();
+            return Go(Accounts, true, who.Name + " can now sign in with Continue with Google using " + email + ".");
         }));
         web.MapPost("/accounts/{id}/access", (HttpContext ctx, string id, Database db) => posted(ctx, db, async (u, c, f) =>
         {
@@ -200,8 +216,8 @@ public static class AccountRoutes
                      (SELECT max(t.expires_at) FROM auth_tokens t WHERE t.user_id = u.user_id AND t.purpose = 'INVITE' AND t.used_at IS NULL AND t.expires_at > now()) AS invited_until
               FROM users u JOIN roles r ON r.code = u.role_code LEFT JOIN hub_accounts h ON h.user_id = u.user_id LEFT JOIN dashboard_credentials k ON k.user_id = u.user_id
               LEFT JOIN auth_identities i ON i.user_id = u.user_id AND i.provider = 'google'
-              WHERE u.deleted_at IS NULL AND (r.is_admin OR EXISTS (SELECT 1 FROM user_permissions p WHERE p.user_id = u.user_id AND p.permission_code = 'ALL')) ORDER BY u.name");
-        return "<h2>Sign-in accounts</h2>" + Told(ctx) + "<p class=\"lead\">Only administrators can sign in to the Hub. Suspending someone here stops their Hub sign-in and changes nothing about their role or inspections.</p>" +
+              WHERE u.deleted_at IS NULL AND (r.code = 'Super Admin' OR EXISTS (SELECT 1 FROM hub_role_access a WHERE a.role_code = r.code) OR EXISTS (SELECT 1 FROM user_permissions p WHERE p.user_id = u.user_id AND p.permission_code = 'ALL')) ORDER BY u.name");
+        return "<h2>Sign-in accounts</h2>" + Told(ctx) + "<p class=\"lead\">Only people whose role was given access under <a href=\"/dashboard/access\">Roles &amp; access</a> are listed and can sign in. A person signs in with a password or with Google. To let someone in with Google, enter the Google address they will use: it works only for that address, and Google proves it is theirs. Suspending someone here stops their Hub sign-in and changes nothing about their role or inspections.</p>" +
             HubPages.Table(rows, (k, r) =>
             {
                 string id = (string)r["user_id"]; bool enabled = r["enabled"] is true && r["active"] is true, ready = r["has_password"] is true || r["google"] != null;
@@ -209,15 +225,16 @@ public static class AccountRoutes
                 {
                     "name" => "<b>" + E(r["name"]) + "</b><br><span class=\"muted\">" + E(id) + " · " + E(r["role"]) + "</span>",
                     "email" => r["email"] == null ? "<span class=\"muted\">none confirmed</span>" : E(r["email"]),
-                    "how" => ready ? string.Join(", ", new[] { r["has_password"] is true ? "Password" : null, r["google"] != null ? "Google" : null }.Where(x => x != null)) : r["invited_until"] != null ? "Invited, until " + Time(r["invited_until"], tz) : "<span class=\"muted\">not set up</span>",
+                    "how" => ready ? string.Join(", ", new[] { r["has_password"] is true ? "Password" : null, r["google"] != null ? "Google" : null }.Where(x => x != null)) : r["invited_until"] != null ? "Invited, until " + Time(r["invited_until"], tz) : r["email"] != null ? "Google, at the first sign-in" : "<span class=\"muted\">not set up</span>",
                     "last_sign_in_at" => r[k] == null ? "<span class=\"muted\">none recorded</span>" : Time(r[k], tz),
                     "state" => r["active"] is not true ? "<span class=\"pill\">Inactive employee</span>" : enabled ? "<span class=\"pill ok\">Allowed</span>" : "<span class=\"pill warn\">Suspended</span>",
                     "act" => id == me.UserId ? "<a href=\"/dashboard/account\">My account</a>" : r["active"] is not true ? "" :
                         (!ready && enabled && mail.Available ? HubPages.Form("/dashboard/accounts/" + Uri.EscapeDataString(id) + "/invite", csrf, "<input name=\"email\" type=\"email\" required maxlength=\"254\" placeholder=\"name@example.com\" aria-label=\"Email address for " + E(r["name"]) + "\">", "Send invitation") : "") +
+                        (!ready && enabled ? HubPages.Form("/dashboard/accounts/" + Uri.EscapeDataString(id) + "/google-email", csrf, "<input name=\"email\" type=\"email\" required maxlength=\"254\" placeholder=\"name@gmail.com\" value=\"" + E(r["email"]) + "\" aria-label=\"Google address of " + E(r["name"]) + "\">", r["email"] == null ? "Allow Google sign-in" : "Change Google address") : "") +
                         HubPages.Form("/dashboard/accounts/" + Uri.EscapeDataString(id) + "/access", csrf, "<input type=\"hidden\" name=\"enabled\" value=\"" + (enabled ? "0" : "1") + "\">", enabled ? "Suspend" : "Allow again", enabled ? "danger" : ""),
                     _ => null,
                 };
-            }, ("name", "Administrator"), ("email", "Email"), ("how", "Signs in with"), ("last_sign_in_at", "Last sign-in"), ("state", "Access"), ("act", "Actions")) +
+            }, ("name", "Person"), ("email", "Email"), ("how", "Signs in with"), ("last_sign_in_at", "Last sign-in"), ("state", "Access"), ("act", "Actions")) +
             (mail.Available ? "" : "<p class=\"muted\">Invitations need email. Until it is set up, create a password on the server with <code>set-dashboard-password</code>.</p>");
     }
 
