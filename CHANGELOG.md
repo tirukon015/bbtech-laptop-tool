@@ -2,7 +2,7 @@
 
 All notable changes to BBTech Laptop Tool. Dates are in YYYY-MM-DD format.
 
-## 2.17.0
+## [2.17.0] - 2026-12-23 - Role-based access to the Hub, downloads behind sign-in
 
 Inspection Hub:
 - Role-based access. A Super Admin decides per role, under System Settings > Roles & access: Open the Hub, Make changes

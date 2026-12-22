@@ -17,7 +17,7 @@ public static class HubAccess
     {
         (View, "Open the Hub", "Sign in and look at the Hub's pages: laptops, inspections, employees, USBs, reports."),
         (Manage, "Make changes", "Record and change things in the Hub. Only for administrator roles; the Super Admin's own pages stay with the Super Admin."),
-        (Downloads, "Download the Laptop Tool", "Sign in and download the BBTech Laptop Tool program."),
+        (Downloads, "Downloads", "Sign in and download the BBTech Laptop Tool program."),
     };
 
     /// <summary>The access a request needs, or null when every signed-in person may make it (their own account, signing out).</summary>
@@ -118,7 +118,7 @@ public static class HubAccess
             {
                 bool fixedOff = !super && k.Code == Manage && !r.IsAdmin;
                 sb.Append("<td>");
-                if (fixedOff) sb.Append("<span class=\"muted\" title=\"Only administrator roles can make changes\">not for this role</span>");
+                if (fixedOff) sb.Append("<span class=\"muted\" title=\"Only administrator roles can make changes\">not offered</span>");
                 else sb.Append("<label class=\"tick\"><input type=\"checkbox\" name=\"a_").Append(i).Append('_').Append(k.Code).Append("\" value=\"1\"")
                        .Append(super || r.Access.Contains(k.Code) ? " checked" : "").Append(super ? " disabled" : "").Append("><span class=\"vh\">").Append(E(r.Name + ": " + k.Label)).Append("</span></label>");
                 sb.Append("</td>");

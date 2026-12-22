@@ -13,7 +13,7 @@ One table: every role, and three things a role may be given.
 |---|---|
 | Open the Hub | Sign in and look at the Hub's pages. |
 | Make changes | Record and change things. Only for administrator roles. The Super Admin's own pages (API connections, sign-in accounts, USB activation, settings, updates) stay with the Super Admin. |
-| Download the Laptop Tool | Sign in and download the program. |
+| Downloads | Sign in and download the program. |
 
 - A role with nothing ticked cannot sign in.
 - The Super Admin role always has everything and cannot be reduced.
@@ -39,7 +39,7 @@ Suspend and Allow again work as before. (Invitations by email and `set-dashboard
 ### Downloads (new menu entry)
 
 The BBTech Laptop Tool is downloaded from **Downloads** inside the Hub: the newest version on top, every earlier
-version below, the EXE only. A person must be signed in and their role must have Download the Laptop Tool. Each
+version below, the EXE only. A person must be signed in and their role must have Downloads. Each
 download is written to Activity History (`TOOL_DOWNLOADED`).
 
 The files are the EXE of each version folder under `/var/www/bbtech-downloads/laptop-tool/` (setting

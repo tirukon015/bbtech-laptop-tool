@@ -127,6 +127,7 @@ public sealed class Access217Tests : IClassFixture<ApiFixture>, IDisposable
         Assert.DoesNotContain("href=\"/dashboard/employee-activity\"", page);
         Assert.DoesNotContain("/dashboard/access", page);
         Assert.DoesNotContain("topsearch", page);
+        Assert.DoesNotContain("<details class=\"menu\">", page);   // no "New" menu either
         Assert.Contains("href=\"/dashboard/account\"", page);
 
         var file = await b.GetAsync("/dashboard/downloads/laptop-tool/2.17.0/BBTech-Laptop-Tool-2.17.0.exe");
@@ -224,7 +225,7 @@ public sealed class Access217Tests : IClassFixture<ApiFixture>, IDisposable
         Assert.Equal("DOWNLOADS", await _f.ScalarAsync<string>("SELECT string_agg(access_code, ',' ORDER BY access_code) FROM hub_role_access WHERE role_code = 'QC Inspector'"));
         Assert.Equal("MANAGE,VIEW", await _f.ScalarAsync<string>("SELECT string_agg(access_code, ',' ORDER BY access_code) FROM hub_role_access WHERE role_code = 'Admin / Co-Founder'"));
         Assert.Equal(0L, await _f.ScalarAsync<long>("SELECT count(*) FROM hub_role_access WHERE role_code = 'Super Admin'"));
-        Assert.Equal(1L, await _f.ScalarAsync<long>("SELECT count(*) FROM audit_logs WHERE action = 'ROLE_ACCESS_CHANGED' AND target = 'QC Inspector' AND new_value = 'Download the Laptop Tool'"));
+        Assert.Equal(1L, await _f.ScalarAsync<long>("SELECT count(*) FROM audit_logs WHERE action = 'ROLE_ACCESS_CHANGED' AND target = 'QC Inspector' AND new_value = 'Downloads'"));
         Assert.Equal(HttpStatusCode.OK, (await boss.GetAsync("/dashboard/access")).StatusCode);   // the Super Admin is still in
 
         // taking everything away signs the role's people out at once

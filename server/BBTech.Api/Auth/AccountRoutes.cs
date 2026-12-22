@@ -225,8 +225,7 @@ public static class AccountRoutes
                 {
                     "name" => "<b>" + E(r["name"]) + "</b><br><span class=\"muted\">" + E(id) + " · " + E(r["role"]) + "</span>",
                     "email" => r["email"] == null ? "<span class=\"muted\">none confirmed</span>" : E(r["email"]),
-                    "how" => ready ? string.Join(", ", new[] { r["has_password"] is true ? "Password" : null, r["google"] != null ? "Google" : null }.Where(x => x != null)) : r["invited_until"] != null ? "Invited, until " + Time(r["invited_until"], tz) : r["email"] != null ? "Google, at the first sign-in" : "<span class=\"muted\">not set up</span>",
-                    "last_sign_in_at" => r[k] == null ? "<span class=\"muted\">none recorded</span>" : Time(r[k], tz),
+                    "how" => (ready ? string.Join(", ", new[] { r["has_password"] is true ? "Password" : null, r["google"] != null ? "Google" : null }.Where(x => x != null)) : r["invited_until"] != null ? "Invited, until " + Time(r["invited_until"], tz) : r["email"] != null ? "Google, at the first sign-in" : "<span class=\"muted\">not set up</span>") + (r["last_sign_in_at"] == null ? "" : "<br><span class=\"muted\">last sign-in " + Time(r["last_sign_in_at"], tz) + "</span>"),
                     "state" => r["active"] is not true ? "<span class=\"pill\">Inactive employee</span>" : enabled ? "<span class=\"pill ok\">Allowed</span>" : "<span class=\"pill warn\">Suspended</span>",
                     "act" => id == me.UserId ? "<a href=\"/dashboard/account\">My account</a>" : r["active"] is not true ? "" :
                         (!ready && enabled && mail.Available ? HubPages.Form("/dashboard/accounts/" + Uri.EscapeDataString(id) + "/invite", csrf, "<input name=\"email\" type=\"email\" required maxlength=\"254\" placeholder=\"name@example.com\" aria-label=\"Email address for " + E(r["name"]) + "\">", "Send invitation") : "") +
@@ -234,7 +233,7 @@ public static class AccountRoutes
                         HubPages.Form("/dashboard/accounts/" + Uri.EscapeDataString(id) + "/access", csrf, "<input type=\"hidden\" name=\"enabled\" value=\"" + (enabled ? "0" : "1") + "\">", enabled ? "Suspend" : "Allow again", enabled ? "danger" : ""),
                     _ => null,
                 };
-            }, ("name", "Person"), ("email", "Email"), ("how", "Signs in with"), ("last_sign_in_at", "Last sign-in"), ("state", "Access"), ("act", "Actions")) +
+            }, ("name", "Person"), ("email", "Email"), ("how", "Signs in with"), ("state", "Access"), ("act", "Actions")) +
             (mail.Available ? "" : "<p class=\"muted\">Invitations need email. Until it is set up, create a password on the server with <code>set-dashboard-password</code>.</p>");
     }
 

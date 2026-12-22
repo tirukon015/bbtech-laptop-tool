@@ -470,7 +470,10 @@ public static partial class DashboardPages
         "<nav class=\"main\".*?</nav>(?:<a class=\"sidestat\".*?</a>)?",
         System.Text.RegularExpressions.RegexOptions.Singleline | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
     private static readonly System.Text.RegularExpressions.Regex TopBarTools = new(
-        "<form class=\"topsearch\".*?</form>|<a class=\"chip\" href=\"/dashboard/sync\".*?</a>",
+        "<form class=\"topsearch\".*?</form>|<a class=\"chip\" href=\"/dashboard/sync\".*?</a>|<details class=\"menu\">.*?</details>",
+        System.Text.RegularExpressions.RegexOptions.Singleline | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+    private static readonly System.Text.RegularExpressions.Regex NewMenu = new(
+        "<details class=\"menu\">.*?</details>",
         System.Text.RegularExpressions.RegexOptions.Singleline | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
     private static readonly System.Text.RegularExpressions.Regex DownloadsItem = new(
         "<a class=\"item[^\"]*\"[^>]*href=\"/dashboard/downloads\"[^>]*>.*?</a>",
@@ -492,6 +495,7 @@ public static partial class DashboardPages
                 "<a class=\"item\" href=\"/dashboard/account\" title=\"My account\">" + HubIcons.Svg("account") + "<span class=\"label\">My account</span></a></div></nav>";
             html = TopBarTools.Replace(MainNav.Replace(html, nav, 1), "");
         }
+        else if (!user.MayHub(HubAccess.Manage)) html = NewMenu.Replace(html, "", 1);   // nothing to add for a role that may not change the Hub
         string note = view ? "<p class=\"viewonly\" role=\"note\">View only: your role can look at the Hub but cannot change it.</p>" : "";
         return html.Replace("<main id=\"main\">", "<main id=\"main\" data-access=\"" + (view ? "view" : "limited") + "\">" + note);
     }
