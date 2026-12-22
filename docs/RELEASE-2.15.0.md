@@ -1,5 +1,8 @@
 # Release 2.15.0 (2026-12-22)
 
+> **Changed in 2.16.0:** the sign-in described below no longer exists. The tester and the person who ships are
+> chosen from the employee list, and the `person` route is not called. See [RELEASE-2.16.0.md](RELEASE-2.16.0.md).
+
 Laptop Tool: **Final Testing before delivery**. A laptop that already exists in ITMS is tested one last time,
 the existing ITMS laptop is updated (no new request), Final QC approves it in ITMS, and the shipment is recorded.
 

@@ -679,7 +679,7 @@ namespace BBTech.LaptopTool.UI.Views
                 whoCard.Children.Add(Ui.State(Ui.StateGlyph(named ? "Warn" : "Fail"), named ? "Not in the E-Commerce team. Confirmed by typing the full name; ITMS records that."
                     : "Not in the E-Commerce team, and the full name was not typed. Choose the tester again and confirm the name.", Ui.Res(named ? "WarnBrush" : "FailBrush"), 13, false));
             else if (tester == null)
-                whoCard.Children.Add(Muted("Choose your name from the employee list. No sign-in and no code. The name is recorded in ITMS with this Final Testing."));
+                whoCard.Children.Add(Muted("Choose your name from the employee list. The name is recorded in ITMS with this Final Testing."));
             if (r.SoldRequest.Line.Length > 0)
                 whoCard.Children.Add(Ui.State("\uE946", r.SoldRequest.Line + (r.SoldRequest.OpenInItms ? " ITMS staff mark the laptop as Sold there; testing does not wait for it." : ""), Ui.Res("AccentText"), 13, false));
             _body.Children.Add(Card(whoCard));
@@ -1153,7 +1153,7 @@ namespace BBTech.LaptopTool.UI.Views
                     same.VerticalAlignment = VerticalAlignment.Center; same.Margin = new Thickness(10, 0, 0, 0);
                     who.Children.Add(same);
                 }
-                ship.Children.Add(Muted("Choose your name from the employee list. No sign-in and no code. Someone who is not in the E-Commerce team types their full name to confirm."));
+                ship.Children.Add(Muted("Choose your name from the employee list. Someone who is not in the E-Commerce team types their full name to confirm."));
                 ship.Children.Add(who);
                 ship.Children.Add(Muted("Shipment remarks (optional)"));
                 Detach(_shipRemarks); ship.Children.Add(_shipRemarks);

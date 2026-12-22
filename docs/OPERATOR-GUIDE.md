@@ -138,24 +138,30 @@ Final Testing > Approval > Ready for Shipment > Shipped.
    - "Identity check passed": the serial of this computer is the one ITMS has.
    - "Confirmation needed": type or scan the Stock ID from the label.
    - "Stop": ITMS has another serial for this record, or nothing matches. Do not go on. Call an administrator.
-3. **Tester sign-in**: your ITMS login and your personal Laptop Tool code. Never use another person's code.
-4. **Answer the checklist**: Pass, Fail, Not tested, and N/A only where it is offered. Add a remark where it helps.
-   Where the tool already has a result, it is shown under the item; press **Use this** only if you agree.
+   If the screen says the laptop cannot be tested at its stage, press **Request Mark as Sold in ITMS**, choose
+   your name, and the test starts when ITMS has confirmed the request.
+3. **Choose the tester**: your name from the employee list (2.16.0; nobody signs in). If you are not in the
+   E-Commerce team, type your own full name to confirm.
+4. **Run the tests and answer the checklist.** The **Tests** card opens the normal test screens; a result fills in
+   the checklist item it belongs to, and you can still change it. The other items: Pass, Fail, Not tested, and N/A
+   only where it is offered. Add a remark where it helps. A result recorded earlier is shown under the item; press
+   **Use this** only if you agree.
 5. **Choose the result.** Passed is possible only when every item is Pass (or N/A). Failed needs the issues and
    where the laptop goes back to. Needs correction needs remarks.
 6. **Update Existing Laptop.** This sends the test to the laptop ITMS already has. Do not use Send as New Request
    for a laptop that is already in ITMS.
 7. **Approval.** "Waiting for Final QC approval in ITMS (by a different person)". Someone else approves in ITMS.
    Press **Check approval** to ask again.
-8. **Mark as Shipped**, when the screen says Ready for Shipment. The person who ships signs in. Read the laptop's
+8. **Mark as Shipped**, when the screen says Ready for Shipment. Choose the person who ships from the employee list. Read the laptop's
    identity in the question, then confirm. The screen says **Shipped** only after ITMS confirms.
 
 | Message | What it means and what to do |
 | --- | --- |
 | Not confirmed by ITMS yet. Retry is safe. | ITMS did not answer. Nothing is lost. Press Update Existing Laptop again when the connection is back; it cannot be recorded twice. |
 | This ITMS does not support Final Testing updates yet | ITMS must be updated first. Tell an administrator. Nothing was changed. |
-| ITMS did not recognise this login and personal code | Check both and try again. After several wrong tries the code is locked; ask an administrator. |
-| ... is not allowed to do Final Testing / record shipments in ITMS | This person does not have the permission in ITMS. Ask an administrator. |
+| This ITMS website does not have the Final Testing update for employee names yet | ITMS must be updated first. Tell an administrator. Nothing was changed. |
+| NAME is not in the E-Commerce team | Final Testing belongs to the E-Commerce team. Choose your name again and type your own full name to confirm. |
+| ITMS does not take a Mark as Sold request for this laptop now | The laptop is already Sold, or not at a stage where it can be asked for. Find it again to see its state. |
 | Final QC has not approved this laptop yet | Shipping is not possible yet. Wait for the approval, then Check approval. |
 | This is not the same laptop | The laptop on the bench is not the one in the ITMS record. Stop and find the right record. |
 
