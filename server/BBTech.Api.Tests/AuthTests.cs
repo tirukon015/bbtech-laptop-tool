@@ -523,6 +523,64 @@ public sealed class AuthTests : IClassFixture<ApiFixture>, IDisposable
     }
 
     [Fact]
+    public async Task AnEmployeeIsDeletedForGood_AndTheirPastWorkStays()
+    {
+        await Do(@"INSERT INTO users (user_id, name, role_code, employee_number) VALUES ('del_boss', 'Del Boss', 'Super Admin', 'BBE-90010'), ('del_admin', 'Del Admin', 'Admin', 'BBE-90011'),
+                   ('del_tech', 'Del Tech', 'Admin', 'BBE-90012'), ('del_other', 'Del Other', 'Super Admin', 'BBE-90013') ON CONFLICT DO NOTHING");
+        await Do("INSERT INTO hub_accounts (user_id, email, email_verified_at) VALUES ('del_tech', 'del_tech@example.com', now()) ON CONFLICT (user_id) DO UPDATE SET email = EXCLUDED.email, email_verified_at = now()");
+        await Do("INSERT INTO audit_logs (audit_id, occurred_at, actor_user_id, actor_name, action, target, source) VALUES ('test-del-mark', now(), 'del_tech', 'Del Tech', 'TEST_MARK', 'kept', 'server') ON CONFLICT DO NOTHING");
+        await using (var c = await _f.Db.OpenAsync())
+        {
+            foreach (string id in new[] { "del_boss", "del_admin", "del_tech", "del_other" }) await DashboardAuth.SetPasswordAsync(c, id, Password, "cli");
+        }
+        var tech = Browser(); await SignIn(tech, "del_tech");                       // a session that must end
+
+        // an Admin deletes another employee, but not a Super Admin
+        var a = Browser(); await SignIn(a, "del_admin"); string acsrf = await Csrf(a);
+        string page = await a.GetStringAsync("/dashboard/employees");
+        Assert.Contains("action=\"/dashboard/employees/del_tech/delete\"", page); Assert.Contains("Delete Del Tech permanently?", page);
+        Assert.DoesNotContain("/dashboard/employees/del_admin/delete", page);        // not offered on your own row
+        await Post(a, "/dashboard/employees/del_boss/delete", ("csrf", acsrf));
+        Assert.Equal("1", await One("SELECT count(*)::text FROM users WHERE user_id = 'del_boss' AND deleted_at IS NULL AND active"));
+        var done = await Post(a, "/dashboard/employees/del_tech/delete", ("csrf", acsrf));
+        Assert.Contains("ok=1", done.Headers.Location!.OriginalString); Assert.Contains("Deleted%20Del%20Tech", done.Headers.Location.OriginalString);
+
+        Assert.Equal("1", await One("SELECT count(*)::text FROM users WHERE user_id = 'del_tech' AND deleted_at IS NOT NULL AND NOT active"));
+        Assert.Equal("0", await One("SELECT ((SELECT count(*) FROM dashboard_credentials WHERE user_id = 'del_tech') + (SELECT count(*) FROM dashboard_sessions WHERE user_id = 'del_tech' AND NOT revoked) + (SELECT count(*) FROM hub_accounts WHERE user_id = 'del_tech' AND (email IS NOT NULL OR sign_in_enabled)))::text"));
+        Assert.Equal("1", await One("SELECT count(*)::text FROM audit_logs WHERE action = 'EMPLOYEE_DELETED' AND target = 'del_tech' AND actor_user_id = 'del_admin'"));
+        Assert.Equal("1", await One("SELECT count(*)::text FROM audit_logs WHERE action = 'TEST_MARK' AND actor_user_id = 'del_tech'"));   // what they did stays
+        page = await a.GetStringAsync("/dashboard/employees");
+        Assert.DoesNotContain("Del Tech", page.Replace("Deleted Del Tech", ""));                                                                // gone from the list
+        Assert.NotEqual(HttpStatusCode.OK, (await tech.GetAsync("/dashboard/account")).StatusCode);                                             // signed out
+        var again = Browser(); await SignIn(again, "del_tech");
+        Assert.NotEqual(HttpStatusCode.OK, (await again.GetAsync("/dashboard/account")).StatusCode);                                            // and cannot sign in
+
+        // deleted stays deleted: no enabling, no editing, no second delete; the address is free for somebody else
+        await Post(a, "/dashboard/employees/del_tech/active", ("csrf", acsrf), ("active", "true"));
+        var edit = await Post(a, "/dashboard/employees", ("csrf", acsrf), ("user_id", "del_tech"), ("name", "Back Again"), ("role", "Technician"));
+        Assert.Contains("ok=0", edit.Headers.Location!.OriginalString);
+        Assert.Contains("ok=0", (await Post(a, "/dashboard/employees/del_tech/delete", ("csrf", acsrf))).Headers.Location!.OriginalString);
+        Assert.Equal("Del Tech", await One("SELECT name FROM users WHERE user_id = 'del_tech' AND deleted_at IS NOT NULL AND NOT active"));
+        await Do("INSERT INTO hub_accounts (user_id, email, email_verified_at) VALUES ('del_admin', 'del_tech@example.com', now()) ON CONFLICT (user_id) DO UPDATE SET email = EXCLUDED.email, email_verified_at = now()");
+
+        // nobody deletes their own record; the last Super Admin who can sign in is never deleted
+        var b = Browser(); await SignIn(b, "del_boss"); string bcsrf = await Csrf(b);
+        Assert.Contains("ok=0", (await Post(b, "/dashboard/employees/del_boss/delete", ("csrf", bcsrf))).Headers.Location!.OriginalString);
+        Assert.Contains("ok=1", (await Post(b, "/dashboard/employees/del_other/delete", ("csrf", bcsrf))).Headers.Location!.OriginalString);
+        await using (var c = await _f.Db.OpenAsync())
+        {
+            await Do("UPDATE users SET active = false WHERE role_code = 'Super Admin' AND user_id NOT IN ('del_boss') AND deleted_at IS NULL");
+            try
+            {
+                var refused = await StaffDirectoryStore.DeleteEmployeeAsync(c, "del_boss", new ServerUser { UserId = "someone", Name = "Someone", Role = "Super Admin", RoleIsAdmin = true, Active = true });
+                Assert.Equal(409, refused.Status); Assert.Equal("LAST_SUPER_ADMIN", refused.Body["error"]);
+            }
+            finally { await Do("UPDATE users SET active = true WHERE role_code = 'Super Admin' AND deleted_at IS NULL"); }
+        }
+        Assert.Equal("1", await One("SELECT count(*)::text FROM users WHERE user_id = 'del_boss' AND deleted_at IS NULL"));
+    }
+
+    [Fact]
     public void AWrongAppUrl_IsReported_AndDoesNotStopTheHub()
     {
         foreach (string wrong in new[] { "hub.example.com", "https://hub.example.com/path", "http://hub.example.com" })
