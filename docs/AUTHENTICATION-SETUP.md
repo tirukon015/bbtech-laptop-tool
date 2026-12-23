@@ -57,6 +57,9 @@ SMTP_REPLY_TO=
 
 Use `SMTP_SECURE=ssl` with port 465. Use an app password if the provider offers them. `SMTP_REPLY_TO` is optional.
 
+Since 2.18.1 a new Help & Support report is also emailed to the people who handle reports and have a confirmed
+address; without these settings no such email is sent.
+
 Set SPF and DKIM for the sender's domain at the mail provider, or messages may land in spam. Email is used for invitations,
 password reset, confirming an address and security notices. "Accepted by SMTP server" means the mail server took the
 message. The Hub cannot see whether it reached the inbox.

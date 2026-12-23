@@ -146,7 +146,7 @@ public static class Support
     private static string Clean(string v) => (v ?? "").Replace("\r\n", "\n").Replace('\r', '\n').Replace("\0", "").Trim();
 
     public static async Task<Outcome> CreateAsync(NpgsqlConnection c, ServerUser by, string type, string subject, string description, string urgency,
-        Dictionary<string, string> context, Guid? clientRequest, IReadOnlyList<Upload> files)
+        Dictionary<string, string> context, Guid? clientRequest, IReadOnlyList<Upload> files, HubEmail mail = null)
     {
         subject = Regex.Replace(Clean(subject), "\\s+", " "); description = Clean(description);
         if (!Known(Types, type)) return new(400, "Choose what the report is about.");
@@ -174,8 +174,53 @@ public static class Support
         await EventAsync(c, tx, id, by, "submitted", "public", "");
         foreach (var f in files) await InsertUploadAsync(c, tx, id, f, by);
         await ServerAudit.WriteAsync(c, tx, by.UserId, by.Name, "SUPPORT_REPORT_CREATED", number, "", Label(Types, type), files.Count == 0 ? "" : files.Count + " image(s)", null);
+        await NotifyHandlersAsync(c, tx, mail, by, number, type, urgency, subject, description);
         await tx.CommitAsync();
         return new(201, "Report " + number + " was sent. You can follow it here.", number);
+    }
+
+    public const string EmailKind = "SUPPORT_REPORT";
+    public const int EmailRecipientsMax = 25, EmailExcerpt = 600;
+
+    /// <summary>
+    /// 2.18.1: a new report is announced by email to the people who handle reports and have a confirmed address,
+    /// except the person who sent it. One queued message each, saved with the report (so a repeated submission,
+    /// which makes no second report, makes no second email). Nothing is queued when email is not set up, and a
+    /// problem here never loses the report. Images are not attached: they stay in the Hub behind sign-in.
+    /// </summary>
+    private static async Task NotifyHandlersAsync(NpgsqlConnection c, NpgsqlTransaction tx, HubEmail mail, ServerUser by, string number, string type, string urgency, string subject, string description)
+    {
+        if (mail == null || !mail.Available) return;
+        await tx.SaveAsync("support_mail");
+        try
+        {
+            var people = await Sql.RowsAsync(c, tx,
+                @"SELECT u.user_id, u.name, a.email FROM users u JOIN roles r ON r.code = u.role_code JOIN hub_accounts a ON a.user_id = u.user_id
+                  WHERE u.active AND u.deleted_at IS NULL AND a.email IS NOT NULL AND a.sign_in_enabled AND u.user_id <> @me
+                    AND (r.code = 'Super Admin' OR (r.is_admin AND EXISTS (SELECT 1 FROM hub_role_access x WHERE x.role_code = r.code AND x.access_code = 'MANAGE')))
+                  ORDER BY u.user_id LIMIT " + EmailRecipientsMax, ("me", by.UserId));
+            foreach (var p in people)
+                await mail.QueueAsync(c, tx, EmailKind, (string)p["user_id"], (string)p["email"], NewReportEmail((string)p["name"], by.Name, number, type, urgency, subject, description, mail.Url("/dashboard/support/" + number)));
+            await tx.ReleaseAsync("support_mail");
+        }
+        catch (Exception ex) when (ex is PostgresException or InvalidOperationException or System.Security.Cryptography.CryptographicException)
+        {
+            await tx.RollbackAsync("support_mail");   // the report is kept; only the email is given up
+        }
+    }
+
+    public static (string Subject, string Text, string Html) NewReportEmail(string to, string reporter, string number, string type, string urgency, string subject, string description, string url)
+    {
+        string flag = urgency == "blocking" ? "[Blocking] " : urgency == "important" ? "[Important] " : "";
+        string excerpt = description.Length > EmailExcerpt ? description.Substring(0, EmailExcerpt) + "…" : description;
+        return EmailTemplates.Build(flag + number + ": " + subject, "Hello " + to + ",", new[]
+        {
+            reporter + " sent a new Help & Support report.",
+            "About: " + Label(Types, type) + " · Urgency: " + Label(Urgencies, urgency),
+            "Subject: " + subject,
+            excerpt,
+            "You get this message because you handle Help & Support reports in the Inspection Hub. Screenshots are in the report.",
+        }, "Open the report", url);
     }
 
     /// <summary>The report, when the caller may read it: their own, or any for a handler. Null otherwise, whatever the reason.</summary>
@@ -625,7 +670,7 @@ public static class SupportRoutes
         web.MapGet("/support/new", (HttpContext ctx, Database db) => signed(ctx, db, (u, c, p, tz) =>
             Task.FromResult(DashboardPages.Page("New report", SupportPages.New(DashboardAuth.Csrf(ctx), new SupportPages.Draft(At: Support.CleanPath(V2.Q(ctx, "at"))), null), u))));
 
-        web.MapPost("/support/new", (HttpContext ctx, Database db) => posted(ctx, db, async (u, c, f) =>
+        web.MapPost("/support/new", (HttpContext ctx, Database db, HubEmail mail) => posted(ctx, db, async (u, c, f) =>
         {
             var draft = new SupportPages.Draft(f["type"].ToString(), f["subject"].ToString(), f["description"].ToString(), f["urgency"].ToString(), Support.CleanPath(f["at"].ToString()),
                 Guid.TryParse(f["request_id"].ToString(), out Guid rid) ? rid.ToString() : null);
@@ -634,7 +679,7 @@ public static class SupportRoutes
             if (f.Files.Count(x => x.Length > 0) > Support.MaxAttachments) o = new(400, "A report can carry at most " + Support.MaxAttachments + " images.");
             else foreach (var file in f.Files) if (await ReadAsync(file) is { } up) files.Add(up);
             o ??= await Support.CreateAsync(c, u, draft.Type, draft.Subject, draft.Description, draft.Urgency,
-                Support.Context(ctx.Request.Headers.UserAgent.ToString(), draft.At, hubVersion), draft.RequestId == null ? null : Guid.Parse(draft.RequestId), files);
+                Support.Context(ctx.Request.Headers.UserAgent.ToString(), draft.At, hubVersion), draft.RequestId == null ? null : Guid.Parse(draft.RequestId), files, mail);
             if (o.Number != null) return Back(Root + "/" + o.Number, o);
             // Nothing was saved: the form again with what was typed (the images have to be chosen again).
             return DashboardPages.Page("New report", SupportPages.New(DashboardAuth.Csrf(ctx), draft, o.Message), u, o.Status);

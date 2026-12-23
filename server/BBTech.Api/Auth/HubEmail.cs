@@ -82,6 +82,8 @@ public sealed class HubEmail
     public bool Available => _options.Smtp.Available;
     /// <summary>The token stands behind "#". Browsers never send that part, so it cannot reach an access log, a proxy or a referrer.</summary>
     public string Link(string path, string token) => _options.PublicBaseUrl + path + "#" + token;
+    /// <summary>An ordinary page of the Hub, for a message that carries no secret.</summary>
+    public string Url(string path) => _options.PublicBaseUrl + path;
 
     /// <summary>Returns the message id, or null when email is not configured (nothing is queued then).</summary>
     public async Task<Guid?> QueueAsync(NpgsqlConnection conn, NpgsqlTransaction tx, string kind, string userId, string to, (string Subject, string Text, string Html) m)

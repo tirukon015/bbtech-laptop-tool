@@ -2,6 +2,20 @@
 
 All notable changes to BBTech Laptop Tool. Dates are in YYYY-MM-DD format.
 
+## [2.18.1] - 2026-12-23 - Email when a support report is sent
+
+Notes: [docs/RELEASE-2.18.1.md](docs/RELEASE-2.18.1.md).
+
+Inspection Hub:
+- A new Help & Support report is announced by email to the people who handle reports (the Super Admin and
+  administrator roles with "Make changes") who have a confirmed email address, except the person who sent it.
+  The message carries the report number, who sent it, what it is about, urgency, subject, the start of the
+  description and a button that opens the report. Images are not attached.
+- It uses the Hub's existing email queue and SMTP settings. Without SMTP nothing is queued and reports work as
+  before. No database change.
+
+Laptop Tool: no change to the program; only the version number.
+
 ## [2.18.0] - 2026-12-23 - Help & Support in the Inspection Hub
 
 Notes: [docs/RELEASE-2.18.0.md](docs/RELEASE-2.18.0.md).
