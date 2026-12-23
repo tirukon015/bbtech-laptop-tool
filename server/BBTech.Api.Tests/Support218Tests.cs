@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Configuration;
 using Xunit;
 
 namespace BBTech.Api.Tests;
@@ -339,5 +340,75 @@ public sealed class Support218Tests : IClassFixture<ApiFixture>
         await Assert.ThrowsAsync<Npgsql.PostgresException>(() => _f.ExecAsync(
             "INSERT INTO support_report_events (report_id, actor_user_id, actor_name, kind, visibility) SELECT id, 'x', 'x', 'note', 'public' FROM support_reports WHERE report_number = @n", ("n", number)));
         await Assert.ThrowsAsync<Npgsql.PostgresException>(() => _f.ExecAsync("UPDATE support_reports SET status = 'duplicate' WHERE report_number = @n", ("n", number)));
+    }
+
+    /// <summary>A Hub mailer with SMTP set up (nothing is sent here: these tests look at the queue).</summary>
+    private static HubEmail Mailer(bool smtp = true)
+    {
+        var settings = new Dictionary<string, string> { ["Hub:PublicBaseUrl"] = "https://hub.test" };
+        if (smtp) { settings["Smtp:Host"] = "127.0.0.1"; settings["Smtp:Port"] = "2525"; settings["Smtp:Secure"] = "none"; settings["Smtp:FromEmail"] = "hub@example.com"; }
+        return new HubEmail(new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider(),
+            AuthOptions.Read(new Microsoft.Extensions.Configuration.ConfigurationBuilder().AddInMemoryCollection(settings).Build(), true));
+    }
+
+    private async Task<ServerUser> Person(string id, string role, string email)
+    {
+        await using var c = await _f.Db.OpenAsync();
+        Assert.Null(await AdminOps.UpsertUserAsync(c, new UserUpsertRequest { UserId = id, EmployeeNumber = id.ToUpperInvariant(), Name = "Person " + id, Role = role }, "test"));
+        await _f.ExecAsync("INSERT INTO hub_accounts (user_id) VALUES (@u) ON CONFLICT DO NOTHING", ("u", id));
+        if (email == null) await _f.ExecAsync("UPDATE hub_accounts SET email = NULL, email_verified_at = NULL WHERE user_id = @u", ("u", id));
+        else await _f.ExecAsync("UPDATE hub_accounts SET email = @e, email_verified_at = now() WHERE user_id = @u", ("u", id), ("e", email));
+        return await ServerUser.LoadAsync(c, id);
+    }
+
+    [Fact]
+    public async Task A_new_report_is_emailed_to_the_handlers_and_to_nobody_else()
+    {
+        await _f.ExecAsync("DELETE FROM hub_role_access WHERE role_code IN ('Admin', 'Technician')");
+        await _f.ExecAsync("INSERT INTO hub_role_access (role_code, access_code) VALUES ('Admin', 'VIEW'), ('Admin', 'MANAGE'), ('Technician', 'VIEW'), ('Technician', 'MANAGE')");
+        await _f.ExecAsync("UPDATE hub_accounts SET email = NULL, email_verified_at = NULL");
+        var reporter = await Person("mail_rep", "Technician", "mail_rep@example.com");     // not an administrator role: MANAGE gives nothing
+        var handler = await Person("mail_adm", "Admin", "mail_adm@example.com");
+        await Person("mail_adm2", "Admin", "mail_adm2@example.com");
+        await Person("mail_none", "Admin", null);                                           // no confirmed address
+        await Person("mail_tech", "Technician", "mail_tech@example.com");                   // cannot handle reports
+        await Person("mail_off", "Admin", "mail_off@example.com");
+        await _f.ExecAsync("UPDATE users SET active = false WHERE user_id = 'mail_off'");
+        var mail = Mailer();
+        var request = Guid.NewGuid();
+
+        Support.Outcome made;
+        await using (var c = await _f.Db.OpenAsync())
+            made = await Support.CreateAsync(c, reporter, "BUG", "Label prints <blank>", "First line.\n" + new string('x', 900), "blocking", null, request, Array.Empty<Support.Upload>(), mail);
+        Assert.Equal(201, made.Status);
+        var queued = await _f.RowsAsync("SELECT recipient, user_id, kind, subject, status, body_protected FROM email_messages WHERE kind = 'SUPPORT_REPORT' AND subject LIKE '%' || @n || '%' ORDER BY recipient", ("n", made.Number));
+        Assert.Equal(new[] { "mail_adm2@example.com", "mail_adm@example.com" }, queued.Select(q => (string)q["recipient"]).ToArray());
+        Assert.All(queued, q => { Assert.Equal("QUEUED", (string)q["status"]); Assert.Equal("[Blocking] " + made.Number + ": Label prints <blank>", (string)q["subject"]); });
+        var (text, html) = mail.Open((string)queued.Single(q => (string)q["user_id"] == "mail_adm")["body_protected"]);
+        Assert.Contains("Hello Person mail_adm,", text); Assert.Contains("Person mail_rep sent a new Help & Support report.", text);
+        Assert.Contains("About: Bug report · Urgency: Blocking my work", text);
+        Assert.Contains("https://hub.test/dashboard/support/" + made.Number, text);
+        Assert.Contains("First line.", text); Assert.DoesNotContain(new string('x', 700), text);            // only the start of a long description
+        Assert.Contains("Label prints &lt;blank&gt;", html); Assert.DoesNotContain("<blank>", html);
+
+        // the same form sent again: the same report, no second email
+        await using (var c = await _f.Db.OpenAsync())
+            Assert.Equal(made.Number, (await Support.CreateAsync(c, reporter, "BUG", "Label prints <blank>", "First line again, long enough.", "blocking", null, request, Array.Empty<Support.Upload>(), mail)).Number);
+        Assert.Equal(2L, await _f.ScalarAsync<long>("SELECT count(*) FROM email_messages WHERE kind = 'SUPPORT_REPORT' AND subject LIKE '%' || @n || '%'", ("n", made.Number)));
+
+        // a handler's own report goes to the other handlers only
+        await using (var c = await _f.Db.OpenAsync())
+            made = await Support.CreateAsync(c, handler, "FEATURE_REQUEST", "An export button", "It would help to export the list.", "normal", null, null, Array.Empty<Support.Upload>(), mail);
+        Assert.Equal(new[] { "mail_adm2@example.com" }, (await _f.RowsAsync("SELECT recipient, subject FROM email_messages WHERE subject = @s", ("s", made.Number + ": An export button"))).Select(q => (string)q["recipient"]).ToArray());
+
+        // a report that is refused queues nothing; without SMTP nothing is queued and the report is still made
+        long before = await _f.ScalarAsync<long>("SELECT count(*) FROM email_messages");
+        await using (var c = await _f.Db.OpenAsync())
+        {
+            Assert.Equal(400, (await Support.CreateAsync(c, reporter, "BUG", "x", "too short", "normal", null, null, Array.Empty<Support.Upload>(), mail)).Status);
+            Assert.Equal(201, (await Support.CreateAsync(c, reporter, "BUG", "Email is not set up", "The report is still saved.", "normal", null, null, Array.Empty<Support.Upload>(), Mailer(smtp: false))).Status);
+            Assert.Equal(201, (await Support.CreateAsync(c, reporter, "BUG", "No mailer at all", "The report is still saved.", "normal", null, null, Array.Empty<Support.Upload>())).Status);
+        }
+        Assert.Equal(before, await _f.ScalarAsync<long>("SELECT count(*) FROM email_messages"));
     }
 }

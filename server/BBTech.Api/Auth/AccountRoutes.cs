@@ -261,7 +261,7 @@ public static class AccountRoutes
             HubPages.Table(log, (k, r) => k switch { "created_at" => Time(r[k], tz), "status" => E(HubEmail.StatusText((string)r[k])), "kind" => E(Kind((string)r[k])), _ => null }, ("created_at", "Created"), ("kind", "Message"), ("recipient", "To"), ("status", "Status"), ("attempts", "Attempts"), ("last_error", "Problem"));
     }
 
-    private static string Kind(string k) => k switch { "VERIFY_EMAIL" => "Email confirmation", "RESET_PASSWORD" => "Password reset", "INVITE" => "Invitation", "TEST" => "Test email", "SIGN_IN_NOTICE" => "New device notice", _ => "Security notice" };
+    private static string Kind(string k) => k switch { "SUPPORT_REPORT" => "New support report", "VERIFY_EMAIL" => "Email confirmation", "RESET_PASSWORD" => "Password reset", "INVITE" => "Invitation", "TEST" => "Test email", "SIGN_IN_NOTICE" => "New device notice", _ => "Security notice" };
 }
 
 /// <summary>Shows stored UTC times in the Hub's reporting time zone.</summary>
