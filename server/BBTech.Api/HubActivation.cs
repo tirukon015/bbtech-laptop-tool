@@ -71,6 +71,42 @@ public static class StaffDirectoryStore
         await ServerAudit.WriteAsync(conn, null, by, by, active ? "EMPLOYEE_ENABLED" : "EMPLOYEE_DISABLED", userId, active ? "inactive" : "active", active ? "active" : "inactive", "", null);
         return ApiReply.Ok(new Dictionary<string, object> { ["user_id"] = userId, ["active"] = active });
     }
+
+    /// <summary>
+    /// 2.18.2: deletes an employee for good. The person leaves every list (Employees, the Laptop Tool's name list at
+    /// its next sync, accounts, roles) and can never sign in or be enabled again: sign-in is switched off, sessions
+    /// and open links end, the password, the Google link and the email address are removed so they are free for a
+    /// new account. What the person already did is NOT erased: inspections, the activity history and the audit log
+    /// keep their name, which is why the row itself stays, marked deleted. Refused for yourself and when it would
+    /// leave the Hub without a Super Admin who can sign in. There is no undo.
+    /// </summary>
+    public static async Task<ApiReply> DeleteEmployeeAsync(NpgsqlConnection conn, string userId, ServerUser by)
+    {
+        userId = (userId ?? "").Trim();
+        if (string.Equals(userId, by.UserId, StringComparison.Ordinal)) return ApiReply.Error(409, "OWN_RECORD", "You cannot delete your own record. Ask another Super Admin.");
+        await using var tx = await conn.BeginTransactionAsync();
+        var who = await Sql.RowsAsync(conn, tx, "SELECT user_id, employee_number, name, role_code, active FROM users WHERE user_id = @u AND deleted_at IS NULL FOR UPDATE", ("u", userId));
+        if (who.Count == 0) return ApiReply.Error(404, "NOT_FOUND", "No such employee.");
+        if ((string)who[0]["role_code"] == "Super Admin")
+        {
+            long others = (long)await Sql.ScalarAsync(conn, tx,
+                @"SELECT count(*) FROM users u LEFT JOIN hub_accounts a ON a.user_id = u.user_id
+                  WHERE u.user_id <> @u AND u.active AND u.deleted_at IS NULL AND u.role_code = @r AND coalesce(a.sign_in_enabled, true)
+                    AND (EXISTS (SELECT 1 FROM dashboard_credentials c WHERE c.user_id = u.user_id) OR EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id = u.user_id))",
+                ("u", userId), ("r", "Super Admin"));
+            if (others == 0) return ApiReply.Error(409, "LAST_SUPER_ADMIN", "Refused: no other Super Admin could sign in afterwards. Nothing was changed.");
+        }
+        int sessions = await Sql.ExecAsync(conn, tx, "UPDATE dashboard_sessions SET revoked = true WHERE user_id = @u AND NOT revoked", ("u", userId));
+        await Sql.ExecAsync(conn, tx, "UPDATE auth_tokens SET used_at = now() WHERE user_id = @u AND used_at IS NULL", ("u", userId));
+        await Sql.ExecAsync(conn, tx, "DELETE FROM dashboard_credentials WHERE user_id = @u", ("u", userId));
+        await Sql.ExecAsync(conn, tx, "DELETE FROM auth_identities WHERE user_id = @u", ("u", userId));
+        await Sql.ExecAsync(conn, tx, "UPDATE hub_accounts SET sign_in_enabled = false, email = NULL, email_verified_at = NULL, pending_email = NULL, updated_at = now() WHERE user_id = @u", ("u", userId));
+        await Sql.ExecAsync(conn, tx, "UPDATE users SET active = false, deleted_at = now(), updated_at = now(), updated_by = @b WHERE user_id = @u", ("u", userId), ("b", by.UserId));
+        await ServerAudit.WriteAsync(conn, tx, by.UserId, by.Name, "EMPLOYEE_DELETED", userId,
+            who[0]["name"] + " / " + who[0]["role_code"] + ((bool)who[0]["active"] ? "" : " (inactive)"), "deleted", sessions > 0 ? sessions + " session(s) ended" : "", null);
+        await tx.CommitAsync();
+        return ApiReply.Ok(new Dictionary<string, object> { ["user_id"] = userId, ["name"] = (string)who[0]["name"] });
+    }
 }
 
 /// <summary>

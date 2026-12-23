@@ -2,6 +2,19 @@
 
 All notable changes to BBTech Laptop Tool. Dates are in YYYY-MM-DD format.
 
+## [2.18.2] - 2026-12-23 - Delete an employee
+
+Notes: [docs/RELEASE-2.18.2.md](docs/RELEASE-2.18.2.md).
+
+Inspection Hub:
+- **Employees** has a **Delete** button next to Disable. A deleted employee leaves every list (Employees, the
+  Laptop Tool's name list at its next sync, accounts), is signed out, cannot sign in and cannot be brought back.
+  Inspections, activity history and the audit log keep their name.
+- Not offered on your own row; refused when it would leave the Hub without a Super Admin who can sign in; only a
+  Super Admin deletes a Super Admin.
+
+Laptop Tool: no change to the program; only the version number.
+
 ## [2.18.1] - 2026-12-23 - Email when a support report is sent
 
 Notes: [docs/RELEASE-2.18.1.md](docs/RELEASE-2.18.1.md).

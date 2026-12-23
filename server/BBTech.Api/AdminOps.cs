@@ -46,6 +46,8 @@ public static class AdminOps
         if (number != null && (number.Length > 64 || !System.Text.RegularExpressions.Regex.IsMatch(number, "^[A-Za-z0-9._/-]+$"))) return "Employee ID: letters, digits, '.', '_', '/' or '-'.";
 
         await using var tx = await conn.BeginTransactionAsync();
+        // 2.18.2: a deleted employee stays deleted; its ID is never given to somebody else.
+        if (await Sql.ScalarAsync(conn, tx, "SELECT 1 FROM users WHERE user_id = @id AND deleted_at IS NOT NULL", ("id", req.UserId)) != null) return "This employee was deleted and cannot be changed.";
         await using (var cmd = new NpgsqlCommand("SELECT EXISTS (SELECT 1 FROM roles WHERE code = @r)", conn, tx))
         {
             cmd.Parameters.AddWithValue("r", req.Role);

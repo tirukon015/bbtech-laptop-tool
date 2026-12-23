@@ -1154,12 +1154,12 @@ web.MapPost("/updates/{version}/status", (HttpContext ctx, string version, Datab
 web.MapGet("/employees", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
 {
     var roles = (await Sql.RowsAsync(c, null, "SELECT code FROM roles ORDER BY code")).Select(r => (string)r["code"]);
-    var users = await HubQueries.UsersAsync(c);
+    var users = (await HubQueries.UsersAsync(c)).Where(r => r["removed"] is not true).ToList();   // 2.18.2: a deleted employee is gone from the list
     string edit = V2.Q(ctx, "edit");
     var editing = string.IsNullOrEmpty(edit) ? null : users.FirstOrDefault(r => (string)r["user_id"] == edit);
     var editingDepts = editing == null ? null : (await Sql.RowsAsync(c, null, "SELECT department_code FROM user_departments WHERE user_id = @u", ("u", edit))).Select(r => (string)r["department_code"]).ToList();
     return DashboardPages.Page("Employees", HubPages.Employees(DashboardAuth.Csrf(ctx), Msg(ctx), Good(ctx), users, roles,
-        await StaffDirectoryStore.DepartmentsAsync(c), editing, editingDepts), u);
+        await StaffDirectoryStore.DepartmentsAsync(c), editing, editingDepts, u.UserId), u);
 }));
 web.MapPost("/employees", (HttpContext ctx, Database db) => Posted(ctx, db, async (u, c, f) =>
 {
@@ -1177,6 +1177,13 @@ web.MapPost("/employees", (HttpContext ctx, Database db) => Posted(ctx, db, asyn
 web.MapPost("/employees/{id}/active", (HttpContext ctx, string id, Database db) => Posted(ctx, db, async (u, c, f) =>
     Back("/dashboard/employees", await AdminOps.RoleProblemAsync(c, u, id, null) is { } refused ? ApiReply.Error(403, "NOT_ALLOWED", refused) : await StaffDirectoryStore.SetEmployeeActiveAsync(c, id, f["active"] == "true", u.UserId),
         f["active"] == "true" ? "Enabled " + id + "." : "Disabled " + id + ". It is no longer offered for new inspections after the next sync.")));
+
+web.MapPost("/employees/{id}/delete", (HttpContext ctx, string id, Database db) => Posted(ctx, db, async (u, c, f) =>
+{
+    var target = await Sql.RowsAsync(c, null, "SELECT name FROM users WHERE user_id = @u AND deleted_at IS NULL", ("u", id));
+    return Back("/dashboard/employees", await AdminOps.RoleProblemAsync(c, u, id, null) is { } refused ? ApiReply.Error(403, "NOT_ALLOWED", refused) : await StaffDirectoryStore.DeleteEmployeeAsync(c, id, u),
+        "Deleted " + (target.Count > 0 ? target[0]["name"] + " (" + id + ")" : id) + ". Their past inspections keep their name.");
+}));
 
 web.MapGet("/departments", (HttpContext ctx, Database db) => Signed(ctx, db, async (u, c, p, tz) =>
 {

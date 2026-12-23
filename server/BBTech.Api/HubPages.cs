@@ -420,18 +420,21 @@ public static partial class HubPages
     // ---------------------------------------------------------------- Employees
 
     public static string Employees(string csrf, string message, bool good, List<Dictionary<string, object>> users, IEnumerable<string> roles,
-        List<Dictionary<string, object>> departments, Dictionary<string, object> editing, List<string> editingDepartments)
+        List<Dictionary<string, object>> departments, Dictionary<string, object> editing, List<string> editingDepartments, string self = null)
     {
         var sb = new StringBuilder("<h2>Employees</h2>").Append(Notice(message, good));
         sb.Append("<p class=\"muted\">Employees are registered only here. The desktop app never asks who you are at start; at Finish Inspection the employee picks their own name from this list. ")
           .Append("The department is the work's context, not a permission: every employee may do General Testing and any department's work; cross-department work is recorded. ")
-          .Append("Changes reach each USB at its next sync. A disabled employee is no longer offered for new inspections; inspections already made keep their name.</p>");
+          .Append("Changes reach each USB at its next sync. A disabled employee is no longer offered for new inspections; inspections already made keep their name. <b>Delete</b> removes an employee for good: they leave every list and cannot be brought back, and their past inspections still keep their name.</p>");
         sb.Append(Table(users, (k, r) => k switch
         {
             "active" => (bool)r[k] ? Status("ACTIVE") : Status("DISABLED"),
             "actions" => "<a href=\"/dashboard/employees?edit=" + U((string)r["user_id"]) + "\">Edit</a> · <a href=\"/dashboard/employees/" + U((string)r["user_id"]) + "/history\">History</a> " +
                          Form("/dashboard/employees/" + U((string)r["user_id"]) + "/active", csrf,
-                              "<input type=\"hidden\" name=\"active\" value=\"" + ((bool)r["active"] ? "false" : "true") + "\">", (bool)r["active"] ? "Disable" : "Enable", "", (bool)r["active"] ? "Disable " + r["name"] + "? They are no longer offered for new inspections. Past inspections stay." : null),
+                              "<input type=\"hidden\" name=\"active\" value=\"" + ((bool)r["active"] ? "false" : "true") + "\">", (bool)r["active"] ? "Disable" : "Enable", "", (bool)r["active"] ? "Disable " + r["name"] + "? They are no longer offered for new inspections. Past inspections stay." : null) +
+                         // nobody deletes their own record: the button is not offered on your own row (the server refuses it as well)
+                         ((string)r["user_id"] == self ? "" : " " + Form("/dashboard/employees/" + U((string)r["user_id"]) + "/delete", csrf, "", "Delete", "danger",
+                              "Delete " + r["name"] + " permanently? They leave every list, cannot sign in and cannot be brought back. Inspections they already made keep their name. This cannot be undone.")),
             _ => null,
         }, ("employee_number", "Employee ID"), ("name", "Name"), ("departments", "Departments"), ("role_code", "Role"), ("active", "Status"), ("actions", "")));
         bool edit = editing != null;
