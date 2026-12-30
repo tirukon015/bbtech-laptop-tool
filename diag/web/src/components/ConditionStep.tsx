@@ -29,7 +29,7 @@ export function ConditionStep({ i, change }: { i: Inspection; change: Change }) 
     for (const f of files) {
       try {
         const id = crypto.randomUUID(), blob = await shrink(f);
-        await savePhoto({ id, inspectionId: i.id, blob });
+        await savePhoto({ id, inspectionId: i.id, type: "image/jpeg", data: await blob.arrayBuffer() });
         await change((x) => ({ ...x, photos: [...x.photos, { id, defectId, name: f.name, type: "image/jpeg", caption: "", createdAt: new Date().toISOString() }] }));
       } catch { setError(`${f.name} could not be added. Use a JPEG, PNG or HEIC photo.`); }
     }

@@ -52,7 +52,8 @@ enum Diagnostics {
                 if bad > 0 { lock.lock(); errors += bad; lock.unlock() }
             }
         }
-        let mb = part * threads * 8 >> 20
+        let mb = (part * threads * 8) >> 20
+        guard mb > 0 else { return .init(id: "Memory", result: "NOT AVAILABLE", started: started, detail: "Not enough free memory for the check.", measurements: [:]) }
         return .init(id: "Memory", result: errors == 0 ? "PASS" : "FAIL", started: started, detail: errors == 0 ? "\(mb) MB written and verified. Not a complete memory test." : "\(errors) word(s) came back different.", measurements: ["tested_mb": .int(mb), "errors": .int(errors)])
     }
 

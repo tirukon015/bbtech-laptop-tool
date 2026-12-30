@@ -68,14 +68,15 @@ struct Collector {
     private mutating func memory() {
         r.memory.totalBytes = Sysctl.int("hw.memsize")
         for bank in sp["SPMemoryDataType"] ?? [] {
-            if let t = bank["dimm_type"] as? String { r.memory.type = t; r.memory.manufacturer = bank["dimm_manufacturer"] as? String }
+            if let t = Parse.known(bank["dimm_type"] as? String) { r.memory.type = t }
+            if let m = Parse.known(bank["dimm_manufacturer"] as? String) { r.memory.manufacturer = m }
             if let u = bank["is_memory_upgradeable"] as? String { r.memory.upgradeable = u == "Yes" }
             guard let slots = bank["_items"] as? [[String: Any]] else { continue }
             r.memory.totalSlots = (r.memory.totalSlots ?? 0) + slots.count
             for s in slots {
                 guard let size = Parse.bytes(s["dimm_size"] as? String) else { continue } // an empty slot
-                var m = Report.Memory.Module(); m.slot = s["_name"] as? String; m.capacityBytes = size; m.speedMhz = Parse.leadingInt(s["dimm_speed"] as? String); m.type = s["dimm_type"] as? String
-                m.manufacturer = s["dimm_manufacturer"] as? String; m.partNumber = s["dimm_part_number"] as? String; r.memory.modules.append(m)
+                var m = Report.Memory.Module(); m.slot = s["_name"] as? String; m.capacityBytes = size; m.speedMhz = Parse.leadingInt(s["dimm_speed"] as? String); m.type = Parse.known(s["dimm_type"] as? String)
+                m.manufacturer = Parse.known(s["dimm_manufacturer"] as? String); m.partNumber = Parse.known(s["dimm_part_number"] as? String); r.memory.modules.append(m)
             }
         }
         if r.cpu.architecture == "arm64" { r.memory.upgradeable = false } // part of the chip package
@@ -202,7 +203,8 @@ struct Collector {
         for i in SCNetworkInterfaceCopyAll() as? [SCNetworkInterface] ?? [] where SCNetworkInterfaceGetInterfaceType(i) == kSCNetworkInterfaceTypeEthernet {
             if let n = SCNetworkInterfaceGetLocalizedDisplayName(i) as String?, !n.contains("Thunderbolt") { r.peripherals.ethernet.append(n) }
         }
-        let la = LAContext(); _ = la.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil); r.peripherals.touchId = la.biometryType == .touchID
+        let la = LAContext(); var why: NSError?; _ = la.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &why)
+        r.peripherals.touchId = la.biometryType == .touchID && why?.code != LAError.biometryNotAvailable.rawValue
         var ports = 0; Registry.forEach("IOThunderboltPort") { e in if Registry.property(e, "Description") as? String == "Thunderbolt Port" { ports += 1 } }
         if ports > 0 { r.peripherals.thunderboltPorts = ports }
     }

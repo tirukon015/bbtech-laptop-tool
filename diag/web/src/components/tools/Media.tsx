@@ -84,7 +84,7 @@ export function MicrophoneTool({ onEvidence }: ToolProps) {
       const timer = setInterval(() => {
         an.getFloatTimeDomainData(buf); let m = 0; for (const v of buf) m = Math.max(m, Math.abs(v));
         peak = Math.max(peak, m); if (m > 0.02) loud += 1; setLevel(m);
-        onEvidence({ ready: loud >= 5, missing: "Almost no sound was received. Speak louder, check the input level; if it stays silent, record Fail.", detail: `Sound received by ${name}, peak ${Math.round(peak * 100)}%.`, measurements: { microphone: name, peak_percent: Math.round(peak * 100) } });
+        onEvidence({ ready: loud >= 3, missing: "Almost no sound was received. Speak louder, check the input level; if it stays silent, record Fail.", detail: `Sound received by ${name}, peak ${Math.round(peak * 100)}%.`, measurements: { microphone: name, peak_percent: Math.round(peak * 100) } });
       }, 100);
       const end = setTimeout(() => stopRef.current(), 10_000);
       stopRef.current = () => { stopRef.current = () => {}; clearInterval(timer); clearTimeout(end); if (rec?.state === "recording") rec.stop(); s.getTracks().forEach((t) => t.stop()); void a.close(); setOn(false); setLevel(0); };

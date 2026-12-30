@@ -38,6 +38,8 @@ public enum Parse {
         let n = (name ?? "").replacingOccurrences(of: " ", with: "").lowercased()
         return n.contains("macbook") ? "laptop" : n.contains("imac") ? "all_in_one" : n.contains("macmini") || n.contains("macstudio") || n.contains("macpro") ? "desktop" : "unknown"
     }
+    /// macOS writes "unknown" for a value it does not know. That is a missing value, not a type or a maker.
+    public static func known(_ s: String?) -> String? { s.flatMap { ["", "unknown", "empty", "n/a"].contains($0.trimmingCharacters(in: .whitespaces).lowercased()) ? nil : $0 } }
     /// "8 GB", "1536 MB"
     public static func bytes(_ s: String?) -> Int? {
         let p = (s ?? "").split(separator: " ")

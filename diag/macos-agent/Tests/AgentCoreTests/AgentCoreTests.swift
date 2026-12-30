@@ -51,6 +51,6 @@ final class AgentCoreTests: XCTestCase {
     func testNames() {
         XCTAssertEqual(Parse.modelName("MacBook Pro (13-inch, M1, 2020)"), "MacBook Pro"); XCTAssertNil(Parse.modelName(nil))
         XCTAssertEqual(["MacBook Air", "iMac Pro", "Mac mini", "Mac Studio", "Mac Pro", "MacBookPro17,1", "Mac14,2"].map(Parse.chassis), ["laptop", "all_in_one", "desktop", "desktop", "desktop", "laptop", "unknown"])
-        XCTAssertEqual(Parse.bytes("16 GB"), 17_179_869_184); XCTAssertNil(Parse.bytes("empty")); XCTAssertEqual(Parse.leadingInt("2133 MHz"), 2133)
+        XCTAssertEqual(Parse.bytes("16 GB"), 17_179_869_184); XCTAssertNil(Parse.bytes("empty")); XCTAssertNil(Parse.known("Unknown")); XCTAssertEqual(Parse.known("LPDDR5"), "LPDDR5"); XCTAssertEqual(Parse.leadingInt("2133 MHz"), 2133)
     }
 }

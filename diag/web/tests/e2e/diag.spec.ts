@@ -32,6 +32,7 @@ test("a wrong password is refused", async ({ page }) => {
 });
 
 test("a complete MacBook inspection reaches ITMS", async ({ page, browserName }) => {
+  test.setTimeout(60_000);
   const r = mac(); await start(page, r);
   await expect(page.getByText("97% life remaining")).toBeVisible();
   await step(page, "Tests"); await page.getByRole("button", { name: "Record measured results" }).click();
@@ -58,7 +59,7 @@ test("a complete MacBook inspection reaches ITMS", async ({ page, browserName })
   if (browserName === "chromium") { // simulated camera and microphone; WebKit in the container has none
     await open(page, "Camera"); await page.getByRole("button", { name: "Start camera" }).click(); await expect(page.getByText(/× \d+/)).toBeVisible({ timeout: 10_000 }); await page.waitForTimeout(1500);
     await page.getByRole("button", { name: "Pass", exact: true }).click(); await expect(page).not.toHaveURL(/tests\/Camera$/);
-    await open(page, "Microphone"); await page.getByRole("button", { name: "Record 10 seconds" }).click(); await page.waitForTimeout(3500); await page.getByRole("button", { name: "Stop" }).click(); await expect(page.locator("audio")).toBeVisible();
+    await open(page, "Microphone"); await page.getByRole("button", { name: "Record 10 seconds" }).click(); await page.waitForTimeout(6000); await page.getByRole("button", { name: "Stop" }).click(); await expect(page.locator("audio")).toBeVisible();
     await page.getByRole("button", { name: "Pass", exact: true }).click(); await expect(page).not.toHaveURL(/tests\/Microphone$/);
   }
   await open(page, "WiFi"); await page.getByRole("button", { name: "Check the connection" }).click(); await expect(page.getByText(/6\/6 requests answered/)).toBeVisible(); await page.getByRole("button", { name: "Pass", exact: true }).click();

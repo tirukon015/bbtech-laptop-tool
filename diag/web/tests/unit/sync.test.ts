@@ -54,7 +54,7 @@ describe("offline queue", () => {
     const i = inspection(); await addInspection(i);
     await Promise.all([updateInspection(i.id, (x) => ({ ...x, remarks: "a" })), updateInspection(i.id, (x) => ({ ...x, grade: "Grade A" }))]);
     expect(await getInspection(i.id)).toMatchObject({ remarks: "a", grade: "Grade A" });
-    await savePhoto({ id: "p", inspectionId: i.id, blob: new Blob(["x"]) }); await deleteInspection(i.id);
+    await savePhoto({ id: "p", inspectionId: i.id, type: "image/jpeg", data: new ArrayBuffer(1) }); await deleteInspection(i.id);
     expect(await getPhoto("p")).toBeUndefined(); expect(await allInspections()).toEqual([]);
   });
   it("waits as long as the Windows tool", () => expect([1, 2, 3, 6, 20].map((n) => backoffMs(n) / 60_000)).toEqual([1, 2, 4, 30, 30]));

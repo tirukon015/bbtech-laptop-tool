@@ -54,7 +54,7 @@ export function PhotoImage({ id, alt }: { id: string; alt: string }) {
   const [url, setUrl] = useState("");
   useEffect(() => {
     let made = "", gone = false;
-    void getPhoto(id).then((p) => { if (p && !gone) { made = URL.createObjectURL(p.blob); setUrl(made); } });
+    void getPhoto(id).then((p) => { if (p && !gone) { made = URL.createObjectURL(new Blob([p.data], { type: p.type })); setUrl(made); } });
     return () => { gone = true; if (made) URL.revokeObjectURL(made); };
   }, [id]);
   return url ? <img src={url} alt={alt} /> : <span className="muted small">Loading photo…</span>;

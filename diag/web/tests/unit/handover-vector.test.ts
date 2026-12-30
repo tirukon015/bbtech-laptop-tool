@@ -18,6 +18,7 @@ it.skipIf(!process.env.AGENT_BIN)("reads the built agent's answer on this Mac", 
   if (!r.ok) throw new Error(r.reason);
   expect(r.report.agent.platform).toBe("macos"); expect(r.report.system.model_identifier).toBeTruthy(); expect(r.report.cpu.name).toBeTruthy(); expect(r.report.memory.total_bytes).toBeGreaterThan(1e9);
   expect(r.report.storage.length).toBeGreaterThan(0); expect(r.report.diagnostics.map((d) => d.id).sort()).toEqual(["Cpu", "Memory", "StoragePerformance", "Thermal"]);
+  expect(r.report.diagnostics.find((d) => d.id === "Memory")!.measurements.tested_mb).toBeGreaterThan(100);
   const shown = structuredClone(r.report); for (const k of ["serial_number", "system_uuid", "computer_name"] as const) if (shown.system[k]) shown.system[k] = "(present)";
   console.log(JSON.stringify(shown, null, 1), capabilitiesOf(r.report));
   expect(() => execFileSync(process.env.AGENT_BIN!, ["--print-answer", launchUrl(p, "https://evil.test", "safari")], { stdio: "pipe" })).toThrow();

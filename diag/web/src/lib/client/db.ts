@@ -4,7 +4,8 @@ import type { Pairing } from "@/lib/core/pairing";
 /** Everything an inspector records lives in this browser until ITMS has it: nothing is lost by a closed tab or a missing network. */
 const NAME = "bbtech-diag", VERSION = 1;
 type Store = "inspections" | "photos" | "pairings";
-export interface StoredPhoto { id: string; inspectionId: string; blob: Blob }
+/** Plain bytes: Safari refuses to store Blobs in some windows. */
+export interface StoredPhoto { id: string; inspectionId: string; type: string; data: ArrayBuffer }
 
 let opening: Promise<IDBDatabase> | null = null;
 function open(): Promise<IDBDatabase> {
