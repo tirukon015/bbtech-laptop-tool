@@ -1,10 +1,10 @@
-// Checks a deployed BBTECH DIAG with WebKit (Safari's engine) and simulated hardware data.
+// Checks a deployed BBTECH DIAG with WebKit (Safari's engine; BROWSER=chromium for http://localhost) and simulated hardware data.
 // Usage: BASE=https://... ID=... PASSWORD=... node scripts/live-check.mjs      Refuses to run where ITMS is connected.
 import { readFileSync } from "node:fs";
-import { webkit } from "@playwright/test";
+import { chromium, webkit } from "@playwright/test";
 const { BASE, ID, PASSWORD } = process.env, health = await (await fetch(BASE + "/api/health")).json();
 if (health.itms !== "not configured") { console.error("ITMS is connected here: this check would send made-up data. Stopped."); process.exit(1); }
-const browser = await webkit.launch(), page = await browser.newPage(), errors = [], sizes = [];
+const browser = await (process.env.BROWSER === "chromium" ? chromium : webkit).launch(), page = await browser.newPage(), errors = [], sizes = [];
 page.on("console", (m) => m.type() === "error" && !/401/.test(m.text()) && errors.push(m.text())); page.on("pageerror", (e) => errors.push(e.message));
 page.on("response", async (r) => { if (r.url().startsWith(BASE)) sizes.push(Number(r.headers()["content-length"] ?? 0)); });
 const step = async (name, f) => { const t = Date.now(); await f(); console.log(`ok  ${name} (${Date.now() - t} ms)`); };
