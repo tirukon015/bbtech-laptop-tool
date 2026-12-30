@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds "BBTECH DIAG.app" for Apple silicon and Intel. Run on a Mac with Xcode.
-#   EXTRA_ORIGIN=https://name.vercel.app   also allow this website (for a test build before the domain works)
+#   EXTRA_ORIGIN=https://host.example   also allow this website (for a test build on another address)
 #   SIGN_IDENTITY="Developer ID Application: ..."   sign for distribution; without it the app is only ad-hoc signed
 #   NOTARY_PROFILE=<name>                   notarize with a stored notarytool profile (needs SIGN_IDENTITY)
 set -euo pipefail

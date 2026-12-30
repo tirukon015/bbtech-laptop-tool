@@ -51,7 +51,8 @@ function TestPanel({ t, i, change, next }: { t: ChecklistItem; i: Inspection; ch
       attemptId: crypto.randomUUID(), testId: t.id, status, method: interactive && evidence ? "interactive" : measured ? "agent" : "manual", startedAt: measured ? suggestion.startedAt ?? null : started, completedAt: new Date().toISOString(),
       measurements: interactive ? evidence?.measurements ?? {} : suggestion?.measurements ?? {}, detail: interactive ? evidence?.detail ?? "" : suggestion?.detail ?? "", remarks: remarks.trim(), inspector: session.name, inspectorId: session.id,
     }));
-    location.hash = next ? `tests/${encodeURIComponent(next.id)}` : "tests";
+    // Only when this test is still open: an inspector who has already gone elsewhere must not be moved.
+    if (readId() === t.id) location.hash = next ? `tests/${encodeURIComponent(next.id)}` : "tests";
   }
   return (
     <section className="card">

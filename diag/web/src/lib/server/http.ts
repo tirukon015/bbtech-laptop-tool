@@ -22,7 +22,7 @@ export async function readLimited(req: Request, max: number): Promise<string | n
   return Buffer.concat(chunks).toString("utf8");
 }
 
-/** Counts in this server instance only: a brake, not a wall. The Vercel Firewall rule in docs/DEPLOYMENT.md is the wall. */
+/** Counts in this server instance only: a brake, not a wall. A Cloudflare rate-limiting rule can be added in front (docs/DEPLOYMENT.md). */
 const attempts = new Map<string, number[]>();
 export function tooMany(key: string, max: number, windowMs: number, now = Date.now()): boolean {
   if (attempts.size > 5000) attempts.clear();
@@ -31,4 +31,5 @@ export function tooMany(key: string, max: number, windowMs: number, now = Date.n
   return recent.length >= max;
 }
 export const countAttempt = (key: string, now = Date.now()) => attempts.set(key, [...(attempts.get(key) ?? []), now]);
-export const clientIp = (req: Request) => req.headers.get("x-real-ip") ?? req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
+/** Set by Cloudflare itself. The program listens on 127.0.0.1 only, so nobody else can send it. */
+export const clientIp = (req: Request) => req.headers.get("cf-connecting-ip") ?? "unknown";

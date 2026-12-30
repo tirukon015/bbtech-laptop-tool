@@ -77,7 +77,7 @@ export function MicrophoneTool({ onEvidence }: ToolProps) {
     try {
       const s = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
       const a = new AudioContext(); await a.resume();
-      const an = a.createAnalyser(); an.fftSize = 2048; a.createMediaStreamSource(s).connect(an);
+      const an = a.createAnalyser(); an.fftSize = 8192; /* 170 ms: longer than the 100 ms between two looks, so no short sound is missed */ a.createMediaStreamSource(s).connect(an);
       const rec = typeof MediaRecorder === "undefined" ? null : new MediaRecorder(s), parts: Blob[] = [], buf = new Float32Array(an.fftSize), name = s.getAudioTracks()[0]?.label ?? "Microphone";
       let peak = 0, loud = 0;
       if (rec) { rec.ondataavailable = (e) => parts.push(e.data); rec.onstop = () => { if (parts.some((p) => p.size)) setClip(URL.createObjectURL(new Blob(parts, { type: rec.mimeType }))); }; rec.start(); }
