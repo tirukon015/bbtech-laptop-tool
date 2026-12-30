@@ -1,0 +1,24 @@
+[Unit]
+Description=Cloudflare Tunnel for BBTECH (bb-tunnel, diag.bbtech.com.my)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+TimeoutStartSec=30
+DynamicUser=yes
+LoadCredential=token:/etc/cloudflared-bbtech/token
+LoadCredential=config.yml:/etc/cloudflared-bbtech/config.yml
+ExecStart=/usr/bin/cloudflared --no-autoupdate --config ${CREDENTIALS_DIRECTORY}/config.yml tunnel --metrics 127.0.0.1:20242 run --token-file ${CREDENTIALS_DIRECTORY}/token
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+InaccessiblePaths=-/etc/cloudflared
+
+[Install]
+WantedBy=multi-user.target

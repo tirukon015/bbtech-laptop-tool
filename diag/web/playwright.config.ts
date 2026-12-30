@@ -14,6 +14,6 @@ export default defineConfig({
   ],
   webServer: [
     { command: "node tests/fixtures/mock-itms.mjs 3199", port: 3199, reuseExistingServer: false },
-    { command: "npm run start", url: "http://localhost:3100/api/health", reuseExistingServer: false, env: { SESSION_SECRET: secret, DIAG_USERS: USERS, ITMS_BASE_URL: "http://127.0.0.1:3199", ITMS_API_KEY: "test-key-not-a-secret", ITMS_ENVIRONMENT: "test", DIAG_INSECURE_COOKIE: "local-test-only" } },
+    { command: "npm run start", url: "http://localhost:3100/api/health", reuseExistingServer: false, env: { SESSION_SECRET: secret, DIAG_USERS: USERS, ITMS_BASE_URL: "http://127.0.0.1:3199", ITMS_API_KEY: "test-key-not-a-secret", ITMS_ENVIRONMENT: "test", DIAG_INSECURE_COOKIE: "local-test-only", AGENT_FILE: "tests/fixtures/macbook-pro-m1.json" } },
   ],
 });

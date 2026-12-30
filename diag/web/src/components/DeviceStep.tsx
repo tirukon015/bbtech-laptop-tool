@@ -59,9 +59,13 @@ export function DeviceStep({ i, change }: { i: Inspection; change: Change }) {
           {isMac && <button className="btn" onClick={() => scan("identify")}>Read hardware only</button>}
           <label className="btn">Import report file<input type="file" accept=".json,application/json" className="hidden" onChange={(e) => { void importFile(e.target.files?.[0]); e.target.value = ""; }} /></label>
         </div>
-        {waiting && <p className="note" role="status">Waiting for the agent. Allow Safari to open “BBTECH DIAG”; the report then opens by itself. If nothing opens, install the agent first{agentUrl ? <>: <a href={agentUrl}>download the agent</a></> : " (your administrator has the installer)"}, open it once, and try again.</p>}
+        {waiting && <p className="note" role="status">Waiting for the agent. Allow Safari to open “BBTECH DIAG”; the report then opens by itself. If Safari says it cannot open the page or the address is invalid, the agent is not installed on this Mac yet: {agentUrl ? "follow the steps below" : "your administrator has the installer"}, then try again.</p>}
         {message && <p className="note bad" role="alert">{message}</p>}
-        {!read && agentUrl && <p className="muted small">First time on this Mac? <a href={agentUrl}>Download the agent</a>.</p>}
+        {!read && isMac && agentUrl && <details open={waiting || undefined}><summary>First time on this Mac? Install the agent</summary><ol>
+          <li><a className="btn" href={agentUrl} download>Download the agent</a></li>
+          <li>Open the downloaded file and move <b>BBTECH DIAG</b> to <b>Applications</b>.</li>
+          <li>Open <b>BBTECH DIAG</b> once. If macOS blocks it, go to System Settings, Privacy &amp; Security, and choose <b>Open Anyway</b>.</li>
+          <li>Come back here and press <b>Read and check this Mac</b>.</li></ol></details>}
       </section>
       {!read && (
         <section className="card"><h2>Or enter it by hand</h2><p className="muted">The type decides which tests apply.</p>

@@ -99,6 +99,14 @@ for (const [name, system, battery] of [
   expect(sent.tests.some((t: any) => t.test_id === "Battery")).toBe(battery); expect(JSON.stringify(sent.tests)).not.toContain('"FAIL"');
 });
 
+test("a Mac without the agent gets the download and the steps, only when signed in", async ({ page, request }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, "userAgent", { value: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/19.0 Safari/605.1.15" }));
+  expect((await request.get("/api/agent")).status()).toBe(401);
+  await signIn(page); await page.getByRole("button", { name: "Start inspection" }).click(); await page.getByText("First time on this Mac?").click();
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "Download the agent" }).click()]);
+  expect(download.suggestedFilename()).toBe("BBTECH-DIAG-agent.zip"); await expect(page.getByText("Open Anyway")).toBeVisible();
+});
+
 test("the agent's answer is accepted once, only for a scan of this browser", async ({ page, context }) => {
   await signIn(page); await page.getByRole("button", { name: "Start inspection" }).click(); await expect(page.getByRole("heading", { name: "Read this computer" })).toBeVisible();
   const id = new URL(page.url()).searchParams.get("id")!;

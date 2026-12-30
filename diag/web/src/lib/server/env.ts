@@ -1,4 +1,5 @@
 import "server-only";
+import { existsSync } from "node:fs";
 import { z } from "zod";
 
 const userSchema = z.object({ id: z.string().min(1).max(60), name: z.string().min(1).max(120), hash: z.string().startsWith("scrypt$") });
@@ -26,4 +27,10 @@ export function safeBaseUrl(raw: string | undefined): string | null {
     if (u.protocol !== "https:" && !(u.protocol === "http:" && loopback)) return null;
     return u.origin + u.pathname.replace(/\/+$/, "");
   } catch { return null; }
+}
+
+/** AGENT_FILE: the agent's zip on this server, given to signed-in inspectors by /api/agent. */
+export function agentFile(): string | null {
+  const f = process.env.AGENT_FILE?.trim();
+  return f && existsSync(/* turbopackIgnore: true */ f) ? f : null;
 }

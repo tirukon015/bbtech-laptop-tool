@@ -44,14 +44,12 @@ cannot receive inspections.
 ## Public address
 
 `https://diag.bbtech.com.my` is the only address. The program refuses every other name (HTTP 421) except `localhost` on the server.
-It needs a tunnel **of its own** in the Cloudflare account that owns `bbtech.com.my`; the tunnel of the other sites on this server is not used.
+It is served by the tunnel `bb-tunnel` (`901498d2-e12c-45aa-ac16-60e6845ed344`) through the service `cloudflared-bbtech`, live since 2026-12-30. The
+service `cloudflared` and `/etc/cloudflared` belong to the other sites. **Never run `cloudflared service install` here**: it works on that service.
 
-1. Cloudflare, that account: **Networking, Tunnels**. Use the DIAG tunnel `8c2a4e27-6fbc-4add-9587-9e9756977bf0` if it serves nothing else;
-   otherwise create one and change the id in `deploy/connect-tunnel.sh`.
-2. In the tunnel, add the public hostname `diag.bbtech.com.my`, service `http://127.0.0.1:3120`. Cloudflare makes the DNS record and the certificate.
-3. Copy the tunnel's install command, run `sudo diag/deploy/connect-tunnel.sh` on the server and paste it there. The script refuses a token of another
-   tunnel, and keeps the connection only when `diag.bbtech.com.my` is the tunnel's one and only address. It changes nothing in Cloudflare.
-   The address list arrives only after connecting, so look at the tunnel first: with other sites on it, some of their visitors would reach this server for a few seconds.
+Files (`deploy/cloudflared-bbtech/`): `config.yml` (600) and `enter-token.sh` (700) in `/etc/cloudflared-bbtech` (700, root), the unit in
+`/etc/systemd/system`. New token: `sudo bash /etc/cloudflared-bbtech/enter-token.sh`, then `sudo systemctl restart cloudflared-bbtech`.
+Check: `curl http://127.0.0.1:20242/ready`. The tunnel's only public hostname must be `diag.bbtech.com.my`, service `http://127.0.0.1:3120`.
 
 The agent accepts `https://diag.bbtech.com.my` only. For another address build it with `EXTRA_ORIGIN`.
 Recommended in Cloudflare: a rate limit for `POST /api/login`.
@@ -62,4 +60,5 @@ On a Mac with Xcode: `macos-agent/Packaging/build.sh`. For other people's Macs i
 
     SIGN_IDENTITY="Developer ID Application: ..." NOTARY_PROFILE=<profile> macos-agent/Packaging/build.sh
 
-This needs an Apple Developer account and **has not been done**. Put the finished file on an HTTPS address and set `AGENT_DOWNLOAD_URL`.
+This needs an Apple Developer account and **has not been done**. Signed-in inspectors download the
+file `/srv/apps/bbtech-diag/agent/BBTECH-DIAG-agent.zip` from the device page. It is the unsigned test build for now; replace it with the signed one.
