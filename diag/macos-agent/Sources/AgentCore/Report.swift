@@ -61,7 +61,7 @@ public struct Report: Codable {
         public var wifi, bluetooth: Radio?; public var ethernet: [String] = []; public var touchId: Bool?; public var thunderboltPorts: Int?
     }
     public struct Security: Codable { public var secureBoot: String?; public var filevault, activationLock, sip: Bool? }
-    public struct Thermal: Codable { public var state: String?; public var cpuSpeedLimitPercent: Int? }
+    public struct Thermal: Codable { public var state: String?; public var cpuSpeedLimitPercent: Int?; public init() {} }
     public struct Issue: Codable { public var field, status, reason: String; public init(_ field: String, _ status: String, _ reason: String) { self.field = field; self.status = status; self.reason = reason } }
     public struct Diagnostic: Codable {
         public var id, result, startedAt: String; public var durationMs: Int; public var detail: String; public var measurements: [String: Measurement]

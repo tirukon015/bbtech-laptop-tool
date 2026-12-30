@@ -25,7 +25,8 @@ if let n = args.firstIndex(of: "--print-answer"), n + 1 < args.count {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let title = NSTextField(labelWithString: "BBTECH DIAG"), status = NSTextField(wrappingLabelWithString: ""), spinner = NSProgressIndicator()
-    private lazy var openSite = NSButton(title: "Open BBTECH DIAG", target: self, action: #selector(visit)), save = NSButton(title: "Save report…", target: self, action: #selector(saveReport))
+    private lazy var openSite = NSButton(title: "Open BBTECH DIAG", target: self, action: #selector(visit))
+    private lazy var save = NSButton(title: "Save report…", target: self, action: #selector(saveReport))
     private var window: NSWindow!, busy = false, report: Report?
 
     func applicationWillFinishLaunching(_: Notification) {
