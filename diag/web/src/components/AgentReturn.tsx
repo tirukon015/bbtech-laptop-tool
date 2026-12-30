@@ -1,11 +1,13 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { useBar } from "./AppFrame";
 import { applyReport } from "@/lib/core/apply-report";
 import { readReturn, type Pairing } from "@/lib/core/pairing";
 import { getInspection, getPairing, updateInspection, usePairing as consumePairing } from "@/lib/client/db";
 
 /** The agent opens this page with the report after "#". It is checked, saved into its inspection, and removed from the address. */
 export function AgentReturn() {
+  useBar("DETECT", "/");
   const [error, setError] = useState(""), done = useRef(false);
   useEffect(() => {
     if (done.current) return;
@@ -26,5 +28,5 @@ export function AgentReturn() {
       location.replace(`/inspection?id=${current.id}`);
     })().catch(() => setError("The report could not be saved. Use a normal (not private) window."));
   }, []);
-  return <div className="page narrow">{error ? <><h1>The report was not accepted</h1><p className="note bad" role="alert">{error}</p><a className="btn primary" href="/">Back to inspections</a></> : <p className="center muted" role="status">Saving the device report…</p>}</div>;
+  return <div className="page narrow">{error ? <><h1>The report was not accepted</h1><p className="note bad" role="alert">{error}</p><a className="btn primary" href="/">Back to inspections</a></> : <section className="card" role="status"><h2>Detecting hardware</h2><div className="busy" /><p className="muted">Saving what the agent read…</p></section>}</div>;
 }

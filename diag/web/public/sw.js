@@ -1,8 +1,8 @@
 // Keeps BBTECH DIAG usable without a connection. Pages: the network first, the last saved copy when it fails.
 // Built files never change under their name, so the saved copy is used at once. Nothing under /api/ is ever stored.
-const CACHE = "bbtech-diag-1";
+const CACHE = "bbtech-diag-2";
 const PAGES = ["/", "/inspection", "/agent", "/report"];
-const ASSETS = ["/urbanist.woff2", "/bbtech-logo.webp", "/manifest.webmanifest"];
+const ASSETS = ["/logo-tile.png", "/manifest.webmanifest"];
 
 async function savePage(cache, path) {
   const res = await fetch(path, { cache: "no-store", credentials: "same-origin" });

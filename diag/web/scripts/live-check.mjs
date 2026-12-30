@@ -14,9 +14,9 @@ page.on("response", async (r) => { if (r.url().startsWith(BASE)) sizes.push(Numb
 const step = async (name, f) => { const t = Date.now(); await f(); console.log(`ok  ${name} (${Date.now() - t} ms)`); };
 try {
   await step("sign-in page opens", async () => { await page.goto(BASE); await page.getByLabel("Inspector ID").waitFor(); });
-  await step("sign in", async () => { await page.getByLabel("Inspector ID").fill(ID); await page.getByLabel("Password").fill(PASSWORD); await page.getByRole("button", { name: "Sign in" }).click(); await page.getByRole("button", { name: "Start inspection" }).waitFor(); });
-  await step("import a simulated MacBook", async () => { await page.getByRole("button", { name: "Start inspection" }).click(); await page.locator("input[type=file]").first().setInputFiles({ name: "r.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(report)) }); await page.getByRole("heading", { name: "Device read" }).waitFor(); });
-  await step("record measured results", async () => { await page.goto(page.url().split("#")[0] + "#tests"); await page.getByRole("button", { name: "Record measured results" }).click(); await page.getByText("97% life remaining").waitFor(); });
+  await step("sign in", async () => { await page.getByLabel("Inspector ID").fill(ID); await page.getByLabel("Password").fill(PASSWORD); await page.getByRole("button", { name: "Sign in" }).click(); await page.getByRole("button", { name: /^DETECT/ }).waitFor(); });
+  await step("import a simulated MacBook", async () => { await page.getByRole("button", { name: /^DETECT/ }).click(); await page.locator("input[type=file]").first().setInputFiles({ name: "r.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(report)) }); await page.getByText(/·\s+Detected /).waitFor(); });
+  await step("record measured results", async () => { await page.goto(page.url().split("#")[0] + "#tests"); await page.getByRole("button", { name: "Record measured results" }).click(); await page.getByRole("link", { name: /^Test again: / }).first().waitFor(); });
   if (staging) await step("ITMS staging stores it once", async () => {
     const s = await page.evaluate(() => fetch("/api/itms/status").then((r) => r.json()));
     if (!s.ready || !/STAGING/.test(s.label)) throw new Error("This is not ITMS staging: " + (s.label ?? s.message) + ". Nothing was sent.");

@@ -1,14 +1,20 @@
 "use client";
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { Icon } from "./icons";
 import { fetchSession, remember, rememberedSession, signIn, signOut, type ClientSession } from "@/lib/client/session";
 import { allInspections, clearAll, keepData, onChange } from "@/lib/client/db";
 import { sync } from "@/lib/client/sync";
 import { latestSubmission } from "@/lib/core/inspection";
 import { APP_VERSION } from "@/lib/core/version";
 
-interface AppState { session: ClientSession; online: boolean; signedOut: boolean; askSignIn: () => void }
+interface Bar { title: string; back: string }
+interface AppState { session: ClientSession; online: boolean; signedOut: boolean; waiting: number; askSignIn: () => void; setBar: (b: Bar) => void }
 const Ctx = createContext<AppState | null>(null);
 export const useApp = () => useContext(Ctx)!;
+/** What the top bar shows: where you are, and where Back goes ("" on Home). */
+export function useBar(title: string, back: string) { const { setBar } = useApp(); useEffect(() => { setBar({ title, back }); document.title = title === "BBTech DIAG" ? title : `${title} · BBTech DIAG`; }, [title, back, setBar]); }
+type Theme = "system" | "light" | "dark";
+const applyTheme = (t: Theme) => { if (t === "system") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t; };
 
 export function AppFrame({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<ClientSession | null | undefined>(undefined);
@@ -17,6 +23,11 @@ export function AppFrame({ children }: { children: ReactNode }) {
   const [asking, setAsking] = useState(false);
   const [online, setOnline] = useState(true);
   const [waiting, setWaiting] = useState(0);
+  const [bar, setBar] = useState<Bar>({ title: "BBTech DIAG", back: "" }), [theme, setTheme] = useState<Theme>("system");
+  useEffect(() => { try { const t = localStorage.getItem("diag-theme"); if (t === "light" || t === "dark") { setTheme(t); applyTheme(t); } } catch { /* the system's theme */ } }, []);
+  const pickTheme = (t: Theme) => { setTheme(t); applyTheme(t); try { localStorage.setItem("diag-theme", t); } catch { /* for this visit only */ } };
+  // An open menu closes when something else is clicked.
+  useEffect(() => { const f = (e: MouseEvent) => document.querySelectorAll<HTMLDetailsElement>("details.menu[open], details.dropdown[open]").forEach((d) => { if (!d.contains(e.target as Node) || (e.target as Element).closest(".pop button, .pop a")) d.open = false; }); addEventListener("click", f); return () => removeEventListener("click", f); }, []);
 
   useEffect(() => {
     const local = rememberedSession();
@@ -58,16 +69,18 @@ export function AppFrame({ children }: { children: ReactNode }) {
   if (session === undefined) return <div className="center muted" role="status">Loading…</div>;
   if (session === null) return <SignIn onDone={signedIn} />;
   return (
-    <Ctx value={{ session, online, signedOut, askSignIn: () => setAsking(true) }}>
+    <Ctx value={{ session, online, signedOut, waiting, askSignIn: () => setAsking(true), setBar }}>
       <header className="top no-print">
-        <a className="brand" href="/"><img src="/bbtech-logo.webp" alt="" width={34} height={34} /><span>BBTECH <b>DIAG</b></span></a>
-        <span className="grow" />
-        {!online && <span className="chip warn">Offline: work is saved here</span>}
-        {waiting > 0 && <span className="chip accent">{waiting} waiting for ITMS</span>}
-        {signedOut && <button className="btn small" onClick={() => setAsking(true)}>Sign in again</button>}
+        {bar.back && <a className="btn" href={bar.back}><Icon n="back" /> Back</a>}
+        <img src="/logo-tile.png" alt="" width={30} height={30} /><span className="title grow">{bar.title}</span>
+        {signedOut && <button className="btn" onClick={() => setAsking(true)}>Sign in again</button>}
+        <span className="state" role="status"><Icon n={online ? "pass" : "warn"} /><span>{!online ? "Offline: work is saved here" : waiting > 0 ? `${waiting} waiting for ITMS` : "Online"}</span></span>
         <details className="menu">
-          <summary>{session.name}</summary>
-          <div><p className="muted small">{session.id} · version {APP_VERSION}</p><button onClick={leave}>Sign out</button><button onClick={wipe}>Remove data from this computer</button></div>
+          <summary className="btn">More <Icon n="down" size={12} /></summary>
+          <div className="pop"><p><b className="bold">{session.name}</b><br /><span className="muted small">{session.id} · Version {APP_VERSION}</span></p>
+            <a href="/#history"><Icon n="history" /> History</a>
+            {(["system", "light", "dark"] as const).map((t) => <button key={t} aria-pressed={theme === t} onClick={() => pickTheme(t)}><Icon n={theme === t ? "pass" : "ring"} /> {t === "system" ? "Theme: same as this Mac" : t === "light" ? "Light theme" : "Dark theme"}</button>)}
+            <button onClick={wipe}><Icon n="fail" /> Remove data from this computer</button><button onClick={leave}><Icon n="person" /> Sign out</button></div>
         </details>
       </header>
       <main>{children}</main>
@@ -88,14 +101,14 @@ function SignIn({ onDone, onCancel }: { onDone: (s: ClientSession) => void; onCa
         setBusy(false);
         if (r.ok) onDone(r.body.session); else setError(r.body.error ?? "Sign-in failed. Try again.");
       }}>
-        <img src="/bbtech-logo.webp" alt="BBTECH" width={84} height={84} className="logo" />
-        <h1>BBTECH DIAG</h1>
-        <p className="muted">Sign in to inspect a computer.</p>
+        <img src="/logo-tile.png" alt="BBTech" width={96} height={96} />
+        <h1>BBTech DIAG</h1>
+        <p className="muted">Sign in to detect and test a computer.</p>
         <label>Inspector ID<input name="id" autoComplete="username" autoCapitalize="characters" required autoFocus /></label>
         <label>Password<input name="password" type="password" autoComplete="current-password" required /></label>
         {error && <p className="note bad" role="alert">{error}</p>}
-        <button className="btn primary wide" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
-        {onCancel && <button type="button" className="btn wide" onClick={onCancel}>Not now</button>}
+        <button className="btn primary big wide" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
+        {onCancel && <button type="button" className="btn big wide" onClick={onCancel}>Not now</button>}
       </form>
     </div>
   );

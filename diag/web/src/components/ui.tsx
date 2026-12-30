@@ -2,13 +2,14 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Inspection, Submission } from "@/lib/core/inspection";
 import type { OverallResult, TestStatus } from "@/lib/core/tests";
+import { Icon, type IconName } from "./icons";
 import { getInspection, getPhoto, onChange, updateInspection } from "@/lib/client/db";
 
 const TONE: Record<string, string> = { PASS: "good", FAIL: "bad", WARNING: "warn", "MANUAL VERIFICATION REQUIRED": "warn", INCOMPLETE: "warn", RECEIVED: "good", REJECTED: "bad", PENDING: "accent" };
-const LABEL: Record<string, string> = { PASS: "Pass", FAIL: "Fail", WARNING: "Warning", "NOT TESTED": "Not tested", "NOT AVAILABLE": "Not available", "NOT APPLICABLE": "Not applicable", "MANUAL VERIFICATION REQUIRED": "Needs manual check", INCOMPLETE: "Incomplete" };
-const MARK: Record<string, string> = { PASS: "✓", FAIL: "✕", WARNING: "!" };
+const LABEL: Record<string, string> = { PASS: "Pass", FAIL: "Fail", WARNING: "Warning", "NOT TESTED": "Not tested", "NOT AVAILABLE": "Could not check", "NOT APPLICABLE": "Not applicable", "MANUAL VERIFICATION REQUIRED": "Needs manual check", INCOMPLETE: "Incomplete" };
+const MARK: Record<string, IconName> = { PASS: "pass", FAIL: "fail", WARNING: "warn", "NOT TESTED": "ring", "NOT AVAILABLE": "ask", "MANUAL VERIFICATION REQUIRED": "ask", INCOMPLETE: "history" };
 export const statusLabel = (s: string) => LABEL[s] ?? s;
-export const Status = ({ value }: { value: TestStatus | OverallResult }) => <span className={`chip ${TONE[value] ?? ""}`}>{MARK[value] && <span aria-hidden>{MARK[value]} </span>}{statusLabel(value)}</span>;
+export const Status = ({ value }: { value: TestStatus | OverallResult }) => <span className={`chip ${TONE[value] ?? ""}`}>{MARK[value] && <Icon n={MARK[value]} size={12} />}{statusLabel(value)}</span>;
 export function SubmissionChip({ s }: { s: Submission | null }) {
   if (!s) return <span className="chip">Not sent</span>;
   return <span className={`chip ${TONE[s.state]}`}>{s.state === "RECEIVED" ? `In ITMS${s.receipt.startsWith("Request") ? ` · ${s.receipt}` : ""}` : s.state === "REJECTED" ? "Refused by ITMS" : "Waiting to send"}</span>;
@@ -58,4 +59,16 @@ export function PhotoImage({ id, alt }: { id: string; alt: string }) {
     return () => { gone = true; if (made) URL.revokeObjectURL(made); };
   }, [id]);
   return url ? <img src={url} alt={alt} /> : <span className="muted small">Loading photo…</span>;
+}
+
+/** Copies and says so on the button for a moment, as in the Laptop Tool. */
+export function useCopy() {
+  const [done, setDone] = useState(false);
+  const copy = async (text: string) => { try { await navigator.clipboard.writeText(text); setDone(true); setTimeout(() => setDone(false), 1500); } catch { alert("This browser did not allow copying."); } };
+  return [done, copy] as const;
+}
+export function CopyLink({ text, children }: { text: string; children: ReactNode }) { const [done, copy] = useCopy(); return <button className="link" onClick={() => void copy(text)}>{done ? "Copied!" : children}</button>; }
+export function saveFile(name: string, type: string, content: string) {
+  const url = URL.createObjectURL(new Blob([content], { type })), a = document.createElement("a");
+  a.href = url; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
