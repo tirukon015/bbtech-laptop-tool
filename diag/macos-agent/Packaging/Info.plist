@@ -12,5 +12,5 @@
   <key>LSMinimumSystemVersion</key><string>10.15</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>my.com.bbtech.diag.scan</string><key>CFBundleURLSchemes</key><array><string>bbtechdiag</string></array></dict></array>
-  <key>BBTechAllowedOrigins</key><array><string>https://diag.bbtech.com.my</string><string>https://diag.neksdev.tech</string></array>
+  <key>BBTechAllowedOrigins</key><array><string>https://diag.bbtech.com.my</string></array>
 </dict></plist>

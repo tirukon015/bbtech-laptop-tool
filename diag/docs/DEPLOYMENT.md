@@ -33,14 +33,16 @@ ITMS is the Vercel project `inventoryms`. `https://vcitms.neksdev.tech/api/devic
 
 ## Public address
 
-The service is reachable on the server only until a public address is connected (HTTPS is required: camera, microphone and sign-in need it).
+`https://diag.bbtech.com.my`, through the tunnel `8c2a4e27-6fbc-4add-9587-9e9756977bf0` in the Cloudflare account that owns `bbtech.com.my`.
+`neksdev.tech` is not used for DIAG.
 
-* `diag.neksdev.tech` can be connected from this server, by a Cloudflare Tunnel to `http://127.0.0.1:3120`.
-* `diag.bbtech.com.my` is in another Cloudflare zone, which this server's certificate cannot change. In the Cloudflare account that owns
-  `bbtech.com.my`, add a tunnel with the public hostname `diag.bbtech.com.my` and the service `http://127.0.0.1:3120`; Cloudflare then makes the DNS record itself.
-  A CNAME to a tunnel of a different Cloudflare account does not work.
+1. In Cloudflare, look at the tunnel's connectors and addresses. **If it already serves other sites from another machine, make a new tunnel for DIAG
+   instead**: a second connector gets part of the traffic of every address on the tunnel, and those sites are not on this server.
+   (For a new tunnel, change the id in `deploy/connect-tunnel.sh`.)
+2. Run `sudo diag/deploy/connect-tunnel.sh` on the server and paste the tunnel's token.
+3. In the tunnel, add the public hostname `diag.bbtech.com.my` with the service `http://127.0.0.1:3120`. Cloudflare makes the DNS record.
 
-The agent accepts `https://diag.bbtech.com.my` and `https://diag.neksdev.tech` only. For another address build it with `EXTRA_ORIGIN`.
+The agent accepts `https://diag.bbtech.com.my` only. For another address build it with `EXTRA_ORIGIN`.
 Recommended in Cloudflare: a rate limit for `POST /api/login`.
 
 ## The Mac agent
