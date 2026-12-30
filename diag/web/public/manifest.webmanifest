@@ -1,0 +1,1 @@
+{ "name": "BBTECH DIAG", "short_name": "BBTECH DIAG", "start_url": "/", "display": "standalone", "background_color": "#f1f5f8", "theme_color": "#102536", "icons": [{ "src": "/bbtech-logo.webp", "sizes": "any", "type": "image/webp" }] }

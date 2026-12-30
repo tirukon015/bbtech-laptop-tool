@@ -1,0 +1,35 @@
+{
+  "format": "bbtech.diag-agent/1",
+  "agent": { "version": "1.0.0", "platform": "macos", "arch": "arm64", "translated": false },
+  "collected_at": "2026-12-30T10:15:30",
+  "system": {
+    "manufacturer": "Apple Inc.", "model_name": "MacBook Pro", "marketing_name": "MacBook Pro (13-inch, M1, 2020)", "model_identifier": "MacBookPro17,1", "model_number": "MYD92",
+    "serial_number": "C02TEST0Q05D", "system_uuid": "6A3F2C10-1B2D-51B2-A85C-D5A1A3B0C9E1", "board_serial": null, "board_id": null, "chassis": "laptop",
+    "os_name": "macOS", "os_version": "15.2", "os_build": "24C101", "firmware_version": "11881.61.3", "computer_name": "Test Mac", "virtual_machine": false
+  },
+  "cpu": { "name": "Apple M1", "vendor": "Apple", "architecture": "arm64", "cores": 8, "performance_cores": 4, "efficiency_cores": 4, "threads": 8, "max_clock_mhz": null },
+  "memory": { "total_bytes": 17179869184, "type": "LPDDR4", "manufacturer": "Hynix", "total_slots": null, "upgradeable": false, "modules": [] },
+  "storage": [{
+    "model": "APPLE SSD AP0512Q", "serial_number": "0ba0000000000001", "firmware_version": "1161.80.", "capacity_bytes": 500277790720, "free_bytes": 310000000000, "media_type": "SSD", "bus_type": "Apple Fabric",
+    "is_external": false, "is_system_disk": true, "device_id": "disk0", "smart_status": "Verified", "health_source": "NVMe SMART log",
+    "raw_health": { "critical_warning": "0", "available_spare_percent": "100", "percentage_used": "3", "composite_temperature_k": "304", "media_and_data_integrity_errors": "0", "power_on_hours": "812", "power_cycles": "240" }
+  }],
+  "battery": {
+    "present": true, "name": "bq40z651", "manufacturer": "SMP", "serial_number": "D8600000000000001", "design_capacity_mah": 5044, "full_charge_capacity_mah": 4433, "current_capacity_mah": 3546, "voltage_mv": 12100,
+    "charge_percent": 80, "cycle_count": 143, "is_charging": true, "external_connected": true, "fully_charged": false, "condition": "Normal", "maximum_capacity_percent": 88, "temperature_c": 30.4, "adapter_watts": 61, "adapter_name": "61W USB-C Power Adapter"
+  },
+  "gpus": [{ "name": "Apple M1", "vendor": "Apple", "cores": 8, "vram_bytes": null }],
+  "displays": [{ "name": "Color LCD", "builtin": true, "width_px": 2560, "height_px": 1600, "refresh_hz": 60, "size_inches": 13.3 }],
+  "peripherals": {
+    "cameras": [{ "name": "FaceTime HD Camera", "builtin": true }], "microphones": [{ "name": "MacBook Pro Microphone", "builtin": true }], "speakers": [{ "name": "MacBook Pro Speakers", "builtin": true }],
+    "keyboards": [{ "name": "Apple Internal Keyboard / Trackpad", "builtin": true }], "pointing_devices": [{ "name": "Apple Internal Keyboard / Trackpad", "builtin": true, "kind": "trackpad" }],
+    "usb_devices": [], "wifi": { "present": true, "name": "Wi-Fi (BCM4378)", "powered": true }, "bluetooth": { "present": true, "name": "BCM4378", "powered": true }, "ethernet": [], "touch_id": true, "thunderbolt_ports": 2
+  },
+  "security": { "secure_boot": "Full Security", "filevault": true, "activation_lock": false, "sip": true },
+  "thermal": { "state": "nominal", "cpu_speed_limit_percent": null },
+  "diagnostics": [
+    { "id": "Cpu", "result": "PASS", "started_at": "2026-12-30T10:15:31Z", "duration_ms": 10000, "detail": "8 threads for 10 s, every calculation correct.", "measurements": { "threads": 8, "errors": 0 } },
+    { "id": "Memory", "result": "PASS", "started_at": "2026-12-30T10:15:42Z", "duration_ms": 3000, "detail": "2048 MB written and verified. Not a complete memory test.", "measurements": { "tested_mb": 2048, "errors": 0 } }
+  ],
+  "issues": [{ "field": "board_serial", "status": "UNAVAILABLE", "reason": "Not readable without administrator rights." }]
+}

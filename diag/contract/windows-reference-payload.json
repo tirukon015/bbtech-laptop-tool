@@ -1,0 +1,250 @@
+{
+  "schema_version": "1.0",
+  "request_id": "3f0c6a52-7d0e-4b60-9f0e-1f2d3c4b5a69",
+  "source": "bbtech-laptop-tool",
+  "tool_version": "diag-1.0.0",
+  "inspection_date": "2026-12-30",
+  "inspection_time": "10:15:30",
+  "overall_result": "FAIL",
+  "tested_by": "Inspector One",
+  "fc_shp": "FC",
+  "device": {
+    "brand": "Apple",
+    "model": "MacBook Pro",
+    "model_number": "MacBookPro17,1",
+    "cpu": "M1",
+    "generation": "M1",
+    "ram": "16 GB",
+    "storage": "512 GB SSD",
+    "battery_health": "87%",
+    "serial_number": "C02TEST0Q05D",
+    "system_uuid": "6A3F2C10-1B2D-51B2-A85C-D5A1A3B0C9E1",
+    "board_serial": ""
+  },
+  "system_details": {
+    "manufacturer": "Apple Inc.",
+    "model": "MacBook Pro (13-inch, M1, 2020)",
+    "system_family": "MacBook Pro",
+    "product_version": "",
+    "product_code": "MacBookPro17,1",
+    "system_sku": "MYD92",
+    "serial_number": "C02TEST0Q05D",
+    "system_uuid": "6A3F2C10-1B2D-51B2-A85C-D5A1A3B0C9E1",
+    "board_serial": "",
+    "bios_version": "11881.61.3",
+    "bios_release_date": "",
+    "firmware_asset_tag": "",
+    "computer_name": "Test Mac",
+    "chassis_type": "Laptop",
+    "is_portable": true,
+    "os": "macOS 15.2",
+    "operating_system": "macOS 15.2"
+  },
+  "cpu_details": {
+    "full_name": "Apple M1",
+    "vendor": "Apple",
+    "model_code": "",
+    "cores": 8,
+    "threads": 8,
+    "max_clock_mhz": 0
+  },
+  "memory_details": {
+    "total_bytes": 17179869184,
+    "from_modules": false,
+    "modules": []
+  },
+  "storage_device_count": 1,
+  "storage_devices": [
+    {
+      "model": "APPLE SSD AP0512Q",
+      "capacity_bytes": 500277790720,
+      "capacity_label": "512 GB",
+      "media_type": "SSD",
+      "bus_type": "Apple Fabric",
+      "interface": "NVMe",
+      "storage_type": "NVMe SSD",
+      "manufacturer": "Apple",
+      "firmware_version": "1161.80.",
+      "serial_number": "0ba0000000000001",
+      "partitions_summary": "",
+      "windows_health": "SMART Verified",
+      "is_external": false,
+      "is_system_disk": true,
+      "device_id": "disk0",
+      "wear_percent": 3,
+      "power_on_hours": 812,
+      "temperature_c": 31,
+      "health_percent": 97,
+      "performance_percent": null,
+      "health_assessment": "Healthy",
+      "diagnostic_details": "97% life remaining.",
+      "health_source": "NVMe SMART log",
+      "power_on_time": "812 hours",
+      "temperature": "31 °C"
+    }
+  ],
+  "battery_details": {
+    "present": true,
+    "battery_count": 1,
+    "name": "bq40z651",
+    "manufacturer": "SMP",
+    "chemistry": "",
+    "power_state": "AC power",
+    "design_capacity_mwh": null,
+    "full_charge_capacity_mwh": null,
+    "current_capacity_mwh": null,
+    "charge_percent": 80,
+    "cycle_count": 143,
+    "health_percent": 87.9,
+    "ac_adapter_connected": true,
+    "charging_status": "Charging",
+    "source": "BBTECH DIAG agent (full 4433 mAh of design 5044 mAh)"
+  },
+  "gpus": [
+    {
+      "name": "Apple M1",
+      "manufacturer": "Apple",
+      "dedicated_vram_bytes": null,
+      "dedicated_vram_label": "",
+      "driver_version": ""
+    }
+  ],
+  "display": {
+    "display_count": 1,
+    "resolution": "2560 x 1600",
+    "refresh_rate_hz": 60,
+    "physical_size_inches": 13.3,
+    "panel_model": "Color LCD",
+    "touchscreen": null,
+    "pen": null
+  },
+  "peripherals": {
+    "webcam": "FaceTime HD Camera",
+    "microphone": "MacBook Pro Microphone",
+    "speaker": "MacBook Pro Speakers",
+    "wifi_adapter": "Wi-Fi (BCM4378)",
+    "bluetooth_adapter": "BCM4378",
+    "ethernet_adapter": "",
+    "fingerprint_reader": "Touch ID",
+    "tpm_present": "",
+    "tpm_version": "",
+    "secure_boot_enabled": true
+  },
+  "condition": {
+    "grade": "Grade B",
+    "screen": "No damage",
+    "lid_cover": "Light scratches",
+    "palm_rest": "",
+    "keyboard": "",
+    "bottom_cover": "",
+    "hinges": "Firm",
+    "missing_screws": "",
+    "rubber_feet": "",
+    "port_damage": "",
+    "missing_keys": "",
+    "notes": "Clean machine."
+  },
+  "accessories": {
+    "charger_included": true,
+    "charger_manufacturer": "",
+    "charger_model": "",
+    "charger_wattage": 61,
+    "charger_voltage": null,
+    "charger_amperage": null,
+    "connector_type": "USB-C",
+    "bag_included": null,
+    "stylus_included": null,
+    "dongle_included": null,
+    "notes": ""
+  },
+  "tests": [
+    {
+      "test_id": "Display",
+      "name": "Display",
+      "status": "PASS",
+      "required": true,
+      "mandatory": true,
+      "notes": "Patterns viewed 5/5",
+      "completed_at": "2026-12-30T10:16:30"
+    },
+    {
+      "test_id": "ScreenColour",
+      "name": "Screen Colour",
+      "status": "PASS",
+      "required": true,
+      "mandatory": true,
+      "notes": "",
+      "completed_at": "2026-12-30T10:17:30"
+    },
+    {
+      "test_id": "Keyboard",
+      "name": "Keyboard",
+      "status": "FAIL",
+      "required": true,
+      "mandatory": true,
+      "notes": "78/79 keys Q does not respond",
+      "completed_at": "2026-12-30T10:18:30"
+    },
+    {
+      "test_id": "Touchpad",
+      "name": "Touchpad",
+      "status": "PASS",
+      "required": true,
+      "mandatory": true,
+      "notes": "",
+      "completed_at": "2026-12-30T10:19:30"
+    },
+    {
+      "test_id": "Speaker",
+      "name": "Sound",
+      "status": "WARNING",
+      "required": true,
+      "mandatory": false,
+      "notes": "Left channel quiet",
+      "completed_at": "2026-12-30T10:20:30"
+    },
+    {
+      "test_id": "Battery",
+      "name": "Battery",
+      "status": "PASS",
+      "required": true,
+      "mandatory": true,
+      "notes": "Health 87%, 143 cycles",
+      "completed_at": "2026-12-30T10:21:30"
+    },
+    {
+      "test_id": "Storage",
+      "name": "Storage / SSD",
+      "status": "NOT TESTED",
+      "required": true,
+      "mandatory": true,
+      "notes": "",
+      "completed_at": null
+    },
+    {
+      "test_id": "Bluetooth",
+      "name": "Bluetooth",
+      "status": "COULD NOT CHECK",
+      "required": true,
+      "mandatory": false,
+      "notes": "",
+      "completed_at": "2026-12-30T10:22:30"
+    }
+  ],
+  "field_qualities": [
+    {
+      "field": "board_serial",
+      "status": "UNAVAILABLE",
+      "source": "BBTECH DIAG agent",
+      "reason": "Not readable without administrator rights."
+    }
+  ],
+  "details": {
+    "os": "macOS 15.2",
+    "bios_version": "11881.61.3",
+    "product_code": "MacBookPro17,1",
+    "warnings": [
+      "board_serial: Not readable without administrator rights."
+    ]
+  }
+}

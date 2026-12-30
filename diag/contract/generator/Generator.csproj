@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Not shipped. Writes the reference payload that diag/web/tests/unit/contract.test.ts compares with. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net472</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\BBTech.Core\BBTech.Core.csproj" />
+  </ItemGroup>
+</Project>

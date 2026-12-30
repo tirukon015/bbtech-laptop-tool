@@ -1,0 +1,50 @@
+name: BBTECH DIAG
+on:
+  push: { branches: [main, 'feat/diag*'], paths: ['diag/**', 'src/BBTech.Core/**', '.github/workflows/diag.yml'] }
+  pull_request: { paths: ['diag/**', 'src/BBTech.Core/**', '.github/workflows/diag.yml'] }
+permissions: { contents: read }
+concurrency: { group: 'diag-${{ github.ref }}', cancel-in-progress: true }
+jobs:
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults: { run: { working-directory: diag/web } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: diag/web/package-lock.json }
+      - run: npm ci
+      - run: npm audit --omit=dev --audit-level=high
+      - run: npm run build
+      - run: npm run typecheck
+      - run: npm test
+      - run: npx playwright install --with-deps chromium webkit
+      - run: npm run test:e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with: { name: e2e-results, path: diag/web/test-results }
+  # Virtual Macs: the build and the collectors really run on both processors, but there is no battery, SMART or camera.
+  agent:
+    strategy: { fail-fast: false, matrix: { include: [{ os: macos-15, arch: arm64 }, { os: macos-15-intel, arch: x86_64 }] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults: { run: { working-directory: diag/macos-agent } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: diag/web/package-lock.json }
+      - run: ls "$(xcrun --show-sdk-path)"/System/Library/Frameworks/IOKit.framework/Headers/storage/nvme || true
+      - run: swift test
+      - run: Packaging/build.sh
+        env: { EXTRA_ORIGIN: "${{ vars.DIAG_EXTRA_ORIGIN }}" }
+      - name: The website's own code reads the built agent's answer
+        working-directory: diag/web
+        run: npm ci && AGENT_BIN="$PWD/../macos-agent/dist/BBTECH DIAG.app/Contents/MacOS/bbtech-diag-agent" npx vitest run tests/unit/handover-vector.test.ts
+      - name: The app registers its address and starts
+        run: |
+          open -g "dist/BBTECH DIAG.app"; sleep 4; pgrep -lf bbtech-diag-agent
+          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -dump | grep -m1 'bbtechdiag:'
+          pkill -f bbtech-diag-agent
+      - uses: actions/upload-artifact@v4
+        if: matrix.arch == 'arm64'
+        with: { name: BBTECH-DIAG-agent-unsigned, path: diag/macos-agent/dist/*.zip }
