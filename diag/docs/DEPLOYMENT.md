@@ -48,9 +48,10 @@ It needs a tunnel **of its own** in the Cloudflare account that owns `bbtech.com
 
 1. Cloudflare, that account: **Networking, Tunnels**. Use the DIAG tunnel `8c2a4e27-6fbc-4add-9587-9e9756977bf0` if it serves nothing else;
    otherwise create one and change the id in `deploy/connect-tunnel.sh`.
-2. Copy its install command, run `sudo diag/deploy/connect-tunnel.sh` on the server and paste it there. The script refuses a token of another tunnel,
-   and disconnects again when the tunnel already serves another site.
-3. In the tunnel, add the public hostname `diag.bbtech.com.my`, service `http://127.0.0.1:3120`. Cloudflare makes the DNS record and the certificate.
+2. In the tunnel, add the public hostname `diag.bbtech.com.my`, service `http://127.0.0.1:3120`. Cloudflare makes the DNS record and the certificate.
+3. Copy the tunnel's install command, run `sudo diag/deploy/connect-tunnel.sh` on the server and paste it there. The script refuses a token of another
+   tunnel, and keeps the connection only when `diag.bbtech.com.my` is the tunnel's one and only address. It changes nothing in Cloudflare.
+   The address list arrives only after connecting, so look at the tunnel first: with other sites on it, some of their visitors would reach this server for a few seconds.
 
 The agent accepts `https://diag.bbtech.com.my` only. For another address build it with `EXTRA_ORIGIN`.
 Recommended in Cloudflare: a rate limit for `POST /api/login`.
