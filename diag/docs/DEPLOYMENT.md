@@ -13,34 +13,44 @@ DIAG runs on the company server beside the Hub, as its own service. It has no da
     diag/deploy/package.sh
     sudo diag/deploy/install.sh diag/web/dist/bbtech-diag-<version>.tar.gz
 
-The installer returns to the previous version when the new one does not answer. To go back by hand, point `current` to the older folder and restart
-the service.
+The installer returns to the previous version when the new one does not answer. `sudo diag/deploy/rollback.sh` lists the installed versions;
+with a version's name it goes back to that one. Settings are not changed by either. The service starts with the server and restarts after a crash.
 
-## Settings
+## Settings (`diag/deploy/diag-admin.mjs`, on the server, with sudo)
 
-1. **Inspectors:** `npm run user:hash -- BBE-0001 "Inspector Name"` prints one entry. Put all entries in one line:
-   `DIAG_USERS='[{...},{...}]'`. The name is what ITMS shows as the tester. Remove `TEST-0001` before real use.
-2. **ITMS, one of two ways:**
-   * **Through the Hub (recommended).** In the Hub, register a USB named "BBTECH DIAG", assign its ITMS website (staging first) and make an enrolment
-     code. Then `npm run hub:enroll -- https://inspection.neksdev.tech <code>` prints the two lines for `diag.env`. A Super Admin can stop DIAG there at any time.
-   * **Directly:** `ITMS_BASE_URL=https://vcitms.neksdev.tech`, `ITMS_API_KEY=...`, `ITMS_ENVIRONMENT=...`
-3. `sudo systemctl restart bbtech-diag`, then `curl http://127.0.0.1:3120/api/health`: both `sign_in` and `itms` must be set up.
+| Command | What it does |
+|---|---|
+| `list` | Shows the inspectors |
+| `add BBE-0001 "Inspector Name"` | Adds one, or sets a new password. The name is what ITMS shows as the tester |
+| `remove TEST-0001` | Removes one and ends their sessions. Remove `TEST-0001` before real use |
+| `connect-staging` | Asks for the ITMS staging key, tries it with an empty request (nothing is stored), then saves it |
+| `disconnect-itms` | Inspections then wait on the inspected computers |
 
-## ITMS address (checked 2026-12-30, without a key)
+Passwords and keys are asked for and never shown. Check: `curl http://127.0.0.1:3120/api/health`.
 
-ITMS is the Vercel project `inventoryms`. `https://vcitms.neksdev.tech/api/devices/requests` answers 401 without a key, as it should.
-`https://itms.bbtech.com.my/api/devices/requests` answers **404**: that address shows another deployment without this function. Do not use it for DIAG.
+## ITMS
+
+**Staging** runs on this server, so DIAG calls it at `http://127.0.0.1:3001` and nothing leaves the machine. Its key is the value of
+`ITMS_LAPTOP_TOOL_API_KEY` (or `ITMS_API_KEY`) in the staging ITMS settings, `/etc/bbtech-tracker/bbtech-tracker.env`.
+After connecting, prove it with one computer named `DIAGTEST...`, which the check sends twice to show there is no duplicate:
+
+    cd diag/web && STAGING=1 BROWSER=chromium BASE=http://localhost:3120 ID=... PASSWORD=... node scripts/live-check.mjs
+
+**Production** is deliberately not in the admin tool. It is connected after the staging test and the owner's approval, either with the production
+address and key, or through the Inspection Hub (`npm run hub:enroll -- http://127.0.0.1:5080 <code>`), where a Super Admin can stop DIAG at any time.
+In Hub mode the Hub supplies the ITMS address. Checked 2026-12-30: `https://itms.bbtech.com.my/api/devices/requests` answers 404; that deployment
+cannot receive inspections.
 
 ## Public address
 
-`https://diag.bbtech.com.my`, through the tunnel `8c2a4e27-6fbc-4add-9587-9e9756977bf0` in the Cloudflare account that owns `bbtech.com.my`.
-`neksdev.tech` is not used for DIAG.
+`https://diag.bbtech.com.my` is the only address. The program refuses every other name (HTTP 421) except `localhost` on the server.
+It needs a tunnel **of its own** in the Cloudflare account that owns `bbtech.com.my`; the tunnel of the other sites on this server is not used.
 
-1. In Cloudflare, look at the tunnel's connectors and addresses. **If it already serves other sites from another machine, make a new tunnel for DIAG
-   instead**: a second connector gets part of the traffic of every address on the tunnel, and those sites are not on this server.
-   (For a new tunnel, change the id in `deploy/connect-tunnel.sh`.)
-2. Run `sudo diag/deploy/connect-tunnel.sh` on the server and paste the tunnel's token.
-3. In the tunnel, add the public hostname `diag.bbtech.com.my` with the service `http://127.0.0.1:3120`. Cloudflare makes the DNS record.
+1. Cloudflare, that account: **Networking, Tunnels**. Use the DIAG tunnel `8c2a4e27-6fbc-4add-9587-9e9756977bf0` if it serves nothing else;
+   otherwise create one and change the id in `deploy/connect-tunnel.sh`.
+2. Copy its install command, run `sudo diag/deploy/connect-tunnel.sh` on the server and paste it there. The script refuses a token of another tunnel,
+   and disconnects again when the tunnel already serves another site.
+3. In the tunnel, add the public hostname `diag.bbtech.com.my`, service `http://127.0.0.1:3120`. Cloudflare makes the DNS record and the certificate.
 
 The agent accepts `https://diag.bbtech.com.my` only. For another address build it with `EXTRA_ORIGIN`.
 Recommended in Cloudflare: a rate limit for `POST /api/login`.

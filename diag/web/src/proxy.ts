@@ -1,7 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { hostAllowed } from "@/lib/core/host";
 
 /** One Content-Security-Policy per page, with a nonce: only this site's own scripts run. */
 export function proxy(req: NextRequest) {
+  if (!hostAllowed(req.headers.get("host"))) return new NextResponse("BBTECH DIAG is not served at this address.", { status: 421 });
   const nonce = btoa(crypto.randomUUID());
   const dev = process.env.NODE_ENV === "development";
   const csp = [

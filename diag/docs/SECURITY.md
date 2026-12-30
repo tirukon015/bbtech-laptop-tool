@@ -11,6 +11,7 @@
 | Guessed passwords | scrypt; 8 attempts per person and 20 per address in 15 minutes (counted in memory) | unit tests |
 | Injected scripts | Content-Security-Policy with a nonce per page; no `eval`; React escapes all text | browser tests |
 | Wrong data in ITMS | Strict check of every request; only configured inspectors; checksum of the evidence | unit tests |
+| DIAG reached under another name | Every name but `diag.bbtech.com.my` is refused | unit tests, installed service |
 | Break-in through the service | Own user without rights, read-only system, loopback only | installed service |
 
 `npm audit`: no known vulnerabilities in the shipped packages (2026-12-30).

@@ -10,5 +10,13 @@ id=$(printf '%s' "$token" | python3 -Ic 'import sys,json,base64; s=sys.stdin.rea
 [ "$id" = "$want" ] || { echo "This token is for another tunnel (${id:-unreadable}). Nothing was changed."; exit 1; }
 (umask 077; printf '%s' "$token" > /etc/bbtech-diag/tunnel-token)
 install -m 644 "$(dirname "$(readlink -f "$0")")/bbtech-diag-tunnel.service" /etc/systemd/system/
-systemctl daemon-reload; systemctl enable --quiet bbtech-diag-tunnel
-if timeout 45 systemctl restart bbtech-diag-tunnel; then echo "Connected to tunnel $id."; else journalctl -u bbtech-diag-tunnel -n 10 --no-pager; exit 1; fi
+systemctl daemon-reload; since=$(date '+%Y-%m-%d %H:%M:%S')
+off() { systemctl disable --now --quiet bbtech-diag-tunnel; echo "Disconnected again. $1"; exit 1; }
+timeout 45 systemctl restart bbtech-diag-tunnel || { journalctl -u bbtech-diag-tunnel --since "$since" -n 10 --no-pager; off "The tunnel did not start."; }
+# Cloudflare sends the tunnel's addresses. A tunnel that serves anything else is not DIAG's: this server would get those sites' visitors.
+for _ in $(seq 10); do sleep 1; log=$(journalctl -u bbtech-diag-tunnel --since "$since" -o cat --no-pager | grep 'Updated to new configuration' | tail -1 || true); [ -n "$log" ] && break; done
+hosts=$(grep -oE 'hostname\\*":\\*"[^"\\]+' <<<"$log" | sed -E 's/.*"//' | sort -u || true)
+other=$(grep -vx 'diag.bbtech.com.my' <<<"$hosts" | grep . || true)
+[ -z "$other" ] || off "This tunnel already serves: $(tr '\n' ' ' <<<"$other"). Make a new tunnel for DIAG."
+systemctl enable --quiet bbtech-diag-tunnel; echo "Connected to tunnel $id."
+[ -n "$hosts" ] && echo "Address: https://diag.bbtech.com.my" || echo "Now add the public hostname diag.bbtech.com.my with the service http://127.0.0.1:3120 in Cloudflare."

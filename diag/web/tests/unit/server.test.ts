@@ -1,3 +1,4 @@
+import { hostAllowed } from "@/lib/core/host";
 import { randomBytes, scryptSync } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildItmsPayload } from "@/lib/core/payload";
@@ -43,6 +44,8 @@ describe("sign-in", () => {
     for (let n = 0; n < 8; n++) countAttempt("k"); expect(tooMany("k", 8, 1000)).toBe(true); expect(tooMany("k", 8, 1000, Date.now() + 2000)).toBe(false);
     const req = (origin?: string) => new Request("https://diag.test/api", { method: "POST", body: "12345", headers: { host: "diag.test", ...(origin && { origin }) } });
     expect([sameOrigin(req("https://diag.test")), sameOrigin(req("https://evil.test")), sameOrigin(req())]).toEqual([true, false, false]);
+    vi.stubEnv("DIAG_HOST", "diag.bbtech.com.my"); expect(sameOrigin(req("https://diag.test"))).toBe(false);
+    expect(["diag.bbtech.com.my", "DIAG.bbtech.com.my", "localhost:3120", "127.0.0.1:3120", "diag.bbtech.com.my.evil.test", "localhost.evil.test", "other.test", null].map((h) => hostAllowed(h))).toEqual([true, true, true, true, false, false, false, false]); vi.unstubAllEnvs();
     expect(await readLimited(req(), 5)).toBe("12345"); expect(await readLimited(req(), 4)).toBeNull();
   });
 });

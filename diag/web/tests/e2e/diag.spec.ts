@@ -87,6 +87,18 @@ test("an iMac has no battery test, and its report never says failed", async ({ p
   const row = page.getByRole("listitem").filter({ hasText: "Battery health" }); await expect(row).toContainText("Not applicable"); await expect(row.getByRole("link")).toHaveCount(0);
 });
 
+for (const [name, system, battery] of [
+  ["an Intel MacBook Pro", { model_name: "MacBook Pro", marketing_name: "MacBook Pro (16-inch, 2019)", model_identifier: "MacBookPro16,1", chassis: "laptop" }, true],
+  ["an Apple silicon MacBook Air", { model_name: "MacBook Air", marketing_name: "MacBook Air (M2, 2022)", model_identifier: "Mac14,2", chassis: "laptop" }, true],
+  ["an Intel iMac", { model_name: "iMac", marketing_name: "iMac (Retina 5K, 27-inch, 2020)", model_identifier: "iMac20,1", chassis: "all_in_one" }, false],
+  ["a Mac mini", { model_name: "Mac mini", marketing_name: "Mac mini (M2, 2023)", model_identifier: "Mac14,3", chassis: "desktop" }, false],
+] as const) test(`${name} is sent ${battery ? "with" : "without"} a battery test`, async ({ page }) => {
+  await start(page, mac((r) => { Object.assign(r.system, system); if (!battery) r.battery = null; }));
+  await step(page, "Summary"); page.on("dialog", (d) => void d.accept()); await page.getByRole("button", { name: "Send to ITMS" }).click(); await expect(page.locator(".note.good")).toContainText("Queued in ITMS");
+  const sent = JSON.parse((await itms()).requests.at(-1)!); expect(sent.device.model).toContain(system.model_name);
+  expect(sent.tests.some((t: any) => t.test_id === "Battery")).toBe(battery); expect(JSON.stringify(sent.tests)).not.toContain('"FAIL"');
+});
+
 test("the agent's answer is accepted once, only for a scan of this browser", async ({ page, context }) => {
   await signIn(page); await page.getByRole("button", { name: "Start inspection" }).click(); await expect(page.getByRole("heading", { name: "Read this computer" })).toBeVisible();
   const id = new URL(page.url()).searchParams.get("id")!;

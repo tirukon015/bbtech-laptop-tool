@@ -8,7 +8,7 @@
 | ITMS payload against the Windows program's own code: keys, order, values, identity hashes | Automated | Passed |
 | Payloads of 7 Mac types against ITMS's own validation code (`inventoryms`, main) | Automated, once | Passed |
 | DIAG with the real Hub code and a test database: enrolment, permission, sending, test events, withdrawal | Automated, mock ITMS | Passed |
-| Whole inspection, offline, lost answer, refused key, forged report (8 tests in 2 browsers) | Automated, simulated Mac data, Chromium and WebKit (Safari's engine) | Passed |
+| Whole inspection, offline, lost answer, refused key, forged report, MacBook, iMac and Mac mini, Intel and Apple silicon (12 tests in 2 browsers) | Automated, simulated Mac data, Chromium and WebKit (Safari's engine) | Passed |
 | Mac agent: 8 unit tests, build, start, report read by the website's code | Automated on **virtual** Macs, Apple silicon and Intel | Passed |
 | Installed service on the server: sign-in to queued inspection | Automated, simulated Mac data | Passed |
 

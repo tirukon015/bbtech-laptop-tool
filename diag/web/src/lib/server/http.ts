@@ -1,11 +1,12 @@
 import "server-only";
+import { hostAllowed } from "@/lib/core/host";
 
 export const json = (status: number, body: unknown) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 
 /** Every change must come from this site's own pages. SameSite=Strict already keeps the cookie at home; this is the second lock. */
 export function sameOrigin(req: Request): boolean {
   const origin = req.headers.get("origin"), host = req.headers.get("host");
-  if (!origin || !host) return false;
+  if (!origin || !host || !hostAllowed(host)) return false;
   try { return new URL(origin).host === host; } catch { return false; }
 }
 
