@@ -1,0 +1,6 @@
+# BBTECH tunnel "bb-tunnel". Separate from /etc/cloudflared (NEKSDEV).
+tunnel: 901498d2-e12c-45aa-ac16-60e6845ed344
+ingress:
+  - hostname: diag.bbtech.com.my
+    service: http://127.0.0.1:3120
+  - service: http_status:404

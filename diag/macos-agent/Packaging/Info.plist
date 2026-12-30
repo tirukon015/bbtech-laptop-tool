@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>my.com.bbtech.diag.agent</string>
+  <key>CFBundleName</key><string>BBTECH DIAG</string>
+  <key>CFBundleDisplayName</key><string>BBTECH DIAG</string>
+  <key>CFBundleExecutable</key><string>bbtech-diag-agent</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>1.0.0</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSMinimumSystemVersion</key><string>10.15</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>my.com.bbtech.diag.scan</string><key>CFBundleURLSchemes</key><array><string>bbtechdiag</string></array></dict></array>
+  <key>BBTechAllowedOrigins</key><array><string>https://diag.bbtech.com.my</string></array>
+</dict></plist>

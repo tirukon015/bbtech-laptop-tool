@@ -1,0 +1,48 @@
+# /etc/systemd/system/bbtech-diag.service
+[Unit]
+Description=BBTECH DIAG (computer inspection website; sends to ITMS)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=bbtech-diag
+Group=bbtech-diag
+WorkingDirectory=/srv/apps/bbtech-diag/current
+ExecStart=/usr/bin/node server.js
+Environment=NODE_ENV=production HOSTNAME=127.0.0.1 PORT=3120 DIAG_HOST=diag.bbtech.com.my AGENT_FILE=/srv/apps/bbtech-diag/agent/BBTECH-DIAG-agent.zip NEXT_TELEMETRY_DISABLED=1
+# Inspectors, session secret and the ITMS connection. Mode 0600, owner root.
+EnvironmentFile=/etc/bbtech-diag/diag.env
+Restart=on-failure
+RestartSec=5
+# Node ends with 143 after a normal stop
+SuccessExitStatus=143
+TimeoutStopSec=20
+UMask=0077
+MemoryMax=768M
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+ProtectClock=true
+ProtectHostname=true
+ProtectKernelLogs=true
+ProtectProc=invisible
+RemoveIPC=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target
